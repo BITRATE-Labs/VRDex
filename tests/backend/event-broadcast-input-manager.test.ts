@@ -231,6 +231,30 @@ const take = (sequence = 1) => ({
     source: { slotKey: "slot-b", sourceId: "b", revision: 1 },
   },
 });
+it("prepares a live opener without taking it until the scheduled start", () => {
+  const f = controllerFixture();
+  f.config.slots[0].startAt = 900_000;
+  f.config.slots[1].startAt = 1_200_000;
+  f.controller.applyConfiguration(f.config);
+  f.observations.push({ slotKey: "slot-a", sourceId: "a", revision: 1, ready: true, progressing: true, observedAt: 0 });
+  f.advance();
+  assert.equal(f.controller.openingReady(), undefined);
+  f.setNow(300_000);
+  f.observations[0].observedAt = 300_000;
+  f.advance();
+  assert.equal(f.counts().selected, undefined);
+  assert.deepEqual(f.controller.openingReady(), { slotKey: "slot-a", sourceId: "a", revision: 1 });
+  f.observations[0].progressing = false;
+  assert.equal(f.controller.openingReady(), undefined);
+  Object.assign(f.observations[0], { prerollReady: true });
+  assert.deepEqual(f.controller.openingReady(), { slotKey: "slot-a", sourceId: "a", revision: 1 });
+  f.setNow(900_000);
+  Object.assign(f.observations[0], { observedAt: 900_000, progressing: true });
+  f.advance();
+  assert.equal(f.counts().selected, "slot-a");
+  assert.equal(f.controller.openingReady(), undefined);
+  assert.equal(f.controller.getState().mode, "automatic");
+});
 it("pending Begin/promote cannot block Cut, and stale promotion cannot reselect", async () => {
   const f = controllerFixture(),
     begin = deferred();

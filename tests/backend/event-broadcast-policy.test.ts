@@ -139,8 +139,14 @@ test("SmartAdvance requires sustained silence in the window and a progressing su
   assert.deepEqual(decide({ nextReadiness: { ...readiness, progressing: false } }), warm);
   assert.deepEqual(decide({ nextReadiness: { ...readiness, observedAt: 17_999 } }), warm);
   assert.deepEqual(decide({ mode: "manual" }), { kind: "stay" });
+  assert.deepEqual(decide({ sharesFeed: true }), { kind: "stay" });
+  assert.deepEqual(decide({ sharesFeed: true, scheduleNow: endAt }), take);
   assert.deepEqual(decide({ scheduleNow: endAt + 30_000, nextReadiness: undefined }), warm);
   assert.deepEqual(decide({ scheduleNow: endAt + 30_000, nextReadiness: { ...readiness, progressing: false } }), { kind: "stay" });
+  const preroll = { ...readiness, progressing: false, prerollReady: true };
+  assert.deepEqual(decide({ nextReadiness: preroll, scheduleNow: endAt - 1 }), warm);
+  assert.deepEqual(decide({ nextReadiness: preroll, scheduleNow: endAt }), take);
+  assert.deepEqual(decide({ nextReadiness: preroll, scheduleNow: endAt + 30_000 }), take);
   assert.deepEqual(decide({ scheduleNow: endAt + 30_000 }), take);
   assert.deepEqual(decide({ next: { ...nextSlot, startAt: endAt + 600_000 } }), { kind: "stay" });
   assert.deepEqual(decide({ next: { ...nextSlot, sourceId: current.sourceId }, nextReadiness: { ...readiness, sourceId: current.sourceId } }), { kind: "stay" });

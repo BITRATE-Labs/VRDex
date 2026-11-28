@@ -10,6 +10,7 @@ export const committedIntentValidator = v.union(
   v.object({kind:v.literal("slate")}),
 );
 export const workerSourceTargetValidator = v.object({sourceId:v.id("eventMediaSources"),revision:v.number(),slotKey:v.string()});
+export const openingReadyValidator = v.object({ source: workerSourceTargetValidator, expiresAt: v.number() });
 export const controlTargetValidator = v.union(
   v.object({kind:v.literal("source"),source:workerSourceTargetValidator,mode:v.union(v.literal("manual"),v.literal("automatic"))}),
   v.object({kind:v.literal("slate"),mode:v.union(v.literal("slate"),v.literal("automatic"))}),
@@ -111,6 +112,7 @@ export type EventMediaVrcdnRegion = "europe" | "north_america" | "south_america"
 export type EventMediaComplianceGateState = "pending" | "accepted" | "blocked";
 
 export type EventMediaCommandType =
+  | "go_opening"
   | "set_automatic_mode"
   | "start_program"
   | "stop_program"
@@ -377,6 +379,7 @@ export const eventMediaComplianceGateStateValidator = v.union(
 );
 
 export const eventMediaCommandTypeValidator = v.union(
+  v.literal("go_opening"),
   v.literal("set_automatic_mode"),
   v.literal("start_program"),
   v.literal("stop_program"),

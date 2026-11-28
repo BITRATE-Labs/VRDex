@@ -3,7 +3,7 @@ import { finishConnectionTest } from "./eventBroadcastConnectionTests";
 export { recordConnectionTestProof } from "./eventBroadcastConnectionTests";
 import { recordResourceSnapshot, computeRuntimeValidator, trustedComputeRuntime } from "./_eventBroadcastResources";
 import {assertWorkerProtocol,beginControlPreparation,promoteControlOperation,completeControlOperation,controlFence,coherentEvidence,writeControlObservation,broadcastModeForIntent,isCut,isControl,settleControl,supersedePending} from "./_eventBroadcastControl";
-import {controlTargetValidator,controlResultValidator,controlFailureValidator} from "./_eventMediaControl";
+import {controlTargetValidator,controlResultValidator,controlFailureValidator,workerSourceTargetValidator} from "./_eventMediaControl";
 import { parseMediaSettings, resolveDestinationProfile } from "../workers/restream/broadcast-profiles.mjs";
 import { assignedEventMediaSource, eventProfileBroadcastInputChoices, resolveBroadcastInput, broadcastInputPublicUrl, eventMediaSourceWorkerDescriptor } from "./_eventBroadcastSources";
 import { outputHealthValidator, eventOutputIsAuthorized } from './_eventOutputSetup';
@@ -126,7 +126,7 @@ export const acquireSession = mutation({
                 await ctx.db.patch(session._id, {committedIntent:{kind:"slate"},intentSequence:sequence,resumeSource:undefined,updatedAt:now});
                 await ctx.db.insert("eventMediaAuditEvents",{programId:program._id,eventId:event._id,sessionId:session._id,sourceId:interrupted._id,actorSurface:"worker",action:"direct_media_recovery_held",createdAt:now});
             }
-            await ctx.db.patch(session._id, { workerId: args.workerId, epoch, acquiredAt, leaseExpiresAt: expiresAt, status: "starting", resourceSnapshot:undefined, resourceObservedAt:undefined, programObservedAt:undefined, observedOutputMs:undefined, observedSourceRevision:undefined, observedSlotKey:undefined, outputHealthObservedAt:undefined, outputHealth:[], updatedAt: now });
+            await ctx.db.patch(session._id, { workerId: args.workerId, epoch, acquiredAt, leaseExpiresAt: expiresAt, status: "starting", resourceSnapshot:undefined, resourceObservedAt:undefined, programObservedAt:undefined, openingReady:undefined, observedOutputMs:undefined, observedSourceRevision:undefined, observedSlotKey:undefined, outputHealthObservedAt:undefined, outputHealth:[], updatedAt: now });
             await ctx.db.insert("eventMediaAuditEvents", { programId: program._id, eventId: args.eventId, sessionId: session._id, actorSurface: "worker", action: "worker_session_acquired", privateSummary: `Epoch ${epoch}.`, createdAt: now });
         }
         return { ...lease(session, epoch, acquiredAt, expiresAt), configuration: await configuration(ctx, {...found,session:(await ctx.db.get(session._id))!}) };
@@ -496,7 +496,7 @@ export const completeSource = mutation({
         return { kind: "ok" as const, intentSequence: sequence };
     },
 });
-export const observeProgram = mutation({ args: { ...workerSessionArgs, intentSequence:v.optional(v.number()),sourceRevision:v.optional(v.number()),slotKey:v.optional(v.string()), state: observedBroadcastStateValidator, outputMs: v.number(), publishing: v.boolean(), outputId: v.optional(v.id("eventMediaOutputs")), sourceId: v.optional(v.id("eventMediaSources")), mode: v.optional(v.union(v.literal("automatic"), v.literal("manual"), v.literal("hold"))) }, handler: async (ctx, args) => {
+export const observeProgram = mutation({ args: { ...workerSessionArgs, intentSequence:v.optional(v.number()),sourceRevision:v.optional(v.number()),slotKey:v.optional(v.string()), openingSource:v.optional(workerSourceTargetValidator), state: observedBroadcastStateValidator, outputMs: v.number(), publishing: v.boolean(), outputId: v.optional(v.id("eventMediaOutputs")), sourceId: v.optional(v.id("eventMediaSources")), mode: v.optional(v.union(v.literal("automatic"), v.literal("manual"), v.literal("hold"))) }, handler: async (ctx, args) => {
         authenticate(args);
         const session=await ctx.db.get(args.sessionId);
         if(session?.controlProtocolVersion===2 && !["ended","error"].includes(args.state)) {

@@ -1,4 +1,5 @@
 import { decideHandoff } from "./handoff-policy.mjs";
+const OPENING_PREPARE_MS = 10 * 60_000;
 export function initialAutomaticSlot(slots, now) {
   const active = slots.filter(
     (slot, i) =>
@@ -92,10 +93,18 @@ export function createOperatorControl({
       );
     return input?.getObservation ? input.getObservation() : input;
   };
-  const ready = (target) => {
+  const ready = (target, requireCurrentMedia = false) => {
     const e = evidence(target);
-    return e?.ready && e.observedAt <= clock() && clock() - e.observedAt < 1000;
+    return e?.ready && e.observedAt <= clock() && clock() - e.observedAt < 1000 &&
+      (!requireCurrentMedia || e.progressing || e.prerollReady);
   };
+  function openingSlot() {
+    const first = config?.slots[0];
+    return !current && intent.kind === "automatic" && first?.available &&
+      context.scheduleNow >= first.startAt - OPENING_PREPARE_MS && context.scheduleNow < first.startAt
+      ? { ...first, revision: config.sources.find((source) => source.id === first.sourceId)?.revision }
+      : undefined;
+  }
   function reconcile(candidate) {
     const desired = (target) => {
       if (!target?.available) return;
@@ -296,7 +305,8 @@ export function createOperatorControl({
       return;
     }
     if (!op.promoted) {
-      if (desired && !ready(desired)) return;
+      const isOpening = op.command.commandType === "go_opening";
+      if (desired && !ready(desired, isOpening)) return;
       rpc(
         op,
         "promoteOperation",
@@ -305,7 +315,7 @@ export function createOperatorControl({
           op.promoted = true;
           commit(targetIntent(target), result.intentSequence, desired);
           op.intentSequence = intentSequence;
-          if (clock() < op.deadline && desired && ready(desired))
+          if (clock() < op.deadline && desired && ready(desired, isOpening))
             select(desired);
           else hold();
         },
@@ -389,6 +399,8 @@ export function createOperatorControl({
       });
       return;
     }
+    const currentUrl = config.sources.find((source) => source.id === current?.sourceId)?.publicUrl;
+    const nextUrl = config.sources.find((source) => source.id === next?.sourceId)?.publicUrl;
     const decision = decideHandoff({
       scheduleNow: context.scheduleNow,
       observationNow: clock(),
@@ -398,6 +410,7 @@ export function createOperatorControl({
       next,
       evidence: currentEvidence,
       nextReadiness: nextEvidence,
+      sharesFeed: !!currentUrl && currentUrl === nextUrl,
       policy: {
         ...config.policy,
         ...(config.policy.silence?.thresholdDb !== silenceThresholdDb
@@ -416,9 +429,9 @@ export function createOperatorControl({
       decision.prepare ||
       (mode() === "automatic" &&
         next &&
-        context.scheduleNow >=
+        (openingSlot()?.slotKey === next.slotKey || context.scheduleNow >=
           Math.max(next.startAt, policyCurrent?.endAt ?? next.startAt) -
-            120000);
+            120000));
     reconcile(prepare ? next : undefined);
     if (decision.kind === "switch" && ready(next) && select(next))
       current = next;
@@ -610,6 +623,11 @@ export function createOperatorControl({
       advanceOrdinary(claims, observation.state, !cut && !pending);
       if (pending) advanceOperation(observation.state);
       else automatic();
+    },
+    openingReady() {
+      const first = openingSlot();
+      if (pending || !first || first.revision === undefined || !ready(first, true)) return undefined;
+      return { sourceId: first.sourceId, revision: first.revision, slotKey: first.slotKey };
     },
     getState: () => ({
       committedIntent: intent,

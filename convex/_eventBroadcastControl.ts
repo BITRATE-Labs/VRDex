@@ -33,6 +33,7 @@ export const isControl = (type: string) =>
     "switch_hold",
     "show_hold_scene",
     "set_automatic_mode",
+    "go_opening",
   ].includes(type);
 export const isCut = (type: string) =>
   type === "switch_hold" || type === "show_hold_scene";
@@ -141,11 +142,30 @@ export async function sourceForSlot(
     ? source
     : null;
 }
+export async function openingGoTarget(db: DatabaseReader, session: Session, now: number) {
+  const ready = session.openingReady;
+  if (!ready || ready.expiresAt <= now || (session.leaseExpiresAt ?? 0) <= now ||
+      session.connectionTest || session.status !== "hold" || stopped(session) ||
+      session.committedIntent?.kind !== "automatic" || session.lineupCursor ||
+      session.currentSourceId || session.pendingControlCommandId) return null;
+  const first = await db.query("eventSlots").withIndex("by_eventId_startAt", q => q.eq("eventId", session.eventId)).first();
+  if (!first || first.startAt <= now || first._id !== ready.source.slotKey) return null;
+  const source = await sourceForSlot(db, session, first);
+  if (!source || source._id !== ready.source.sourceId || (source.revision ?? 1) !== ready.source.revision) return null;
+  return { source, startAt: first.startAt, expiresAt: Math.min(first.startAt, ready.expiresAt) };
+}
+
 export async function resolveControlTarget(
   db: DatabaseReader,
   session: Session,
   command: SanitizedEventMediaCommand,
 ): Promise<ControlTarget> {
+  if (command.type === "go_opening") {
+    const opening = await openingGoTarget(db, session, Date.now());
+    if (!opening || command.targetSourceKey !== opening.source.key)
+      throw Error("The opening feed is no longer ready.");
+    return sourceTarget(opening.source, "automatic");
+  }
   if (command.type === "resume_previous") {
     const source = session.resumeSource;
     if (!source) throw Error("Previous source is unavailable.");
@@ -648,6 +668,7 @@ export type RenderedEvidence = {
   slotKey?: string;
   outputId?: Id<"eventMediaOutputs"> | null;
   state?: string;
+  openingSource?: NonNullable<Session["openingReady"]>["source"];
 };
 export async function coherentEvidence(
   db: DatabaseReader,
@@ -728,6 +749,8 @@ export async function writeControlObservation(
     observedSlotKey: e.slotKey,
     observedOutputMs: e.outputMs,
     programObservedAt: now,
+    openingReady: state === "hold" && e.openingSource
+      ? { source: e.openingSource, expiresAt: now + 8_000 } : undefined,
     status: state,
     health: { lastHeartbeatAt: now },
     updatedAt: now,

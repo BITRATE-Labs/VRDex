@@ -9,6 +9,21 @@ async function next(page:Page){await page.getByRole("button",{name:"Next DJ: Aur
 test("anonymous operator route redirects before private content @flow @fixture",async({page})=>{
  await page.goto("/playwright-afterglow-social/events/playwright-event-host-view/operate");await expect(page).toHaveURL(/sign-in/);await expect(page.getByRole("heading",{name:"Broadcast",exact:true})).toHaveCount(0);
 });
+test("Go takes the ready opener directly and keeps Auto active @flow @fixture", async ({ page }, info) => {
+  await page.goto("/playwright/event-operator");
+  const go = page.getByRole("button", { name: "Go", exact: true });
+  await expect(go).toHaveCount(0);
+  await page.getByRole("button", { name: "Observe ready opener", exact: true }).click();
+  await expect(go).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("operator-go-ready.png"), fullPage: true });
+  await go.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByLabel("Command count")).toHaveText("1");
+  const output = page.getByRole("region", { name: "Broadcast output", exact: true });
+  await expect(output.getByRole("definition").first()).toHaveText("Aurora");
+  await expect(output.getByRole("definition").last()).toHaveText("automatic");
+  await expect(go).toHaveCount(0);
+});
 test("confirmed source changes preserve actual output while preparing, and Cancel keeps it @flow @fixture",async({page},info)=>{
  await page.goto("/playwright/event-operator");await expect(page.getByRole("heading",{name:"Broadcast",exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"Copy PC URL",exact:true})).toHaveCount(1);await expect(page.getByRole("button",{name:"Copy Quest URL",exact:true})).toHaveCount(1);await expect(page.getByRole("button",{name:"Copy Playback URL",exact:true})).toHaveCount(0);
