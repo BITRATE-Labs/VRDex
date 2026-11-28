@@ -87,6 +87,7 @@ export function operatorFixture(): FixtureStatus {
     twitchAccounts: [{ key: "organizer-twitch", channel: "afterglow" }],
     eventTitle: "Afterglow Harbor Sessions",
     serverNow: fixtureNow,
+    preShowStartAt: fixtureNow + 1_200_000,
     canControl: true,
     outputConfigurationLocked: true,
     lineupSlots: [

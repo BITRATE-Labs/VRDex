@@ -263,14 +263,15 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
           }));
         }}
         onCommand={command}
-        onStart={async (outputKey) => {
+        onStart={async (outputKey, schedulePreShow) => {
           setStartedOutput(outputKey);
           setCount((value) => value + 1);
           setStatus((value) => ({
             ...value,
             sessions: value.sessions.map((session) => ({
               ...session,
-              status: "starting",
+              status: schedulePreShow ? "scheduled" : "starting",
+              scheduledStartAt: schedulePreShow ? value.preShowStartAt : undefined,
               programObservedAt: undefined,
               currentSourceId: undefined,
               observedSourceRevision: undefined,
@@ -287,7 +288,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
             ...value,
             sessions: value.sessions.map((session) => ({
               ...session,
-              status: "stopping",
+              status: session.status === "scheduled" ? "ended" : "stopping",
               pendingOperation: null,
             })),
           }));

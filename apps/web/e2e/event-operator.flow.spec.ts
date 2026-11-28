@@ -9,6 +9,20 @@ async function next(page:Page){await page.getByRole("button",{name:"Next DJ: Aur
 test("anonymous operator route redirects before private content @flow @fixture",async({page})=>{
  await page.goto("/playwright-afterglow-social/events/playwright-event-host-view/operate");await expect(page).toHaveURL(/sign-in/);await expect(page.getByRole("heading",{name:"Broadcast",exact:true})).toHaveCount(0);
 });
+test("schedules and cancels a pre-show from the Broadcast page @flow @fixture", async ({ page }, info) => {
+  await page.goto("/playwright/event-operator");
+  await page.getByRole("button", { name: "End session", exact: true }).click();
+  const schedule = page.getByRole("button", { name: "Start slate 20 minutes early", exact: true });
+  await expect(schedule).toBeEnabled();
+  await schedule.click();
+  await expect(page.getByText("Slate starts", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hold current", exact: true })).toBeDisabled();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath("operator-scheduled-slate.png"), fullPage: true });
+  await page.getByRole("button", { name: "Cancel start", exact: true }).click();
+  await confirm(page, "Cancel scheduled start");
+  await expect(schedule).toBeEnabled();
+});
 test("Go takes the ready opener directly and keeps Auto active @flow @fixture", async ({ page }, info) => {
   await page.goto("/playwright/event-operator");
   const go = page.getByRole("button", { name: "Go", exact: true });

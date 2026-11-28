@@ -73,6 +73,27 @@ async function fixture() {
     const args = { protocolVersion: 2, bridgeToken, eventId: event.eventId, sessionId: scheduled.sessionId, workerId: "worker-a", epoch: 0 };
     return { t, owner, event, output, scheduled, args };
 }
+it("pre-show schedules twenty minutes before the event and cancellation settles the queued start", async () => {
+    const { t, owner, event, output } = await fixture();
+    const startAt = Date.now() + 45 * 60_000;
+    await t.run(({ db }) => db.patch(event.eventId, { startAt }));
+    const status = await owner.query(api.events.getEventMediaControlStatus, { currentSlug: event.slug });
+    assert.equal(status.preShowStartAt, startAt - 20 * 60_000);
+    const scheduled = await owner.mutation(api.events.scheduleEventMediaWorker, { currentSlug: event.slug, schedulePreShow: true });
+    assert.equal(scheduled.scheduledStartAt, status.preShowStartAt);
+    const sessionId = scheduled.sessionId;
+    assert.equal((await owner.mutation(api.events.stopEventMediaWorker, { currentSlug: event.slug, sessionId })).status, "ended");
+    const state = await t.run(async ({ db }) => ({
+        session: await db.get(sessionId),
+        program: await db.get(output.programId),
+        commands: await db.query("eventMediaCommands").withIndex("by_sessionId_status_createdAt", q => q.eq("sessionId", sessionId)).collect(),
+    }));
+    assert.equal(state.session?.workerTaskStatus, "stopped");
+    assert.equal(state.program?.activeSessionId, undefined);
+    assert.equal(state.commands.find(command => command.commandType === "start_program")?.status, "cancelled");
+    await t.run(({ db }) => db.patch(event.eventId, { startAt: Date.now() + 10 * 60_000 }));
+    await assert.rejects(owner.mutation(api.events.scheduleEventMediaWorker, { currentSlug: event.slug, schedulePreShow: true }), /pre-show time has passed/);
+});
 it("refresh supplies authoritative slots and expires removed sources without extending authority", async () => {
     const { t, args, event, output } = await fixture();
     const ids = await t.run(async ({ db }) => {

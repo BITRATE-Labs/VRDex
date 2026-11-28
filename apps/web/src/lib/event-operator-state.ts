@@ -45,11 +45,14 @@ export function operatorViewState(
   const intent = session?.committedIntent;
   const pending = session?.pendingOperation;
   const canStop = status.canControl && active && !stopPending;
-  const canOperate = canStop && !session?.connectionTest;
+  const now = status.serverNow + elapsedMs;
+  const scheduledAt = session?.status === "scheduled" && !session.dispatchId &&
+    session.scheduledStartAt !== undefined && session.scheduledStartAt > now
+    ? session.scheduledStartAt : undefined;
+  const canOperate = canStop && scheduledAt === undefined && !session?.connectionTest;
   const offAir = session?.status === "ended" ||
     (session?.status === "error" && !status.outputConfigurationLocked) ||
     (!status.program?.activeSessionId && !status.outputConfigurationLocked);
-  const now = status.serverNow + elapsedMs;
   const lifecycleDeadline = session?.leaseExpiresAt ??
     (session?.status === "starting" ? session.readyDeadlineAt :
       session?.stopRequestedAt === undefined ? undefined : session.stopRequestedAt + 30_000);
@@ -61,6 +64,7 @@ export function operatorViewState(
     : undefined;
   return {
     session,
+    scheduledAt,
     active,
     observationFresh,
     lifecycleFresh,

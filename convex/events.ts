@@ -238,6 +238,7 @@ const vrcdnOutputSetupArgs = {
 const eventMediaWorkerScheduleArgs = {
   currentSlug: v.string(),
   startImmediately: v.optional(v.boolean()),
+  schedulePreShow: v.optional(v.boolean()),
   outputKey: v.optional(v.string()),
   scheduledStartAt: v.optional(v.number()),
   readyDeadlineAt: v.optional(v.number()),
@@ -2493,6 +2494,8 @@ export const getNextEventMediaSource = query({
   },
 });
 
+const BROADCAST_PRE_SHOW_LEAD_MS = 20 * 60_000;
+
 export const getEventMediaControlStatus = query({
   args: {
     currentSlug: v.string(),
@@ -2510,6 +2513,9 @@ export const getEventMediaControlStatus = query({
       .take(100);
     const slotState = {
       ...findEventOperationSlots(slots, args.now ?? Date.now()),
+      preShowStartAt: canControl && event.eventStatus === "scheduled" && event.scheduleKind !== "date_only" && event.startAt !== undefined
+        ? event.startAt - BROADCAST_PRE_SHOW_LEAD_MS
+        : undefined,
       lineupSlots: slots.map(slot => ({ id: slot._id, label: slot.displayLabel, startAt: slot.startAt })),
     };
 
@@ -4076,13 +4082,20 @@ export async function scheduleEventMediaWorkerInContext(ctx: MutationCtx, args: 
     if (args.startImmediately && (args.scheduledStartAt !== undefined || args.readyDeadlineAt !== undefined)) {
       throw new Error("Immediate start cannot include scheduled start or ready deadline fields.");
     }
+    if (args.schedulePreShow && (args.startImmediately || args.scheduledStartAt !== undefined || args.readyDeadlineAt !== undefined)) {
+      throw new Error("A pre-show uses the event start time.");
+    }
+    const preShowStartAt = args.schedulePreShow ? (event.startAt ?? now) - BROADCAST_PRE_SHOW_LEAD_MS : undefined;
+    if (preShowStartAt !== undefined && preShowStartAt <= now) {
+      throw new Error("The pre-show time has passed. Start the broadcast now.");
+    }
     // Operator starts/recovery use server time and the same three-minute startup
     // allowance as T-5 -> T-2 scheduling, independent of the event calendar end.
     const schedule = args.startImmediately
       ? { scheduledStartAt: now, readyDeadlineAt: now + EVENT_MEDIA_WORKER_START_LEAD_MS - EVENT_MEDIA_WORKER_READY_LEAD_MS }
       : sanitizeEventMediaWorkerSchedule({
           eventStartAt: event.startAt ?? now,
-          scheduledStartAt: args.scheduledStartAt,
+          scheduledStartAt: preShowStartAt ?? args.scheduledStartAt,
           readyDeadlineAt: args.readyDeadlineAt,
         });
     const workerRuntime = optionalTrimmedText(args.workerRuntime, "Worker runtime", 80);
@@ -4303,6 +4316,26 @@ export const stopEventMediaWorker = mutation({
 
     if (["ended", "error"].includes(session.status)) {
       throw new Error("Event media worker session has already ended.");
+    }
+
+    const queuedStart = session.status === "scheduled" && session.dispatchId === undefined &&
+        session.epoch === undefined && session.workerTaskId === undefined &&
+        session.workerTaskDefinitionArn === undefined && session.launchAttemptedAt === undefined
+      ? await ctx.db.query("eventMediaCommands").withIndex("by_sessionId_status_createdAt", q =>
+          q.eq("sessionId", session._id).eq("status", "queued"),
+        ).filter(q => q.eq(q.field("commandType"), "start_program")).first()
+      : null;
+    if (queuedStart) {
+      await ctx.db.patch(queuedStart._id, {
+        status: "cancelled", errorSummary: "Scheduled broadcast cancelled.", completedAt: now, updatedAt: now,
+      });
+      await ctx.db.patch(session._id, { status: "ended", workerTaskStatus: "stopped", stoppedAt: now, updatedAt: now });
+      await ctx.db.patch(program._id, { state: "ended", activeSessionId: undefined, publicLinks: [], updatedAt: now });
+      await recordEventMediaAuditEvent(ctx.db, {
+        programId: program._id, eventId: event._id, sessionId: session._id, actor: subject,
+        action: "worker_schedule_cancelled", publicSummary: "Scheduled broadcast cancelled.", createdAt: now,
+      });
+      return { eventId: event._id, eventPath: await eventPathForRecord(ctx.db, event, slug), programId: program._id, sessionId: session._id, status: "ended" as const };
     }
 
     await supersedePending(ctx.db,session);
