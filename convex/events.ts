@@ -4319,7 +4319,8 @@ export const stopEventMediaWorker = mutation({
       throw new Error("Event media worker session has already ended.");
     }
 
-    const queuedStart = session.status === "scheduled" && session.dispatchId === undefined &&
+    const queuedStart = session.status === "scheduled" && session.connectionTest === undefined &&
+        session.dispatchId === undefined &&
         session.epoch === undefined && session.workerTaskId === undefined &&
         session.workerTaskDefinitionArn === undefined && session.launchAttemptedAt === undefined
       ? await ctx.db.query("eventMediaCommands").withIndex("by_sessionId_status_createdAt", q =>

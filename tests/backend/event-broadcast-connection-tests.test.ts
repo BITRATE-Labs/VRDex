@@ -57,6 +57,14 @@ it('connection-test sessions reject source commands while retaining cancellation
  await f.owner.mutation(api.eventBroadcastConnectionTests.cancelConnectionTest,{currentSlug:f.event.slug,jobId:f.started.jobId});
  assert.equal((await f.owner.query(api.eventBroadcastConnectionTests.getConnectionTest,{currentSlug:f.event.slug,jobId:f.started.jobId}))?.state,'cancelled');
 });
+it('stopping a queued connection test still lets its dedicated cancellation settle the job',async()=>{
+ const f=await fixture();
+ const stop=await f.owner.mutation(api.events.stopEventMediaWorker,{currentSlug:f.event.slug,sessionId:f.job.sessionId});
+ assert.equal(stop.status,'stopping');
+ await f.owner.mutation(api.eventBroadcastConnectionTests.cancelConnectionTest,{currentSlug:f.event.slug,jobId:f.job._id});
+ const job=await f.t.run(({db})=>db.get(f.job._id));
+ assert.equal(job?.state,'cancelled');
+});
 it('community test limits preserve retries and retention never deletes an unfinished job',async()=>{
  const f=await fixture();
  await f.t.run(async({db})=>{

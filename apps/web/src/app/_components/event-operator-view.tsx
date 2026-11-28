@@ -202,7 +202,7 @@ export function EventOperatorControls({
     : ["ended", "error"].includes(session.status)
       ? session.status
       : view.lifecycleFresh
-        ? view.starting ? "Starting" : session.status
+        ? view.starting ? "starting" : session.status
       : observationFresh
         ? session.status
         : "Unknown";
