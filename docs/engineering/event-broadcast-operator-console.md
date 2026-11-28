@@ -31,8 +31,8 @@ Cut to slate has its own synchronous submission guard and does not wait behind a
 ordinary request or preparation. Stop has priority over source controls and retains
 its confirmation. Return to auto remains available in schedule gaps; the resulting
 automatic slate is valid. Start retains admission, output reservation, and terminal
-cleanup restrictions. Before the first scheduled slot, Auto keeps the slate on air and prepares the opener.
-Go appears when the worker confirms fresh audio and video from that feed. Pressing Go takes the opener
+cleanup restrictions. Auto keeps the slate on air and prepares the opener up to ten minutes before its slot.
+Go appears when the worker confirms fresh audio and video from a live feed or has preroll ready for an opening clip. Pressing Go takes the opener
 early and keeps Auto active. Without a take, the opener goes on air at its scheduled time when ready.
 Go captures the session and source revision. Other live controls use a captured-target confirmation.
 Next preserves automatic/manual mode, and its persisted lineup cursor survives worker recovery and

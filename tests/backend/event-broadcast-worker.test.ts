@@ -1870,7 +1870,7 @@ it("active silence analysis keeps its startup threshold while duration-only upda
     f.config.sources.push({ id: 'b', eventSlotId: 'slot-b', publicUrl: 'https://stream.vrcdn.live/live/b.live.ts', type: 'vrcdn_link' });
     f.config.slots.push({ slotKey: 'slot-b', sourceId: 'b', startAt: 1000, available: true });
     f.observations.set('slot-a', { slotKey: 'slot-a', sourceId: 'a', observedAt: 0, ready: true, progressing: true, analysisActive: true, audioLevelDb: -120, silenceSince: 0 });
-    f.observations.set('slot-b', { slotKey: 'slot-b', sourceId: 'b', observedAt: 0, ready: true, progressing: true });
+    f.observations.set('slot-b', { slotKey: 'slot-b', sourceId: 'b', observedAt: 0, ready: true, progressing: false, prerollReady: true });
     await f.worker.start();
     assert.equal(receivedThreshold, -90);
     await f.worker.tick();

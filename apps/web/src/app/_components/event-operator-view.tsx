@@ -364,7 +364,7 @@ export function EventOperatorControls({
                 expectedSourceRevision: opening.revision,
               }))}
             >Go</Button>}
-            {!openingPhase && <Button
+            {!showGo && <Button
               disabled={disabled || !active || !nextSource}
               onClick={() => requestCommand("switch_next", nextSource?.key, nextSource ? `Next DJ: ${nextSource.label}` : "Next DJ") }
             >

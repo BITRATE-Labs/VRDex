@@ -6,7 +6,7 @@
  * @typedef {{slotKey:string, sourceId:string, startAt:number, endAt?:number, available:boolean}} Slot
  * @typedef {{silence?:{thresholdDb:number,durationMs:number},maxOverrunMs?:number}} Policy
  * @typedef {{slotKey:string,sourceId:string,observedAt:number,progressing:boolean,analysisActive:boolean,failureSince?:number,silenceSince?:number,audioLevelDb?:number}} Evidence
- * @typedef {{slotKey:string,sourceId:string,observedAt:number,ready:boolean,progressing?:boolean}} Readiness
+ * @typedef {{slotKey:string,sourceId:string,observedAt:number,ready:boolean,progressing?:boolean,prerollReady?:boolean}} Readiness
  * @typedef {{scheduleNow:number,observationNow:number,sessionDeadline:number,mode:'automatic'|'manual'|'hold',current?:Slot,next?:Slot,evidence?:Evidence,nextReadiness?:Readiness,sharesFeed?:boolean,policy:Policy}} HandoffInput
  * @typedef {'media-failure'|'source-unavailable'|'maximum-overrun'|'silence'} SwitchReason
  * @typedef {{kind:'stay'}|{kind:'prepare',slotKey:string}|{kind:'switch',slotKey:string,reason:SwitchReason}|{kind:'hold',reason:SwitchReason|'manual-hold'|'no-current-source'|'invalid-clock',prepare?:{slotKey:string}}|{kind:'stop',reason:'session-deadline'}} HandoffDecision
@@ -48,7 +48,8 @@ export function decideHandoff(input) {
   const smartAdvanceWindow = smartAdvanceStartsAt !== undefined && scheduleNow >= smartAdvanceStartsAt;
   const silenceReady = smartAdvanceStartsAt === undefined
     ? ready
-    : decodedReady && nextReadiness.progressing && scheduleNow - smartAdvanceStartsAt >= policy.silence.durationMs;
+    : (ready && nextReadiness.prerollReady) ||
+      (decodedReady && nextReadiness.progressing && scheduleNow - smartAdvanceStartsAt >= policy.silence.durationMs);
   const warmEarly = smartAdvanceWindow && scheduleNow < eligibleAt;
   const prepare = mode === 'automatic' && distinctNext && next.available && eligibleAt !== undefined &&
     (warmEarly || (scheduleNow >= eligibleAt - PREPARE_MS && !decodedReady)) ? { slotKey: next.slotKey } : undefined;
