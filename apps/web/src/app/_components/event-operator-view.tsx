@@ -402,7 +402,10 @@ export function EventOperatorControls({
                 <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Destination</h2>{status.canControl && !status.outputConfigurationLocked && <Link className="text-sm text-muted" href={setupPath}>Edit connection</Link>}</div>
                 <div className="mb-4 flex items-center justify-between gap-3"><strong className="text-sm">{destination.label}</strong><span className="text-sm capitalize text-muted">{active ? outputHealth(destination) : destination.testState === "not_tested" ? "Not tested" : destination.testState === "failed" ? "Test failed" : destination.testState === "passed" ? "Test passed" : destination.state}</span></div>
                 {!active && readyOutputs.length > 1 && <label className="mb-4 grid gap-2 text-sm">Primary output<select aria-label="Primary output" className="rounded-control border border-border bg-surface p-2" value={outputKey} onChange={e=>setOutputKey(e.target.value)}><option value="">Select output</option>{readyOutputs.map(row=><option key={row.outputId} value={row.key}>{row.label}</option>)}</select></label>}
-                {scheduledAt !== undefined && <p className="text-sm text-muted">Slate starts <ViewerLocalEventDateTime timestamp={scheduledAt} /></p>}
+                {scheduledAt !== undefined && <div className="space-y-1 text-sm text-muted">
+                  <p>Slate starts <ViewerLocalEventDateTime timestamp={scheduledAt} /></p>
+                  <p>Cancel start to edit the destination.</p>
+                </div>}
                 {!active && <div className="grid gap-2">
                   <Button className="w-full" disabled={startDisabled} onClick={()=>submit(()=>onStart(selectedOutput))}>Start</Button>
                   {canSchedulePreShow && <Button variant="secondary" className="w-full" disabled={startDisabled} onClick={()=>submit(()=>onStart(selectedOutput, true))}>Start slate 20 minutes early</Button>}

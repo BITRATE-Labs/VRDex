@@ -81,7 +81,13 @@ it("pre-show schedules twenty minutes before the event and cancellation settles 
     assert.equal(status.preShowStartAt, startAt - 20 * 60_000);
     const scheduled = await owner.mutation(api.events.scheduleEventMediaWorker, { currentSlug: event.slug, schedulePreShow: true });
     assert.equal(scheduled.scheduledStartAt, status.preShowStartAt);
+    assert.equal(scheduled.readyDeadlineAt, scheduled.scheduledStartAt + 3 * 60_000);
+    assert.equal(await t.mutation(api.events.claimEventMediaWorkerCommand, { bridgeToken, workerId: "bridge" }), null);
     const sessionId = scheduled.sessionId;
+    const cut = await owner.mutation(api.events.queueEventMediaCommand, {
+        currentSlug: event.slug, type: "switch_hold", idempotencyKey: "cut-before-scheduled-dispatch",
+    });
+    assert.equal(cut.status, "queued");
     assert.equal((await owner.mutation(api.events.stopEventMediaWorker, { currentSlug: event.slug, sessionId })).status, "ended");
     const state = await t.run(async ({ db }) => ({
         session: await db.get(sessionId),
@@ -89,7 +95,9 @@ it("pre-show schedules twenty minutes before the event and cancellation settles 
         commands: await db.query("eventMediaCommands").withIndex("by_sessionId_status_createdAt", q => q.eq("sessionId", sessionId)).collect(),
     }));
     assert.equal(state.session?.workerTaskStatus, "stopped");
+    assert.equal(state.session?.pendingControlCommandId, undefined);
     assert.equal(state.program?.activeSessionId, undefined);
+    assert.equal(state.commands.find(command => command._id === cut.commandId)?.status, "cancelled");
     assert.equal(state.commands.find(command => command.commandType === "start_program")?.status, "cancelled");
     await t.run(({ db }) => db.patch(event.eventId, { startAt: Date.now() + 10 * 60_000 }));
     await assert.rejects(owner.mutation(api.events.scheduleEventMediaWorker, { currentSlug: event.slug, schedulePreShow: true }), /pre-show time has passed/);

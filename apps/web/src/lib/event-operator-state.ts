@@ -46,9 +46,7 @@ export function operatorViewState(
   const pending = session?.pendingOperation;
   const canStop = status.canControl && active && !stopPending;
   const now = status.serverNow + elapsedMs;
-  const scheduledAt = session?.status === "scheduled" && !session.dispatchId &&
-    session.scheduledStartAt !== undefined && session.scheduledStartAt > now
-    ? session.scheduledStartAt : undefined;
+  const scheduledAt = session?.status === "scheduled" && !session.dispatchId ? session.scheduledStartAt : undefined;
   const canOperate = canStop && scheduledAt === undefined && !session?.connectionTest;
   const offAir = session?.status === "ended" ||
     (session?.status === "error" && !status.outputConfigurationLocked) ||

@@ -4091,12 +4091,13 @@ export async function scheduleEventMediaWorkerInContext(ctx: MutationCtx, args: 
     }
     // Operator starts/recovery use server time and the same three-minute startup
     // allowance as T-5 -> T-2 scheduling, independent of the event calendar end.
+    const startupAllowanceMs = EVENT_MEDIA_WORKER_START_LEAD_MS - EVENT_MEDIA_WORKER_READY_LEAD_MS;
     const schedule = args.startImmediately
-      ? { scheduledStartAt: now, readyDeadlineAt: now + EVENT_MEDIA_WORKER_START_LEAD_MS - EVENT_MEDIA_WORKER_READY_LEAD_MS }
+      ? { scheduledStartAt: now, readyDeadlineAt: now + startupAllowanceMs }
       : sanitizeEventMediaWorkerSchedule({
           eventStartAt: event.startAt ?? now,
           scheduledStartAt: preShowStartAt ?? args.scheduledStartAt,
-          readyDeadlineAt: args.readyDeadlineAt,
+          readyDeadlineAt: preShowStartAt === undefined ? args.readyDeadlineAt : preShowStartAt + startupAllowanceMs,
         });
     const workerRuntime = optionalTrimmedText(args.workerRuntime, "Worker runtime", 80);
     const workerTaskDefinitionArn = optionalTrimmedText(args.workerTaskDefinitionArn, "Worker task definition ARN", 512);
@@ -4326,9 +4327,7 @@ export const stopEventMediaWorker = mutation({
         ).filter(q => q.eq(q.field("commandType"), "start_program")).first()
       : null;
     if (queuedStart) {
-      await ctx.db.patch(queuedStart._id, {
-        status: "cancelled", errorSummary: "Scheduled broadcast cancelled.", completedAt: now, updatedAt: now,
-      });
+      await settleTerminalSessionCommands(ctx.db, session._id, "ended", now);
       await ctx.db.patch(session._id, { status: "ended", workerTaskStatus: "stopped", stoppedAt: now, updatedAt: now });
       await ctx.db.patch(program._id, { state: "ended", activeSessionId: undefined, publicLinks: [], updatedAt: now });
       await recordEventMediaAuditEvent(ctx.db, {

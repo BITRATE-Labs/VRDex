@@ -35,8 +35,9 @@ cleanup restrictions. Auto keeps the slate on air and prepares the opener up to 
 Go appears when the worker confirms fresh audio and video from a live feed or has preroll ready for an opening clip. Pressing Go takes the opener
 early and keeps Auto active. Without a take, the opener goes on air at its scheduled time when ready.
 Use **Start slate 20 minutes early** to schedule the selected output. The broadcast
-page shows the scheduled time. **Cancel start** clears a pending start. If
-the pre-show time has passed, use **Start**.
+page shows the scheduled time. Use **Cancel start** to clear the pending start
+before editing the destination. If the pre-show time has passed, use **Start**.
+The worker’s 12-hour runtime limit includes the time spent on the slate.
 
 Go captures the session and source revision. Other live controls use a captured-target confirmation.
 Next preserves automatic/manual mode, and its persisted lineup cursor survives worker recovery and
