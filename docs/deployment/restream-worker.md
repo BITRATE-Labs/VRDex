@@ -217,13 +217,14 @@ back absent. No calibration environment toggle or host activation step remains.
 Optional maximum overrun stays unset unless explicitly configured. Healthy media
 may continue beyond its authored end; a timetable boundary alone never switches.
 
-Silence handoff requires automatic mode, fresh matching progressing current A/V,
-sustained decoded analysis and an eligible fresh decoded-ready successor. Manual
-selection and Hold remain authoritative. Reconnect/failure clears silence
-evidence, silence without a ready successor retains the current source, and last
-slot silence cannot invent a successor. Qualifying silence can switch when
-eligibility arrives without a new post-boundary grace. A changed threshold still
-requires a session restart for matching decoder analysis. The 85.561-second local
+SmartAdvance warms the next feed five minutes before the current slot ends.
+If the next slot starts later, the window opens at most five minutes before its
+start. In Auto, sustained decoded silence within that window switches to a
+different feed only while the next feed is delivering fresh audio and video.
+The window continues after the boundary. A silent current feed stays on air
+when the next feed is offline. Manual, Hold, and slots that share a feed keep
+their existing behavior. Reconnect clears accumulated silence. A changed
+threshold requires a session restart. The original 85.561-second local
 proof passed at 320x180/15fps with actual AAC/MPEGTS through the unchanged factory
 decoder and AAC 160 kbps/48 kHz stereo. The -81 dBFS quiet tone stayed selected for
 16.068 seconds after the boundary; digital zero qualified for the 15-second rule
