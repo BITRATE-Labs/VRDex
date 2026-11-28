@@ -202,7 +202,7 @@ export function EventOperatorControls({
     : ["ended", "error"].includes(session.status)
       ? session.status
       : view.lifecycleFresh
-        ? session.status
+        ? view.starting ? "Starting" : session.status
       : observationFresh
         ? session.status
         : "Unknown";
@@ -222,7 +222,7 @@ export function EventOperatorControls({
   );
   const disabled =
     busy ||
-    scheduledAt !== undefined ||
+    view.waitingForDispatch ||
     Boolean(session?.connectionTest) ||
     Boolean(view.pending) ||
     !status.canControl ||
@@ -327,7 +327,7 @@ export function EventOperatorControls({
     if (view.offAir || scheduledAt !== undefined) return "Off air";
     const fresh=eventBroadcastObservationFresh({serverNow:status.serverNow,elapsedMs:elapsed,leaseExpiresAt:session?.leaseExpiresAt,observedAt:session?.outputHealthObservedAt,status:session?.status});
     const observed = fresh ? session?.outputHealth.find(row=>row.outputId===output.outputId) : undefined;
-    return observed?.status ?? (view.lifecycleFresh && output.outputId === session?.outputId ? session?.status ?? "Unknown" : "Unknown");
+    return observed?.status ?? (view.lifecycleFresh && output.outputId === session?.outputId ? workerStatus : "Unknown");
   }
   const usableOutputs = status.outputs.filter(row => row.authorized !== false && ["ready", "active"].includes(row.state));
   const primaryOutputs = usableOutputs.filter(row=>!row.simulcastEnabled);

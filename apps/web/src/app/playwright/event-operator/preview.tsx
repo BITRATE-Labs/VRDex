@@ -266,20 +266,24 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
         onStart={async (outputKey, schedulePreShow) => {
           setStartedOutput(outputKey);
           setCount((value) => value + 1);
-          setStatus((value) => ({
-            ...value,
-            sessions: value.sessions.map((session) => ({
-              ...session,
-              status: schedulePreShow ? "scheduled" : "starting",
-              scheduledStartAt: schedulePreShow ? value.preShowStartAt : undefined,
-              programObservedAt: undefined,
-              currentSourceId: undefined,
-              observedSourceRevision: undefined,
-              observedSlotKey: undefined,
-              observedOutputMs: undefined,
-              outputHealth: [],
-            })),
-          }));
+          setStatus((value) => {
+            const scheduledStartAt = (schedulePreShow ? value.preShowStartAt : undefined) ?? value.serverNow;
+            return {
+              ...value,
+              sessions: value.sessions.map((session) => ({
+                ...session,
+                status: "scheduled",
+                scheduledStartAt,
+                readyDeadlineAt: scheduledStartAt + 180_000,
+                programObservedAt: undefined,
+                currentSourceId: undefined,
+                observedSourceRevision: undefined,
+                observedSlotKey: undefined,
+                observedOutputMs: undefined,
+                outputHealth: [],
+              })),
+            };
+          });
         }}
         onStop={async () => {
           sequence.current++;
@@ -288,7 +292,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
             ...value,
             sessions: value.sessions.map((session) => ({
               ...session,
-              status: session.status === "scheduled" ? "ended" : "stopping",
+              status: session.status === "scheduled" && (session.scheduledStartAt ?? 0) > value.serverNow ? "ended" : "stopping",
               pendingOperation: null,
             })),
           }));

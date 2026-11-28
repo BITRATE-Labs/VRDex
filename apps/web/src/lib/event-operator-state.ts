@@ -46,15 +46,18 @@ export function operatorViewState(
   const pending = session?.pendingOperation;
   const canStop = status.canControl && active && !stopPending;
   const now = status.serverNow + elapsedMs;
-  const scheduledAt = session?.status === "scheduled" && !session.dispatchId ? session.scheduledStartAt : undefined;
-  const canOperate = canStop && scheduledAt === undefined && !session?.connectionTest;
+  const waitingForDispatch = session?.status === "scheduled" && !session.dispatchId;
+  const scheduledAt = waitingForDispatch && session.scheduledStartAt !== undefined && session.scheduledStartAt > now
+    ? session.scheduledStartAt : undefined;
+  const starting = session?.status === "starting" || (waitingForDispatch && scheduledAt === undefined);
+  const canOperate = canStop && !waitingForDispatch && !session?.connectionTest;
   const offAir = session?.status === "ended" ||
     (session?.status === "error" && !status.outputConfigurationLocked) ||
     (!status.program?.activeSessionId && !status.outputConfigurationLocked);
   const lifecycleDeadline = session?.leaseExpiresAt ??
-    (session?.status === "starting" ? session.readyDeadlineAt :
+    (starting ? session?.readyDeadlineAt :
       session?.stopRequestedAt === undefined ? undefined : session.stopRequestedAt + 30_000);
-  const lifecycleFresh = Boolean(session && ["starting", "stopping"].includes(session.status) &&
+  const lifecycleFresh = Boolean((starting || session?.status === "stopping") &&
     Number.isFinite(now) && elapsedMs >= 0 && lifecycleDeadline !== undefined &&
     Number.isFinite(lifecycleDeadline) && lifecycleDeadline > now);
   const observedSource = encoded && session?.currentSourceId && session.observedSourceRevision !== undefined
@@ -63,6 +66,8 @@ export function operatorViewState(
   return {
     session,
     scheduledAt,
+    waitingForDispatch,
+    starting,
     active,
     observationFresh,
     lifecycleFresh,
@@ -71,7 +76,7 @@ export function operatorViewState(
     pending,
     actual: encoded
       ? sourceLabel(session?.currentSourceId, session?.observedSourceRevision)
-      : offAir ? "Off air" : lifecycleFresh && session?.status === "starting" ? "Starting" : "Unknown",
+      : offAir ? "Off air" : lifecycleFresh && starting ? "Starting" : "Unknown",
     desired:
       intent?.kind === "manual"
         ? sourceLabel(intent.sourceId, intent.revision)
