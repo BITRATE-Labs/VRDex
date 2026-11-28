@@ -331,7 +331,8 @@ export function createInputSupervisor({
     }
     if (prerollPaused || restarting) progressing = false;
     if (heldBuffer && (progressing || now - heldAt >= 5000)) heldBuffer = undefined;
-    const ready = progressing || heldBuffer !== undefined || (prerollPaused && buffer.frame !== undefined && buffer.hasAudioTiming);
+    const prerollReady = prerollPaused && buffer.frame !== undefined && buffer.hasAudioTiming;
+    const ready = progressing || heldBuffer !== undefined || prerollReady;
     if (ready) failureSince = undefined;
     else {
       failureSince ??= now;
@@ -343,6 +344,7 @@ export function createInputSupervisor({
       observedAt: now,
       ready,
       progressing,
+      ...(prerollReady ? { prerollReady: true } : {}),
       ...(ended ? { ended: true } : {}),
       analysisActive: progressing && audioLevelDb !== undefined,
       ...(failureSince === undefined ? {} : { failureSince }),

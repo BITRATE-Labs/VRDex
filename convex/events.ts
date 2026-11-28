@@ -1,7 +1,7 @@
 import { projectSessionResources } from "./_eventBroadcastResources";
 import { resolveWorkerAllocation, validateMeasuredSnapshot } from '../workers/restream/broadcast-capacity.mjs';
 import { validateAllocationSnapshot } from '../workers/restream/worker-allocation.mjs';
-import {resolveControlTarget,admitControlOperation,cancelControlOperation,isControl,supersedePending,findControlRequest,recordControlRequest} from "./_eventBroadcastControl";
+import {resolveControlTarget,admitControlOperation,cancelControlOperation,isControl,supersedePending,findControlRequest,recordControlRequest,openingGoTarget} from "./_eventBroadcastControl";
 import {canManageEventMedia} from "./_eventBroadcastAuthority";
 import { NEW_PROGRAM_MEDIA_SETTINGS, parseMediaSettings, resolveDestinationProfile } from "../workers/restream/broadcast-profiles.mjs";
 import { broadcastInputValidator, authoredBroadcastInput, eventProfileBroadcastInputChoices, resolveBroadcastInput, broadcastInputPublicUrl, eventMediaSourceBroadcastInput, eventMediaSourceProjectionAvailable, listUsableEventMediaSources, resetSlotAssignmentForPerformerChange } from "./_eventBroadcastSources";
@@ -2515,6 +2515,7 @@ export const getEventMediaControlStatus = query({
 
     if (program === null) {
       return {
+        openingSource: undefined,
         twitchAccounts: canControl ? listTwitchOutputAccounts(event.communityProfileId) : [],
         eventTitle: event.title,
         serverNow,
@@ -2561,8 +2562,14 @@ export const getEventMediaControlStatus = query({
         .take(100),
     ]);
     const programCommands = commands.filter((command) => command.programId === program._id);
+    const activeSession = sessions.find(session => session._id === program.activeSessionId);
+    const opening = canControl && activeSession
+      ? await openingGoTarget(ctx.db, activeSession, serverNow) : null;
 
     return {
+      ...(opening ? { openingSource: {
+        key: opening.source.key, revision: opening.source.revision ?? 1, expiresAt: opening.expiresAt,
+      } } : {}),
       twitchAccounts: canControl ? listTwitchOutputAccounts(event.communityProfileId) : [],
       eventTitle: event.title,
       serverNow,

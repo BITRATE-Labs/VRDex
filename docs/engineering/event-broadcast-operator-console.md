@@ -31,7 +31,13 @@ Cut to slate has its own synchronous submission guard and does not wait behind a
 ordinary request or preparation. Stop has priority over source controls and retains
 its confirmation. Return to auto remains available in schedule gaps; the resulting
 automatic slate is valid. Start retains admission, output reservation, and terminal
-cleanup restrictions. Every live state change has a captured-target confirmation. Next preserves automatic/manual mode, and its persisted lineup cursor survives worker recovery and temporary custom takeovers. Hold validates the captured current source. Resume re-prepares the last actually observed source. No UI path bypasses the measured allocation map.
+cleanup restrictions. Auto keeps the slate on air and prepares the opener up to ten minutes before its slot.
+Go appears when the worker confirms fresh audio and video from a live feed or has preroll ready for an opening clip. Pressing Go takes the opener
+early and keeps Auto active. Without a take, the opener goes on air at its scheduled time when ready.
+Go captures the session and source revision. Other live controls use a captured-target confirmation.
+Next preserves automatic/manual mode, and its persisted lineup cursor survives worker recovery and
+temporary custom takeovers. Hold validates the captured current source. Resume re-prepares the last
+actually observed source. No UI path bypasses the measured allocation map.
 
 Pre-show, manual hold, and input fallback use the event poster with silent audio. The worker loads VRDex-hosted event artwork or a direct Discord attachment when the broadcast starts. If the poster is unavailable, the neutral slate stays on air.
 

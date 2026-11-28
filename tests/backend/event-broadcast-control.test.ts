@@ -202,6 +202,50 @@ async function controlFixture() {
   };
   return { ...f, args, sourceId, take, receipt, begin, promote, ack };
 }
+it("Go requires fresh readiness for the first slot and starts it in Auto", async () => {
+  const f = await controlFixture();
+  const slotKey = await f.t.run(async ({ db }) => {
+    const now = Date.now();
+    const slot = await db.insert("eventSlots", {
+      eventId: f.event.eventId, position: 0, startAt: now + 60_000,
+      displayLabel: "Opener", roleLabel: "DJ", sourceType: "manual",
+      sourceLabel: "Owner", confidence: 1, reviewState: "confirmed", updatedAt: now,
+    });
+    await db.patch(f.sourceId, { eventSlotId: slot });
+    return slot;
+  });
+  const command = {
+    currentSlug: f.event.slug, type: "go_opening" as const,
+    targetSourceKey: "source_a", idempotencyKey: "opening-go",
+    expectedSessionId: f.args.sessionId, expectedIntentSequence: 0, expectedSourceRevision: 1,
+  };
+  await assert.rejects(f.owner.mutation(api.events.queueEventMediaCommand, command), /no longer ready/);
+  const source = { sourceId: f.sourceId, revision: 1, slotKey };
+  const observe = (outputMs: number, openingSource = source) => f.t.mutation(worker("observeProgram"), {
+    ...f.args, intentSequence: 0, state: "hold", outputMs,
+    publishing: true, outputId: f.output.outputId, openingSource,
+  });
+  assert.equal((await observe(96, { ...source, revision: 2 })).kind, "ok");
+  await assert.rejects(f.owner.mutation(api.events.queueEventMediaCommand, command), /no longer ready/);
+  assert.equal((await observe(97)).kind, "ok");
+  await f.t.run(({ db }) => db.patch(f.args.sessionId, {
+    openingReady: { source, expiresAt: Date.now() - 1 },
+  }));
+  await assert.rejects(f.owner.mutation(api.events.queueEventMediaCommand, command), /no longer ready/);
+  assert.equal((await observe(98)).kind, "ok");
+  const status = await f.owner.query(api.events.getEventMediaControlStatus, { currentSlug: f.event.slug });
+  assert.equal(status.openingSource?.key, "source_a");
+  const go = await f.owner.mutation(api.events.queueEventMediaCommand, command);
+  assert.deepEqual((await f.receipt(go.commandId)).controlTarget, { kind: "source", mode: "automatic", source });
+  assert.equal((await f.begin(go.commandId)).kind, "ok");
+  assert.equal((await f.promote(go.commandId)).kind, "ok");
+  assert.equal((await f.ack(go.commandId, { slotKey })).kind, "ok");
+  const session = await f.receipt(f.args.sessionId);
+  assert.deepEqual(session.committedIntent, { kind: "automatic" });
+  assert.deepEqual(session.lineupCursor, source);
+  assert.equal(session.openingReady, undefined);
+});
+
 it("finished direct media durably returns to hold and rejects stale completion", async () => {
   const f = await controlFixture();
   await f.t.run(({ db }) => db.patch(f.sourceId, {

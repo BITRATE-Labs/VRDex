@@ -6,14 +6,15 @@
  * @typedef {{slotKey:string, sourceId:string, startAt:number, endAt?:number, available:boolean}} Slot
  * @typedef {{silence?:{thresholdDb:number,durationMs:number},maxOverrunMs?:number}} Policy
  * @typedef {{slotKey:string,sourceId:string,observedAt:number,progressing:boolean,analysisActive:boolean,failureSince?:number,silenceSince?:number,audioLevelDb?:number}} Evidence
- * @typedef {{slotKey:string,sourceId:string,observedAt:number,ready:boolean}} Readiness
- * @typedef {{scheduleNow:number,observationNow:number,sessionDeadline:number,mode:'automatic'|'manual'|'hold',current?:Slot,next?:Slot,evidence?:Evidence,nextReadiness?:Readiness,policy:Policy}} HandoffInput
+ * @typedef {{slotKey:string,sourceId:string,observedAt:number,ready:boolean,progressing?:boolean,prerollReady?:boolean}} Readiness
+ * @typedef {{scheduleNow:number,observationNow:number,sessionDeadline:number,mode:'automatic'|'manual'|'hold',current?:Slot,next?:Slot,evidence?:Evidence,nextReadiness?:Readiness,sharesFeed?:boolean,policy:Policy}} HandoffInput
  * @typedef {'media-failure'|'source-unavailable'|'maximum-overrun'|'silence'} SwitchReason
  * @typedef {{kind:'stay'}|{kind:'prepare',slotKey:string}|{kind:'switch',slotKey:string,reason:SwitchReason}|{kind:'hold',reason:SwitchReason|'manual-hold'|'no-current-source'|'invalid-clock',prepare?:{slotKey:string}}|{kind:'stop',reason:'session-deadline'}} HandoffDecision
  */
 export const FAILURE_CONFIRMATION_MS = 1_000;
 export const OBSERVATION_FRESHNESS_MS = 2_000;
 export const PREPARE_MS = 120_000;
+const SMART_ADVANCE_WINDOW_MS = 5 * 60_000;
 
 /** @param {number} now @param {number} observedAt */
 function fresh(now, observedAt) {
@@ -29,7 +30,7 @@ function sustained(observedAt, since, duration) {
  * @returns {HandoffDecision}
  */
 export function decideHandoff(input) {
-  const { scheduleNow, observationNow, sessionDeadline, mode, current, next, evidence, nextReadiness, policy } = input;
+  const { scheduleNow, observationNow, sessionDeadline, mode, current, next, evidence, nextReadiness, sharesFeed, policy } = input;
   if (![scheduleNow, observationNow, sessionDeadline].every(Number.isFinite) || observationNow < 0) return { kind: 'hold', reason: 'invalid-clock' };
   if (scheduleNow >= sessionDeadline) return { kind: 'stop', reason: 'session-deadline' };
   if (mode === 'hold') return { kind: 'hold', reason: 'manual-hold' };
@@ -39,7 +40,19 @@ export function decideHandoff(input) {
   const eligible = mode === 'automatic' && distinctNext && next.available && eligibleAt !== undefined && scheduleNow >= eligibleAt;
   const decodedReady = next && nextReadiness?.ready && nextReadiness.slotKey === next.slotKey && nextReadiness.sourceId === next.sourceId && fresh(observationNow, nextReadiness.observedAt);
   const ready = eligible && decodedReady;
-  const prepare = mode === 'automatic' && distinctNext && next.available && eligibleAt !== undefined && scheduleNow >= eligibleAt - PREPARE_MS && !decodedReady ? { slotKey: next.slotKey } : undefined;
+  const smartAdvanceStartsAt = mode === 'automatic' && current?.available && next?.available &&
+    current.slotKey !== next.slotKey && current.sourceId !== next.sourceId && !sharesFeed &&
+    eligibleAt !== undefined && policy.silence
+    ? Math.max(current.startAt, eligibleAt - SMART_ADVANCE_WINDOW_MS)
+    : undefined;
+  const smartAdvanceWindow = smartAdvanceStartsAt !== undefined && scheduleNow >= smartAdvanceStartsAt;
+  const silenceReady = smartAdvanceStartsAt === undefined
+    ? ready
+    : (ready && nextReadiness.prerollReady) ||
+      (decodedReady && nextReadiness.progressing && scheduleNow - smartAdvanceStartsAt >= policy.silence.durationMs);
+  const warmEarly = smartAdvanceWindow && scheduleNow < eligibleAt;
+  const prepare = mode === 'automatic' && distinctNext && next.available && eligibleAt !== undefined &&
+    (warmEarly || (scheduleNow >= eligibleAt - PREPARE_MS && !decodedReady)) ? { slotKey: next.slotKey } : undefined;
   const preparation = prepare ? { prepare } : {};
   const observed = current && evidence && evidence.slotKey === current.slotKey && evidence.sourceId === current.sourceId && fresh(observationNow, evidence.observedAt);
   /** @type {SwitchReason|undefined} */
@@ -48,7 +61,10 @@ export function decideHandoff(input) {
   else if (mode === 'automatic' && current && current.endAt !== undefined && policy.maxOverrunMs !== undefined && scheduleNow >= current.endAt + policy.maxOverrunMs) reason = 'maximum-overrun';
   else if (observed && !evidence.progressing && sustained(evidence.observedAt, evidence.failureSince, FAILURE_CONFIRMATION_MS)) reason = 'media-failure';
   else if (mode === 'automatic' && observed && policy.silence && evidence.progressing && evidence.analysisActive && Number.isFinite(evidence.audioLevelDb) && evidence.audioLevelDb <= policy.silence.thresholdDb && sustained(evidence.observedAt, evidence.silenceSince, policy.silence.durationMs)) reason = 'silence';
-  if (reason === 'silence' && !ready) reason = undefined;
+  if (reason === 'silence') {
+    if (silenceReady) return { kind: 'switch', slotKey: next.slotKey, reason };
+    reason = undefined;
+  }
   if (reason) return ready ? { kind: 'switch', slotKey: next.slotKey, reason } : { kind: 'hold', reason, ...preparation };
   if (!current) return ready ? { kind: 'switch', slotKey: next.slotKey, reason: 'source-unavailable' } : { kind: 'hold', reason: 'no-current-source', ...preparation };
   if (prepare) return { kind: 'prepare', slotKey: prepare.slotKey };
