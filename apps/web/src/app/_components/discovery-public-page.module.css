@@ -131,8 +131,8 @@
   /* Keep the focus outline clear of the selected category underline. */
   content: "";
   position: absolute;
-  inset: 0 0 2px;
-  outline: 2px solid var(--accent-strong);
+  inset: 0 0 4px;
+  outline: 2px solid var(--foreground);
   outline-offset: -2px;
   pointer-events: none;
 }

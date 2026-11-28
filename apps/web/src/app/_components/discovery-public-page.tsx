@@ -781,7 +781,7 @@ export function SearchResultsPage({
     >
         {hasQuery ? (
           <SearchResultsHistory>
-            <nav aria-label="Entity type" className="flex flex-wrap gap-x-0.5 border-b border-border sm:gap-x-2">
+            <nav aria-label="Entity type" className="flex flex-wrap gap-x-[3px] border-b border-border min-[360px]:gap-x-1.5 sm:gap-x-2">
               {filters.map((filter) => {
                 const active = filter === activeFilter;
 
