@@ -1101,6 +1101,49 @@ test("Discovery search and category headings fit at enlarged phone text size @fl
   await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Aurora");
 });
 
+test("Discovery keeps the enlarged query and first suggestion in view @flow @fixture", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route((url) => url.pathname === "/search/suggest" && url.searchParams.get("q") === "District One", (route) => route.fulfill({
+    json: {
+      results: [{
+        entityType: "profile",
+        profileType: "community",
+        routePath: "/playwright-afterglow-social",
+        slug: "playwright-afterglow-social",
+        title: "District One",
+        trustLabel: "community_submitted",
+      }],
+    },
+  }));
+  await page.goto("/discovery");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await waitForPublicSearchHydration(page);
+  await page.evaluate(() => document.fonts.ready);
+
+  const main = page.getByRole("main");
+  const input = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  await input.fill("District One");
+  await expect.poll(() => input.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement)) return false;
+    const css = getComputedStyle(element);
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (!canvas) return false;
+    canvas.font = css.font;
+    const available = element.clientWidth - parseFloat(css.paddingInlineStart) - parseFloat(css.paddingInlineEnd);
+    return available >= canvas.measureText(element.value).width;
+  })).toBe(true);
+
+  const option = main.getByRole("option", { name: /District One/ });
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await expect(option.getByText("Community submitted", { exact: true })).toBeInViewport({ ratio: 1 });
+  const viewAll = main.getByRole("link", { name: "View all results", exact: true });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await viewAll.tap();
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "District One");
+});
+
 test("Discovery Back restores the keyboard-activated result @flow @fixture", async ({ page }) => {
   const community = "/playwright-afterglow-social";
   for (const [path, nextPath] of [

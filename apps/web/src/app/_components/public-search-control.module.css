@@ -11,21 +11,21 @@
     top: 100%;
   }
 
-  .homeSearch {
+  .entrySearch {
     gap: 8px;
   }
 
-  .homeSearch input[role="combobox"],
-  .homeSearch > button[type="submit"] {
+  .entrySearch input[role="combobox"],
+  .entrySearch > button[type="submit"] {
     min-height: 56px;
     padding-block: 8px;
   }
 
-  .homeSearch input[role="combobox"]:not(:placeholder-shown) {
+  .entrySearch input[role="combobox"]:not(:placeholder-shown) {
     padding-inline: 12px 56px;
   }
 
-  .homeSearch input[role="combobox"] + button {
+  .entrySearch input[role="combobox"] + button {
     inset-inline-end: 6px;
     width: 44px;
     height: 44px;
@@ -80,37 +80,37 @@
     padding: 0.5rem;
   }
 
-  .homeSearch > div > :has(> [role="listbox"]) {
+  .entrySearch > div > :has(> [role="listbox"]) {
     margin-top: 8px;
   }
 
-  .homeSearch [role="option"] {
+  .entrySearch [role="option"] {
     align-items: start;
     gap: 3px 8px;
     padding: 8px;
   }
 
-  .homeSearch [role="option"] > :first-child {
+  .entrySearch [role="option"] > :first-child {
     align-self: start;
     grid-row: 1;
   }
 
-  .homeSearch [role="option"] > :first-child > :first-child {
+  .entrySearch [role="option"] > :first-child > :first-child {
     width: 32px;
     height: 32px;
   }
 
-  .homeSearch [role="option"] > :nth-child(2) > span,
-  .homeSearch [role="option"] > :last-child {
+  .entrySearch [role="option"] > :nth-child(2) > span,
+  .entrySearch [role="option"] > :last-child {
     line-height: 1.13;
   }
 
-  .homeSearch [role="option"] > :nth-child(2) > :not(:first-child),
-  .homeSearch [role="option"] > :last-child {
+  .entrySearch [role="option"] > :nth-child(2) > :not(:first-child),
+  .entrySearch [role="option"] > :last-child {
     grid-column: 1 / -1;
   }
 
-  .homeSearch > div > :has(> [role="listbox"]) > a {
+  .entrySearch > div > :has(> [role="listbox"]) > a {
     min-height: 44px;
     padding-block: 6px;
     line-height: 1.15;
@@ -134,7 +134,7 @@
 }
 
 @container public-search (width < 9rem) {
-  .homeSearch [role="listbox"] {
+  .entrySearch [role="listbox"] {
     max-height: clamp(4rem, calc(100dvh - 14rem), 24rem);
   }
 }

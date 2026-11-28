@@ -1,4 +1,4 @@
-.intro,
+.discovery,
 .standardSearch {
   container: public-search / inline-size;
 }
@@ -39,6 +39,10 @@
 }
 
 @container public-search (width < 13rem) {
+  .intro {
+    row-gap: 6px;
+  }
+
   .introTitle {
     font-size: min(2.25rem, 24cqi);
   }

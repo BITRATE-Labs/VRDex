@@ -658,8 +658,8 @@ export function DiscoveryLandingPage({
   ) : null;
 
   return (
-    <PageShell className="max-sm:py-5">
-      <PageContainer className={cn("gap-4 sm:gap-6", singleDirectory && "lg:max-w-[40rem]")} data-discovery-results max={singleDirectory ? "3xl" : "7xl"}>
+    <PageShell className="max-sm:pt-[clamp(6px,calc(36px_-_1rem),20px)] max-sm:pb-5">
+      <PageContainer className={cn(styles.discovery, "gap-4 sm:gap-6", singleDirectory && "lg:max-w-[40rem]")} data-discovery-results max={singleDirectory ? "3xl" : "7xl"}>
         <DiscoveryResultFocus />
 
         <section className={cn(styles.intro, "grid grid-cols-1 gap-4 pb-1 sm:gap-5 lg:items-center", singleDirectory ? "lg:grid-cols-[auto_minmax(0,1fr)] lg:py-3" : "lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:py-6")}>
