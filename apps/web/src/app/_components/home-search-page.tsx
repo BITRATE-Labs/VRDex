@@ -11,7 +11,7 @@ import { PageContainer, PageShell } from "@/components/ui/page-shell";
 
 export function HomeSearchPage({ initialLiveEntries = [], beforeSchedule }: { initialLiveEntries?: LiveEntry[]; beforeSchedule?: ReactNode } = {}) {
   return (
-    <PageShell className="max-sm:pt-5">
+    <PageShell className="max-sm:pt-[clamp(12px,calc(36px_-_1rem),20px)]">
       <PageContainer className={styles.home} max="7xl">
         <header className={styles.searchRow}>
           <h1 className={styles.searchHeading}>DJs, clubs &amp; events</h1>

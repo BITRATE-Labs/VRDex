@@ -135,6 +135,43 @@ test("Home search keeps the hint and query readable at enlarged phone text size 
   }
 });
 
+test("Home keeps the first enlarged suggestion and View all results in view @flow @fixture", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const titles = ["District One", "District Two", "District Three", "District Four", "District Five"];
+  await page.route("**/search/suggest?**", (route) => route.fulfill({
+    json: {
+      results: titles.map((title) => {
+        const slug = title.toLowerCase().replace(" ", "-");
+        return { entityType: "profile", profileType: "community", routePath: "/" + slug, slug, title, trustLabel: "community_submitted" };
+      }),
+    },
+  }));
+  await page.goto("/");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await waitForPublicSearchHydration(page);
+  await page.evaluate(() => document.fonts.ready);
+
+  const main = page.getByRole("main");
+  const input = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  const options = main.getByRole("option");
+  const viewAll = main.getByRole("link", { name: "View all results", exact: true });
+  await input.fill("District");
+  await expect(options).toHaveCount(titles.length);
+  await expect(options.first()).toBeInViewport({ ratio: 1 });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(1)).toBeInViewport({ ratio: 1 });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+
+  await viewAll.tap();
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "District");
+});
+
 test("whitespace root query keeps Home and discovery reachable @flow @fixture", async ({ page }) => {
   await page.goto("/?q=%20%20%20");
   await expectHomePage(page);

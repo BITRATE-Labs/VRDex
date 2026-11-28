@@ -295,10 +295,11 @@ function SearchControl({
             : cn(buttonVariants({ size: "lg", variant: isInverse ? "inversePrimary" : "primary" }), "min-h-14 font-semibold", iconSubmit ? "w-14 shrink-0 p-0" : "px-6"),
           compact === "mobile" && "max-sm:min-h-11 max-sm:w-11 max-sm:shrink-0 max-sm:p-0",
         )}
+        aria-label={compact === "mobile" ? "Search VRDex" : undefined}
         type="submit"
       >
         {compact || iconSubmit ? <Search aria-hidden="true" className={cn("size-5", !iconSubmit && "sm:hidden")} /> : null}
-        <span className={iconSubmit ? "sr-only" : compact ? "max-sm:sr-only" : undefined}>Search VRDex</span>
+        <span className={iconSubmit ? "sr-only" : compact ? "max-sm:sr-only" : undefined}>{compact === "mobile" ? "Search" : "Search VRDex"}</span>
       </button>
     </form>
   );
