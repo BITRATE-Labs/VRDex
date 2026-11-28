@@ -430,7 +430,7 @@ it('I4 terminal media retains capacity and bridge reconciliation until process s
     await f.t.mutation(worker('recordProcessStatus'), { bridgeToken, sessionId: f.args.sessionId, taskArn: 'task-first', stopped: true });
     assert.equal((await f.t.mutation(worker('admitDispatch'), admission)).granted, true);
 });
-it('I1 network latency cannot prepare earlier than the two-minute window', async () => {
+it('I1 network latency cannot warm a later slot earlier than the two-minute window', async () => {
     let f: ReturnType<typeof runtimeFixture>;
     f = runtimeFixture({ controlFilter: async (name: string, args: any, base: any) => {
             if (name === 'refreshConfiguration') {
@@ -439,7 +439,9 @@ it('I1 network latency cannot prepare earlier than the two-minute window', async
             }
             return base(name, args);
         } });
-    f.config.slots[0].startAt = 121000;
+    f.config.slots[0].available = false;
+    f.config.sources.push({ id: 'b', eventSlotId: 'slot-b', publicUrl: 'https://stream.vrcdn.live/live/b.live.ts', type: 'vrcdn_link' });
+    f.config.slots.push({ slotKey: 'slot-b', sourceId: 'b', startAt: 121000, available: true });
     await f.worker.start();
     f.advance(800);
     await f.worker.tick();
@@ -1868,7 +1870,7 @@ it("active silence analysis keeps its startup threshold while duration-only upda
     f.config.sources.push({ id: 'b', eventSlotId: 'slot-b', publicUrl: 'https://stream.vrcdn.live/live/b.live.ts', type: 'vrcdn_link' });
     f.config.slots.push({ slotKey: 'slot-b', sourceId: 'b', startAt: 1000, available: true });
     f.observations.set('slot-a', { slotKey: 'slot-a', sourceId: 'a', observedAt: 0, ready: true, progressing: true, analysisActive: true, audioLevelDb: -120, silenceSince: 0 });
-    f.observations.set('slot-b', { slotKey: 'slot-b', sourceId: 'b', observedAt: 0, ready: true });
+    f.observations.set('slot-b', { slotKey: 'slot-b', sourceId: 'b', observedAt: 0, ready: true, progressing: true });
     await f.worker.start();
     assert.equal(receivedThreshold, -90);
     await f.worker.tick();
