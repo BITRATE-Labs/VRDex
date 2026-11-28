@@ -97,6 +97,32 @@ test("keyboard Back resumes the event shortcut tab order @flow @fixture", async 
   await expect(media).toBeFocused();
 });
 
+test("keyboard Back from an event venue restores the exact World link @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(path + listedSlug, { waitUntil: "networkidle" });
+  const eventUrl = page.url();
+  const main = page.getByRole("main");
+  const venue = main.getByRole("link", { name: "Neon Harbor World", exact: true });
+  const reference = main.getByRole("link", { name: /Afterglow event listing · Reference link/ });
+  await venue.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 110));
+  await venue.focus();
+  const departureY = await page.evaluate(() => window.scrollY);
+
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/playwright-neon-harbor$/);
+  await expect(main.getByRole("heading", { name: "Neon Harbor", exact: true, level: 1 })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(eventUrl);
+  await expect(venue).toBeFocused();
+  await expect.poll(() => venue.evaluate((link) => link.matches(":focus-visible"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(departureY);
+
+  await page.keyboard.press("Tab");
+  await expect(reference).toBeFocused();
+});
+
 test("Back from a linked performer restores the Event lineup row @flow @fixture", async ({ page, isMobile }) => {
   await page.setViewportSize({ width: 390, height: 750 });
   await page.clock.setFixedTime(watchTime);

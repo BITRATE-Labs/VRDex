@@ -22,6 +22,7 @@ import { EventWatchForEvent } from "./event-live-watch";
 import { useCurrentTimestamp } from "./event-watch-surface";
 import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
+import { rememberEventVenue, useEventVenueReturn } from "./event-venue-return";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
@@ -538,6 +539,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
   const linksLabel = hasMediaLinks ? "Media links" : publicLinks.length > 0 ? "Links" : undefined;
   const linksHeading = hasMediaLinks && (seriesPath || !publicLinks.every(isOpenMediaLink)) ? "Event links" : linksLabel;
   const eventPath = publicEventPath(event);
+  useEventVenueReturn(fragmentScope, eventPath ?? event.slug);
   const hasWorlds = event.worlds.length > 0;
   const hasLocationLinks = hasWorlds || Boolean(sourceUrl);
   const showHostBeforePoster = !hasLocationLinks && !event.watchSurfaceEnabled && Boolean(event.posterImageUrl && event.communitySlug);
@@ -616,7 +618,13 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
               {hasLocationLinks ? (
                 <div className={cn(styles.locationLinks, "flex flex-wrap gap-2")}>
                   {event.worlds.map((world) => (
-                    <Link className={cn(locationLinkClassName, styles.worldLink, "border-accent/50 bg-accent/10 hover:bg-accent/15")} href={`/${world.slug}`} key={world.slug}>
+                    <Link
+                      className={cn(locationLinkClassName, styles.worldLink, "border-accent/50 bg-accent/10 hover:bg-accent/15")}
+                      data-event-venue
+                      href={`/${world.slug}`}
+                      key={world.slug}
+                      onClick={rememberEventVenue}
+                    >
                       <span className={cn(actionLabelClassName, "font-semibold")}>{world.displayName}</span>
                       <span className={cn(actionMetaClassName, "flex items-center gap-1 max-sm:mt-0.5")}>
                         <MapPin aria-hidden="true" className="size-3 shrink-0 text-accent-strong" />

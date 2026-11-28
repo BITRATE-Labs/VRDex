@@ -32,8 +32,13 @@
   outline-offset: 2px;
 }
 
+.worldLink:focus-visible {
+  outline-color: var(--accent-strong);
+}
+
 @media (forced-colors: active) {
-  .watchReturn:focus-visible {
+  .watchReturn:focus-visible,
+  .worldLink:focus-visible {
     outline-color: Highlight;
   }
 }
