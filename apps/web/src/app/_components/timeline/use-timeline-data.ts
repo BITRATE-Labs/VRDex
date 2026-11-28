@@ -16,6 +16,8 @@ import {
   timelineViewportKey,
 } from "@/lib/timeline/window-cache";
 
+const EMPTY_FAVORITES: readonly string[] = [];
+
 export function useTimelineData({
   range,
   favoritesOnly,
@@ -52,13 +54,14 @@ export function useTimelineData({
     controller.getSnapshot,
   );
   // Pixels within the same windows do not invalidate in-flight pagination.
-  const viewportKey = timelineViewportKey(range, favoritesOnly, favoriteProfileIds);
+  const filterIds = favoritesOnly ? favoriteProfileIds : EMPTY_FAVORITES;
+  const viewportKey = timelineViewportKey(range, favoritesOnly, filterIds);
   const updateViewport = useEffectEvent(() =>
-    controller.setViewport(range, favoritesOnly, favoriteProfileIds),
+    controller.setViewport(range, favoritesOnly, filterIds),
   );
   useEffect(() => {
     void updateViewport();
-  }, [controller, viewportKey, favoriteProfileIds]);
+  }, [controller, viewportKey]);
   useEffect(() => {
     void controller.setPlan(plan);
   }, [controller, plan]);

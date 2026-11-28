@@ -1000,6 +1000,7 @@ test.describe("dense Home discovery @flow @fixture", () => {
     const other = await context.newPage();
     await other.goto("/search");
     await page.bringToFront();
+    await loadCompleteSchedule(page);
     await open.focus();
     const beforeBounds = await open.boundingBox();
     const beforeScroll = await page.evaluate(() => window.scrollY);
@@ -1037,6 +1038,7 @@ test.describe("dense Home discovery @flow @fixture", () => {
       name: "Open Distant Horizons",
       exact: true,
     });
+    await loadCompleteSchedule(page);
     await open.click();
     const panel = page.getByLabel("Event details", { exact: true });
     await expect(
