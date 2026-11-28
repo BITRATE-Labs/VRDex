@@ -96,6 +96,13 @@ export function createOperatorControl({
     const e = evidence(target);
     return e?.ready && e.observedAt <= clock() && clock() - e.observedAt < 1000;
   };
+  function openingSlot() {
+    const first = config?.slots[0];
+    return !current && intent.kind === "automatic" && first?.available &&
+      context.scheduleNow < first.startAt
+      ? { ...first, revision: config.sources.find((source) => source.id === first.sourceId)?.revision }
+      : undefined;
+  }
   function reconcile(candidate) {
     const desired = (target) => {
       if (!target?.available) return;
@@ -297,6 +304,7 @@ export function createOperatorControl({
     }
     if (!op.promoted) {
       if (desired && !ready(desired)) return;
+      if (op.command.commandType === "go_opening" && !evidence(desired)?.progressing) return;
       rpc(
         op,
         "promoteOperation",
@@ -416,9 +424,9 @@ export function createOperatorControl({
       decision.prepare ||
       (mode() === "automatic" &&
         next &&
-        context.scheduleNow >=
+        (openingSlot()?.slotKey === next.slotKey || context.scheduleNow >=
           Math.max(next.startAt, policyCurrent?.endAt ?? next.startAt) -
-            120000);
+            120000));
     reconcile(prepare ? next : undefined);
     if (decision.kind === "switch" && ready(next) && select(next))
       current = next;
@@ -610,6 +618,11 @@ export function createOperatorControl({
       advanceOrdinary(claims, observation.state, !cut && !pending);
       if (pending) advanceOperation(observation.state);
       else automatic();
+    },
+    openingReady() {
+      const first = openingSlot();
+      if (pending || !first || first.revision === undefined || !ready(first) || !evidence(first)?.progressing) return undefined;
+      return { sourceId: first.sourceId, revision: first.revision, slotKey: first.slotKey };
     },
     getState: () => ({
       committedIntent: intent,

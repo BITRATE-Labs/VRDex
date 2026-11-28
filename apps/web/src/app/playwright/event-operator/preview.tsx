@@ -58,7 +58,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
     const attempt = ++sequence.current;
     const target =
       status.sources.find((source) => source.key === key) ?? status.sources[0];
-    const preparing = type === "switch_source" || type === "switch_next";
+    const preparing = type === "switch_source" || type === "switch_next" || type === "go_opening";
     const row = {
       ...fixtureCommand(type, "claimed"),
       sequence: attempt,
@@ -94,7 +94,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
                   revision: target.revision,
                   slotKey: target.key,
                 },
-                mode: "manual",
+                mode: type === "go_opening" ? "automatic" : "manual",
               },
             }
           : null,
@@ -122,7 +122,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
             observedSlotKey: slate ? undefined : target.key,
             observedOutputMs: 2000,
             committedIntent:
-              type === "set_automatic_mode"
+              type === "set_automatic_mode" || type === "go_opening"
                 ? { kind: "automatic" }
                 : slate
                   ? { kind: "slate" }
@@ -132,7 +132,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
                       revision: target.revision,
                     },
             broadcastMode:
-              type === "switch_next" ? session.broadcastMode : type === "set_automatic_mode"
+              type === "switch_next" ? session.broadcastMode : type === "set_automatic_mode" || type === "go_opening"
                 ? "automatic"
                 : slate
                   ? "hold"
@@ -475,6 +475,18 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
         >
           Confirm task stopped
         </button>
+        <button type="button" onClick={() => setStatus(value => ({
+          ...value,
+          lineupSlots: value.lineupSlots.map((slot, index) => index === 0 ? { ...slot, startAt: value.serverNow + 60_000 } : slot),
+          openingSource: { key: value.sources[0].key, revision: value.sources[0].revision, expiresAt: value.serverNow + 8_000 },
+          sessions: value.sessions.map(session => ({
+            ...session,
+            status: "hold",
+            broadcastMode: "automatic",
+            committedIntent: { kind: "automatic" },
+            currentSourceId: undefined,
+          })),
+        }))}>Observe ready opener</button>
         <output aria-label="Command count">{count}</output>
         <output aria-label="Preparation request keys">{preparationKeys.join(",")}</output>
         <button onClick={() => setFail(true)}>Fail commands</button>

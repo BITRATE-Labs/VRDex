@@ -237,6 +237,7 @@ export function createEventWorker({
       intentSequence,
       sourceRevision: state.renderedSourceRevision,
       slotKey: state.renderedSlotKey,
+      openingSource: state.renderedSourceId ? undefined : operator.openingReady(),
     });
     if (result.kind === "fenced" || (!result.kind && !result.accepted))
       throw new ControlRequestError("observeProgram", "authority-denied");

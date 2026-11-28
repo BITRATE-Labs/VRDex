@@ -8,7 +8,7 @@ import { analyticsPreference, deploymentCategory } from "./_analyticsPreference"
 import { destinationGroupMetadataValidator } from "./_profileLinkDestination";
 import { collectionScopeValidator, groupObservationDecisionValidator } from "./_communityTelemetry";
 import { resourceSnapshotValidator, computeRuntimeValidator } from "./_eventBroadcastResources";
-import {committedIntentValidator,controlTargetValidator,controlFailureValidator} from "./_eventMediaControl";
+import {committedIntentValidator,controlTargetValidator,controlFailureValidator,openingReadyValidator} from "./_eventMediaControl";
 import { broadcastInputValidator } from "./_eventBroadcastSources";
 import { twitchSetupValidator, outputHealthValidator } from './_eventOutputSetup';
 import { workerAllocationValidator, mediaSettingsValidator, sessionDestinationProfilesValidator, observedBroadcastStateValidator } from "./_eventMediaControl";
@@ -1803,6 +1803,7 @@ export default defineSchema({
     dispatchStopConfirmedAt: v.optional(v.number()),
     outputHealth: v.optional(v.array(outputHealthValidator)),
     programObservedAt: v.optional(v.number()),
+    openingReady: v.optional(openingReadyValidator),
     outputHealthObservedAt: v.optional(v.number()),
     broadcastMode: v.optional(v.union(v.literal("automatic"), v.literal("manual"), v.literal("hold"))),
     nextCommandSequence: v.optional(v.number()),

@@ -32,6 +32,7 @@ export type OperatorStatus = FunctionReturnType<
   typeof api.events.getEventMediaControlStatus
 >;
 type Command =
+  | "go_opening"
   | "resume_previous"
   | "switch_next"
   | "switch_source"
@@ -225,6 +226,11 @@ export function EventOperatorControls({
     !status.canControl ||
     stopBusy ||
     session?.status === "stopping";
+  const opening = status.openingSource;
+  const openingPhase = active && observationFresh && session?.status === "hold" &&
+    session.broadcastMode === "automatic" && !session.currentSourceId &&
+    status.serverNow + elapsed < (status.lineupSlots[0]?.startAt ?? 0);
+  const showGo = openingPhase && opening && status.serverNow + elapsed < opening.expiresAt;
   async function submit(action: () => Promise<unknown>) {
     if (
       lock.current ||
@@ -350,12 +356,20 @@ export function EventOperatorControls({
               <dl className="flex flex-wrap gap-8 border-b border-border py-4"><div><dt className="text-xs text-muted">On air</dt><dd className="mt-1 text-sm font-medium">{active ? actualLabel : "None"}</dd></div><div><dt className="text-xs text-muted">Up next</dt><dd className="mt-1 text-sm font-medium">{nextSource?.label ?? status.nextSlot?.displayLabel ?? "End of lineup"}</dd></div><div><dt className="text-xs text-muted">Switching</dt><dd className="mt-1 text-sm font-medium">{observationFresh ? session?.broadcastMode ?? "Unknown" : active ? "Unknown" : "Automatic"}</dd></div></dl>
               <div className="mt-4 flex flex-wrap gap-3">
             {active && session?.status === "hold" && session.resumeSource && <Button disabled={disabled} onClick={()=>requestCommand("resume_previous",status.sources.find(source=>source.sourceId===session.resumeSource?.sourceId)?.key,"Resume previous source")}>Resume previous source</Button>}
-            <Button
+            {showGo && <Button
+              disabled={disabled}
+              onClick={() => submit(() => onCommand("go_opening", opening.key, {
+                expectedSessionId: session.sessionId,
+                expectedIntentSequence: session.intentSequence ?? 0,
+                expectedSourceRevision: opening.revision,
+              }))}
+            >Go</Button>}
+            {!openingPhase && <Button
               disabled={disabled || !active || !nextSource}
               onClick={() => requestCommand("switch_next", nextSource?.key, nextSource ? `Next DJ: ${nextSource.label}` : "Next DJ") }
             >
               {nextSource ? `Next DJ: ${nextSource.label}` : "Next"}
-            </Button>
+            </Button>}
             <Button
               variant="secondary"
               disabled={disabled || !active}
