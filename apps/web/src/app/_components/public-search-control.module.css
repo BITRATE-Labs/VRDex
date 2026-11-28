@@ -135,30 +135,27 @@
 }
 
 @container public-search (width < 9rem) {
-  .entrySearch:has([role="listbox"]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .entrySearch:has([role="listbox"]) > div {
-    display: contents;
-  }
-
-  .entrySearch:has([role="listbox"]) > div > :first-child {
-    grid-row: 1;
-  }
-
   .entrySearch:has([role="listbox"]) > button[type="submit"] {
-    grid-row: 2;
+    display: none;
   }
 
   .entrySearch > div > :has(> [role="listbox"]) {
     position: static;
-    grid-row: 3;
-    margin-top: 0;
   }
 
   .entrySearch [role="listbox"] {
     max-height: clamp(4rem, calc(100dvh - 14rem), 24rem);
+  }
+
+  .entrySearch [role="option"] > :last-child {
+    grid-area: 2 / 2;
+    font-weight: 600;
+  }
+
+  .entrySearch [role="option"] > :nth-child(2) > :last-child:not(:first-child) {
+    grid-area: 3 / 1 / auto / -1;
+    margin-top: 4px;
+    color: color-mix(in srgb, var(--foreground) 75%, var(--surface-strong));
+    font-weight: 400;
   }
 }

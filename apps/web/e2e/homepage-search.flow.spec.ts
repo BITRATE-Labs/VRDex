@@ -114,14 +114,22 @@ test("Home search keeps the hint and query readable at enlarged phone text size 
       await input.pressSequentially("Afterglow");
       await expect(suggestion).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 10_000 });
-    const [option, button] = await Promise.all([suggestion.boundingBox(), submit.boundingBox()]);
-    expect(option!.y).toBeGreaterThanOrEqual(button!.y + button!.height);
-    expect(Math.min(button!.width, button!.height)).toBeGreaterThanOrEqual(44);
-    const [trust, type] = await Promise.all([
+    const [option, field, trust, type] = await Promise.all([
+      suggestion.boundingBox(),
+      input.boundingBox(),
       suggestion.getByText("Community submitted", { exact: true }).boundingBox(),
       suggestion.getByText("Community", { exact: true }).boundingBox(),
     ]);
-    expect(type!.y).toBeGreaterThanOrEqual(trust!.y + trust!.height);
+    if (scale === 150) {
+      const button = (await submit.boundingBox())!;
+      expect(option!.y).toBeGreaterThanOrEqual(button.y + button.height);
+      expect(Math.min(button.width, button.height)).toBeGreaterThanOrEqual(44);
+      expect(type!.y).toBeGreaterThanOrEqual(trust!.y + trust!.height);
+    } else {
+      await expect(submit).toBeHidden();
+      expect(option!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+      expect(trust!.y).toBeGreaterThanOrEqual(type!.y + type!.height);
+    }
     await suggestion.tap({ trial: true });
     await input.press("Tab");
     await expect(clear).toBeFocused();
@@ -158,6 +166,7 @@ test("Home keeps the first enlarged suggestion and View all results in view @flo
   const viewAll = main.getByRole("link", { name: "View all results", exact: true });
   await input.fill("District");
   await expect(options).toHaveCount(titles.length);
+  await expect(main.getByRole("button", { name: "Search VRDex", exact: true })).toBeHidden();
   await expect(options.first()).toBeInViewport({ ratio: 1 });
   await expect(viewAll).toBeInViewport({ ratio: 1 });
   await expect.poll(() => viewAll.evaluate((link) => {
@@ -1096,12 +1105,9 @@ test("Discovery search and category headings fit at enlarged phone text size @fl
     await expect(option).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 10_000 });
   await expect(input).toHaveValue("Aurora");
-  await expect.poll(async () => {
-    const [result, submitButton] = await Promise.all([option.boundingBox(), submit.boundingBox()]);
-    return Boolean(result && submitButton && result.y >= submitButton.y + submitButton.height);
-  }).toBe(true);
+  await expect(submit).toBeHidden();
   await option.tap({ trial: true });
-  await submit.tap();
+  await input.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Aurora");
 });
 
@@ -1141,10 +1147,22 @@ test("Discovery keeps the enlarged query and first suggestion in view @flow @fix
   const option = main.getByRole("option", { name: /District One/ });
   await expect(option).toBeInViewport({ ratio: 1 });
   await expect(option.getByText("Community submitted", { exact: true })).toBeInViewport({ ratio: 1 });
+  const submit = main.getByRole("button", { name: "Search VRDex", exact: true });
   const viewAll = main.getByRole("link", { name: "View all results", exact: true });
   await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeHidden();
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
-  await viewAll.tap();
+
+  await input.press("Escape");
+  await expect(viewAll).toBeHidden();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue("District One");
+
+  await input.fill("");
+  await input.fill("District One");
+  await expect(viewAll).toBeVisible();
+  await expect(option).toHaveAttribute("aria-selected", "false");
+  await input.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "District One");
 });
 
