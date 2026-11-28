@@ -97,6 +97,8 @@ it("pre-show schedules twenty minutes before the event and cancellation settles 
     assert.equal(state.session?.workerTaskStatus, "stopped");
     assert.equal(state.session?.pendingControlCommandId, undefined);
     assert.equal(state.program?.activeSessionId, undefined);
+    assert.equal(state.program?.state, "ready");
+    assert.deepEqual(state.program?.publicLinks, [{ platform: "browser", url: "https://example.test/watch", label: "Browser watch link" }]);
     assert.equal(state.commands.find(command => command._id === cut.commandId)?.status, "cancelled");
     assert.equal(state.commands.find(command => command.commandType === "start_program")?.status, "cancelled");
     await t.run(({ db }) => db.patch(event.eventId, { startAt: Date.now() + 10 * 60_000 }));

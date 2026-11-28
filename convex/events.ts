@@ -4330,7 +4330,7 @@ export const stopEventMediaWorker = mutation({
     if (queuedStart) {
       await settleTerminalSessionCommands(ctx.db, session._id, "ended", now);
       await ctx.db.patch(session._id, { status: "ended", workerTaskStatus: "stopped", stoppedAt: now, updatedAt: now });
-      await ctx.db.patch(program._id, { state: "ended", activeSessionId: undefined, publicLinks: [], updatedAt: now });
+      await ctx.db.patch(program._id, { state: "ready", activeSessionId: undefined, updatedAt: now });
       await recordEventMediaAuditEvent(ctx.db, {
         programId: program._id, eventId: event._id, sessionId: session._id, actor: subject,
         action: "worker_schedule_cancelled", publicSummary: "Scheduled broadcast cancelled.", createdAt: now,
