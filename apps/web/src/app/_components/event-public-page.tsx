@@ -324,6 +324,7 @@ export function EventPreviewCard({
                 !isSeries && "max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:[overflow-wrap:anywhere]",
               )}
               href={eventPath}
+              data-profile-event={variant === "community" || undefined}
               id={hasDatedTitle ? titleId : undefined}
               aria-labelledby={hasDatedTitle ? titleId + " " + dateId : undefined}
             >

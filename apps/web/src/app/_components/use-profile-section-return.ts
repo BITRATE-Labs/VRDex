@@ -3,36 +3,39 @@
 import { useEffect, type RefObject } from "react";
 import { eventEditorHistoryPosition } from "@/lib/event-editor-history";
 
-const worldsHash = "#profile-worlds";
-const worldSelector = "a[data-profile-world]";
+const profileSections = {
+  worlds: { headingId: "profile-worlds", linkSelector: "a[data-profile-world]" },
+  events: { headingId: "profile-events", linkSelector: "a[data-profile-event]" },
+};
+export type ProfileReturnSection = keyof typeof profileSections;
 const cancelEvents = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
 const scrollEvents = ["wheel", "touchmove", "keydown"] as const;
 const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
 
-type WorldVisit = {
+type SectionVisit = {
   profile: string;
-  world: string;
+  destination: string;
   top: number;
   width: number;
   keyboard: boolean;
 };
 
-const visits = new Map<number, WorldVisit>();
-let leavingForWorld: WorldVisit | undefined;
-let pending: { visit: WorldVisit; position: number; input: AbortController } | undefined;
+const visits = new Map<number, SectionVisit>();
+let leavingSection: SectionVisit | undefined;
+let pending: { visit: SectionVisit; position: number; input: AbortController } | undefined;
 let applyOnProfile: (() => void) | undefined;
 
 function onTraversal(event: PopStateEvent) {
   pending?.input.abort();
   pending = undefined;
-  const departed = leavingForWorld;
-  leavingForWorld = undefined;
+  const departed = leavingSection;
+  leavingSection = undefined;
   const position = eventEditorHistoryPosition(event.state);
   if (position === undefined) return;
 
-  // An actual Forward to the World can be followed by another Back to the same card.
+  // An actual Forward to the destination can be followed by another Back to the same list.
   const forward = visits.get(position - 1);
-  if (forward?.world === location.href) leavingForWorld = forward;
+  if (forward?.destination === location.href) leavingSection = forward;
   if (!departed || visits.get(position) !== departed || departed.profile !== location.href) return;
 
   const input = new AbortController();
@@ -49,10 +52,12 @@ function onTraversal(event: PopStateEvent) {
   applyOnProfile?.();
 }
 
-export function useProfileWorldReturn(nav: RefObject<HTMLElement | null>) {
+export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, section: ProfileReturnSection) {
   useEffect(() => {
     const main = nav.current?.closest("main");
     if (!main) return;
+    const { headingId, linkSelector } = profileSections[section];
+    const hash = "#" + headingId;
     let frame = 0;
 
     const remember = (event: MouseEvent) => {
@@ -62,20 +67,20 @@ export function useProfileWorldReturn(nav: RefObject<HTMLElement | null>) {
       if (!link || !main.contains(link) || link.origin !== location.origin
         || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       const position = eventEditorHistoryPosition(history.state);
-      if (nav.current?.contains(link) && link.hash === worldsHash && location.hash !== worldsHash) {
+      if (nav.current?.contains(link) && link.hash === hash && location.hash !== hash) {
         visits.delete((position ?? 0) + 1);
       }
-      if (position === undefined || location.hash !== worldsHash || !link.matches(worldSelector)) return;
+      if (position === undefined || location.hash !== hash || !link.matches(linkSelector)) return;
 
       const visit = {
         profile: location.href,
-        world: link.href,
+        destination: link.href,
         top: link.getBoundingClientRect().top,
         width: innerWidth,
         keyboard: event.detail === 0,
       };
       visits.set(position, visit);
-      leavingForWorld = visit;
+      leavingSection = visit;
       window.addEventListener("popstate", onTraversal, true);
     };
 
@@ -93,17 +98,28 @@ export function useProfileWorldReturn(nav: RefObject<HTMLElement | null>) {
           if (canceled || !main.isConnected || visit.profile !== location.href
             || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) return;
 
-          const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(worldSelector))
-            .find((candidate) => candidate.href === visit.world);
+          const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
+            .find((candidate) => candidate.href === visit.destination);
           if (!link) return;
           const shift = link.getBoundingClientRect().top - visit.top;
           if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
 
           const focused = document.activeElement;
-          if (visit.keyboard && (focused === document.body || focused?.id === "main-content" || focused?.id === "profile-worlds")) {
-            link.focus({ preventScroll: true });
+          const needsFocus = focused === document.body || focused?.id === "main-content";
+          if (section === "events" && (needsFocus || focused?.id === headingId)) {
+            const heading = main.querySelector<HTMLElement>("#" + headingId);
+            const headingBounds = heading?.getBoundingClientRect();
+            const header = document.querySelector('[aria-label="Primary navigation"]')?.closest("header");
+            const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
+            const headingVisible = headingBounds && headingBounds.top >= Math.max(0, headerBottom) && headingBounds.bottom <= innerHeight;
+            const target = visit.keyboard || !headingVisible ? link : heading;
+            target?.focus({ preventScroll: true });
+          } else if (section === "worlds") {
+            if (visit.keyboard && (needsFocus || focused?.id === headingId)) {
+              link.focus({ preventScroll: true });
+            }
+            visit.keyboard = false;
           }
-          visit.keyboard = false;
         });
       });
     };
@@ -124,5 +140,5 @@ export function useProfileWorldReturn(nav: RefObject<HTMLElement | null>) {
       document.removeEventListener("click", remember, true);
       for (const type of scrollEvents) window.removeEventListener(type, forgetAfterScroll);
     };
-  }, [nav]);
+  }, [nav, section]);
 }

@@ -729,13 +729,16 @@ export function ProfilePublicPage({
         </a>
       ) : null}
       {showCommunityEventListLink ? (
-        <a
-          className={communityHeroLinkClassName}
-          href="#profile-events"
-        >
-          Hosted events
-          <ArrowDown aria-hidden="true" className="size-3.5" />
-        </a>
+        <ProfileSectionNavigation returnSection="events">
+          <Link
+            className={communityHeroLinkClassName}
+            href="#profile-events"
+            data-managed-fragment
+          >
+            Hosted events
+            <ArrowDown aria-hidden="true" className="size-3.5" />
+          </Link>
+        </ProfileSectionNavigation>
       ) : null}
     </div>
   ) : null;

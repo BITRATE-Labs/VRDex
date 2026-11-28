@@ -662,6 +662,59 @@ test("the rich community group shortcut uses a verified destination only when it
   await expect(page.locator(`a[href="${groupUrl}"]`)).toHaveCount(1);
   await expect(page.locator('a[href="https://vrchat.com/home/group/grp_87654321-1234-1234-1234-123456789abc"]')).toHaveCount(1);
 });
+test("Back from a hosted event restores the Community event list @fixture", async ({ page, isMobile }) => {
+  await page.setViewportSize({ width: isMobile ? 320 : 390, height: 750 });
+  const community = page.getByRole("heading", { name: "Afterglow Social", exact: true, level: 1 });
+  const hero = page.getByRole("region", { name: "Afterglow Social", exact: true });
+  const shortcut = hero.getByRole("link", { name: "Hosted events", exact: true });
+  const events = page.getByRole("heading", { name: "Hosted events", exact: true, level: 2 });
+  const eventSection = events.locator("xpath=ancestor::section[1]");
+  for (const keyboard of [false, true]) {
+    const title = keyboard ? "July Fourth Sessions" : "Afterglow Harbor Sessions";
+    const card = eventSection.getByRole("link", { name: title, exact: true });
+    const event = page.getByRole("heading", { name: title, exact: true, level: 1 });
+    await page.goto("/playwright-group-population-multiple-events");
+    const origin = page.url();
+    await page.waitForFunction(() => Boolean(history.state?.__NA));
+
+    if (keyboard) await shortcut.press("Enter");
+    else if (isMobile) await shortcut.tap();
+    else await shortcut.click();
+    await expect(page).toHaveURL(origin + "#profile-events");
+    await expect(events).toBeFocused();
+    if (keyboard) {
+      await card.focus();
+      await card.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    } else {
+      await card.scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollBy({ top: 16, behavior: "instant" }));
+    }
+    const scroll = await page.evaluate(() => window.scrollY);
+
+    if (keyboard) await page.keyboard.press("Enter");
+    else if (isMobile) await card.tap();
+    else await card.click();
+    await expect(event).toBeVisible();
+
+    for (let visit = 0; visit < 2; visit++) {
+      await page.goBack();
+      await expect(page).toHaveURL(origin + "#profile-events");
+      await expect(community).toBeVisible();
+      await expect.poll(() => card.evaluate((link, enteredWithKeyboard) => {
+        const active = document.activeElement;
+        return active === link || (!enteredWithKeyboard && active?.id === "profile-events");
+      }, keyboard)).toBe(true);
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.evaluate((expected) => Math.abs(window.scrollY - expected), scroll)).toBeLessThan(3);
+
+      if (visit === 0) {
+        await page.goForward();
+        await expect(event).toBeVisible();
+      }
+    }
+  }
+});
+
 test("an event entry stays above rich community content and the list follows the owner order @fixture", async ({ page, isMobile }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/playwright-group-population-multiple-events");
