@@ -9,6 +9,20 @@ async function next(page:Page){await page.getByRole("button",{name:"Next DJ: Aur
 test("anonymous operator route redirects before private content @flow @fixture",async({page})=>{
  await page.goto("/playwright-afterglow-social/events/playwright-event-host-view/operate");await expect(page).toHaveURL(/sign-in/);await expect(page.getByRole("heading",{name:"Broadcast",exact:true})).toHaveCount(0);
 });
+test("schedules and cancels a pre-show from the Broadcast page @flow @fixture", async ({ page }, info) => {
+  await page.goto("/playwright/event-operator");
+  await page.getByRole("button", { name: "End session", exact: true }).click();
+  const schedule = page.getByRole("button", { name: "Start slate 20 minutes early", exact: true });
+  await expect(schedule).toBeEnabled();
+  await schedule.click();
+  await expect(page.getByText("Slate starts", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hold current", exact: true })).toBeDisabled();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath("operator-scheduled-slate.png"), fullPage: true });
+  await page.getByRole("button", { name: "Cancel start", exact: true }).click();
+  await confirm(page, "Cancel scheduled start");
+  await expect(schedule).toBeEnabled();
+});
 test("Go takes the ready opener directly and keeps Auto active @flow @fixture", async ({ page }, info) => {
   await page.goto("/playwright/event-operator");
   const go = page.getByRole("button", { name: "Go", exact: true });
@@ -49,6 +63,7 @@ test("failed commands, expired observations and revoked permissions never imply 
 });
 test("stopped broadcast starts a chosen destination without claiming observed live output @flow @fixture",async({page},info)=>{
  await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"End session",exact:true}).click();await expect(page.getByLabel("Primary output",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Start",exact:true}).click();await expect(page.getByLabel("Started output")).toHaveText("primary");await details(page);await expect(page.getByText("Observed output",{exact:true}).locator("..")).toContainText("Starting");
+ await expect(page.getByText("Slate starts", { exact: false })).toHaveCount(0);
  const health=page.getByRole("heading",{name:"Output health",exact:true}).locator("..");
  await expect(health.getByText("Twitch",{exact:true}).locator("..")).toContainText("Unknown");
  await expect(health.getByText("VRCDN",{exact:true}).locator("..")).toContainText("starting");
