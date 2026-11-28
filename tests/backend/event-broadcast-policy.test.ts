@@ -114,3 +114,34 @@ for (const [name, overrides, expected] of [
     assert.deepEqual(decideHandoff(input({ observationNow: 20_000, evidence: decodedZero, nextReadiness: { slotKey: 'set-b', sourceId: 'dj', observedAt: 20_000, ready: true }, policy: effectiveBroadcastPolicy(undefined), ...overrides })), expected);
   });
 }
+
+test("SmartAdvance requires sustained silence in the window and a progressing successor", () => {
+  const endAt = 600_000;
+  const nextSlot = { ...next, sourceId: "next-dj", startAt: endAt, endAt: 900_000 };
+  const readiness = { slotKey: nextSlot.slotKey, sourceId: nextSlot.sourceId, observedAt: 20_000, ready: true, progressing: true };
+  const decide = (overrides = {}) => decideHandoff(input({
+    scheduleNow: endAt - 240_000,
+    observationNow: 20_000,
+    current: { ...current, endAt },
+    next: nextSlot,
+    evidence: decodedZero,
+    nextReadiness: readiness,
+    policy: effectiveBroadcastPolicy(undefined),
+    ...overrides,
+  }));
+  const take = { kind: "switch", slotKey: nextSlot.slotKey, reason: "silence" };
+  const warm = { kind: "prepare", slotKey: nextSlot.slotKey };
+  assert.deepEqual(decide({ scheduleNow: endAt - 300_001 }), { kind: "stay" });
+  assert.deepEqual(decide({ scheduleNow: endAt - 285_001 }), warm);
+  assert.deepEqual(decide({ scheduleNow: endAt - 285_000 }), take);
+  assert.deepEqual(decide({ evidence: { ...decodedZero, silenceSince: 5001 } }), warm);
+  assert.deepEqual(decide({ nextReadiness: undefined }), warm);
+  assert.deepEqual(decide({ nextReadiness: { ...readiness, progressing: false } }), warm);
+  assert.deepEqual(decide({ nextReadiness: { ...readiness, observedAt: 17_999 } }), warm);
+  assert.deepEqual(decide({ mode: "manual" }), { kind: "stay" });
+  assert.deepEqual(decide({ scheduleNow: endAt + 30_000, nextReadiness: undefined }), warm);
+  assert.deepEqual(decide({ scheduleNow: endAt + 30_000, nextReadiness: { ...readiness, progressing: false } }), { kind: "stay" });
+  assert.deepEqual(decide({ scheduleNow: endAt + 30_000 }), take);
+  assert.deepEqual(decide({ next: { ...nextSlot, startAt: endAt + 600_000 } }), { kind: "stay" });
+  assert.deepEqual(decide({ next: { ...nextSlot, sourceId: current.sourceId }, nextReadiness: { ...readiness, sourceId: current.sourceId } }), { kind: "stay" });
+});

@@ -23,7 +23,7 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
     const path = join(directory, 'program.ts'), file = createWriteStream(path);
     const begun = Date.now(), events = [], children = new Set(), samples = [];
     let renderer, worker, poll, watchdog, bytes = 0, active = true, sequence = 0, commands = [], aStartedAt, bEnabled = true;
-    let factoryThreshold, positive, encodedBAt, blueOutputSecond;
+    let factoryThreshold, positive, encodedBAt, blueOutputSecond, offlineOutputSecond;
     const config = { sessionDeadline: begun + 110_000, mode: 'automatic', policy: { silence: { thresholdDb, durationMs: 15_000 } }, outputId: 'sink', outputs: [{ id: 'sink' }], sources: ['a', 'b'].map(id => ({ id, type: 'vrcdn_link', publicUrl: `https://stream.vrcdn.live/live/${id}.live.ts` })), slots: [{ slotKey: 'a', sourceId: 'a', startAt: begun - 60_000, endAt: begun + 5000, available: true }, { slotKey: 'b', sourceId: 'b', startAt: begun + 5000, available: true }] };
     const record = (scenario, extra = {}) => { const event = { scenario, elapsedMs: Date.now() - begun, ...extra }; events.push(event); console.log(JSON.stringify(event)); };
     const observation = id => renderer?.getInputs().find(i => i.source.sourceId === id)?.getObservation();
@@ -108,9 +108,8 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
             assert(Date.now() - aStartedAt < 28_000, 'quiet control ends before pause');
             assert(observation('a').audioLevelDb > thresholdDb);
             record('quiet-minus81-retained-after-boundary', { afterBoundaryMs: Date.now() - config.slots[1].startAt, decodedLevelDb: observation('a').audioLevelDb });
-            // Accumulated silence before eligibility is valid evidence, but cannot
-            // bypass the authored boundary. It may qualify immediately later.
-            config.slots[0].endAt = config.slots[1].startAt = begun + 100_000;
+            // Accumulated silence cannot take the next feed outside the five-minute window.
+            config.slots[0].endAt = config.slots[1].startAt = begun + 420_000;
             await until(() => observation('a')?.silenceSince !== undefined && performance.now() - observation('a').silenceSince > 7000, 22_000);
             record('short-pause-retained', { evidence: observation('a') });
             await until(() => observation('a')?.audioLevelDb > -40, 10_000);
@@ -119,7 +118,7 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
             record('audible-burst-resets-continuous-silence', { evidence: observation('a') });
             await until(() => observation('a')?.silenceSince !== undefined && performance.now() - observation('a').silenceSince >= 15_000, 24_000);
             await stay(1000);
-            record('qualified-zero-before-boundary-retained', { evidence: observation('a') });
+            record('qualified-zero-before-window-retained', { evidence: observation('a') });
             // No successor and final-slot cases must retain a healthy silent A.
             const successor = config.slots.pop();
             config.slots[0].endAt = begun;
@@ -130,9 +129,13 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
             record('disabled-successor-zero-retained');
             bEnabled = false;
             config.slots[1].available = true;
-            await stay(1200);
+            config.slots[0].endAt = config.slots[1].startAt = Date.now() + 120_000;
+            const offlineStartMs = renderer.getState().outputMs;
+            await stay(3500);
             assert(!observation('b')?.ready);
-            record('unready-successor-zero-retained');
+            assert(performance.now() - observation('a').silenceSince >= 15_000);
+            offlineOutputSecond = (offlineStartMs + renderer.getState().outputMs) / 2000;
+            record('offline-successor-zero-retained', { offlineOutputSecond });
             await command('hold_current');
             bEnabled = true;
             await stay(1200);
@@ -140,16 +143,13 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
             record('manual-current-zero-retained');
             // Return to auto keeps A's decoder and its measured interval. Slate
             // is checked after the positive handoff to avoid restarting A here.
-            config.slots[0].endAt = config.slots[1].startAt = begun + 100_000;
+            config.slots[0].endAt = config.slots[1].startAt = Date.now() + 120_000;
             await command('set_automatic_mode');
-            await until(() => renderer.getState().renderedSourceId === 'a' && observation('b')?.ready);
-            await until(() => observation('a')?.silenceSince !== undefined && performance.now() - observation('a').silenceSince >= 15_000, 21_000);
-            assert.equal(positive, undefined);
-            config.slots[0].endAt = config.slots[1].startAt = Date.now() - 100;
-            await until(() => renderer.getState().renderedSourceId === 'b');
+            await until(() => renderer.getState().renderedSourceId === 'b', 21_000);
             encodedBAt = Date.now();
             const blueStartOutputMs = renderer.getState().outputMs;
-            assert(positive.selectedAt >= positive.eligibleAt);
+            assert(positive.selectedAt < positive.eligibleAt);
+            assert(positive.eligibleAt - positive.selectedAt <= 300_000);
             await stay(6000, 'b');
             blueOutputSecond = (blueStartOutputMs + renderer.getState().outputMs) / 2000;
             record('encoded-positive-silence-handoff', { ...positive, encodedBAt, blueOutputSecond });
@@ -178,6 +178,9 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
     const rgb = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(blueOutputSecond), '-i', path, '-frames:v', '1', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
     assert.equal(rgb.length, 3);
     assert(rgb[2] > rgb[0] + 100, 'positive encoded output window is blue source B');
+    const offlineRgb = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(offlineOutputSecond), '-i', path, '-frames:v', '1', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    assert.equal(offlineRgb.length, 3);
+    assert(offlineRgb[0] > offlineRgb[2] + 100, 'output is still red source A with the next feed offline');
     const finalRgb = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-ss', String(renderer.getState().outputMs / 1000 - 0.5), '-frames:v', '1', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
     assert.equal(finalRgb.length, 3);
     assert(Math.abs(finalRgb[0] - finalRgb[2]) < 10, 'final encoded output is neutral hold slate');
@@ -186,7 +189,7 @@ export async function runSilenceProof({ receiptPath, thresholdDb = -90 } = {}) {
     assert(levels.quietMinus81.min > -90);
     assert(levels.digitalZero.max < thresholdDb);
     const media = await readFile(path);
-    const receipt = { profile: QUALITY_PROFILES['480p30'], candidate: config.policy.silence, factoryThreshold, elapsedMs: Date.now() - begun, recordingBytes: (await stat(path)).size, mediaSha256: createHash('sha256').update(media).digest('hex'), ffmpegVersion: execFileSync('ffmpeg', ['-version'], { encoding: 'utf8' }).split('\n')[0], levels, packets, positiveFrameSecond: blueOutputSecond, positiveEncodedRgb: [...rgb], finalEncodedRgb: [...finalRgb], events, limits: 'Synthetic conservative AAC/MPEGTS calibration only. No production-resolution capacity claim, observed musical false-positive rate, hosted Convex authority, provider acceptance, reconnect/frozen-PTS or delayed-event-loop proof. Media is temporary; receipt retains hashes and measurements.' };
+    const receipt = { profile: QUALITY_PROFILES['480p30'], candidate: config.policy.silence, factoryThreshold, elapsedMs: Date.now() - begun, recordingBytes: (await stat(path)).size, mediaSha256: createHash('sha256').update(media).digest('hex'), ffmpegVersion: execFileSync('ffmpeg', ['-version'], { encoding: 'utf8' }).split('\n')[0], levels, packets, offlineOutputSecond, offlineEncodedRgb: [...offlineRgb], positiveFrameSecond: blueOutputSecond, positiveEncodedRgb: [...rgb], finalEncodedRgb: [...finalRgb], events, limits: 'Synthetic conservative AAC/MPEGTS calibration only. No production-resolution capacity claim, observed musical false-positive rate, hosted Convex authority, provider acceptance, reconnect/frozen-PTS or delayed-event-loop proof. Media is temporary; receipt retains hashes and measurements.' };
     if (receiptPath) await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
     console.log(JSON.stringify({ result: 'passed', receiptPath, ...receipt }));
     return receipt;
