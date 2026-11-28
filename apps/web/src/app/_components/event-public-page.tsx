@@ -3,7 +3,7 @@ import { inferLineupEnds } from "@vrdex/api-contracts";
 import { useQuery } from "convex/react";
 import { ArrowUp, ChevronRight, ExternalLink, MapPin } from "lucide-react";
 import Link from "next/link";
-import { type CSSProperties, useId, useState } from "react";
+import { Fragment, type CSSProperties, useId, useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { EventContributionControls } from "../events/event-contribution-controls";
@@ -634,12 +634,20 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
                   ))}
                   {sourceUrl ? (
                     <a className={locationLinkClassName} href={sourceUrl.href} rel="noreferrer" target="_blank">
-                      <span className="flex items-start gap-2">
-                        <span className={cn(actionLabelClassName, "font-semibold", hasWorlds && "text-foreground decoration-border-strong")}>{sourceUrl.hostname}</span>
-                        <ExternalLink aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-strong" />
+                      <span className={cn(actionLabelClassName, "font-semibold", hasWorlds && "text-foreground decoration-border-strong")}>
+                        {sourceUrl.hostname.split(/(?<=\.)/).map((part, index) => (
+                          <Fragment key={index}>
+                            {index > 0 && <wbr />}
+                            {part}
+                          </Fragment>
+                        ))}
                       </span>
                       <span className={cn(actionMetaClassName, "max-sm:mt-0.5")}>
-                        {event.source.label} · Reference link
+                        {event.source.label} ·{" "}
+                        <span className="whitespace-nowrap">
+                          Reference link
+                          <ExternalLink aria-hidden="true" className="ms-1 inline size-3 align-text-bottom text-accent-strong" />
+                        </span>
                       </span>
                     </a>
                   ) : null}

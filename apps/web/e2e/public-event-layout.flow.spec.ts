@@ -9,8 +9,8 @@ const sparseSlug = "playwright-date-only-sparse-guest";
 const posterlessSlug = "playwright-watch-without-poster-guest";
 const watchTime = new Date("2025-01-01T12:00:00Z");
 
-async function renderedTimeLines(time: Locator) {
-  return time.evaluate((element) => {
+async function renderedTextLines(text: Locator) {
+  return text.evaluate((element) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const rowOffsets = new Map<number, [number, number]>();
@@ -257,6 +257,7 @@ test("listed events order visitor links on mobile and group context beside the p
   await expect(world).toHaveAttribute("href", "/playwright-neon-harbor");
   await expect(reference).toHaveAttribute("href", "https://example.invalid/events/afterglow-harbor-sessions");
   await expect(reference).toHaveAttribute("target", "_blank");
+  expect(await renderedTextLines(reference.getByText("example.invalid", { exact: true }))).toEqual(["example.invalid"]);
 
   for (const link of [world, reference, host]) {
     await expect(link).toBeInViewport({ ratio: 1 });
@@ -379,7 +380,7 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
           } else {
             expect(actionsBox.y + actionsBox.height).toBeLessThan(timeBox.y);
           }
-          const lines = await renderedTimeLines(time);
+          const lines = await renderedTextLines(time);
           expect(lines).not.toContain("UTC");
           expect(lines).not.toContain("PST");
           expect(lines).not.toContain("TBA");
