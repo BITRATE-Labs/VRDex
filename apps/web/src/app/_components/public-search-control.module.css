@@ -98,6 +98,7 @@
   .entrySearch [role="option"] > :first-child > :first-child {
     width: 32px;
     height: 32px;
+    font-size: 16px;
   }
 
   .entrySearch [role="option"] > :nth-child(2) > span,
