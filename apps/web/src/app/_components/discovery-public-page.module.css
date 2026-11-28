@@ -118,10 +118,23 @@
   }
 }
 
+.searchFilter {
+  position: relative;
+}
+
 .searchFilter:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.searchFilter:focus-visible::after {
+  /* Keep the focus outline clear of the selected category underline. */
+  content: "";
+  position: absolute;
+  inset: 0 0 2px;
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
-  box-shadow: none;
+  pointer-events: none;
 }
 
 @media (forced-colors: active) {
@@ -142,7 +155,7 @@
     border-bottom-color: LinkText;
   }
 
-  .searchFilter:focus-visible {
+  .searchFilter:focus-visible::after {
     outline-color: Highlight;
   }
 }
