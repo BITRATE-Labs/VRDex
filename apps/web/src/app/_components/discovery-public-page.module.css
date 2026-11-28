@@ -57,12 +57,14 @@
     height: 44px;
   }
 
+  .intro .searchForm > button[type="submit"],
   .standardSearch .searchForm > button[type="submit"] {
     --foreground: var(--inverse);
     background: var(--accent);
     border-color: transparent;
   }
 
+  .intro .searchForm > button[type="submit"]:hover,
   .standardSearch .searchForm > button[type="submit"]:hover {
     background: var(--accent-strong);
   }

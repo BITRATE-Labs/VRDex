@@ -135,6 +135,29 @@
 }
 
 @container public-search (width < 9rem) {
+  .entrySearch:has([role="listbox"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entrySearch:has([role="listbox"]) > div {
+    display: contents;
+  }
+
+  .entrySearch:has([role="listbox"]) > div > :first-child {
+    grid-row: 1;
+  }
+
+  .entrySearch:has([role="listbox"]) > button[type="submit"] {
+    grid-row: 2;
+  }
+
+  .entrySearch > div > :has(> [role="listbox"]) {
+    position: static;
+    grid-row: 3;
+    margin-top: 0;
+  }
+
   .entrySearch [role="listbox"] {
     max-height: clamp(4rem, calc(100dvh - 14rem), 24rem);
   }

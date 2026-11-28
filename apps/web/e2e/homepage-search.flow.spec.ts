@@ -160,6 +160,10 @@ test("Home keeps the first enlarged suggestion and View all results in view @flo
   await expect(options).toHaveCount(titles.length);
   await expect(options.first()).toBeInViewport({ ratio: 1 });
   await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => viewAll.evaluate((link) => {
+    const form = link.closest("form");
+    return Boolean(form && form.getBoundingClientRect().bottom >= link.getBoundingClientRect().bottom);
+  })).toBe(true);
 
   await input.press("ArrowDown");
   await input.press("ArrowDown");
