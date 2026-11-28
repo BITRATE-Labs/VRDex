@@ -257,6 +257,27 @@ test("Search identifies the applied query when the draft differs @flow @fixture"
   await expect(caption).toHaveCSS("position", "absolute");
 });
 
+test("Search category Enter keeps focus and the next category in tab order @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/search?q=Afterglow");
+  await waitForPublicSearchHydration(page);
+  const categories = page.getByRole("navigation", { name: "Entity type" });
+  const events = categories.getByRole("link", { name: "Events", exact: true });
+  const people = categories.getByRole("link", { name: "People", exact: true });
+
+  await events.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=Afterglow&type=event$/);
+  await expect(events).toHaveAttribute("aria-current", "page");
+  await expect(events).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(people).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=Afterglow&type=person$/);
+  await expect(people).toHaveAttribute("aria-current", "page");
+  await expect(people).toBeFocused();
+});
+
 test("Search recovers from empty Events with the same query and preserves history @flow @fixture", async ({ page }) => {
   await page.goto("/search");
   await waitForPublicSearchHydration(page);

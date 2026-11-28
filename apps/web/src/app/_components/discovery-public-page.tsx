@@ -788,6 +788,7 @@ export function SearchResultsPage({
                 return (
                   <Link
                     aria-current={active ? "page" : undefined}
+                    data-search-filter
                     className={cn(
                       buttonVariants({ size: "sm", variant: "ghost" }),
                       styles.searchFilter,

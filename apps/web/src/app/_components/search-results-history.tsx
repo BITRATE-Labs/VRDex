@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 const disclosureKey = "vrdexSearchDisclosures";
@@ -22,6 +22,7 @@ function readOpenDisclosures(): string[] {
 
 export function SearchResultsHistory({ children }: { children: ReactNode }) {
   const resultsRef = useRef<HTMLElement>(null);
+  const router = useRouter();
   const searchParams = useSearchParams();
   const previousSearch = useRef<string | null>(null);
   const pendingFocus = useRef<{ href: string; search: string } | null>(null);
@@ -78,10 +79,17 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
       const link = event.target instanceof Element ? event.target.closest("a") : null;
       if (!link || link.origin !== location.origin || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       // A link can leave before a pending native toggle event is delivered.
-      const keyboardResult = event.isTrusted && event.detail === 0 && link.matches(resultSelector);
+      const keyboard = event.isTrusted && event.detail === 0;
+      const keyboardResult = keyboard && link.matches(resultSelector);
       const href = keyboardResult ? link.href : null;
       pendingFocus.current = href === null ? null : { href, search: mountedSearch };
       save(href);
+
+      if (keyboard && link.hasAttribute("data-search-filter")) {
+        // Keep focus on the category through Next’s in-place results update.
+        event.preventDefault();
+        router.push(link.pathname + link.search + link.hash, { scroll: false });
+      }
     };
 
     const saveBeforePageExit = () => {
@@ -113,7 +121,7 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
       window.removeEventListener("pagehide", saveBeforePageExit);
       window.removeEventListener("pageshow", restoreCachedPage);
     };
-  }, [children, searchParams]);
+  }, [children, router, searchParams]);
 
   return <section aria-describedby="search-results-query" aria-label="Search results" className="space-y-3 sm:space-y-5" ref={resultsRef}>{children}</section>;
 }
