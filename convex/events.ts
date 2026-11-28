@@ -2515,6 +2515,7 @@ export const getEventMediaControlStatus = query({
 
     if (program === null) {
       return {
+        openingSource: undefined,
         twitchAccounts: canControl ? listTwitchOutputAccounts(event.communityProfileId) : [],
         eventTitle: event.title,
         serverNow,

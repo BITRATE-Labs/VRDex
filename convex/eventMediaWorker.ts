@@ -126,7 +126,7 @@ export const acquireSession = mutation({
                 await ctx.db.patch(session._id, {committedIntent:{kind:"slate"},intentSequence:sequence,resumeSource:undefined,updatedAt:now});
                 await ctx.db.insert("eventMediaAuditEvents",{programId:program._id,eventId:event._id,sessionId:session._id,sourceId:interrupted._id,actorSurface:"worker",action:"direct_media_recovery_held",createdAt:now});
             }
-            await ctx.db.patch(session._id, { workerId: args.workerId, epoch, acquiredAt, leaseExpiresAt: expiresAt, status: "starting", resourceSnapshot:undefined, resourceObservedAt:undefined, programObservedAt:undefined, observedOutputMs:undefined, observedSourceRevision:undefined, observedSlotKey:undefined, outputHealthObservedAt:undefined, outputHealth:[], updatedAt: now });
+            await ctx.db.patch(session._id, { workerId: args.workerId, epoch, acquiredAt, leaseExpiresAt: expiresAt, status: "starting", resourceSnapshot:undefined, resourceObservedAt:undefined, programObservedAt:undefined, openingReady:undefined, observedOutputMs:undefined, observedSourceRevision:undefined, observedSlotKey:undefined, outputHealthObservedAt:undefined, outputHealth:[], updatedAt: now });
             await ctx.db.insert("eventMediaAuditEvents", { programId: program._id, eventId: args.eventId, sessionId: session._id, actorSurface: "worker", action: "worker_session_acquired", privateSummary: `Epoch ${epoch}.`, createdAt: now });
         }
         return { ...lease(session, epoch, acquiredAt, expiresAt), configuration: await configuration(ctx, {...found,session:(await ctx.db.get(session._id))!}) };

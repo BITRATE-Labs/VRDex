@@ -397,6 +397,8 @@ export function createOperatorControl({
       });
       return;
     }
+    const currentUrl = config.sources.find((source) => source.id === current?.sourceId)?.publicUrl;
+    const nextUrl = config.sources.find((source) => source.id === next?.sourceId)?.publicUrl;
     const decision = decideHandoff({
       scheduleNow: context.scheduleNow,
       observationNow: clock(),
@@ -406,6 +408,7 @@ export function createOperatorControl({
       next,
       evidence: currentEvidence,
       nextReadiness: nextEvidence,
+      sharesFeed: !!currentUrl && currentUrl === nextUrl,
       policy: {
         ...config.policy,
         ...(config.policy.silence?.thresholdDb !== silenceThresholdDb
