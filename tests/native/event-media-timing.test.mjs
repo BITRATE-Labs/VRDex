@@ -530,42 +530,30 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
         Number.isSafeInteger(row.pts) && Number.isSafeInteger(row.samples),
     ),
   );
-});
-test("real decoder smooths recurring AAC timestamp gaps without treating padding as DJ silence", async (t) => {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { execFileSync } = await import("node:child_process");
-  const { setTimeout: sleep } = await import("node:timers/promises");
-  const { createInputSupervisor } = await import("../../workers/restream/input-supervisor.mjs");
-  const directory = await mkdtemp(join(tmpdir(), "event-audio-clock-"));
-  let input;
-  t.after(async () => {
-    await input?.stop();
-    await rm(directory, { recursive: true, force: true });
-  });
-  const path = join(directory, "clock.ts");
+
+  await input.stop();
+  const jitteredPath = join(directory, "clock.ts");
   execFileSync("ffmpeg", [
     "-hide_banner", "-loglevel", "error",
     "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30",
     "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000",
     "-t", "4", "-af", "asetpts=PTS+floor(N/1024)*2",
     "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
-    "-muxdelay", "0", "-f", "mpegts", path,
+    "-muxdelay", "0", "-f", "mpegts", jitteredPath,
   ], { timeout: 15000, stdio: "ignore" });
 
   input = createInputSupervisor({
-    source: { slotKey: "clock", sourceId: "clock", url: path },
+    source: { slotKey: "clock", sourceId: "clock", url: jitteredPath },
     quality: { width: 64, height: 48, frameRate: 30 },
     silenceThresholdDb: -50,
   });
   input.start();
-  const deadline = performance.now() + 5000;
+  const clockDeadline = performance.now() + 5000;
   let ranges;
   do {
     await sleep(20);
     ranges = input.buffer.audioRanges();
-  } while (performance.now() < deadline && (
+  } while (performance.now() < clockDeadline && (
     ranges.length < 8 || input.buffer.audioSamplesReceived < 60000 ||
     !input.getObservation().analysisActive
   ));
