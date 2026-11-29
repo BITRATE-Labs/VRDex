@@ -3,7 +3,13 @@ import { fixtureNow } from "../src/app/playwright/event-operator/fixture-state";
 import path from "node:path";
 // These routes use production components with explicit transport/authority fixtures.
 test.beforeEach(async ({page})=>{await page.route("**/operate/status?*",route=>route.fulfill({json:{}}));});
-async function confirm(page:Page,label:string){await expect(page.getByRole("dialog")).toBeVisible();await page.getByRole("dialog").getByRole("button",{name:label,exact:true}).click();}
+function confirmation(page: Page) {
+  return page.locator('dialog[aria-labelledby="broadcast-change-title"]');
+}
+async function confirm(page: Page, label: string) {
+  await expect(confirmation(page)).toBeVisible();
+  await confirmation(page).getByRole("button", { name: label, exact: true }).click();
+}
 async function details(page:Page){const summary=page.getByText("Broadcast details",{exact:true});if(!await page.getByText("Observed output",{exact:true}).isVisible())await summary.click();}
 async function next(page:Page){await page.getByRole("button",{name:"Next DJ: Aurora",exact:true}).click();await confirm(page,"Next DJ: Aurora");}
 test("anonymous operator route redirects before private content @flow @fixture",async({page})=>{
@@ -54,20 +60,53 @@ test("Stop and Cut remain available during a slow command, all live changes conf
  await expect(page.getByRole("button",{name:"Cut to slate",exact:true})).toBeEnabled();await expect(page.getByRole("button",{name:"Stop",exact:true})).toBeEnabled();
  await page.getByRole("button",{name:"Cut to slate",exact:true}).click();await confirm(page,"Hold slate");
  await page.getByRole("button",{name:"Stop",exact:true}).click();await page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true}).click();
- await expect(page.getByRole("dialog")).toHaveCount(0);await page.getByRole("button",{name:"Stop",exact:true}).click();await confirm(page,"Stop broadcast");await expect(page.getByText("Stopping",{exact:true})).toBeVisible();
+ await expect(page.getByRole("dialog")).toHaveCount(0);await page.getByRole("button",{name:"Stop",exact:true}).click();await confirm(page,"Stop broadcast");await expect(page.locator("header").getByRole("status")).toHaveText("Stopping");
 });
 test("failed commands, expired observations and revoked permissions never imply live success @flow @fixture",async({page})=>{
  await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"Fail commands",exact:true}).click();await next(page);await expect(page.getByText("Command failed",{exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Stale observation",exact:true}).click();await details(page);await expect(page.getByText("Observed output",{exact:true}).locator("..")).toContainText("Unknown");
+ await page.getByRole("button",{name:"Stale observation",exact:true}).click();await details(page);await expect(page.getByText("Observed output",{exact:true}).locator("..")).toContainText("Output unconfirmed");
  await page.getByRole("button",{name:"Revoke capability",exact:true}).click();await expect(page.getByRole("button",{name:"Stop",exact:true})).toBeDisabled();await expect(page.getByRole("button",{name:"Cut to slate",exact:true})).toBeDisabled();await expect(page.getByRole("link",{name:"Host view",exact:true})).toBeVisible();
 });
 test("stopped broadcast starts a chosen destination without claiming observed live output @flow @fixture",async({page},info)=>{
  await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"End session",exact:true}).click();await expect(page.getByLabel("Primary output",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Start",exact:true}).click();await expect(page.getByLabel("Started output")).toHaveText("primary");await details(page);await expect(page.getByText("Observed output",{exact:true}).locator("..")).toContainText("Starting");
  await expect(page.getByText("Slate starts", { exact: false })).toHaveCount(0);
  const health=page.getByRole("heading",{name:"Output health",exact:true}).locator("..");
- await expect(health.getByText("Twitch",{exact:true}).locator("..")).toContainText("Unknown");
- await expect(health.getByText("VRCDN",{exact:true}).locator("..")).toContainText("starting");
+ await expect(health.getByText("Twitch",{exact:true}).locator("..")).toContainText("No output report");
+ await expect(health.getByText("VRCDN",{exact:true}).locator("..")).toContainText("Starting");
  await page.screenshot({path:info.outputPath("operator-primary-starting.png"),fullPage:true});
+});
+
+test("checks only the selected feed when asked to check a saved input @flow @fixture", async ({ page }, info) => {
+  const requests: string[][] = [];
+  await page.route("**/operate/status?*", route => {
+    const ids = new URL(route.request().url()).searchParams.get("ids")?.split(",") ?? [];
+    requests.push(ids);
+    return route.fulfill({ json: ids.includes("source-custom")
+      ? { "twitch:custom": { state: "live", observedAt: fixtureNow } }
+      : {} });
+  });
+  await page.goto("/playwright/event-operator?moreInputs=1");
+  const custom = page.getByRole("article", { name: "Custom", exact: true });
+  const customStatus = custom.getByRole("button", { name: "Custom feed status: Not checked" });
+  await expect(customStatus).toBeVisible();
+  await expect(custom.getByText("Not checked", { exact: true })).toBeHidden();
+  await customStatus.focus();
+  await expect(custom.getByText("Not checked", { exact: true })).toBeVisible();
+  await expect.poll(() => requests.flat()).toContain("source-aurora");
+  expect(requests.flat()).not.toContain("source-custom");
+  await custom.getByRole("button", { name: "Check feed for Custom", exact: true }).click();
+  await expect(custom.getByRole("button", { name: "Custom feed status: Live" })).toBeVisible();
+  expect(requests).toContainEqual(["source-custom"]);
+  await custom.screenshot({ path: info.outputPath("operator-saved-feed-check.png") });
+  const lastInput = page.getByRole("article", { name: "Extra 12", exact: true });
+  await lastInput.scrollIntoViewIfNeeded();
+  await expect(lastInput.getByRole("button", { name: "Extra 12 feed status: Not checked" })).toBeInViewport();
+  expect(requests.flat()).not.toContain("source-extra-12");
+  expect(requests.flat()).not.toContain("source-extra-1");
+
+  await page.getByRole("button", { name: "Observe live", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Next DJ: Extra 1", exact: true })).toBeVisible();
+  await expect.poll(() => requests.at(-1)).toEqual(["source-aurora", "source-extra-1"]);
 });
 
 test("direct video status follows fresh worker evidence and clears after Stop @flow @fixture",async({page},info)=>{
@@ -118,22 +157,23 @@ test("an on-air input keeps its fresh provider failure visible @flow @fixture",a
  await page.route("**/operate/status?*",route=>route.fulfill({json:{"vrcdn:aurora":{state:"offline",observedAt:fixtureNow}}}));
  await page.goto("/playwright/event-operator");
  const source=page.getByRole("article",{name:"Aurora",exact:true});
- await expect(source.getByText("Offline",{exact:true})).toBeVisible();
+ await expect(source.getByRole("button",{name:"Aurora feed status: Offline"})).toBeVisible();
  await source.getByRole("button",{name:"Take Aurora",exact:true}).click();await confirm(page,"Put Aurora on air");
  await details(page);
  await expect(page.getByText("Observed output",{exact:true}).locator("..")).toContainText("Aurora");
+ await expect(source.getByRole("button",{name:"Aurora feed status: Offline"})).toBeVisible();
+ await source.getByRole("button",{name:"Aurora feed status: Offline"}).focus();
  await expect(source.getByText("Offline",{exact:true})).toBeVisible();
- await expect(source.getByText("Offline",{exact:true})).toHaveCSS("text-transform","none");
  await page.screenshot({path:info.outputPath("operator-offline-input.png"),fullPage:true});
 });
 test("replacing or removing live inputs requires confirmation and quality applies next start @flow @fixture",async({page})=>{
- await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"Replace Custom",exact:true}).click();await page.getByLabel("Source label",{exact:true}).fill("Replacement");await page.getByLabel("Video or stream link",{exact:true}).fill("https://www.twitch.tv/replacement");await page.getByRole("button",{name:"Replace source",exact:true}).click();await expect(page.getByRole("article",{name:"Replacement",exact:true})).toHaveCount(0);await confirm(page,"Replace source");
+ await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"Replace Custom",exact:true}).click();await expect(page.getByRole("dialog",{name:"Replace Custom"})).toBeInViewport();await page.getByLabel("Source label",{exact:true}).fill("Replacement");await page.getByLabel("Video or stream link",{exact:true}).fill("https://www.twitch.tv/replacement");await page.getByRole("button",{name:"Replace source",exact:true}).click();await expect(page.getByRole("article",{name:"Replacement",exact:true})).toHaveCount(0);await confirm(page,"Replace source");
  const source=page.getByRole("article",{name:"Replacement",exact:true});await expect(source).toBeVisible();await source.getByRole("button",{name:"Remove Replacement",exact:true}).click();await confirm(page,"Remove source");await expect(source).toHaveCount(0);
  await page.getByText("Stream settings",{exact:true}).click();await page.getByRole("combobox",{name:"Resolution",exact:true}).selectOption("720");await page.getByRole("combobox",{name:"Audio bitrate",exact:true}).selectOption("320");await page.getByRole("button",{name:"Save settings",exact:true}).click();await expect(page.getByText("Next start",{exact:true}).locator("..")).toContainText("720p30 · 320 kbps");await expect(page.getByText("Active",{exact:true}).first().locator("..")).toContainText("720p30");
 });
 test("custom source validates links, supports direct video, and removal confirms @flow @fixture",async({page})=>{
  await page.goto("/playwright/event-operator");await page.getByText("Add input",{exact:true}).click();await page.getByLabel("Source label",{exact:true}).fill("New source");await page.getByLabel("Video or stream link",{exact:true}).fill("https://example.invalid/private");await page.getByRole("button",{name:"Add source",exact:true}).click();await expect(page.getByText("Save failed",{exact:true})).toBeVisible();
- await page.getByLabel("Video or stream link",{exact:true}).fill("https://media.example.com/open-decks.mp4");await page.getByRole("button",{name:"Add source",exact:true}).click();const source=page.getByRole("article",{name:"New source",exact:true});await expect(source.getByRole("link",{name:"Open",exact:true})).toHaveAttribute("href","https://media.example.com/open-decks.mp4");await source.getByRole("button",{name:"Remove New source",exact:true}).click();await confirm(page,"Remove source");await expect(source).toHaveCount(0);
+ await page.getByLabel("Video or stream link",{exact:true}).fill("https://media.example.com/open-decks.mp4");await page.getByRole("button",{name:"Add source",exact:true}).click();const source=page.getByRole("article",{name:"New source",exact:true});await expect(source.getByRole("button",{name:"Copy New source",exact:true})).toBeVisible();await source.getByRole("button",{name:"Remove New source",exact:true}).click();await confirm(page,"Remove source");await expect(source).toHaveCount(0);
 });
 
 test("cancelled and rejected live replacements retain the draft until a successful save @flow @fixture",async({page})=>{
@@ -141,13 +181,13 @@ test("cancelled and rejected live replacements retain the draft until a successf
  await page.getByRole("button",{name:"Replace Custom",exact:true}).click();
  const label=page.getByLabel("Source label",{exact:true}),url=page.getByLabel("Video or stream link",{exact:true});
  await label.fill("Retained draft");await url.fill("https://www.twitch.tv/replacement");
- await page.getByRole("button",{name:"Replace source",exact:true}).click();await page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true}).click();
+ await page.getByRole("button",{name:"Replace source",exact:true}).click();await confirmation(page).getByRole("button",{name:"Cancel",exact:true}).click();
  await expect(label).toHaveValue("Retained draft");await expect(url).toHaveValue("https://www.twitch.tv/replacement");
  await page.getByRole("button",{name:"Replace source",exact:true}).click();await page.keyboard.press("Escape");await expect(label).toBeEnabled();
  await url.fill("https://example.invalid/private");await page.getByRole("button",{name:"Replace source",exact:true}).click();await confirm(page,"Replace source");
- await expect(page.getByText("Command failed",{exact:true})).toBeVisible();await expect(label).toHaveValue("Retained draft");await expect(url).toHaveValue("https://example.invalid/private");
+ await expect(page.getByRole("dialog",{name:"Replace Custom",exact:true}).getByRole("status")).toHaveText("Save failed");await expect(label).toHaveValue("Retained draft");await expect(url).toHaveValue("https://example.invalid/private");
  await url.fill("https://www.twitch.tv/replacement");await page.getByRole("button",{name:"Replace source",exact:true}).click();await confirm(page,"Replace source");
- await expect(page.getByRole("article",{name:"Retained draft",exact:true})).toBeVisible();await expect(label).toHaveValue("");await expect(url).toHaveValue("");
+ await expect(page.getByRole("article",{name:"Retained draft",exact:true})).toBeVisible();await expect(page.getByRole("dialog",{name:"Replace Custom"})).toBeHidden();
 });
 test.describe("mobile operator",()=>{test.use({viewport:devices["Pixel 7"].viewport,isMobile:true,hasTouch:true,deviceScaleFactor:devices["Pixel 7"].deviceScaleFactor});test("controls and diagnostics fit the viewport @flow @fixture",async({page},info)=>{
  await page.goto("/playwright/event-operator");await page.getByRole("button",{name:"Observe live",exact:true}).click();await details(page);await page.getByText("Diagnostics",{exact:true}).click();await expect(page.getByText("CPU",{exact:true})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:info.outputPath("operator-mobile.png"),fullPage:true});

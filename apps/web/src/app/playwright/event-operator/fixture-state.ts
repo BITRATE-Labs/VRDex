@@ -89,6 +89,14 @@ export function operatorFixture(): FixtureStatus {
     serverNow: fixtureNow,
     preShowStartAt: fixtureNow + 1_200_000,
     canControl: true,
+    nextSlot: {
+      slotId: fixtureId("eventSlots", "slot-a"),
+      position: 0,
+      startAt: fixtureNow,
+      displayLabel: "Aurora",
+      roleLabel: "DJ",
+      reviewState: "confirmed",
+    },
     outputConfigurationLocked: true,
     lineupSlots: [
       { id: fixtureId("eventSlots", "slot-a"), label: "Aurora", startAt: fixtureNow },

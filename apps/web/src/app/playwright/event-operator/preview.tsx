@@ -35,11 +35,23 @@ function fixtureQuery(ref:FunctionReference<"query">,args:Record<string,unknown>
 }
 Object.defineProperty(fixtureClient,"query",{value:async(ref:FunctionReference<"query">,args:Record<string,unknown>)=>fixtureQuery(ref,args)});
 Object.defineProperty(fixtureClient,"watchQuery",{value:(ref:FunctionReference<"query">,args:Record<string,unknown>)=>({localQueryResult:()=>fixtureQuery(ref,args),onUpdate:()=>()=>{},journal:()=>undefined})});
-export function EventOperatorFixture({ legacySettings = false, lineupAssignment = false }: { legacySettings?: boolean; lineupAssignment?: boolean }) {
-  const [status, setStatus] = useState<FixtureStatus>(() => legacySettings ? {
-    ...initial,
-    program: { ...initial.program, mediaSettings: { videoPreset: "480p60", audioBitrateKbps: 160 } },
-  } : lineupAssignment ? { ...initial, outputConfigurationLocked: false, sessions: [] } : initial);
+export function EventOperatorFixture({ legacySettings = false, lineupAssignment = false, moreInputs = false }: { legacySettings?: boolean; lineupAssignment?: boolean; moreInputs?: boolean }) {
+  const [status, setStatus] = useState<FixtureStatus>(() => {
+    if (legacySettings) return {
+      ...initial,
+      program: { ...initial.program, mediaSettings: { videoPreset: "480p60", audioBitrateKbps: 160 } },
+    };
+    if (lineupAssignment) return { ...initial, outputConfigurationLocked: false, sessions: [] };
+    if (moreInputs) return {
+      ...initial,
+      eventPath: "/playwright/event-operator",
+      sources: [...initial.sources, ...Array.from({ length: 12 }, (_, index) => ({
+        ...fixtureSource(`extra-${index + 1}`, `Extra ${index + 1}`),
+        ...(index === 0 ? { eventSlotId: fixtureId("eventSlots", "slot-late") } : {}),
+      }))],
+    };
+    return initial;
+  });
   const [count, setCount] = useState(0);
   const [preparationKeys, setPreparationKeys] = useState<string[]>([]);
   const [startedOutput, setStartedOutput] = useState("");
@@ -147,11 +159,15 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
       }));
     }, 800);
   }
+  const opener = status.sources[0];
+  const next = moreInputs && status.sessions[0]?.currentSourceId === opener.sourceId
+    ? status.sources.find(source => source.key === "extra-1") ?? opener
+    : opener;
   return (
     <ConvexProvider client={fixtureClient}>
       <EventOperatorControls
         status={status}
-        nextSource={{sourceId:status.sources[0].sourceId,key:status.sources[0].key,label:status.sources[0].label,revision:status.sources[0].revision}}
+        nextSource={{ sourceId: next.sourceId, key: next.key, label: next.label, revision: next.revision }}
         onPrepare={async(label,url,idempotencyKey)=>{
           setPreparationKeys(value=>[...value,idempotencyKey]);
           if(fail) throw Error("fixture failure");

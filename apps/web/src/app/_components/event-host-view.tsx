@@ -13,6 +13,7 @@ import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { eventDjTarget, type DjTarget } from "@/lib/event-dj-target";
 import { publicEventPath } from "@/lib/event-path";
 import {
+  feedStatusLabels,
   parseSourceObservations,
   reportedSourceState,
   type SourceObservation,
@@ -44,9 +45,11 @@ type HostSourceProps = {
   onPreview: () => void;
 };
 
+const hostFeedStatusLabels = { ...feedStatusLabels, live: "Live now", unavailable: "Unavailable" };
+
 function HostSource({ target, observation, now, selected, previewing, onPreview }: HostSourceProps) {
   const state = reportedSourceState(observation, now);
-  const status = state === "live" ? "Live now" : state === "offline" ? "Offline" : state === "unavailable" ? "Unavailable" : "Unknown";
+  const status = hostFeedStatusLabels[state];
   const previewUrl = target.questUrl;
   const twitchChannel = target.key.startsWith("twitch:") ? target.key.slice(7) : undefined;
 
@@ -159,7 +162,7 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
             <div className="flex flex-wrap items-center gap-2">
               {nextSource ? (
                 <>
-                  <span className={`mr-2 text-sm ${nextState === "live" ? "text-success" : "text-muted"}`}>Source: {nextState}</span>
+                  <span className={`mr-2 text-sm ${nextState === "live" ? "text-success" : "text-muted"}`}>{hostFeedStatusLabels[nextState ?? "unknown"]}</span>
                   {nextSource.pcUrl && nextSource.questUrl ? <>
                     <CopyValueRow actionOnly label="Next PC" value={nextSource.pcUrl} />
                     <CopyValueRow actionOnly label="Next Quest" value={nextSource.questUrl} />
