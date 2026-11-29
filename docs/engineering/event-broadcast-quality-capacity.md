@@ -51,8 +51,7 @@ publication fence.
 
 Every **Restream Local Checks** job builds the current production worker image
 and runs the full deterministic transport gate with network isolation. The
-46-case timing suite lives at `tests/native/event-media-timing.test.mjs`; its
-assertions are unchanged. The packaged owner runs that file alongside
+46-case timing suite lives at `tests/native/event-media-timing.test.mjs`. The packaged owner runs that file alongside
 `tests/backend/event-twitch-input.test.ts` (9 cases),
 `tests/backend/event-broadcast-renderer.test.ts` (22 cases), and
 `tests/scripts/event-capacity-output-contracts.test.mjs` (13 cases). These 90
@@ -226,7 +225,9 @@ The input decoder bounds soft audio clock correction to 120 samples per second
 at 48 kHz (0.25%). It smooths recurring AAC timestamp jitter before rendering
 and retains real dropouts. SmartAdvance measures the decoded source before
 clock correction, so playout padding cannot count as DJ silence. Source timing
-gaps of 80 ms or more restart the silence window.
+gaps of 20 ms or more restart the silence window. The decoder fills these
+larger gaps promptly to preserve A/V alignment. This change requires a rebuilt
+image and fresh transport, output and capacity qualification for promotion.
 
 The image also runs 22 renderer, 46 timestamp/PCM/assembler and 13 encoder/output-contract
 tests: 90 required Node outcomes in total (132 with the unchanged 42 Python cases).

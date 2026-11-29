@@ -131,7 +131,7 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   const decode = (pts: number, level = "-inf") => {
     decodeFrame(process, pts);
     process.stdio[6].write(
-      `frame:0 pts:${Math.round(pts * 48000)} pts_time:${pts}\nlavfi.astats.Overall.RMS_level=${level}\nlavfi.astats.Overall.Number_of_samples=1600.000000\n`,
+      `frame:0 pts:${Math.round(pts * 48000)} pts_time:${pts}\nlavfi.astats.Overall.Number_of_samples=1600.000000\nlavfi.astats.Overall.RMS_level=${level}\n`,
     );
   };
   decode(0);
@@ -164,6 +164,10 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   now = 2750;
   decode(0.55);
   assert.equal(input.getObservation().silenceSince, 2750, "a source timestamp gap restarts the silence window");
+  process.stdio[6].write("x".repeat(1025));
+  assert.equal(input.getObservation().analysisActive, false, "overflow fails closed for silence only");
+  assert.equal(input.getObservation().silenceSince, undefined);
+  assert.equal(input.getObservation().ready, true);
 
   await input.stop();
   assert.equal(input.getObservation().ready, false);

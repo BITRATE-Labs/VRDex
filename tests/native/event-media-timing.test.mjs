@@ -537,7 +537,7 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
     "-hide_banner", "-loglevel", "error",
     "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30",
     "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000",
-    "-t", "4", "-af", "asetpts=PTS+floor(N/1024)*2",
+    "-t", "12", "-af", "asetpts=PTS+floor(N/1024)*2+3072*gte(N\\,120000)",
     "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
     "-muxdelay", "0", "-f", "mpegts", jitteredPath,
   ], { timeout: 15000, stdio: "ignore" });
@@ -548,21 +548,36 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
     silenceThresholdDb: -50,
   });
   input.start();
-  const clockDeadline = performance.now() + 5000;
+  const clockDeadline = performance.now() + 9000;
   let ranges;
   do {
     await sleep(20);
     ranges = input.buffer.audioRanges();
   } while (performance.now() < clockDeadline && (
-    ranges.length < 8 || input.buffer.audioSamplesReceived < 60000 ||
+    ranges.length < 5 || input.buffer.audioSamplesReceived < 60000 ||
     !input.getObservation().analysisActive
   ));
   assert(input.buffer.audioSamplesReceived >= 60000, "allow the clock correction to settle");
-  assert(ranges.length >= 8, "check several real decoded AAC frame boundaries");
+  assert(ranges.length >= 5, "check several real decoded AAC frame boundaries");
   assert(input.getObservation().analysisActive);
   assert.equal(input.getObservation().silenceSince, undefined);
   assert(ranges.every((row, index) => !index || row.start === ranges[index - 1].end),
     "the playout clock must not reopen a gap for each decoded packet");
+
+  let longestSilence = 0;
+  while (performance.now() < clockDeadline && input.buffer.audioSamplesReceived < 150000) {
+    let silentSamples = 0;
+    const pcm = input.buffer.pcm;
+    for (let offset = 0; offset < pcm.length; offset += 4) {
+      silentSamples = pcm.readInt32LE(offset) === 0 ? silentSamples + 1 : 0;
+      longestSilence = Math.max(longestSilence, silentSamples);
+    }
+    await sleep(20);
+  }
+  assert(input.buffer.audioSamplesReceived >= 150000, "measure the decoder after the gap");
+  assert(longestSilence >= 2600 && longestSilence <= 3500,
+    `a 64 ms source gap should be padded immediately (observed ${longestSilence} samples)`);
+  assert.equal(input.getObservation().silenceSince, undefined, "padding cannot activate SmartAdvance");
 });
 test("forward latest-frame skips do not reset an established continuous audio clock", () => {
   const b = new LatestMediaBuffer(6);

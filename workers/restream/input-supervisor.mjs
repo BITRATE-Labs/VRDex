@@ -1,10 +1,10 @@
 import { DEFAULT_INPUT_QUALITY } from "./broadcast-profiles.mjs";
 import { spawn } from "node:child_process";
 import { performance } from "node:perf_hooks";
-// Limit routine time stretching to 0.25%. Discontinuities still produce a gap.
-const AUDIO_CLOCK_CORRECTION = "aresample=48000:async=120:min_comp=0.00025:min_hard_comp=0.080:comp_duration=0.75";
+// Limit stretching to 0.25%. Fill or trim timing errors of 20 ms or more.
+const AUDIO_CLOCK_CORRECTION = "aresample=48000:async=120:min_comp=0.00025:min_hard_comp=0.020:comp_duration=0.75";
 const SOURCE_AUDIO_METER = "aformat=sample_rates=48000:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level+Number_of_samples,ametadata=mode=print:direct=1:file='pipe\\:6'";
-const AUDIO_GAP_SAMPLES = 3840; // 80 ms at 48 kHz.
+const AUDIO_GAP_SAMPLES = 960; // 20 ms at 48 kHz.
 
 export const reconnectDelay = (attempt) =>
   Math.min(10000, 1000 * 2 ** Math.min(attempt, 4));
@@ -518,30 +518,30 @@ export function createInputSupervisor({
     if (measureSourceAudio) {
       let pts;
       let level;
+      let sampleCount;
       let lastEnd;
       const clearEvidence = () => {
         audioLevelDb = silenceSince = undefined;
         sourceAudioAt = -Infinity;
-        pts = level = lastEnd = undefined;
+        pts = level = sampleCount = lastEnd = undefined;
       };
       boundedLines(child.stdio[6], 1024, (line) => {
         if (!owns()) return;
         const header = line.match(/^frame:\d+\s+pts:(-?\d+)\s+pts_time:[^ ]+$/);
         if (header) {
           pts = Number(header[1]);
-          level = undefined;
+          level = sampleCount = undefined;
           return;
         }
         const rms = line.match(/^lavfi\.astats\.Overall\.RMS_level=(-inf|-?\d+(?:\.\d+)?)$/);
-        if (rms && pts !== undefined) {
-          level = rms[1] === "-inf" ? -120 : Math.max(-120, Number(rms[1]));
-          return;
-        }
         const samples = line.match(/^lavfi\.astats\.Overall\.Number_of_samples=(\d+)(?:\.0+)?$/);
-        if (!samples || pts === undefined || level === undefined) {
+        if (pts === undefined || (!rms && !samples)) {
           clearEvidence();
           return;
         }
+        if (rms) level = rms[1] === "-inf" ? -120 : Math.max(-120, Number(rms[1]));
+        if (samples) sampleCount = Number(samples[1]);
+        if (level === undefined || sampleCount === undefined) return;
         const now = clock();
         if (
           lastEnd !== undefined &&
@@ -549,14 +549,18 @@ export function createInputSupervisor({
         ) {
           silenceSince = undefined;
         }
-        lastEnd = pts + Number(samples[1]);
+        lastEnd = pts + sampleCount;
         sourceAudioAt = now;
         audioLevelDb = level;
         if (level < silenceThresholdDb && getObservation().progressing)
           silenceSince ??= now;
         else silenceSince = undefined;
-        pts = level = undefined;
-      }, () => { if (owns()) clearEvidence(); });
+        pts = level = sampleCount = undefined;
+      }, () => {
+        if (!owns()) return;
+        clearEvidence();
+        console.warn(JSON.stringify({ event: "event_worker_source_audio_meter_overflow" }));
+      });
     }
     child.on("error", () => {}); // close also fires for spawn failure; diagnostics intentionally omit URLs.
     child.once("close", (code) => {
