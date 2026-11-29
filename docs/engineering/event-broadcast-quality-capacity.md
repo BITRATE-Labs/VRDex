@@ -226,7 +226,8 @@ at 48 kHz (0.25%). It smooths recurring AAC timestamp jitter before rendering
 and retains real dropouts. SmartAdvance measures the decoded source before
 clock correction, so playout padding cannot count as DJ silence. Source timing
 gaps of 20 ms or more restart the silence window. The decoder fills these
-larger gaps promptly to preserve A/V alignment. This change requires a rebuilt
+larger gaps promptly to preserve A/V alignment and breaks padding into bounded
+frames before it reaches the renderer. This change requires a rebuilt
 image and fresh transport, output and capacity qualification for promotion.
 
 The image also runs 22 renderer, 46 timestamp/PCM/assembler and 13 encoder/output-contract

@@ -161,6 +161,11 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   now = 2600;
   decode(0.4);
   assert.equal(input.getObservation().silenceSince, 2600);
+  now = 2633;
+  decode(20800 / 48000);
+  now = 2666;
+  decode(22400 / 48000);
+  assert.equal(input.getObservation().silenceSince, 2600, "contiguous frames keep the silence window");
   now = 2750;
   decode(0.55);
   assert.equal(input.getObservation().silenceSince, 2750, "a source timestamp gap restarts the silence window");

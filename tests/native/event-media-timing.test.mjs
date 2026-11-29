@@ -537,7 +537,7 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
     "-hide_banner", "-loglevel", "error",
     "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30",
     "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000",
-    "-t", "12", "-af", "asetpts=PTS+floor(N/1024)*2+3072*gte(N\\,120000)",
+    "-t", "12", "-af", "asetpts=PTS+floor(N/1024)*2+3072*gte(N\\,120000)+62400*gte(N\\,192000)",
     "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
     "-muxdelay", "0", "-f", "mpegts", jitteredPath,
   ], { timeout: 15000, stdio: "ignore" });
@@ -578,6 +578,17 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
   assert(longestSilence >= 2600 && longestSilence <= 3500,
     `a 64 ms source gap should be padded immediately (observed ${longestSilence} samples)`);
   assert.equal(input.getObservation().silenceSince, undefined, "padding cannot activate SmartAdvance");
+
+  while (performance.now() < clockDeadline && input.buffer.audioSamplesReceived < 280000) {
+    assert.equal(input.buffer.timingFailed, false, "a long audio gap must not invalidate the decoder");
+    await sleep(20);
+  }
+  assert(input.buffer.audioSamplesReceived >= 280000, "decode audible audio beyond the 1.3 s gap");
+  assert.equal(input.buffer.timingFailed, false);
+  assert.equal(input.getObservation().analysisActive, true);
+  assert.equal(input.getObservation().silenceSince, undefined);
+  assert(input.buffer.pcm.some(byte => byte !== 0), "the original tone should resume after padding");
+
 });
 test("forward latest-frame skips do not reset an established continuous audio clock", () => {
   const b = new LatestMediaBuffer(6);

@@ -379,7 +379,9 @@ export function createInputSupervisor({
         "1000000",
         "-probesize",
         "1000000",
-        ...(source.transport === "direct_media" ? ["-max_alloc", "67108864", "-max_pixels", "9437184", "-max_samples", "480000", "-max_streams", "16"] : []),
+        "-max_alloc",
+        "67108864",
+        ...(source.transport === "direct_media" ? ["-max_pixels", "9437184", "-max_samples", "480000", "-max_streams", "16"] : []),
         ...(source.url.startsWith("http://127.0.0.1:")
           ? [...(source.transport === "direct_media" ? ["-f", source.demuxer] : ["-f", "mpegts"]), "-protocol_whitelist", "http,tcp,crypto", "-format_whitelist", "mpegts,hls,mov,matroska,webm,aac", "-rw_timeout", "5000000"]
           : []),
@@ -406,7 +408,7 @@ export function createInputSupervisor({
         "-ar",
         "48000",
         "-af",
-        `${measureSourceAudio ? SOURCE_AUDIO_METER + "," : ""}${AUDIO_CLOCK_CORRECTION},aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:key=lavfi.astats.Overall.Number_of_samples:direct=1:file='pipe\\:5'`,
+        `${measureSourceAudio ? SOURCE_AUDIO_METER + "," : ""}${AUDIO_CLOCK_CORRECTION},asetnsamples=n=1024:p=0,aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:key=lavfi.astats.Overall.Number_of_samples:direct=1:file='pipe\\:5'`,
         "-f",
         "s16le",
         "pipe:4"]),
