@@ -113,6 +113,7 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
     new PassThrough(),
     new PassThrough(),
     new PassThrough(),
+    new PassThrough(),
   ];
   process.kill = () => {
     queueMicrotask(() => process.emit("close", null));
@@ -127,7 +128,12 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   });
   t.after(() => input.stop());
   input.start();
-  const decode = (pts: number) => decodeFrame(process, pts);
+  const decode = (pts: number, level = "-inf") => {
+    decodeFrame(process, pts);
+    process.stdio[6].write(
+      `frame:0 pts:${Math.round(pts * 48000)} pts_time:${pts}\nlavfi.astats.Overall.RMS_level=${level}\nlavfi.astats.Overall.Number_of_samples=1600.000000\n`,
+    );
+  };
   decode(0);
   now = 100;
   decode(0.1);
@@ -149,6 +155,16 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   assert.equal(input.getObservation().ready, true);
   assert.equal(input.getObservation().failureSince, undefined);
   assert.equal(input.getObservation().silenceSince, 2400);
+  now = 2500;
+  decode(0.3, "-12.0");
+  assert.equal(input.getObservation().silenceSince, undefined, "padded PCM is not source silence");
+  now = 2600;
+  decode(0.4);
+  assert.equal(input.getObservation().silenceSince, 2600);
+  now = 2750;
+  decode(0.55);
+  assert.equal(input.getObservation().silenceSince, 2750, "a source timestamp gap restarts the silence window");
+
   await input.stop();
   assert.equal(input.getObservation().ready, false);
 });

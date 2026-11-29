@@ -1,6 +1,11 @@
 import { DEFAULT_INPUT_QUALITY } from "./broadcast-profiles.mjs";
 import { spawn } from "node:child_process";
 import { performance } from "node:perf_hooks";
+// Limit routine time stretching to 0.25%. Discontinuities still produce a gap.
+const AUDIO_CLOCK_CORRECTION = "aresample=48000:async=120:min_comp=0.00025:min_hard_comp=0.080:comp_duration=0.75";
+const SOURCE_AUDIO_METER = "aformat=sample_rates=48000:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level+Number_of_samples,ametadata=mode=print:direct=1:file='pipe\\:6'";
+const AUDIO_GAP_SAMPLES = 3840; // 80 ms at 48 kHz.
+
 export const reconnectDelay = (attempt) =>
   Math.min(10000, 1000 * 2 ** Math.min(attempt, 4));
 /** One timestamp-matched frame, one partial/pending frame, and a 250ms PCM tail.
@@ -269,6 +274,7 @@ export function createInputSupervisor({
     frames = 0,
     failureSince = clock(),
     silenceSince,
+    sourceAudioAt = -Infinity,
     audioLevelDb;
   let startedAt = clock(),
     mediaPts = -Infinity,
@@ -280,6 +286,7 @@ export function createInputSupervisor({
     timedAudioObserved = false;
     mediaPts = mediaProgressAt = -Infinity;
     silenceSince = undefined;
+    sourceAudioAt = -Infinity;
     audioLevelDb = undefined;
   };
   function attachPlayback(value) {
@@ -333,11 +340,11 @@ export function createInputSupervisor({
     if (heldBuffer && (progressing || now - heldAt >= 5000)) heldBuffer = undefined;
     const prerollReady = prerollPaused && buffer.frame !== undefined && buffer.hasAudioTiming;
     const ready = progressing || heldBuffer !== undefined || prerollReady;
+    const analysisActive =
+      progressing && audioLevelDb !== undefined && now - sourceAudioAt < 1000;
+    if (!analysisActive) silenceSince = undefined;
     if (ready) failureSince = undefined;
-    else {
-      failureSince ??= now;
-      silenceSince = undefined;
-    }
+    else failureSince ??= now;
     return {
       slotKey: source.slotKey,
       sourceId: source.sourceId,
@@ -346,10 +353,10 @@ export function createInputSupervisor({
       progressing,
       ...(prerollReady ? { prerollReady: true } : {}),
       ...(ended ? { ended: true } : {}),
-      analysisActive: progressing && audioLevelDb !== undefined,
+      analysisActive,
       ...(failureSince === undefined ? {} : { failureSince }),
-      ...(progressing && audioLevelDb !== undefined ? { audioLevelDb } : {}),
-      ...(progressing && silenceSince !== undefined ? { silenceSince } : {}),
+      ...(analysisActive ? { audioLevelDb } : {}),
+      ...(analysisActive && silenceSince !== undefined ? { silenceSince } : {}),
     };
   }
   function connect() {
@@ -357,6 +364,7 @@ export function createInputSupervisor({
     reset();
     startedAt = clock();
     failureSince = startedAt;
+    const measureSourceAudio = !videoOnly && Number.isFinite(silenceThresholdDb);
     child = spawnProcess(
       ffmpeg,
       [
@@ -398,12 +406,12 @@ export function createInputSupervisor({
         "-ar",
         "48000",
         "-af",
-        "aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:direct=1:file='pipe\\:5'",
+        `${measureSourceAudio ? SOURCE_AUDIO_METER + "," : ""}${AUDIO_CLOCK_CORRECTION},aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:key=lavfi.astats.Overall.Number_of_samples:direct=1:file='pipe\\:5'`,
         "-f",
         "s16le",
         "pipe:4"]),
       ],
-      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe", "pipe"] },
+      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe", "pipe", ...(measureSourceAudio ? ["pipe"] : [])] },
     );
     const current = child,
       attemptGeneration = ++generation;
@@ -423,7 +431,6 @@ export function createInputSupervisor({
         buffer.audioTimestamp(syntheticAudioIndex++, pts, samples);
         buffer.audio(Buffer.alloc(samples * 4));
         audioAt = audioTimingAt = clock();
-        audioLevelDb = -120;
       }
       const pts = buffer.framePts;
       if (Number.isSafeInteger(pts) && pts > mediaPts) {
@@ -507,24 +514,50 @@ export function createInputSupervisor({
       const chunk = buffer.audio(data);
       if (!chunk.length) return;
       audioAt = clock();
-      let sum = 0;
-      for (let i = 0; i + 1 < chunk.length; i += 2) {
-        const x = chunk.readInt16LE(i) / 32768;
-        sum += x * x;
-      }
-      audioLevelDb = Math.max(
-        -120,
-        10 * Math.log10(sum / Math.max(1, Math.floor(chunk.length / 2))),
-      );
-      // Accumulate only with progressing decoded A/V and an explicitly calibrated threshold.
-      if (
-        getObservation().progressing &&
-        Number.isFinite(silenceThresholdDb) &&
-        audioLevelDb < silenceThresholdDb
-      )
-        silenceSince ??= clock();
-      else silenceSince = undefined;
     });
+    if (measureSourceAudio) {
+      let pts;
+      let level;
+      let lastEnd;
+      const clearEvidence = () => {
+        audioLevelDb = silenceSince = undefined;
+        sourceAudioAt = -Infinity;
+        pts = level = lastEnd = undefined;
+      };
+      boundedLines(child.stdio[6], 1024, (line) => {
+        if (!owns()) return;
+        const header = line.match(/^frame:\d+\s+pts:(-?\d+)\s+pts_time:[^ ]+$/);
+        if (header) {
+          pts = Number(header[1]);
+          level = undefined;
+          return;
+        }
+        const rms = line.match(/^lavfi\.astats\.Overall\.RMS_level=(-inf|-?\d+(?:\.\d+)?)$/);
+        if (rms && pts !== undefined) {
+          level = rms[1] === "-inf" ? -120 : Math.max(-120, Number(rms[1]));
+          return;
+        }
+        const samples = line.match(/^lavfi\.astats\.Overall\.Number_of_samples=(\d+)(?:\.0+)?$/);
+        if (!samples || pts === undefined || level === undefined) {
+          clearEvidence();
+          return;
+        }
+        const now = clock();
+        if (
+          lastEnd !== undefined &&
+          (Math.abs(pts - lastEnd) >= AUDIO_GAP_SAMPLES || now - sourceAudioAt >= 1000)
+        ) {
+          silenceSince = undefined;
+        }
+        lastEnd = pts + Number(samples[1]);
+        sourceAudioAt = now;
+        audioLevelDb = level;
+        if (level < silenceThresholdDb && getObservation().progressing)
+          silenceSince ??= now;
+        else silenceSince = undefined;
+        pts = level = undefined;
+      }, () => { if (owns()) clearEvidence(); });
+    }
     child.on("error", () => {}); // close also fires for spawn failure; diagnostics intentionally omit URLs.
     child.once("close", (code) => {
       if (!owns()) return;

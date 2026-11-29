@@ -531,6 +531,51 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
     ),
   );
 });
+test("real decoder smooths recurring AAC timestamp gaps without treating padding as DJ silence", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const { createInputSupervisor } = await import("../../workers/restream/input-supervisor.mjs");
+  const directory = await mkdtemp(join(tmpdir(), "event-audio-clock-"));
+  let input;
+  t.after(async () => {
+    await input?.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = join(directory, "clock.ts");
+  execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error",
+    "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30",
+    "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000",
+    "-t", "4", "-af", "asetpts=PTS+floor(N/1024)*2",
+    "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
+    "-muxdelay", "0", "-f", "mpegts", path,
+  ], { timeout: 15000, stdio: "ignore" });
+
+  input = createInputSupervisor({
+    source: { slotKey: "clock", sourceId: "clock", url: path },
+    quality: { width: 64, height: 48, frameRate: 30 },
+    silenceThresholdDb: -50,
+  });
+  input.start();
+  const deadline = performance.now() + 5000;
+  let ranges;
+  do {
+    await sleep(20);
+    ranges = input.buffer.audioRanges();
+  } while (performance.now() < deadline && (
+    ranges.length < 8 || input.buffer.audioSamplesReceived < 60000 ||
+    !input.getObservation().analysisActive
+  ));
+  assert(input.buffer.audioSamplesReceived >= 60000, "allow the clock correction to settle");
+  assert(ranges.length >= 8, "check several real decoded AAC frame boundaries");
+  assert(input.getObservation().analysisActive);
+  assert.equal(input.getObservation().silenceSince, undefined);
+  assert(ranges.every((row, index) => !index || row.start === ranges[index - 1].end),
+    "the playout clock must not reopen a gap for each decoded packet");
+});
 test("forward latest-frame skips do not reset an established continuous audio clock", () => {
   const b = new LatestMediaBuffer(6);
   frame(b, 0, 0);
