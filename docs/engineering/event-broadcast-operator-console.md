@@ -7,13 +7,10 @@ permissions or source rows. Read-only operations staff retain diagnostics access
 
 ## Community event administration
 
-An account with a verified browser session and an active super-admin grant can open
-My events, search for a public
-community by name and select **Manage as admin**. This enables event setup, editing,
-hosting and media controls for that community for up to one hour. Select
-**End admin access** on the same page to exit. The server checks the grant, community and expiry at
-the time of access and when queued media commands are authorized. The operator
-keeps their own audit identity and the community retains its recorded owner. Entering, switching, and ending admin access records the operator and community in the profile audit log. My events displays the expiry and refreshes automatically when access ends.
+Super-admins can turn on **Admin mode** in Account or from a denied event
+editor or Broadcast link. Use the header control to exit. The same mode
+works across clubs and events. See [session setup and permission
+checks](../backend/auth-sessions.md#admin-mode-session-claims).
 
 ## Control and observation
 

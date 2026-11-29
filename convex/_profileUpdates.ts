@@ -318,7 +318,7 @@ function requireEditableFields(
  */
 export type ProfileEditSubject = Extract<
   ProfilePermissionSubject,
-  "claimed_owner" | "community_submitter"
+  "claimed_owner" | "community_submitter" | "moderator"
 >;
 
 const LINK_SOURCE_BY_SUBJECT: Record<ProfileEditSubject, ProfileLinkSource> = {
@@ -326,6 +326,7 @@ const LINK_SOURCE_BY_SUBJECT: Record<ProfileEditSubject, ProfileLinkSource> = {
   // links, and the public page renders the distinction as a trust signal.
   claimed_owner: "owner_authored",
   community_submitter: "community_submitted",
+  moderator: "community_submitted",
 };
 
 export function previewProfileUpdate(

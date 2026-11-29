@@ -14,6 +14,7 @@ import { ownerProfileDestinationPath, profileClaimPath } from "@/lib/profile-cla
 import { AccountEventTimezonePreference } from "./event-timezone-preference";
 import { ConciergeOwnershipPanel } from "./concierge-ownership-panel";
 import { AccountSignOutControl } from "./sign-out-control";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { ConnectedProfileVerificationStatus } from "./profile-verification-status";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -43,6 +44,7 @@ function ConnectedAccountPanel() {
 
   return (
     <div>
+      <AdminModeControl placement="account" />
       <section className="grid gap-8 border-t border-border py-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.7fr)]">
         <div>
           {/*

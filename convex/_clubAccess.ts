@@ -6,6 +6,7 @@ import type {
   MutationCtx,
 } from "./_generated/server";
 import { activeBrowserSessionSubjectOrNull } from "./_browserSessionAuthority";
+import { getBrowserAdminMode } from "./adminMode";
 import type { AuthSubject } from "./_communityAuthority";
 import { userOwnsProfile, getActiveProfileOwner } from "./_profileOwnership";
 import {
@@ -97,7 +98,9 @@ export async function resolveClubActor(
 ): Promise<ClubActor> {
   const session = await activeBrowserSessionSubjectOrNull(ctx);
   if (!session) return { kind: "none", roleIds: [], permissions: [] };
-  if (await userOwnsProfile(ctx.db, communityProfileId, session.userId))
+  if (await userOwnsProfile(ctx.db, communityProfileId, session.userId) ||
+      ((await getBrowserAdminMode(ctx, session.userId)) &&
+        (await ctx.db.get(communityProfileId))?.profileType === "community"))
     return {
       kind: "owner",
       subject: session.subject,

@@ -29,14 +29,15 @@ function load(relative: string, dependencies: Record<string, unknown>) {
   return exports;
 }
 const api = { eventMediaSources:{create:'create',replace:'replace',remove:'remove'},eventMediaSettings:{configure:'settings'}, events: { getEventMediaControlStatus: 'status', getNextEventMediaSource:'next', scheduleEventMediaWorker: 'start', queueEventMediaCommand: 'queue', stopEventMediaWorker: 'stop', configureEventBroadcastPolicy: 'policy', configureTwitchOutput: 'twitch', cancelEventMediaOperation:'cancel' } };
-function routeFixture({ token = 'jwt', authorized = true, eventPath = '/club/events/show', canControl = false } = {}) {
+function routeFixture({ token = 'jwt', authorized = true, eventPath = '/club/events/show', canControl = false, canEnableAdminMode = false } = {}) {
   const calls: string[] = [];
   const status = { eventPath, canControl };
   const route = load('app/[slug]/events/[eventSlug]/operate/page.tsx', {
     'convex/nextjs': { fetchQuery: async (ref: unknown, args: any, options: any) => { calls.push('authorize'); assert.equal(ref, 'status'); assert.equal(args.currentSlug, 'show'); assert.equal(options.token, token); if (!authorized) throw Error('denied'); return status; } },
     'next/navigation': { redirect: (url: string) => { throw Error(`redirect:${url}`); }, notFound: () => { throw Error('404'); } },
     '@convex-generated-api': { api },
-    '@/lib/server/auth': { convexAuthToken: async () => token, signInPath: (path: string) => `/sign-in?return=${path}` },
+    '@/components/ui/admin-mode-control': { AdminModeControl: () => null },
+    '@/lib/server/auth': { canEnableAdminMode: async (credential: string) => { assert.equal(credential, token); return canEnableAdminMode; }, convexAuthToken: async () => token, signInPath: (path: string) => `/sign-in?return=${path}` },
     '@/convex/server': { fetchPublicEventBySlug: async () => { calls.push('public'); return { kind: 'live', event: undefined }; } },
     '../../../../_components/event-operator-view': { EventOperatorView: () => null },
   }).default;
@@ -56,6 +57,13 @@ it('F3 actual route denies anonymous, nonstaff and mismatched paths before fetch
     if (input.token === '') assert.deepEqual(f.calls, []);
   }
 });
+it('shows an eligible admin the enable control without exposing an operator payload', async () => {
+  const f = routeFixture({ authorized: false, canEnableAdminMode: true });
+  const element = await f.run();
+  assert.equal(element.props.children[1].props.placement, 'gate');
+  assert.deepEqual(f.calls, ['authorize']);
+});
+
 function operatorFixture({ isAuthenticated = true, isLoading = false } = {}) {
   const queries: Array<{ ref: string; args: unknown }> = [];
   const requests: Array<{ ref: string; args: any }> = [];

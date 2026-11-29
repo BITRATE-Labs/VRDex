@@ -1,6 +1,8 @@
 "use client";
 
 import { useClerk } from "@clerk/nextjs";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@convex-generated-api";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -121,12 +123,15 @@ export function SignOutControl({ signOut }: SignOutControlProps) {
 
 export function AccountSignOutControl() {
   const { signOut } = useClerk();
+  const setAdminMode = useMutation(api.adminMode.setEnabled);
+  const status = useQuery(api.adminMode.status);
 
   return (
     <SignOutControl
       // Clerk clears its own cookies and handles the redirect, so this no longer
       // needs the manual `window.location.assign` the Convex Auth path required.
       signOut={async () => {
+        if (status?.expiresAt) await setAdminMode({ enabled: false });
         await signOut({ redirectUrl: "/sign-in" });
       }}
     />

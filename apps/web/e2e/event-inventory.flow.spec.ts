@@ -30,20 +30,18 @@ test('discard shows the active broadcast error and keeps the draft @flow @fixtur
   await expect(draft).toBeVisible();
 });
 
-test('the event owner switch opens and closes scoped community access @flow @fixture', async ({ page }, info) => {
+test('Account Admin mode can be turned off from the header @flow @fixture', async ({ page }, info) => {
   await page.goto('/playwright/event-inventory');
   await expect(page.getByRole('heading', { name: 'My events', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Manage as admin' })).toHaveCount(0);
-  await page.goto('/playwright/event-inventory?session=owner-mode');
-  await page.getByRole('combobox', { name: 'Community', exact: true }).fill('District');
-  await page.getByRole('option', { name: /District One/ }).click();
-  await page.getByRole('button', { name: 'Manage as admin' }).click();
-  const setup = page.getByRole('link', { name: 'Add event for District One' });
-  await expect(setup).toHaveAttribute('href', '/district-one/events/create');
-  await expect(page.getByText('Admin access · District One', { exact: true }).locator('..').locator('time')).toBeVisible();
-  await page.screenshot({ path: info.outputPath('event-owner-mode.png') });
-  await page.getByRole('button', { name: 'End admin access' }).click();
-  await expect(setup).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Turn on Admin mode' })).toHaveCount(0);
+  await page.goto('/playwright/event-inventory?session=admin-mode');
+  await page.getByRole('button', { name: 'Turn on Admin mode' }).press('Enter');
+  const exit = page.locator('header').getByRole('button', { name: 'Turn off Admin mode' });
+  await expect(exit).toBeVisible();
+  await page.screenshot({ path: info.outputPath('admin-mode.png') });
+  await exit.press('Enter');
+  await expect(page.getByRole('button', { name: 'Turn on Admin mode' })).toBeVisible();
+  await expect(exit).toHaveCount(0);
 });
 
 test('preserves authenticated navigation, search focus and mobile width @flow @fixture', async ({ page }, testInfo) => {
@@ -146,7 +144,7 @@ test.describe('My events @fixture', () => {
   test('discards a query changed while loading and fails a source visibly with retry', async ({ page }) => {
     const input = page.getByLabel('Find an event', { exact: true });
     await input.fill('slow');
-    await expect(page.getByText('Loading events…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Loading eventsâ€¦', { exact: true })).toBeVisible();
     await input.fill('harbor');
     await expect(page.getByRole('listitem')).toHaveCount(2);
     await page.evaluate(() => window.dispatchEvent(new Event('inventory-release')));
@@ -262,7 +260,7 @@ for (const theme of ['light', 'dark'] as const) test(`inventory ${theme} state e
   await expect(page.getByText('No events', { exact: true })).toBeVisible();
   await capture('empty');
   await page.getByLabel('Find an event', { exact: true }).fill('slow');
-  await expect(page.getByText('Loading events…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Loading eventsâ€¦', { exact: true })).toBeVisible();
   await capture('loading');
   await page.getByLabel('Find an event', { exact: true }).fill('failure');
   await expect(page.getByRole('alert').filter({ hasText: 'Unable to load this page.' })).toBeVisible();

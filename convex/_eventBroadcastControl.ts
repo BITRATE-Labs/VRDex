@@ -9,6 +9,7 @@ import type {
 } from "./_eventMediaControl";
 import { allocateSessionCommandSequence } from "./_eventBroadcastInputs";
 import { canManageEventMedia } from "./_eventBroadcastAuthority";
+import { validAdminModeActivation } from "./adminMode";
 import { assignedEventMediaSource, eventMediaSourceWorkerDescriptor, eventMediaSourceProjectionAvailable } from "./_eventBroadcastSources";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
 
@@ -348,6 +349,7 @@ export async function admitControlOperation(
   actor: AuthSubject,
   key: string,
   command: SanitizedEventMediaCommand,
+  adminModeActivationId?: Id<"adminModeActivations">,
 ) {
   requireControllable(session, event);
   const s = session!;
@@ -386,6 +388,7 @@ export async function admitControlOperation(
     status: "queued",
     actor,
     actorSurface: "web",
+    adminModeActivationId,
     idempotencyKey: key,
     targetSourceKey: command.targetSourceKey,
     targetSourceId:
@@ -558,9 +561,12 @@ async function checkPreparation(
           )
           .unique()
       : null;
+    const elevated = user && command.adminModeActivationId
+      ? await validAdminModeActivation(db, await db.get(command.adminModeActivationId), user._id)
+      : false;
     if (
       !command.actor ||
-      !(await canManageEventMedia(db, event, command.actor, user?._id))
+      !(await canManageEventMedia(db, event, command.actor, user?._id, elevated))
     )
       return settleControl(db, session, command, {
         kind: "failed",

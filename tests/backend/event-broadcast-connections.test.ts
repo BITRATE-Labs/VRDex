@@ -9,7 +9,7 @@ import { newClerkUserId } from './_clerkTestIdentity';
 import { normalizeConnection, managedSecretRefAllowed } from '../../convex/_eventBroadcastConnections';
 import { bindVrcdnTestAccount } from './_eventOutputAccountFixture';
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-const modules = { '../../convex/_generated/server.ts': () => import('../../convex/_generated/server'), '../../convex/events.ts': loadEventsWithFixtureCapacity, '../../convex/eventBroadcastConnections.ts': () => import('../../convex/eventBroadcastConnections') };
+const modules = { '../../convex/_generated/server.ts': () => import('../../convex/_generated/server'), '../../convex/events.ts': loadEventsWithFixtureCapacity, '../../convex/adminMode.ts': () => import('../../convex/adminMode'), '../../convex/eventBroadcastConnections.ts': () => import('../../convex/eventBroadcastConnections') };
 const ref = (name: string) => makeFunctionReference<'mutation'>(`eventBroadcastConnections:${name}`);
 const prefix = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:';
 process.env.VRDEX_EVENT_OUTPUT_SECRET_ARN_PREFIX = prefix;
@@ -46,11 +46,11 @@ it('rejects unauthorized setup, missing key and untrusted commit', async () => {
   const grant = await f.owner.mutation(ref('prepareConnection'), f.input);
   await assert.rejects(f.owner.mutation(ref('commitConnection'), { grantId: grant.grantId, credentialRef: prefix + grant.secretName + '-AbCd12', brokerToken: 'bad' }), /unavailable/);
 });
-it('lets the community owner and a scoped super-admin each manage both event connections', async (test) => {
+it('lets the community owner and an admin in Admin mode each manage both event connections', async (test) => {
   test.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const f = await fixture();
   const subject = newClerkUserId();
-  const userId = await f.t.run(async ({ db }) => {
+  await f.t.run(async ({ db }) => {
     const now = Date.now();
     const userId = await db.insert('users', { clerkUserId: subject, email: 'admin@example.test', emailVerificationTime: now });
     await db.insert('accountFeatureGrants', {
@@ -59,13 +59,13 @@ it('lets the community owner and a scoped super-admin each manage both event con
     });
     return userId;
   });
-  const identity = { subject, issuer: 'test', tokenIdentifier: `test|${subject}` };
+  const identity = { subject, issuer: 'test', tokenIdentifier: `test|${subject}`, sid: 'sess_rehearsal' };
   const admin = f.t.withIdentity({ ...identity, emailVerified: true });
   await assert.rejects(f.t.withIdentity({ ...identity, emailVerified: false }).mutation(
-    api.events.setEventOwnerMode, { communitySlug: 'club' },
+    api.adminMode.setEnabled, { enabled: true },
   ), /EMAIL_NOT_VERIFIED/);
   await assert.rejects(admin.mutation(ref('prepareConnection'), f.input), /permission/);
-  await admin.mutation(api.events.setEventOwnerMode, { communitySlug: 'club' });
+  await admin.mutation(api.adminMode.setEnabled, { enabled: true });
   const testEvent = await admin.mutation(api.events.createCommunityEvent, {
     title: 'Separate rehearsal', communitySlug: 'club', startAt: Date.now() + 1200000, timezone: 'UTC',
   });
@@ -81,29 +81,13 @@ it('lets the community owner and a scoped super-admin each manage both event con
     assert.equal(saved.connection.revision, 2);
     assert.equal((await f.owner.query(api.eventBroadcastConnections.getSetup, { currentSlug: slug })).connection?.revision, 2);
   }
-  await admin.mutation(api.events.setEventOwnerMode, { communitySlug: null });
+  await admin.mutation(api.adminMode.setEnabled, { enabled: false });
   await assert.rejects(admin.query(api.eventBroadcastConnections.getSetup, { currentSlug: testEvent.slug }), /permission/);
-  const audit = await f.t.run(({ db }) => db.query('profileAuditEvents').collect());
-  assert.deepEqual(audit.map(row => row.action), ['event_admin_access_started', 'event_admin_access_ended']);
-  assert.ok(audit.every(row => row.actor?.subject === subject && row.profileId === audit[0]?.profileId));
-  assert.equal(Date.parse(audit[0]!.note!.slice('Expires '.length)), audit[0]!.createdAt + 60 * 60_000);
-  await admin.mutation(api.events.setEventOwnerMode, { communitySlug: 'club' });
-  const previous = (await f.t.run(({ db }) => db.get(userId)))!.eventOwnerMode!;
-  test.mock.timers.setTime(Date.now() + 1000);
-  await admin.mutation(api.events.setEventOwnerMode, { communitySlug: 'club' });
-  const renewed = (await f.t.run(({ db }) => db.get(userId)))!.eventOwnerMode!;
-  const jobs = await f.t.run(({ db }) => db.system.query("_scheduled_functions").collect());
-  const expiryJob = jobs.find(job => job.name === "events:expireEventOwnerMode" && job.scheduledTime === renewed.expiresAt);
-  assert.deepEqual(expiryJob?.args, [{ userId, ...renewed }]);
-  test.mock.timers.setTime(previous.expiresAt);
-  await f.t.mutation(internal.events.expireEventOwnerMode, { userId, ...previous });
-  assert.equal((await admin.query(api.events.getEventOwnerMode, {}))?.community?.expiresAt, renewed.expiresAt);
-  test.mock.timers.setTime(renewed.expiresAt);
-  await f.t.mutation(internal.events.expireEventOwnerMode, { userId, ...renewed });
-  assert.equal((await f.t.run(({ db }) => db.get(userId)))?.eventOwnerMode, undefined);
-  assert.deepEqual(await admin.query(api.events.listManagedCommunities, {}), []);
-
+  const [activation] = await f.t.run(({ db }) => db.query('adminModeActivations').collect());
+  assert.equal(activation!.expiresAt, activation!.startedAt + 60 * 60_000);
+  assert.ok(activation!.endedAt);
 });
+
 it('commits CAS metadata, retains a blank key and rejects changed server or stale revision', async () => {
   const f = await fixture(); const grant = await f.owner.mutation(ref('prepareConnection'), f.input);
   const args = { grantId: grant.grantId, credentialRef: prefix + grant.secretName + '-AbCd12', brokerToken: process.env.VRDEX_EVENT_OUTPUT_BROKER_TOKEN };

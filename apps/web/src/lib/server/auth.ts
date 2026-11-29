@@ -1,15 +1,17 @@
 import { auth } from "@clerk/nextjs/server";
 import { makeFunctionReference } from "convex/server";
+import { fetchQuery } from "convex/nextjs";
+import { api } from "@convex-generated-api";
 
 import type { Id } from "../../../../../convex/_generated/dataModel";
+import { convexClerkTokenOptions } from "../convex-clerk-token";
 import { validateSignInReturnTo } from "../safe-return-to";
 
 export const UNAUTHENTICATED_CODE = "UNAUTHENTICATED";
 
 /**
- * Server-side Convex credential, replacing Convex Auth's own token helper. The
- * template name must match the `convex` JWT template on the Clerk instance and
- * the `applicationID` in `convex/auth.config.ts`.
+ * Server-side Convex credential. A configured Clerk session token includes
+ * the Convex audience. Other instances continue using the Convex template.
  */
 export async function convexAuthToken() {
   // `auth()` throws when `clerkMiddleware` did not run, which is the case in
@@ -20,9 +22,20 @@ export async function convexAuthToken() {
     return undefined;
   }
 
-  const { getToken } = await auth();
+  const { getToken, sessionClaims } = await auth();
 
-  return (await getToken({ template: "convex" })) ?? undefined;
+  return (await getToken(convexClerkTokenOptions(sessionClaims))) ?? undefined;
+}
+
+export async function canEnableAdminMode(token?: string) {
+  try {
+    const credential = token ?? await convexAuthToken();
+    if (!credential) return false;
+    const status = await fetchQuery(api.adminMode.status, {}, { token: credential });
+    return status?.available === true && status.expiresAt === null;
+  } catch {
+    return false;
+  }
 }
 
 type Viewer = {

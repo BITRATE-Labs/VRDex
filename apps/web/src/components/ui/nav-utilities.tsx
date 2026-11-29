@@ -13,6 +13,7 @@ import {
   type SearchSuggestion,
   useSearchSuggestions,
 } from "@/app/_components/use-search-suggestions";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { buttonVariants } from "@/components/ui/button";
 import { EntityImage } from "@/components/ui/entity-image";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
@@ -208,6 +209,7 @@ function ConnectedAccountControl({ showMyEvents }: { showMyEvents: boolean }) {
 
   return (
     <>
+    <AdminModeControl placement="header" />
     {showMyEvents ? <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden sm:inline-flex")} href="/account/events">My events</Link> : null}
     <Link
       aria-label="Account"

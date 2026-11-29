@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { ConvexProviderWithAuth, type ConvexReactClient } from "convex/react";
 import { ConvexError } from "convex/values";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
@@ -50,7 +51,7 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
   const listeners = new Set<() => void>();
   const cache = new Map<string, unknown>();
   let shortcutsUnavailable = failShortcuts;
-  let ownerMode: { slug: string; name: string; expiresAt: number } | null = null;
+  let adminModeExpiresAt: number | null = null;
   let slowReleased = false;
   let failed = false;
   let reads = 0;
@@ -122,7 +123,7 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
       if (getFunctionName(query) === "search:searchUniversal" && args.query?.toLowerCase().includes("aurora")) return [{ entityType: "profile", profileType: "person", slug: "playwright-dj-aurora", title: "Aurora", routePath: "/playwright-dj-aurora" }];
       return empty;
     },
-    async mutation(mutation: FunctionReference<"mutation">, args: { draftId?: string; eventId?: string; communitySlug?: string | null; draft?: { id: string; version: number } }) {
+    async mutation(mutation: FunctionReference<"mutation">, args: { draftId?: string; eventId?: string; enabled?: boolean; draft?: { id: string; version: number } }) {
       const name = getFunctionName(mutation);
       if (name === "eventInventory:discardDraft" && args.draft) {
         if (discardLocked) throw new ConvexError({ code: "BROADCAST_ACTIVE", message: "Stop the active broadcast first." });
@@ -131,8 +132,9 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
         notify();
         return null;
       }
-      if (name === "events:setEventOwnerMode") {
-        ownerMode = args.communitySlug ? { slug: args.communitySlug, name: "District One", expiresAt: Date.now() + 3600000 } : null;
+      if (name === "adminMode:setEnabled") {
+        if (!superAdmin) throw new Error("Admin mode unavailable.");
+        adminModeExpiresAt = args.enabled ? Date.now() + 3600000 : null;
         notify();
         return null;
       }
@@ -149,10 +151,10 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
       return {
         localQueryResult() {
           if (name === "accounts:viewer") return viewer;
-          if (name === "events:getEventOwnerMode") return superAdmin ? { community: ownerMode } : null;
+          if (name === "adminMode:status") return superAdmin ? { available: true, expiresAt: adminModeExpiresAt } : null;
           if (name === "events:listManagedCommunities") {
             if (shortcutsUnavailable) throw new Error("Fixture community source failed");
-            return ownerMode ? [...communities, { profileId: "fixture-district-one", slug: ownerMode.slug, displayName: ownerMode.name, roleLabel: "Owner mode" }] : communities;
+            return communities;
           }
           if (name === "eventCorrections:getEventReportAccess") return !contributorOnly;
           if (name === "eventInventory:listHeldImports") {
@@ -189,15 +191,15 @@ function useFixtureAuth(session?: string) {
 export function EventInventoryPreview({ contributorOnly, held, session }: { contributorOnly: boolean; held?: string; session?: string }) {
   const [fixture, setFixture] = useState<ReturnType<typeof inventoryFixture> | null>(null);
   useEffect(() => {
-    const value = inventoryFixture(contributorOnly, session === "shortcuts-failure", held, session === "owner-mode", session === "discard-locked");
+    const value = inventoryFixture(contributorOnly, session === "shortcuts-failure", held, session === "admin-mode", session === "discard-locked");
     setFixture(value);
     return value.dispose;
   }, [contributorOnly, held, session]);
   const useInventoryFixtureAuth = () => useFixtureAuth(session);
   return fixture ? <ConvexProviderWithAuth client={fixture.client} useAuth={useInventoryFixtureAuth}>
     <div className="ph-no-capture" data-ph-no-capture>
-      {session === "navigation" ? <div data-testid="inventory-navigation"><SiteHeader /></div> : null}
-      <PageShell className="py-10"><PageContainer max="5xl"><ManagedEventsPanel /></PageContainer></PageShell>
+      {session === "navigation" || session === "admin-mode" ? <div data-testid="inventory-navigation"><SiteHeader /></div> : null}
+      <PageShell className="py-10"><PageContainer max="5xl"><AdminModeControl placement="account" /><ManagedEventsPanel /></PageContainer></PageShell>
     </div>
   </ConvexProviderWithAuth> : null;
 }

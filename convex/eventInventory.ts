@@ -5,6 +5,7 @@ import { openPersonalIntakeDrafts, resolvePersonalSubmission } from "./_eventInt
 import type { Id } from "./_generated/dataModel";
 import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { managedCommunitiesForBrowser, canUpdateEvent, eventOutputConfigurationLocked, recordEventAuditEvent } from "./events";
+import { getBrowserAdminMode } from "./adminMode";
 import { dateOnlyEventsEnabled } from "./_eventSchedule";
 import { EventIntakePatchSchema } from "../packages/api-contracts/src/event-intake";
 import { canReadProfile } from "./_profilePermissions";
@@ -101,7 +102,7 @@ export const discardDraft = mutation({
     }
     const event = await ctx.db.get(draft.id);
     if (!event || !canDiscardManagedDraft(event) || draft.version !== event.updatedAt ||
-        !await canUpdateEvent(ctx.db, event, subject, userId)) throw new ConvexError({ code: "DRAFT_UNAVAILABLE", message: "Draft is unavailable or has changed." });
+        !await canUpdateEvent(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId)))) throw new ConvexError({ code: "DRAFT_UNAVAILABLE", message: "Draft is unavailable or has changed." });
     const programs = ctx.db.query("eventMediaPrograms").withIndex("by_eventId", q => q.eq("eventId", event._id));
     for await (const program of programs) {
       if (await eventOutputConfigurationLocked(ctx.db, program)) {

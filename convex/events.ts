@@ -34,7 +34,6 @@ import { contributorStaffLock } from "./_eventContributorLock";
 import { replaceEventLineup } from "./_eventLineup";
 import { eventContributionFingerprint, normalizeIntakePublication } from "./_eventContributionPreflight";
 import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
-import { requireVerifiedActiveBrowserSession } from "./_claimSession";
 import {
   apiWriteAuditActorKindValidator,
   recordApiWriteAuditEvent,
@@ -91,7 +90,7 @@ import { getPublicProfileMediaKit } from "./_profileAssets";
 import { visibleProfileField } from "./_profileFieldVisibility";
 import { firstSafePublicImageUrl } from "./_publicFields";
 import { userOwnsProfile } from "./_profileOwnership";
-import { getAccountFeatureAccess, hasEventOwnerMode } from "./_accountFeatures";
+import { getBrowserAdminMode } from "./adminMode";
 import { getProfileBySlug, validateProfileSlug } from "./_profileSlugs";
 import { reindexEventSearchDocument } from "./_searchDocuments";
 import { ensureShortLinkForTarget } from "./_shortLinks";
@@ -426,6 +425,7 @@ export async function canUpdateEvent(
   event: Doc<"events">,
   subject: AuthSubject,
   userId?: Id<"users"> | null,
+  adminMode = false,
 ): Promise<boolean> {
   if (event.communityProfileId === undefined || event.draftDiscardedAt !== undefined) {
     return false;
@@ -439,7 +439,7 @@ export async function canUpdateEvent(
     return true;
   }
 
-  return (await hasEventOwnerMode(db, userId, event.communityProfileId)) ||
+  return adminMode ||
     subjectHasCommunityCapability(db, event.communityProfileId, subject, "manage_events");
 }
 
@@ -449,6 +449,7 @@ async function canViewEventOperations(
   event: Doc<"events">,
   subject: AuthSubject,
   userId?: Id<"users"> | null,
+  adminMode = false,
 ): Promise<boolean> {
   if (event.communityProfileId === undefined) {
     return false;
@@ -462,7 +463,7 @@ async function canViewEventOperations(
     return true;
   }
 
-  return (await hasEventOwnerMode(db, userId, event.communityProfileId)) ||
+  return adminMode ||
     subjectHasAnyCommunityCapability(db, event.communityProfileId, subject, [
     "view_event_operations",
     "manage_events",
@@ -475,10 +476,11 @@ export async function canManageCommunityEvents(
   communityProfileId: Id<"profiles">,
   subject: AuthSubject,
   userId: Id<"users">,
+  adminMode = false,
 ): Promise<boolean> {
   return (
     await userOwnsProfile(db, communityProfileId, userId)
-  ) || (await hasEventOwnerMode(db, userId, communityProfileId)) ||
+  ) || adminMode ||
     subjectHasCommunityCapability(db, communityProfileId, subject, "manage_events");
 }
 
@@ -487,6 +489,7 @@ export async function requireBrowserManagedCommunity(
   communitySlug: string | undefined,
   subject: AuthSubject,
   userId: Id<"users">,
+  adminMode = false,
 ) {
   if (communitySlug === undefined) {
     throw new Error("Community slug is required for event creation.");
@@ -496,7 +499,7 @@ export async function requireBrowserManagedCommunity(
 
   if (
     community === undefined ||
-    !(await canManageCommunityEvents(db, community._id, subject, userId))
+    !(await canManageCommunityEvents(db, community._id, subject, userId, adminMode))
   ) {
     throw new Error("You do not have permission to create events for this community.");
   }
@@ -1567,7 +1570,8 @@ async function getEditableEventBySlug(
     throw new Error("Event was not found.");
   }
 
-  if (!(await canUpdateEvent(ctx.db, event, subject, (await requireUser(ctx)).userId))) {
+  const { userId } = await requireUser(ctx);
+  if (!(await canUpdateEvent(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId))))) {
     throw new Error("You do not have permission to update this event.");
   }
 
@@ -1591,7 +1595,8 @@ export async function getMediaManageableEventBySlug(
     throw new Error("Event was not found.");
   }
 
-  if (!(await canManageEventMedia(ctx.db, event, subject, (await requireUser(ctx)).userId))) {
+  const { userId } = await requireUser(ctx);
+  if (!(await canManageEventMedia(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId))))) {
     throw new Error("You do not have permission to control event media.");
   }
 
@@ -1615,7 +1620,8 @@ async function getOperationsReadableEventBySlug(
     throw new Error("Event was not found.");
   }
 
-  if (!(await canViewEventOperations(ctx.db, event, subject, (await requireUser(ctx)).userId))) {
+  const { userId } = await requireUser(ctx);
+  if (!(await canViewEventOperations(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId))))) {
     throw new Error("You do not have permission to view event operations.");
   }
 
@@ -2454,7 +2460,7 @@ async function hostableEvent(ctx: QueryCtx, args: { slug: string; communitySlug:
   const viewer = await activeBrowserSessionSubjectOrNull(ctx);
   if (!viewer) return null;
   const allowed = await userOwnsProfile(ctx.db, event.communityProfileId, viewer.userId)
-    || await hasEventOwnerMode(ctx.db, viewer.userId, event.communityProfileId)
+    || await getBrowserAdminMode(ctx, viewer.userId)
     || await subjectHasAnyCommunityCapability(ctx.db, event.communityProfileId, viewer.subject, ["host_events", "manage_events"]);
   return allowed ? { event, community } : null;
 }
@@ -2504,7 +2510,8 @@ export const getEventMediaControlStatus = query({
   handler: async (ctx, args) => {
     const subject = await requireAuthenticatedSubject(ctx);
     const { event, slug } = await getOperationsReadableEventBySlug(ctx, args.currentSlug, subject);
-    const canControl = await canManageEventMedia(ctx.db, event, subject, (await requireUser(ctx)).userId);
+    const { userId } = await requireUser(ctx);
+    const canControl = await canManageEventMedia(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId)));
     const serverNow = Date.now();
     const program = await getLatestEventMediaProgram(ctx.db, event._id);
     const slots = await ctx.db
@@ -2703,7 +2710,9 @@ export const queueEventMediaCommand = mutation({
     if (session?.connectionTest) throw Error("Connection test session cannot accept source commands.");
     if(command.type === "preview_source")throw Error("Preview is local and cannot queue a worker command.");
     if(isControl(command.type)) {
-      const receipt=await admitControlOperation(ctx.db,event,session,subject,args.idempotencyKey,command);
+      const { userId } = await requireUser(ctx);
+      const activation = await getBrowserAdminMode(ctx, userId);
+      const receipt = await admitControlOperation(ctx.db, event, session, subject, args.idempotencyKey, command, activation?._id);
       return {eventId:event._id,eventPath:await eventPathForRecord(ctx.db,event,slug),programId:program._id,commandId:receipt._id,status:receipt.status,commandType:receipt.commandType};
     }
     const requestScope={eventId:event._id,_id:session?._id};
@@ -2961,6 +2970,7 @@ export const createCommunityEvent = mutation({
       input.communitySlug,
       subject,
       userId,
+      Boolean(await getBrowserAdminMode(ctx, userId)),
     );
     const world = await getPublishedWorldBySlug(ctx.db, input.worldSlug);
 
@@ -2975,62 +2985,7 @@ export const createCommunityEvent = mutation({
   },
 });
 
-export const getEventOwnerMode = query({
-  args: {},
-  handler: async (ctx) => {
-    const viewer = await activeBrowserSessionSubjectOrNull(ctx);
-    if (!viewer || !(await getAccountFeatureAccess(ctx.db, viewer.userId)).superAdmin) return null;
-    const mode = viewer.user.eventOwnerMode;
-    if (!mode || mode.expiresAt <= Date.now()) return { community: null };
-    const profile = await ctx.db.get(mode.communityProfileId);
-    return { community: profile?.profileType === "community" && canReadProfile("public", profile)
-      ? { slug: profile.slug, name: profile.displayName, expiresAt: mode.expiresAt } : null };
-  },
-});
-
-export const setEventOwnerMode = mutation({
-  args: { communitySlug: v.union(v.string(), v.null()) },
-  handler: async (ctx, { communitySlug }) => {
-    const { user, userId, subject } = communitySlug === null
-      ? await requireActiveBrowserSessionSubject(ctx)
-      : await requireVerifiedActiveBrowserSession(ctx);
-    if (!(await getAccountFeatureAccess(ctx.db, userId)).superAdmin) {
-      throw new Error("Super-admin access is required.");
-    }
-    const profile = communitySlug === null ? null : await ctx.db.query("profiles")
-      .withIndex("by_slug", (q) => q.eq("slug", communitySlug.trim()))
-      .unique();
-    if (communitySlug !== null && (profile?.profileType !== "community" || !canReadProfile("public", profile))) {
-      throw new Error("Community not found.");
-    }
-
-    const now = Date.now();
-    const previous = user.eventOwnerMode;
-    if (previous) {
-      await ctx.db.insert("profileAuditEvents", {
-        profileId: previous.communityProfileId,
-        actor: subject,
-        action: "event_admin_access_ended",
-        sourceType: "moderator",
-        createdAt: now,
-      });
-    }
-    const mode = profile ? { communityProfileId: profile._id, expiresAt: now + 60 * 60_000 } : undefined;
-    if (mode) {
-      await ctx.db.insert("profileAuditEvents", {
-        profileId: mode.communityProfileId,
-        actor: subject,
-        action: "event_admin_access_started",
-        sourceType: "moderator",
-        note: `Expires ${new Date(mode.expiresAt).toISOString()}`,
-        createdAt: now,
-      });
-      await ctx.scheduler.runAt(mode.expiresAt, internal.events.expireEventOwnerMode, { userId, ...mode });
-    }
-    await ctx.db.patch(userId, { eventOwnerMode: mode });
-  },
-});
-
+// Drain expiry jobs scheduled before the account-wide mode replaced the event switch.
 export const expireEventOwnerMode = internalMutation({
   args: { userId: v.id("users"), communityProfileId: v.id("profiles"), expiresAt: v.number() },
   handler: async (ctx, { userId, communityProfileId, expiresAt }) => {
@@ -3080,11 +3035,6 @@ export async function managedCommunitiesForBrowser(
   }
   const roleByProfileId = new Map<Id<"profiles">, string>();
   for (const owner of owners) roleByProfileId.set(owner.profileId, "Owner");
-  const mode = user.eventOwnerMode;
-  if (mode && !roleByProfileId.has(mode.communityProfileId) &&
-      await hasEventOwnerMode(ctx.db, user._id, mode.communityProfileId)) {
-    roleByProfileId.set(mode.communityProfileId, "Owner mode");
-  }
   for (const authority of authorities) {
     if(authority.subject.subject !== subject.subject || authority.subject.issuer !== subject.issuer) continue;
     const role = authority.roleId ? await ctx.db.get(authority.roleId) : null;
@@ -3180,7 +3130,7 @@ export const getManagedCommunityBySlug = query({
       profile === null ||
       profile.profileType !== "community" ||
       !canReadProfile("public", profile) ||
-      !(await canManageCommunityEvents(ctx.db, profile._id, subject, user._id))
+      !(await canManageCommunityEvents(ctx.db, profile._id, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id))))
     ) {
       return null;
     }
@@ -3548,7 +3498,7 @@ export const updateCommunityEvent = mutation({
       throw new Error("Event was not found.");
     }
 
-    if (!(await canUpdateEvent(ctx.db, event, subject, userId))) {
+    if (!(await canUpdateEvent(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId))))) {
       throw new Error("You do not have permission to update this event.");
     }
 
@@ -3738,9 +3688,10 @@ export const getEditableBySlug = query({
       return null;
     }
     const event = await getEventBySlug(ctx.db, validation.slug);
+    const { userId } = await requireUser(ctx);
     if (
       event === null ||
-      !(await canUpdateEvent(ctx.db, event, subject, (await requireUser(ctx)).userId))
+      !(await canUpdateEvent(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId))))
     ) {
       return null;
     }
