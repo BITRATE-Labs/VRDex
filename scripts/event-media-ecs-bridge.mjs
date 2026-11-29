@@ -387,8 +387,9 @@ async function startCommand(command, client, config, runAws, isDraining, resolve
   if (admission?.granted !== true) throw new Error("Worker dispatch admission response is unknown.");
   let taskDefinitionArn;
   try {
+    const image = config.resolveWorkerImage ? await config.resolveWorkerImage() : config.image;
     if (isDraining()) throw Error("Bridge is draining before task registration.");
-    const registered = await registerTaskDefinition(command, config, runAws, resolveAllocation);
+    const registered = await registerTaskDefinition(command, { ...config, image }, runAws, resolveAllocation);
     taskDefinitionArn = registered.taskDefinition?.taskDefinitionArn;
     if (typeof taskDefinitionArn !== "string" || !taskDefinitionArn || taskDefinitionArn.length > 512) throw Error("Task definition registration is unknown.");
   } catch {

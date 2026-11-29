@@ -1,6 +1,21 @@
 name: Restream proof image
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/restream-image.yml'
+      - '.dockerignore'
+      - 'workers/restream/**'
+      - 'scripts/event-*.mjs'
+      - 'scripts/event-*.py'
+      - 'scripts/marker-qualification/**'
+      - 'tests/backend/event-broadcast-renderer.test.ts'
+      - 'tests/backend/event-twitch-input.test.ts'
+      - 'tests/fixtures/event-encoded-continuing-train.json'
+      - 'tests/fixtures/source-marker-literal.mjs'
+      - 'tests/native/event-media-timing.test.mjs'
+      - 'tests/scripts/event-capacity-output-contracts.test.mjs'
   workflow_dispatch:
     inputs:
       source_sha:
@@ -27,7 +42,7 @@ jobs:
       AWS_REGION: us-east-1
       ECR_REPOSITORY: vrdex-restream-worker
       REPOSITORY_URI: 079358094174.dkr.ecr.us-east-1.amazonaws.com/vrdex-restream-worker
-      REQUESTED_SHA: ${{ inputs.source_sha }}
+      REQUESTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.source_sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -160,6 +175,31 @@ jobs:
           printf '%s@%s\n' "$REPOSITORY_URI" "$IMAGE_DIGEST" > provenance/image-uri.txt
           printf '%s\n' "$IMAGE_REUSED" > provenance/image-reused.txt
           cat provenance/image-uri.txt
+
+      - name: Promote the verified image for future production tasks
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          IMAGE_PARAMETER: /vrdex/restream/production/worker-image
+        run: |
+          set -euo pipefail
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          mapfile -t sources < <(jq -r '.[]' workers/restream/packaging-manifest.json)
+          if ! git diff --quiet "$RELEASE_SHA" origin/main -- workers/restream .dockerignore "${sources[@]}"; then
+            echo 'A newer main revision changed the worker image inputs. Skipping this promotion.'
+            exit 0
+          fi
+
+          read -r image < provenance/image-uri.txt
+          digest="${image#"$REPOSITORY_URI@"}"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ && "$image" == "$REPOSITORY_URI@$digest" ]]
+          current="$(aws ssm get-parameter --name "$IMAGE_PARAMETER" --query Parameter.Value --output text)"
+          if [ "$current" != "$image" ]; then
+            aws ssm put-parameter --name "$IMAGE_PARAMETER" --type String --value "$image" --overwrite
+          fi
+          actual="$(aws ssm get-parameter --name "$IMAGE_PARAMETER" --query Parameter.Value --output text)"
+          test "$actual" = "$image"
+          printf 'New production tasks use `%s`.\n' "$image" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:

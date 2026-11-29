@@ -32,9 +32,10 @@ locals {
     convex_url      = "", image = "", bundle_key = "", bundle_sha256 = "", token_secret_arn = ""
     credential_refs = {}, subnet_ids = [], security_group_ids = [], assign_public_ip = "ENABLED"
   }
-  bridge_worker_family     = var.name_prefix == "vrdex-restream-worker" ? "vrdex-event-media-worker" : "${var.name_prefix}-event-media"
-  bridge_worker_family_arn = "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${local.bridge_worker_family}-*:*"
-  bridge_cluster_task_arn  = "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.worker.name}/*"
+  manage_worker_image_pointer = var.enable_event_media_bridge && var.name_prefix == "vrdex-restream-worker"
+  bridge_worker_family        = var.name_prefix == "vrdex-restream-worker" ? "vrdex-event-media-worker" : "${var.name_prefix}-event-media"
+  bridge_worker_family_arn    = "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${local.bridge_worker_family}-*:*"
+  bridge_cluster_task_arn     = "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.worker.name}/*"
   bridge_assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -65,7 +66,22 @@ locals {
     VRDEX_EVENT_OUTPUT_SECRET_ARN_PREFIX = local.managed_output_secret_arn_prefix
     }, var.managed_output_secret_namespace == "vrdex/sandbox/broadcast/" ? {
     VRDEX_EVENT_OUTPUT_SECRET_NAMESPACE = var.managed_output_secret_namespace
+    } : {}, local.manage_worker_image_pointer ? {
+    VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER = aws_ssm_parameter.worker_image[0].name
   } : {})
+}
+
+resource "aws_ssm_parameter" "worker_image" {
+  count = local.manage_worker_image_pointer ? 1 : 0
+  name  = "/vrdex/restream/production/worker-image"
+  type  = "String"
+  value = local.bridge.image
+  tags  = local.tags
+
+  lifecycle {
+    # Releases and operator rollbacks own the current immutable image value.
+    ignore_changes = [value]
+  }
 }
 
 resource "aws_iam_role" "bridge" {
@@ -81,7 +97,7 @@ resource "aws_iam_role_policy" "bridge" {
   role  = aws_iam_role.bridge[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "ReadBridgeToken", Effect = "Allow", Action = "secretsmanager:GetSecretValue"
         Resource = local.bridge.token_secret_arn
@@ -130,7 +146,12 @@ resource "aws_iam_role_policy" "bridge" {
         Resource  = [aws_iam_role.execution.arn, aws_iam_role.task.arn]
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
-    ]
+      ], local.manage_worker_image_pointer ? [{
+        Sid      = "ReadProductionWorkerImage"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = aws_ssm_parameter.worker_image[0].arn
+    }] : [])
   })
 }
 
