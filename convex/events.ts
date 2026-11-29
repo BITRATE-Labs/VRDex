@@ -3699,6 +3699,54 @@ export const getEditableBySlug = query({
   },
 });
 
+/** Attach an identity to an existing set without replacing its performer or input. */
+export const linkExistingSlotPerformer = mutation({
+  args: { currentSlug: v.string(), slotKey: v.string(), expectedLabel: v.string(), personSlug: v.string() },
+  handler: async (ctx, args) => {
+    const { subject } = await requireActiveBrowserSessionSubject(ctx);
+    const { event } = await getEditableEventBySlug(ctx, args.currentSlug, subject);
+    const slotId = ctx.db.normalizeId("eventSlots", args.slotKey);
+    const slot = slotId ? await ctx.db.get(slotId) : null;
+    if (!slot || slot.eventId !== event._id || slot.displayLabel !== args.expectedLabel || slot.personProfileId !== undefined) {
+      throw new Error("Set changed. Reload before linking the profile.");
+    }
+    const person = await getPublishedPersonBySlug(ctx.db, args.personSlug);
+    if (!person) throw new Error("Performer profile not found.");
+
+    const now = Date.now();
+    const participants = await ctx.db.query("eventParticipants")
+      .withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
+    if (!participants.some(row => row.personProfileId === person._id && row.confirmationState === "confirmed")) {
+      if (new Set(participants.map(row => row.personProfileId).concat(person._id)).size > EVENT_PARTICIPANT_MAX_COUNT) {
+        throw new Error("Event participant limit reached.");
+      }
+      await ctx.db.insert("eventParticipants", {
+        eventId: event._id,
+        personProfileId: person._id,
+        eventStartAt: event.startAt,
+        eventSortAt: eventSortAt(event),
+        eventEndAt: event.endAt ?? event.startAt,
+        eventSortEndAt: eventSortEndAt(event),
+        eventPublicationState: event.publicationState,
+        eventStatus: event.eventStatus,
+        roleLabel: slot.roleLabel,
+        sourceType: "community",
+        sourceLabel: slot.sourceLabel,
+        confirmationState: "confirmed",
+        confirmedAt: now,
+        updatedAt: now,
+      });
+    }
+    await ctx.db.patch(slot._id, { personProfileId: person._id, updatedAt: now });
+    await ctx.db.patch(event._id, { updatedAt: now });
+    const community = event.communityProfileId ? await ctx.db.get(event.communityProfileId) : null;
+    await reindexEventSearchDocument(ctx.db, { ...event, updatedAt: now }, {
+      community: community ?? undefined, ...await eventSearchAssociations(ctx.db, event),
+    }, now);
+    await recordEventAuditEvent(ctx.db, { eventId: event._id, actor: subject, actorSurface: "browser", action: "updated", changedFields: ["lineup"], reason: "Linked existing slot performer", now });
+  },
+});
+
 export const listEventAudit = query({
   args: {
     currentSlug: v.string(),

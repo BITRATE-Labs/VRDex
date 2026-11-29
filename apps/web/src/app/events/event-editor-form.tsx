@@ -9,6 +9,7 @@ import { formatLineupTimeRange } from "@/lib/calendar/event-lineup-display";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { LinkExistingSlotPerformer } from "./link-existing-slot-performer";
 import { resolveEventTimezoneDefault } from "@/lib/event-timezone-default";
 import { IntakeTime } from "./event-intake-form";
 import { projectEditorTime } from "@/lib/calendar/event-editor-time";
@@ -1107,6 +1108,10 @@ function ConnectedEventEditorForm({
                 }} />
                 {!timeTba ? <EventSlotDuration value={duration} onCommit={minutes => applyTimingEdit(changeLineupDuration(timings, slot.id, minutes))} /> : null}
               </div>
+              {!dirty && currentSlug && !slot.personSlug && slot.displayLabel ? (() => {
+                const stored = event?.slots.find(row => (row.clientKey ?? row.playbackKey) === slot.id);
+                return stored?.playbackKey ? <LinkExistingSlotPerformer currentSlug={currentSlug} slotKey={stored.playbackKey} label={slot.displayLabel} /> : null;
+              })() : null}
               <SlotBroadcastInput personSlug={slot.personSlug} value={slot.broadcastInput} choices={slot.broadcastInputChoices} onChange={value=>updateSlotRows(rows=>rows.map(row=>row.id===slot.id?{...row,broadcastInput:value}:row))}/>
               {(watchMode === "performer_sequence" || !watchSurfaceEnabled) && (slot.personSlug.trim() || slot.selectedStreamId) ? <SlotStreamSelect
                 row={slot}

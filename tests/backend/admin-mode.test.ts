@@ -60,6 +60,27 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   const event = await owner.mutation(api.events.createCommunityEvent, {
     title: "Fixture event", communitySlug: "first-club", startAt: now + 600_000, timezone: "UTC",
   });
+  const input = { kind: "vrcdn", streamId: "sabsabsab" } as const;
+  const [slotKey, sourceId] = await t.run(async ({ db }) => {
+    const eventId = event.eventId;
+    const startAt = now + 600_000;
+    const slotId = await db.insert("eventSlots", {
+      eventId, eventStartAt: startAt, eventSortAt: startAt, position: 0, startAt,
+      displayLabel: "Sab Nyaps", roleLabel: "DJ", sourceType: "community", sourceLabel: "Fixture",
+      broadcastInput: input, confidence: 1, reviewState: "confirmed", createdAt: now, updatedAt: now,
+    });
+    const programId = await db.insert("eventMediaPrograms", {
+      eventId, state: "ready", publicLinks: [], directFallbackLinks: [], createdAt: now, updatedAt: now,
+    });
+    const sourceId = await db.insert("eventMediaSources", {
+      programId, eventId, eventSlotId: slotId, key: `override-${slotId}`, position: 0,
+      type: "vrcdn_link", purpose: "program", state: "ready", revision: 3,
+      label: "Sab Nyaps", input, createdAt: now, updatedAt: now,
+    });
+    return [slotId, sourceId] as const;
+  });
+  const attach = { currentSlug: event.slug, slotKey, expectedLabel: "Sab Nyaps", personSlug: "dj-name" };
+  await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, attach), /permission/);
   const edit = { slug: event.slug };
   const operate = { currentSlug: event.slug };
   const club = { communitySlug: "second-club" };
@@ -80,6 +101,18 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   await admin.mutation(api.adminMode.setEnabled, { enabled: true });
   assert.ok(await admin.query(api.events.getEditableBySlug, edit));
   assert.equal((await admin.query(api.events.getEventMediaControlStatus, operate)).canControl, true);
+  await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, { ...attach, expectedLabel: "Wrong set" }), /Set changed/);
+  await admin.mutation(api.events.linkExistingSlotPerformer, attach);
+  const linked = await admin.query(api.events.getEditableBySlug, edit);
+  assert.equal(linked?.slots[0]?.performer?.slug, "dj-name");
+  assert.equal(linked?.slots[0]?.displayLabel, "Sab Nyaps");
+  assert.deepEqual(linked?.slots[0]?.broadcastInput, input);
+  const persistedSource = await t.run(({ db }) => db.get(sourceId));
+  assert.equal(persistedSource?.eventSlotId, slotKey);
+  assert.equal(persistedSource?.state, "ready");
+  assert.equal(persistedSource?.revision, 3);
+  assert.deepEqual(persistedSource?.input, input);
+  await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, attach), /Set changed/);
   const workspace = await admin.query(api.clubStaff.getWorkspace, club);
   assert.ok(workspace?.visibility);
   await admin.mutation(api.clubStaff.setCategoryVisibility, {
