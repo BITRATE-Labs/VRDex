@@ -5,6 +5,8 @@ import { performance } from "node:perf_hooks";
 const AUDIO_CLOCK_CORRECTION = "aresample=48000:async=120:min_comp=0.00025:min_hard_comp=0.020:comp_duration=0.75";
 const SOURCE_AUDIO_METER = "aformat=sample_rates=48000:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level+Number_of_samples,ametadata=mode=print:direct=1:file='pipe\\:6'";
 const AUDIO_GAP_SAMPLES = 960; // 20 ms at 48 kHz.
+const MAX_DECODER_ALLOCATION_BYTES = 64 * 1024 * 1024;
+const MAX_PCM_FRAME_SAMPLES = MAX_DECODER_ALLOCATION_BYTES / 4; // Stereo s16.
 
 export const reconnectDelay = (attempt) =>
   Math.min(10000, 1000 * 2 ** Math.min(attempt, 4));
@@ -114,7 +116,7 @@ export class LatestMediaBuffer {
       !Number.isSafeInteger(pts) ||
       !Number.isSafeInteger(samples) ||
       samples < 1 ||
-      samples > 48000
+      samples > MAX_PCM_FRAME_SAMPLES
     )
       return this.failTiming();
     this.lastAudioMetadataIndex = index;
@@ -380,7 +382,7 @@ export function createInputSupervisor({
         "-probesize",
         "1000000",
         "-max_alloc",
-        "67108864",
+        String(MAX_DECODER_ALLOCATION_BYTES),
         ...(source.transport === "direct_media" ? ["-max_pixels", "9437184", "-max_samples", "480000", "-max_streams", "16"] : []),
         ...(source.url.startsWith("http://127.0.0.1:")
           ? [...(source.transport === "direct_media" ? ["-f", source.demuxer] : ["-f", "mpegts"]), "-protocol_whitelist", "http,tcp,crypto", "-format_whitelist", "mpegts,hls,mov,matroska,webm,aac", "-rw_timeout", "5000000"]
@@ -408,7 +410,7 @@ export function createInputSupervisor({
         "-ar",
         "48000",
         "-af",
-        `${measureSourceAudio ? SOURCE_AUDIO_METER + "," : ""}${AUDIO_CLOCK_CORRECTION},asetnsamples=n=1024:p=0,aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:key=lavfi.astats.Overall.Number_of_samples:direct=1:file='pipe\\:5'`,
+        `${measureSourceAudio ? SOURCE_AUDIO_METER + "," : ""}${AUDIO_CLOCK_CORRECTION},aformat=sample_fmts=s16:channel_layouts=stereo,asettb=1/48000,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Number_of_samples,ametadata=mode=print:key=lavfi.astats.Overall.Number_of_samples:direct=1:file='pipe\\:5'`,
         "-f",
         "s16le",
         "pipe:4"]),

@@ -581,6 +581,7 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
 
   while (performance.now() < clockDeadline && input.buffer.audioSamplesReceived < 280000) {
     assert.equal(input.buffer.timingFailed, false, "a long audio gap must not invalidate the decoder");
+    assert(input.buffer.audioBytes <= 48000, "keep the existing 250 ms PCM retention limit");
     await sleep(20);
   }
   assert(input.buffer.audioSamplesReceived >= 280000, "decode audible audio beyond the 1.3 s gap");
@@ -588,6 +589,21 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
   assert.equal(input.getObservation().analysisActive, true);
   assert.equal(input.getObservation().silenceSince, undefined);
   assert(input.buffer.pcm.some(byte => byte !== 0), "the original tone should resume after padding");
+
+  const padded = new LatestMediaBuffer(6);
+  const paddedSamples = 62400;
+  padded.audioTimestamp(0, 0, paddedSamples);
+  for (let offset = 0; offset < paddedSamples; offset += 4096) {
+    padded.audio(Buffer.alloc(Math.min(4096, paddedSamples - offset) * 4));
+  }
+  assert.equal(padded.audioBytes, 48000);
+  assert.deepEqual(padded.audioRanges(), [
+    { index: 50400, endIndex: paddedSamples, start: 50400, end: paddedSamples },
+  ]);
+  padded.audioTimestamp(1, paddedSamples, 1024);
+  padded.audio(pcm(1, 1024));
+  assert.equal(padded.timingFailed, false);
+  assert.equal(padded.audioBytes, 48000);
 
 });
 test("forward latest-frame skips do not reset an established continuous audio clock", () => {
