@@ -109,6 +109,39 @@ test("checks only the selected feed when asked to check a saved input @flow @fix
   await expect.poll(() => requests.at(-1)).toEqual(["source-aurora", "source-extra-1"]);
 });
 
+test("a new automatic observation replaces a failed manual check @flow @fixture", async ({ page }) => {
+  await page.route("**/operate/status?*", route => {
+    const ids = new URL(route.request().url()).searchParams.get("ids")?.split(",") ?? [];
+    if (ids.length === 1 && ids[0] === "source-extra-1") return route.fulfill({ status: 503 });
+    return route.fulfill({ json: ids.includes("source-extra-1")
+      ? { "vrcdn:extra-1": { state: "offline", observedAt: fixtureNow } }
+      : {} });
+  });
+  await page.goto("/playwright/event-operator?moreInputs=1");
+  const input = page.getByRole("article", { name: "Extra 1", exact: true });
+  await input.getByRole("button", { name: "Extra 1 feed status: Not checked", exact: true }).focus();
+  await input.getByRole("button", { name: "Check feed for Extra 1", exact: true }).click();
+  await expect(input.getByRole("button", { name: "Extra 1 feed status: Check failed", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Observe live", exact: true }).click();
+  await expect(input.getByRole("button", { name: "Extra 1 feed status: Offline", exact: true })).toBeVisible();
+});
+
+test("closing a pending replacement restores Cut and Stop @flow @fixture", async ({ page }) => {
+  await page.goto("/playwright/event-operator");
+  await page.getByRole("button", { name: "Hold request", exact: true }).click();
+  await page.getByRole("button", { name: "Replace Custom", exact: true }).click();
+  const replacement = page.getByRole("dialog", { name: "Replace Custom", exact: true });
+  await replacement.getByRole("button", { name: "Replace source", exact: true }).click();
+  await confirm(page, "Replace source");
+  await replacement.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(replacement).toBeHidden();
+  await page.getByRole("button", { name: "Cut to slate", exact: true }).click();
+  await confirm(page, "Hold slate");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await confirm(page, "Stop broadcast");
+  await expect(page.locator("header").getByRole("status")).toHaveText("Stopping");
+});
+
 test("direct video status follows fresh worker evidence and clears after Stop @flow @fixture",async({page},info)=>{
  const statusRequests:string[][]=[];
  await page.route("**/operate/status?*",route=>{

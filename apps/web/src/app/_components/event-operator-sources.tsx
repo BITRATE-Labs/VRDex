@@ -80,7 +80,11 @@ export function EventOperatorSources({
     Record<string, SourceObservation>
   >({});
   const [checkingId, setCheckingId] = useState<string>();
-  const [checkFailedId, setCheckFailedId] = useState<string>();
+  const [failedCheck, setFailedCheck] = useState<{
+    sourceId: string;
+    revision: number;
+    previousObservationAt: number;
+  }>();
   const preview = sources.find(source => source.sourceId === previewId);
   const windowIds = operatorStatusWindow(control.status, preview, control.nextSourceId)
     .map((row) => row.sourceId)
@@ -100,7 +104,8 @@ export function EventOperatorSources({
 
   async function checkFeed(source: OperatorSource, key: string) {
     setCheckingId(source.sourceId);
-    setCheckFailedId(undefined);
+    setFailedCheck(undefined);
+    const previousObservationAt = observations[key]?.observedAt ?? -Infinity;
     try {
       const response = await fetch(`${path}/operate/status?ids=${encodeURIComponent(source.sourceId)}`, {
         signal: AbortSignal.timeout(12_000),
@@ -110,7 +115,7 @@ export function EventOperatorSources({
       if (!result[key]) throw Error("Feed check returned no status");
       applyObservations(result);
     } catch {
-      setCheckFailedId(source.sourceId);
+      setFailedCheck({ sourceId: source.sourceId, revision: source.revision, previousObservationAt });
     } finally {
       setCheckingId(undefined);
     }
@@ -209,7 +214,7 @@ export function EventOperatorSources({
         >
           {editing ? "Replace source" : "Add source"}
         </Button>
-        {editing ? (
+        {editing && !busy ? (
           <Button
             variant="ghost"
             onClick={() => editDialog.current?.close()}
@@ -239,14 +244,19 @@ export function EventOperatorSources({
           ? eventDjTarget(source.publicUrl)
           : undefined;
         const canCheck = target && source.hasPublicUrl && source.input && source.input.kind !== "direct_media";
+        const observation = target ? observations[target.key] : undefined;
         const state = operatorSourceAvailability(
           source,
-          target ? observations[target.key] : undefined,
+          observation,
           control.now,
           control.observedSource,
         );
         const checking = checkingId === source.sourceId;
-        const availability = checking ? "Checking feed…" : checkFailedId === source.sourceId ? "Check failed" : state;
+        const failed = failedCheck?.sourceId === source.sourceId &&
+          failedCheck.revision === source.revision &&
+          (observation?.observedAt ?? -Infinity) <= failedCheck.previousObservationAt &&
+          state !== "On air";
+        const availability = checking ? "Checking feed…" : failed ? "Check failed" : state;
         const dotColor = availability === "Live" || availability === "On air"
           ? "bg-success"
           : availability === "Offline" ? "bg-danger" : "bg-muted";
@@ -374,7 +384,6 @@ export function EventOperatorSources({
       <dialog
         ref={editDialog}
         aria-labelledby="replace-feed-title"
-        onCancel={event => { if (busy) event.preventDefault(); }}
         onClose={() => {
           resetEditor();
           setFailure(undefined);
@@ -385,6 +394,11 @@ export function EventOperatorSources({
           <>
             <h2 id="replace-feed-title" className="text-lg font-semibold">Replace {editing.label}</h2>
             {inputEditor}
+            {busy && (
+              <Button variant="ghost" className="mt-2" onClick={() => editDialog.current?.close()}>
+                Close
+              </Button>
+            )}
             {failure && <p className="mt-3 text-sm text-danger" role="status">{failure}</p>}
           </>
         )}

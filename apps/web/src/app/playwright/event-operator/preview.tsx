@@ -226,6 +226,7 @@ export function EventOperatorFixture({ legacySettings = false, lineupAssignment 
           }));
         }}
         onReplace={async (source, input) => {
+          if (holdRequest) await new Promise<void>(() => {});
           const canonical = parseBroadcastInputUrl(input.url);
           const replacement = {
             ...fixtureSource(
