@@ -64,8 +64,9 @@ does not rewrite an on-air record. The backend accepts canonical VRCDN, Twitch a
 
 ## Status windows and diagnostics
 
-The source list shows four rows per page. Its status request prioritizes current,
-next, preview, and visible sources, with at most four source IDs. The private
+The input list shows all inputs. Automatic checks cover the current, next, and
+previewed feeds. When the next DJ changes, the console checks the new
+target immediately. The **Check feed** button checks one input. The private
 `/operate/status` route forwards the viewer token and checks the exact event path
 before resolving those IDs against the authorized event. Unknown, foreign,
 duplicate, oversized, and arbitrary URL parameters cannot initiate probes.
@@ -74,9 +75,8 @@ Host and operator routes import the same process-shared status reader. It permit
 four concurrent probes, caches for 30 seconds and returns partial results within
 ten seconds without queueing unstarted work. Client refresh waits 30 seconds after
 completion, aborts on unmount, and has a 12-second fetch bound. Missing or older
-than 60-second provider observations display Not checked in the operator workspace
-(Unknown in the host view). Direct video has no provider liveness probe and is
-labeled Direct video rather than implying an unsuccessful check. Direct-video
+than 60-second provider observations show a grey dot with the Not checked tooltip.
+Direct video has no provider liveness probe and uses the Direct video tooltip. Direct-video
 inputs do not occupy the four provider-probe slots. Fresh encoded
 output identifies the matching source ID and revision as On air in both the input
 row and Quick switch; a fresh offline/unavailable provider result still takes

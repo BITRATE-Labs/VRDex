@@ -1,6 +1,6 @@
 import type { OperatorStatus } from "../app/_components/event-operator-view";
 import { eventBroadcastObservationFresh } from "./event-broadcast-observation";
-import { reportedSourceState, type SourceObservation } from "./event-source-observations";
+import { feedStatusLabels, reportedSourceState, type SourceObservation } from "./event-source-observations";
 export type OperatorSession = OperatorStatus["sessions"][number];
 export type OperatorSource = OperatorStatus["sources"][number];
 export function operatorViewState(
@@ -39,7 +39,7 @@ export function operatorViewState(
     return source
       ? `${source.label}${revision === undefined ? "" : ` · r${revision}`}`
       : id
-        ? `Unknown · ${id}${revision === undefined ? "" : ` · r${revision}`}`
+        ? "Source unavailable"
         : "Slate";
   };
   const intent = session?.committedIntent;
@@ -60,6 +60,10 @@ export function operatorViewState(
   const lifecycleFresh = Boolean((starting || session?.status === "stopping") &&
     Number.isFinite(now) && elapsedMs >= 0 && lifecycleDeadline !== undefined &&
     Number.isFinite(lifecycleDeadline) && lifecycleDeadline > now);
+  const awaitingOutput = !session || session.programObservedAt !== undefined && !observationFresh ||
+    session.status === "error" || starting && !lifecycleFresh
+      ? "Output unconfirmed"
+      : "Waiting for signal";
   const observedSource = encoded && session?.currentSourceId && session.observedSourceRevision !== undefined
     ? { sourceId: session.currentSourceId, revision: session.observedSourceRevision }
     : undefined;
@@ -76,7 +80,9 @@ export function operatorViewState(
     pending,
     actual: encoded
       ? sourceLabel(session?.currentSourceId, session?.observedSourceRevision)
-      : offAir ? "Off air" : lifecycleFresh && starting ? "Starting" : "Unknown",
+      : offAir || scheduledAt !== undefined ? "Off air"
+        : lifecycleFresh ? starting ? "Starting" : "Stopping"
+        : awaitingOutput,
     desired:
       intent?.kind === "manual"
         ? sourceLabel(intent.sourceId, intent.revision)
@@ -84,7 +90,7 @@ export function operatorViewState(
           ? "Automatic"
           : intent?.kind === "slate"
             ? "Slate"
-            : "Unknown",
+            : "No mode requested",
     pendingLabel:
       pending?.target?.kind === "source"
         ? sourceLabel(
@@ -107,7 +113,7 @@ export function operatorSourceAvailability(
   observedSource?: { sourceId: string; revision: number },
 ) {
   const state = reportedSourceState(observation, now);
-  const label = {live:"Live",offline:"Offline",unavailable:"Unavailable",unknown:"Not checked"}[state];
+  const label = feedStatusLabels[state];
   if (state === "offline" || state === "unavailable") return label;
   if (observedSource?.sourceId === source.sourceId && observedSource.revision === source.revision) return "On air";
   // Direct video has no provider liveness probe; decoder readiness is separate.
@@ -129,7 +135,7 @@ export function resourceFresh(
 export function operatorStatusWindow(
   status: OperatorStatus,
   preview: OperatorSource | undefined,
-  visible: readonly OperatorSource[],
+  nextSourceId?: string,
 ) {
   const session = status.sessions.find(
     (row) => row.sessionId === status.program?.activeSessionId,
@@ -141,16 +147,17 @@ export function operatorStatusWindow(
           (row) => row.eventSlotId === status.currentSlot?.slotId,
         )
       : undefined);
-  const next = status.nextSlot
-    ? status.sources.find((row) => row.eventSlotId === status.nextSlot?.slotId)
-    : undefined;
+  const next = status.sources.find(row => row.sourceId === nextSourceId) ??
+    (status.nextSlot
+      ? status.sources.find(row => row.eventSlotId === status.nextSlot?.slotId)
+      : undefined);
   return [
     ...new Map(
-      [current, next, preview, ...visible]
+      [current, next, preview]
         .filter((row): row is OperatorSource =>
           Boolean(row?.input && row.input.kind !== "direct_media" && row.publicUrl && row.hasPublicUrl),
         )
         .map((row) => [row.sourceId, row]),
     ).values(),
-  ].slice(0, 4);
+  ];
 }

@@ -19,7 +19,7 @@ export function EventOperatorDiagnostics({
           <dd>
             {fresh && resource?.cpuUsagePercent !== undefined
               ? `${resource.cpuUsagePercent.toFixed(0)}%`
-              : "Unknown"}
+              : "Not reported"}
           </dd>
         </div>
         <div>
@@ -27,7 +27,7 @@ export function EventOperatorDiagnostics({
           <dd>
             {fresh && resource?.memoryUsedBytes !== undefined
               ? `${(resource.memoryUsedBytes / 1048576).toFixed(0)} MiB`
-              : "Unknown"}
+              : "Not reported"}
           </dd>
         </div>
         <div>
@@ -35,16 +35,16 @@ export function EventOperatorDiagnostics({
           <dd>
             {resource?.allocation
               ? `${resource.allocation.cpuUnits / 1024} vCPU · ${resource.allocation.memoryMiB} MiB`
-              : "Unknown"}
+              : "Not reported"}
           </dd>
         </div>
         <div>
           <dt className="text-sm text-muted">Provider</dt>
-          <dd>{resource?.provider ?? "Unknown"}</dd>
+          <dd>{resource?.provider ?? "Not reported"}</dd>
         </div>
         <div>
           <dt className="text-sm text-muted">Region</dt>
-          <dd>{resource?.region ?? "Unknown"}</dd>
+          <dd>{resource?.region ?? "Not reported"}</dd>
         </div>
         <div>
           <dt className="text-sm text-muted">Freshness</dt>
@@ -52,7 +52,7 @@ export function EventOperatorDiagnostics({
             {fresh
               ? "Current"
               : resource?.observedAt === undefined
-                ? "Unknown"
+                ? "Not reported"
                 : "Stale"}
           </dd>
         </div>
@@ -60,14 +60,14 @@ export function EventOperatorDiagnostics({
           <dt className="text-sm text-muted">Sample age</dt>
           <dd>
             {resource?.observedAt === undefined
-              ? "Unknown"
+              ? "Not reported"
               : `${Math.max(0, Math.floor((now - resource.observedAt) / 1000))} s`}
           </dd>
         </div>
         <div>
           <dt className="text-sm text-muted">Compute estimate</dt>
           <dd>
-            {estimate ? `$${estimate.usdPerHour.toFixed(5)}/h` : "Unknown"}
+            {estimate ? `$${estimate.usdPerHour.toFixed(5)}/h` : "Not reported"}
             {estimate ? (
               <span className="block text-xs text-muted">
                 CPU + memory · USD · {estimate.rateDate}

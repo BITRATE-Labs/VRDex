@@ -112,7 +112,7 @@ it("an ended broadcast awaiting cleanup displays Off air rather than Unknown", (
   const html = renderOperator(status);
   assert.equal(field(html, "Observed output"), "Off air");
   assert.equal(field(html, "Observed mode"), "None");
-  assert.match(html, /<h2[^>]*>Output<\/h2><span[^>]*>Off air<\/span>/);
+  assert.match(html, /<strong[^>]*>Off air<\/strong>/);
 });
 it("source availability distinguishes direct video, provider checks and fresh encoded identity", async () => {
   const { operatorSourceAvailability, operatorViewState } = await import("../../apps/web/src/lib/event-operator-state");
@@ -128,18 +128,18 @@ it("source availability distinguishes direct video, provider checks and fresh en
   const observed = operatorViewState(status, 0).observedSource;
   assert.equal(operatorSourceAvailability(source, undefined, now, observed), "On air");
   assert.equal(operatorSourceAvailability(source, {state:"offline",observedAt:now}, now, observed), "Offline");
-  assert.equal(operatorSourceAvailability(source, {state:"unavailable",observedAt:now}, now, observed), "Unavailable");
+  assert.equal(operatorSourceAvailability(source, {state:"unavailable",observedAt:now}, now, observed), "Check unavailable");
   assert.equal(operatorSourceAvailability(source, {state:"offline",observedAt:now-60_001}, now, observed), "On air");
   assert.equal(operatorSourceAvailability({...source, revision:source.revision + 1}, undefined, now, observed), "Not checked");
   assert.equal(operatorSourceAvailability(source, undefined, now, operatorViewState(status, 15_000).observedSource), "Not checked");
   assert.equal(operatorSourceAvailability(source, {state:"live",observedAt:now}, now), "Live");
   assert.equal(operatorSourceAvailability(source, {state:"live",observedAt:now}, now + 60_001), "Not checked");
   assert.equal(operatorSourceAvailability(source, {state:"offline",observedAt:now}, now), "Offline");
-  assert.equal(operatorSourceAvailability(source, {state:"unavailable",observedAt:now}, now), "Unavailable");
+  assert.equal(operatorSourceAvailability(source, {state:"unavailable",observedAt:now}, now), "Check unavailable");
   assert.equal(operatorSourceAvailability({...source,input:{kind:"direct_media",url:"https://media.w3.org/2010/05/sintel/trailer.mp4"}}, undefined, now), "Direct video");
   source.input = {kind:"direct_media",url:"https://media.w3.org/2010/05/sintel/trailer.mp4"};
   const {operatorStatusWindow} = await import("../../apps/web/src/lib/event-operator-state");
-  assert.ok(!operatorStatusWindow(status, source, status.sources).some(row=>row.sourceId===source.sourceId));
+  assert.ok(!operatorStatusWindow(status, source).some(row=>row.sourceId===source.sourceId));
 });
 it("startup and stopping retain known lifecycle labels before output observations exist", async () => {
   const { operatorFixture } = await import("../../apps/web/src/app/playwright/event-operator/fixture-state");
@@ -149,12 +149,12 @@ it("startup and stopping retain known lifecycle labels before output observation
   session.programObservedAt = undefined;
   session.observedOutputMs = undefined;
   let html = renderOperator(status);
-  assert.match(html, /role="status">starting<\/span>/);
+  assert.match(html, /role="status">Starting<\/span>/);
   assert.equal(field(html,"Observed output"), "Starting");
   assert.doesNotMatch(html, />On air<\/span>/);
   session.status = "stopping";
   html = renderOperator(status);
-  assert.match(html, /role="status">stopping<\/span>/);
+  assert.match(html, /role="status">Stopping<\/span>/);
   assert.doesNotMatch(html, />On air<\/span>/);
 });
 it("a session without its own output ID cannot borrow the prior program destination", async () => {
@@ -163,8 +163,8 @@ it("a session without its own output ID cannot borrow the prior program destinat
   status.sessions[0].status = "starting";
   status.sessions[0].outputId = undefined;
   status.sessions[0].outputHealthObservedAt = undefined;
-  assert.match(renderOperator(status), /<span>VRCDN<\/span><span>Unknown<\/span>/);
-  assert.match(renderOperator(status), /<span>Twitch<\/span><span>Unknown<\/span>/);
+  assert.match(renderOperator(status), /<span>VRCDN<\/span><span>No output report<\/span>/);
+  assert.match(renderOperator(status), /<span>Twitch<\/span><span>No output report<\/span>/);
 });
 it("lifecycle labels expire with authority and unconfirmed errors do not claim Off air", async () => {
   const { operatorFixture } = await import("../../apps/web/src/app/playwright/event-operator/fixture-state");
@@ -175,13 +175,13 @@ it("lifecycle labels expire with authority and unconfirmed errors do not claim O
   session.programObservedAt = undefined;
   session.observedOutputMs = undefined;
   status.serverNow += 30_001;
-  assert.equal(operatorViewState(status,0).actual,"Unknown");
-  assert.equal(field(renderOperator(status),"Worker"),"Unknown");
+  assert.equal(operatorViewState(status,0).actual,"Output unconfirmed");
+  assert.equal(field(renderOperator(status),"Worker"),"No recent worker report");
   session.status = "stopping";
-  assert.equal(field(renderOperator(status),"Worker"),"Unknown");
+  assert.equal(field(renderOperator(status),"Worker"),"No recent worker report");
   session.status = "error";
   status.program.activeSessionId = undefined;
-  assert.equal(field(renderOperator(status),"Observed output"),"Unknown");
+  assert.equal(field(renderOperator(status),"Observed output"),"Output unconfirmed");
   assert.match(renderOperator(status), /<strong[^>]*>Error<\/strong>/);
   status.outputConfigurationLocked = false;
   assert.equal(field(renderOperator(status),"Observed output"),"Off air");
@@ -201,16 +201,16 @@ it("stopping preserves fresh per-output health and never promotes revoked destin
   status.outputs[1].authorized = false;
   const html = renderOperator(status);
   assert.match(html, /<span>VRCDN<\/span><span>publishing<\/span>/);
-  assert.match(html, /<span>Twitch<\/span><span>Unknown<\/span>/);
+  assert.match(html, /<span>Twitch<\/span><span>Not authorized<\/span>/);
   status.outputs[1].authorized = true;
   status.sessions[0].outputHealth = status.sessions[0].outputHealth.filter(row=>row.outputId!==status.outputs[1].outputId);
-  assert.match(renderOperator(status), /<span>Twitch<\/span><span>Unknown<\/span>/);
+  assert.match(renderOperator(status), /<span>Twitch<\/span><span>No output report<\/span>/);
   status.sessions[0].outputHealthObservedAt = undefined;
-  assert.match(renderOperator(status), /<span>VRCDN<\/span><span>stopping<\/span>/);
-  assert.match(renderOperator(status), /<span>Twitch<\/span><span>Unknown<\/span>/);
+  assert.match(renderOperator(status), /<span>VRCDN<\/span><span>Stopping<\/span>/);
+  assert.match(renderOperator(status), /<span>Twitch<\/span><span>No output report<\/span>/);
   status.outputs[1].authorized = false;
   status.sessions[0].status = "ended";
-  assert.match(renderOperator(status), /<span>Twitch<\/span><span>Unknown<\/span>/);
+  assert.match(renderOperator(status), /<span>Twitch<\/span><span>Not authorized<\/span>/);
 });
 it("unleased lifecycle labels use the persisted ready deadline and bounded Stop request", async () => {
   const { operatorFixture } = await import("../../apps/web/src/app/playwright/event-operator/fixture-state");
@@ -222,9 +222,9 @@ it("unleased lifecycle labels use the persisted ready deadline and bounded Stop 
   session.readyDeadlineAt = status.serverNow + 180_000;
   session.programObservedAt = undefined;
   assert.equal(operatorViewState(status,0).actual,"Starting");
-  assert.equal(operatorViewState(status,180_000).actual,"Unknown");
+  assert.equal(operatorViewState(status,180_000).actual,"Output unconfirmed");
   session.readyDeadlineAt = undefined;
-  assert.equal(operatorViewState(status,0).actual,"Unknown");
+  assert.equal(operatorViewState(status,0).actual,"Output unconfirmed");
   session.status = "stopping";
   session.stopRequestedAt = status.serverNow;
   assert.equal(operatorViewState(status,29_999).lifecycleFresh,true);
@@ -272,7 +272,7 @@ it("diagnostics preserve zero, age to unknown independently, and settings separa
     assert.match(html, new RegExp(`<option value="${value}"`));
   status.serverNow += 30_000;
   html = renderOperator(status);
-  assert.equal(field(html, "CPU"), "Unknown");
+  assert.equal(field(html, "CPU"), "Not reported");
 });
 it("activeSessionId wins over newer terminal sessions and missing active ID never borrows another live session", () => {
   const status = fixture();
@@ -287,7 +287,7 @@ it("activeSessionId wins over newer terminal sessions and missing active ID neve
     /Aurora/,
   );
   status.program.activeSessionId = "missing";
-  assert.equal(field(renderOperator(status), "Observed output"), "Unknown");
+  assert.equal(field(renderOperator(status), "Observed output"), "Output unconfirmed");
 });
 
 it("completed connection tests do not replace broadcast status or hide a real broadcast failure", async () => {
@@ -312,7 +312,7 @@ it("completed connection tests do not replace broadcast status or hide a real br
   assert.equal(operatorViewState(status, 0).session, status.sessions[0]);
 });
 
-it("status windows prioritize current, next, preview and visible sources without treating custom sources as a missing next slot", async () => {
+it("status windows only include current, next and preview without treating custom sources as a missing next slot", async () => {
   const { operatorFixture, fixtureSource, fixtureId } =
     await import("../../apps/web/src/app/playwright/event-operator/fixture-state");
   const { operatorStatusWindow } =
@@ -339,17 +339,16 @@ it("status windows prioritize current, next, preview and visible sources without
     operatorStatusWindow(
       status,
       status.sources[2],
-      status.sources.slice(3),
     ).map((source) => source.key),
-    ["current", "next", "preview", "visible"],
+    ["current", "next", "preview"],
   );
   delete status.nextSlot;
   status.sessions[0].currentSourceId = undefined;
   assert.deepEqual(
-    operatorStatusWindow(status, status.sources[2], [status.sources[3]]).map(
+    operatorStatusWindow(status, status.sources[2]).map(
       (source) => source.key,
     ),
-    ["preview", "visible"],
+    ["preview"],
   );
 });
 
@@ -367,7 +366,7 @@ it("a missing active session never borrows the only live session", () => {
   const status = fixture();
   status.program.activeSessionId = "missing";
   const html = renderOperator(status);
-  assert.equal(field(html, "Observed output"), "Unknown");
+  assert.equal(field(html, "Observed output"), "Output unconfirmed");
   assert.match(html, /<button[^>]*disabled=""[^>]*>Cut to slate<\/button>/);
 });
 it("connection tests disable source controls while leaving Stop available",()=>{

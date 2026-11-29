@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FunctionArgs } from "convex/server";
 import { ConvexError } from "convex/values";
+import { Pencil, RefreshCw, X } from "lucide-react";
 import type { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -19,6 +20,7 @@ import {
 import { EventOperatorPreview } from "./event-operator-preview";
 import { useViewerTimeZone } from "./viewer-local-event-times";
 import type { OperatorStatus } from "./event-operator-view";
+
 export type SourceAuthoring = Omit<
   FunctionArgs<typeof api.eventMediaSources.create>,
   "currentSlug"
@@ -30,6 +32,7 @@ export type SourcesControl = {
   canCancel: boolean;
   pending: OperatorStatus["sessions"][number]["pendingOperation"];
   now: number;
+  nextSourceId?: string;
   observedSource?: { sourceId: string; revision: number };
 };
 export function EventOperatorSources({
@@ -56,9 +59,9 @@ export function EventOperatorSources({
     input: SourceAuthoring,
   ) => Promise<unknown>;
 }) {
-  const [page, setPage] = useState(0),
-    [previewId, setPreviewId] = useState<string>(),
-    [editing, setEditing] = useState<OperatorSource>();
+  const [previewId, setPreviewId] = useState<string>();
+  const [editing, setEditing] = useState<OperatorSource>();
+  const editDialog = useRef<HTMLDialogElement>(null);
   const [label, setLabel] = useState(""),
     [url, setUrl] = useState(""),
     [busy, setBusy] = useState(false),
@@ -76,21 +79,47 @@ export function EventOperatorSources({
   const [observations, setObservations] = useState<
     Record<string, SourceObservation>
   >({});
-  const preview = sources.find((source) => source.sourceId === previewId),
-    start = Math.min(
-      page * 4,
-      Math.max(0, Math.ceil(sources.length / 4) - 1) * 4,
-    ),
-    visible = sources.slice(start, start + 4);
-  const windowIds = operatorStatusWindow(control.status, preview, visible)
+  const [checkingId, setCheckingId] = useState<string>();
+  const [checkFailedId, setCheckFailedId] = useState<string>();
+  const preview = sources.find(source => source.sourceId === previewId);
+  const windowIds = operatorStatusWindow(control.status, preview, control.nextSourceId)
     .map((row) => row.sourceId)
     .join(",");
   const path = control.status.eventPath;
+  function applyObservations(next: Record<string, SourceObservation>) {
+    setObservations(previous => {
+      const merged = { ...previous };
+      for (const [key, observation] of Object.entries(next)) {
+        if ((previous[key]?.observedAt ?? -Infinity) <= observation.observedAt) {
+          merged[key] = observation;
+        }
+      }
+      return merged;
+    });
+  }
+
+  async function checkFeed(source: OperatorSource, key: string) {
+    setCheckingId(source.sourceId);
+    setCheckFailedId(undefined);
+    try {
+      const response = await fetch(`${path}/operate/status?ids=${encodeURIComponent(source.sourceId)}`, {
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!response.ok) throw Error("Feed check failed");
+      const result = parseSourceObservations(await response.json());
+      if (!result[key]) throw Error("Feed check returned no status");
+      applyObservations(result);
+    } catch {
+      setCheckFailedId(source.sourceId);
+    } finally {
+      setCheckingId(undefined);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setObservations({});
     async function refresh() {
       try {
         const response = await fetch(
@@ -104,8 +133,8 @@ export function EventOperatorSources({
         );
         if (response.ok) {
           const value = parseSourceObservations(await response.json());
-          if (!cancelled) setObservations(value);
-        } else if (!cancelled) setObservations({});
+          if (!cancelled) applyObservations(value);
+        }
       } catch {
         /* Source links remain available. */
       } finally {
@@ -119,6 +148,17 @@ export function EventOperatorSources({
       clearTimeout(timer);
     };
   }, [path, windowIds]);
+  useEffect(() => {
+    if (editing && !editDialog.current?.open) editDialog.current?.showModal();
+    if (!editing) editDialog.current?.close();
+  }, [editing]);
+
+  function resetEditor() {
+    setEditing(undefined);
+    setLabel("");
+    setUrl("");
+  }
+
   async function save(action: () => Promise<unknown>) {
     if (lock.current || !canControl) return;
     lock.current = true;
@@ -126,9 +166,7 @@ export function EventOperatorSources({
     setFailure(undefined);
     try {
       if (await action() === false) return;
-      setEditing(undefined);
-      setLabel("");
-      setUrl("");
+      resetEditor();
     } catch (error) {
       setFailure(error instanceof ConvexError && typeof error.data === "string" ? error.data : "Save failed");
     } finally {
@@ -136,6 +174,52 @@ export function EventOperatorSources({
       setBusy(false);
     }
   }
+  const inputEditor = (
+    <fieldset
+      disabled={!canControl || busy}
+      className={editing ? "mt-4 grid gap-3" : "mt-4 grid gap-3 sm:grid-cols-2"}
+    >
+      <Field>
+        Source label
+        <Input
+          autoFocus={Boolean(editing)}
+          maxLength={120}
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+      </Field>
+      <Field>
+        Video or stream link
+        <Input
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+        />
+      </Field>
+      <div className="flex gap-2">
+        <Button
+          variant="secondary"
+          disabled={!label.trim() || !url.trim()}
+          onClick={() =>
+            void save(() =>
+              editing
+                ? onReplace(editing, { label, url })
+                : onCreate({ label, url }),
+            )
+          }
+        >
+          {editing ? "Replace source" : "Add source"}
+        </Button>
+        {editing ? (
+          <Button
+            variant="ghost"
+            onClick={() => editDialog.current?.close()}
+          >
+            Cancel edit
+          </Button>
+        ) : null}
+      </div>
+    </fieldset>
+  );
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap justify-between gap-3">
@@ -149,31 +233,65 @@ export function EventOperatorSources({
         ) : null}
       </div>
       <div className={preview ? "grid items-start gap-8 min-[1000px]:grid-cols-[minmax(0,1fr)_430px]" : ""}><div>
-      {visible.map((source) => {
+      {sources.map((source) => {
         const assignedToLineup = sources.some(candidate => candidate.assignedFromSourceId === source.sourceId);
         const target = source.publicUrl
           ? eventDjTarget(source.publicUrl)
           : undefined;
+        const canCheck = target && source.hasPublicUrl && source.input && source.input.kind !== "direct_media";
         const state = operatorSourceAvailability(
           source,
           target ? observations[target.key] : undefined,
           control.now,
           control.observedSource,
         );
+        const checking = checkingId === source.sourceId;
+        const availability = checking ? "Checking feed…" : checkFailedId === source.sourceId ? "Check failed" : state;
+        const dotColor = availability === "Live" || availability === "On air"
+          ? "bg-success"
+          : availability === "Offline" ? "bg-danger" : "bg-muted";
         return (
           <article
             key={source.sourceId}
             aria-label={source.label}
-            className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-4"
+            className="group/input flex flex-wrap items-center justify-between gap-3 border-b border-border py-4"
           >
             <div className="flex flex-wrap justify-between gap-2">
               <div>
-                <span className="font-medium">{source.label}</span>
-                <span className="ml-2 text-sm text-muted">
+                <span className="relative inline-flex items-center gap-1 pl-7">
+                  {canCheck && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="absolute left-0 top-1/2 size-7 -translate-y-1/2 p-0 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/input:pointer-events-auto group-hover/input:opacity-100 group-focus-within/input:pointer-events-auto group-focus-within/input:opacity-100"
+                      disabled={checkingId !== undefined}
+                      aria-label={`Check feed for ${source.label}`}
+                      title="Check feed"
+                      onClick={() => void checkFeed(source, target.key)}
+                    >
+                      <RefreshCw aria-hidden="true" className={`size-4${checking ? " motion-safe:animate-spin" : ""}`} />
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${source.label} feed status: ${availability}`}
+                    className="group relative inline-grid size-6 place-items-center rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    onClick={event => event.currentTarget.focus()}
+                    onKeyDown={event => {
+                      if (event.key === "Escape") event.currentTarget.blur();
+                    }}
+                  >
+                    <span aria-hidden="true" className={`size-2.5 rounded-full ${dotColor}${checking ? " motion-safe:animate-pulse" : ""}`} />
+                    <span aria-hidden="true" className="pointer-events-none absolute bottom-full left-0 z-20 mb-1 hidden whitespace-nowrap rounded-control border border-border bg-surface px-2 py-1 text-xs text-foreground shadow-lg group-hover:block group-focus:block">
+                      {availability}
+                    </span>
+                  </button>
+                  <span className="font-medium">{source.label}</span>
+                </span>
+                <span className="ml-1 text-sm text-muted">
                   {source.editable ? "Custom" : "Lineup"}
                 </span>
               </div>
-              <span className="text-sm text-muted">{state}</span>
               {assignedToLineup ? <span className="text-sm text-muted">Assigned to lineup</span> : null}
             </div>
             <div className="flex flex-wrap gap-2">
@@ -200,21 +318,7 @@ export function EventOperatorSources({
                 Preview
               </Button>
               {source.publicUrl ? (
-                <>
-                  <a
-                    className="self-center text-sm"
-                    href={source.publicUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open
-                  </a>
-                  <CopyValueRow
-                    actionOnly
-                    label={source.label}
-                    value={source.publicUrl}
-                  />
-                </>
+                <CopyValueRow actionOnly label={source.label} value={source.publicUrl} />
               ) : null}
               {source.editable ? (
                 <>
@@ -222,23 +326,29 @@ export function EventOperatorSources({
                     size="sm"
                     variant="ghost"
                     disabled={!canControl || busy || assignedToLineup}
+                    className="size-9 p-0"
                     aria-label={`Replace ${source.label}`}
+                    title="Replace feed"
+                    aria-haspopup="dialog"
                     onClick={() => {
                       setEditing(source);
+                      setFailure(undefined);
                       setLabel(source.label);
                       setUrl(source.publicUrl ?? "");
                     }}
                   >
-                    Replace
+                    <Pencil aria-hidden="true" className="size-4" />
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="dangerGhost"
+                    className="size-9 p-0"
                     disabled={!canControl || busy || assignedToLineup}
                     aria-label={`Remove ${source.label}`}
+                    title="Remove feed"
                     onClick={() => void save(() => onRemove(source))}
                   >
-                    Remove
+                    <X aria-hidden="true" className="size-4" />
                   </Button>
                 </>
               ) : null}
@@ -246,29 +356,6 @@ export function EventOperatorSources({
           </article>
         );
       })}
-      {sources.length > 4 ? (
-        <nav aria-label="Source pages" className="flex items-center gap-3">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={start === 0}
-            onClick={() => setPage(Math.max(0, page - 1))}
-          >
-            Previous
-          </Button>
-          <span>
-            {Math.floor(start / 4) + 1} / {Math.ceil(sources.length / 4)}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={start + 4 >= sources.length}
-            onClick={() => setPage(page + 1)}
-          >
-            Next page
-          </Button>
-        </nav>
-      ) : null}
       </div>
       {preview ? (
         <EventOperatorPreview
@@ -278,56 +365,30 @@ export function EventOperatorSources({
         />
       ) : null}
       </div>
-      <details open={editing ? true : undefined}>
-        <summary className="cursor-pointer text-sm">Add input</summary>
-        <fieldset
-          disabled={!canControl || busy}
-          className="mt-4 grid gap-3 sm:grid-cols-2"
-        >
-          <Field>
-            Source label
-            <Input
-              maxLength={120}
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-          </Field>
-          <Field>
-            Video or stream link
-            <Input
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-            />
-          </Field>
-          <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              disabled={!label.trim() || !url.trim()}
-              onClick={() =>
-                void save(() =>
-                  editing
-                    ? onReplace(editing, { label, url })
-                    : onCreate({ label, url }),
-                )
-              }
-            >
-              {editing ? "Replace source" : "Add source"}
-            </Button>
-            {editing ? (
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  setEditing(undefined);
-                  setLabel("");
-                  setUrl("");
-                }}
-              >
-                Cancel edit
-              </Button>
-            ) : null}
-          </div>
-        </fieldset>
-      </details>
+      {!editing && (
+        <details>
+          <summary className="cursor-pointer text-sm">Add input</summary>
+          {inputEditor}
+        </details>
+      )}
+      <dialog
+        ref={editDialog}
+        aria-labelledby="replace-feed-title"
+        onCancel={event => { if (busy) event.preventDefault(); }}
+        onClose={() => {
+          resetEditor();
+          setFailure(undefined);
+        }}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-control border border-border bg-surface-strong p-6 text-foreground backdrop:bg-black/60"
+      >
+        {editing && (
+          <>
+            <h2 id="replace-feed-title" className="text-lg font-semibold">Replace {editing.label}</h2>
+            {inputEditor}
+            {failure && <p className="mt-3 text-sm text-danger" role="status">{failure}</p>}
+          </>
+        )}
+      </dialog>
       {onAssign && control.status.lineupSlots?.length > 0 ? (
         <details onToggle={(event) => {
           if (event.currentTarget.open) {
@@ -386,7 +447,7 @@ export function EventOperatorSources({
           </fieldset>
         </details>
       ) : null}
-      {failure ? <p role="status">{failure}</p> : null}
+      {failure && !editing ? <p role="status">{failure}</p> : null}
     </section>
   );
 }

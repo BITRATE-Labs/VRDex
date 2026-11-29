@@ -32,7 +32,7 @@ it('renders authored repeated/freeform/missing-link rows, selected source and al
  assert.equal(html.split('>Aurora</a></h2>').length-1,2);
  assert.match(html,/Freeform guest/);assert.match(html,/No links/);
  assert.equal(html.split('Selected source').length-1,1);
- assert.match(html,/alternate/);assert.match(html,/Twitch/);assert.equal(html.split('>Unknown</span>').length-1,6);
+ assert.match(html,/alternate/);assert.match(html,/Twitch/);assert.equal(html.split('>Not checked</span>').length-1,6);
  assert.doesNotMatch(html,/<video|<audio|<iframe|Broadcast.selected|Scheduled now/);
  const revoked=renderToStaticMarkup(createElement(EventHostContent,{event:{...event,lineup:lineup.map(row=>({...row,performer:row.performer?{...person,outboundLinks:[]}:undefined}))}}));
  assert.doesNotMatch(revoked,/Copy PC|Copy Quest|Selected source/);
