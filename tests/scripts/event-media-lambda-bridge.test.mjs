@@ -6,6 +6,7 @@ import * as lambda from '../../scripts/event-media-lambda-bridge.mjs';
 const environment = {
   CONVEX_URL: 'https://example.convex.cloud',
   VRDEX_EVENT_MEDIA_ECS_REGION: 'us-east-1', VRDEX_EVENT_MEDIA_ECS_CLUSTER: 'cluster',
+  VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER: undefined,
   VRDEX_EVENT_MEDIA_ECS_IMAGE: 'image', VRDEX_EVENT_MEDIA_ECS_EXECUTION_ROLE_ARN: 'execution',
   VRDEX_EVENT_MEDIA_ECS_TASK_ROLE_ARN: 'task-role', VRDEX_EVENT_MEDIA_WORKER_TOKEN_SECRET_ARN: 'exact-token-secret-arn',
   VRDEX_EVENT_MEDIA_ECS_LOG_GROUP: 'logs', VRDEX_EVENT_MEDIA_ECS_SUBNETS: 'subnet',
@@ -90,6 +91,36 @@ test('warm invocations refresh the exact secret and reconcile healthy tasks once
   assert.deepEqual(f.ecs.map(command => command.operation), ['DescribeTasks', 'DescribeTasks']);
   assert.equal(process.env.VRDEX_EVENT_MEDIA_BRIDGE_TOKEN, undefined);
   assert.doesNotMatch(JSON.stringify(f.logs), /fresh-secret|private-token|private-source/);
+});
+
+test('the release pointer is resolved only when a new task needs an image', async t => {
+  const name = '/vrdex/restream/production/worker-image';
+  const repository = 'example.dkr.ecr.us-east-1.amazonaws.com/vrdex-restream-worker';
+  const fallback = repository + '@sha256:' + 'a'.repeat(64);
+  const next = repository + '@sha256:' + 'b'.repeat(64);
+  withEnvironment(t, { VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER: name, VRDEX_EVENT_MEDIA_ECS_IMAGE: fallback });
+  const requests = [];
+  const warnings = [];
+  let resolveWorkerImage;
+  const f = fixture({
+    logger: { info() {}, error() {}, warn: message => warnings.push(message) },
+    runBridge: async (_client, config) => { resolveWorkerImage = config.resolveWorkerImage; },
+  });
+  let value = next;
+  f.runtime.ssmCommands = { GetParameterCommand: class { constructor(input) { this.input = input; } } };
+  f.runtime.ssmClient = { send: async (command, { abortSignal }) => {
+    assert.ok(abortSignal instanceof AbortSignal);
+    requests.push(command.input);
+    return { Parameter: { Value: value } };
+  } };
+
+  await f.handler({}, {});
+  assert.deepEqual(requests, []);
+  assert.equal(await resolveWorkerImage(), next);
+  value = 'other-repository@sha256:' + 'c'.repeat(64);
+  assert.equal(await resolveWorkerImage(), fallback);
+  assert.deepEqual(requests, [{ Name: name }, { Name: name }]);
+  assert.deepEqual(warnings.map(message => JSON.parse(message).event), ['event_media_worker_image_pointer_fallback']);
 });
 
 test('missing request IDs use fresh UUID identities for warm calls', async t => {
@@ -203,8 +234,12 @@ test('secret requests also abort after fifteen seconds', async t => {
   assert.equal(f.requests.length, 0);
 });
 
-test('Lambda dispatch carries explicit synthetic resources and launch fence through the SDK', async t => {
-  withEnvironment(t);
+test('Lambda dispatch registers the promoted digest and preserves the launch fence', async t => {
+  const name = '/vrdex/restream/production/worker-image';
+  const repository = 'example.dkr.ecr.us-east-1.amazonaws.com/vrdex-restream-worker';
+  const fallback = repository + '@sha256:' + 'a'.repeat(64);
+  const promoted = repository + '@sha256:' + 'b'.repeat(64);
+  withEnvironment(t, { VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER: name, VRDEX_EVENT_MEDIA_ECS_IMAGE: fallback });
   const { allocatedSession } = await import('./_event-allocation-fixture.mjs');
   const { taskDefinitionFor } = await import('../../scripts/event-media-ecs-bridge.mjs');
   const command={commandId:'command',commandType:'start_program',eventId:'event',program:{programId:'program'},session:allocatedSession({videoPreset:'1080p60',optional:'optional'})};
@@ -217,10 +252,17 @@ test('Lambda dispatch carries explicit synthetic resources and launch fence thro
     if(body.path==='events:listEventMediaWorkerBridgeSessions')value=[];
     return new Response(JSON.stringify({status:'success',value}));
   }});
+  f.runtime.ssmCommands = { GetParameterCommand: class { constructor(input) { this.input = input; } } };
+  f.runtime.ssmClient = { send: async command => {
+    assert.deepEqual(command.input, { Name: name });
+    events.push('get-worker-image');
+    return { Parameter: { Value: promoted } };
+  } };
   f.runtime.ecsClient.send=async request=>{sent.push(request);if(request.operation==='RegisterTaskDefinition'){registered=request.input;return {taskDefinition:{taskDefinitionArn:'definition'}};}assert.equal(request.operation,'RunTask');assert(events.includes('eventMediaWorker:markLaunchAttempt'));assert.equal(request.input.taskDefinition,'definition');assert.equal(typeof request.input.clientToken,'string');assert.equal(request.input.overrides,undefined);return {tasks:[{taskArn:'task'}]};};
   await f.handler({}, {awsRequestId:'launch'});
   assert.ok(registered, 'synthetic capacity must reach task registration');
-  const expected=taskDefinitionFor(command,loadConfig({bridgeToken:'test-token'}),fixtureCapacityResolver);
+  const expected=taskDefinitionFor(command,{ ...loadConfig({bridgeToken:'test-token'}), image: promoted },fixtureCapacityResolver);
+  assert.equal(registered.containerDefinitions[0].image, promoted);
   assert.equal(registered.cpu,'4096');
   assert.equal(registered.memory,'8192');
   assert.equal(registered.containerDefinitions[0].cpu,4096);
@@ -231,6 +273,7 @@ test('Lambda dispatch carries explicit synthetic resources and launch fence thro
   assert.equal(registered.containerDefinitions[0].memory,expected.containerDefinitions[0].memory);
   assert.deepEqual(registered.containerDefinitions[0].environment,expected.containerDefinitions[0].environment);
   assert.deepEqual(sent.map(r=>r.operation),['RegisterTaskDefinition','RunTask']);
-  assert(events.indexOf('eventMediaWorker:admitDispatch')<events.indexOf('eventMediaWorker:markLaunchAttempt'));
+  assert(events.indexOf('eventMediaWorker:admitDispatch') < events.indexOf('get-worker-image'));
+  assert(events.indexOf('get-worker-image') < events.indexOf('eventMediaWorker:markLaunchAttempt'));
   assert(events.includes('eventMediaWorker:recordDispatchedTask'));
 });

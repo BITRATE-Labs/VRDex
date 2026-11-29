@@ -111,9 +111,15 @@ run "enabled_publisher" {
           ]
           Resource = "arn:aws:ecr:us-east-1:079358094174:repository/vrdex-restream-worker"
         },
+        {
+          Sid      = "PromoteVerifiedProductionWorkerImage"
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter", "ssm:PutParameter"]
+          Resource = "arn:aws:ssm:us-east-1:079358094174:parameter/vrdex/restream/production/worker-image"
+        },
       ]
     }
-    error_message = "The complete publisher policy must contain only registry auth and exact-repository push/DescribeImages and digest-recovery pull rights."
+    error_message = "The complete publisher policy must contain only registry auth, exact-repository image access and the exact production image parameter."
   }
 }
 

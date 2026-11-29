@@ -10,11 +10,14 @@ async function loadRuntime() {
   runtime ??= Promise.all([
     import('@aws-sdk/client-ecs'),
     import('@aws-sdk/client-secrets-manager'),
-  ]).then(([ecsCommands, secretCommands]) => ({
+    import('@aws-sdk/client-ssm'),
+  ]).then(([ecsCommands, secretCommands, ssmCommands]) => ({
     ecsCommands,
     secretCommands,
     ecsClient: new ecsCommands.ECSClient({ maxAttempts: 1 }),
     secretsClient: new secretCommands.SecretsManagerClient({ maxAttempts: 1 }),
+    ssmClient: new ssmCommands.SSMClient({ maxAttempts: 1 }),
+    ssmCommands,
   }));
   return runtime;
 }
@@ -32,6 +35,25 @@ async function readToken({ secretsClient, secretCommands }, secretArn, timeoutMs
     return result.SecretString;
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export async function readWorkerImage(sdk, name, fallback, logger, timeoutMs) {
+  try {
+    const result = await sdk.ssmClient.send(
+      new sdk.ssmCommands.GetParameterCommand({ Name: name }),
+      { abortSignal: AbortSignal.timeout(timeoutMs) },
+    );
+    const image = result.Parameter?.Value;
+    const [repository, digest, extra] = typeof image === 'string' ? image.split('@') : [];
+    if (repository !== fallback.split('@')[0] ||
+        !/^sha256:[a-f0-9]{64}$/.test(digest ?? '') || extra !== undefined) {
+      throw Error('Invalid worker image pointer.');
+    }
+    return image;
+  } catch {
+    logger.warn(JSON.stringify({ event: 'event_media_worker_image_pointer_fallback' }));
+    return fallback;
   }
 }
 
@@ -60,6 +82,10 @@ export function createLambdaHandler(dependencies = {}) {
         once: true,
         drainAtMs: undefined,
       };
+      const imageParameterName = process.env.VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER?.trim();
+      if (imageParameterName) {
+        config.resolveWorkerImage = () => readWorkerImage(sdk, imageParameterName, config.image, logger, timeoutMs);
+      }
       const boundedFetch = (input, init = {}) => {
         const timeoutSignal = AbortSignal.timeout(timeoutMs);
         const callerSignal = init.signal ?? (input instanceof Request ? input.signal : undefined);

@@ -1307,7 +1307,26 @@ scope, and hosted enablement still requires capacity and provider acceptance.
 
 ### Proof image publisher prerequisite
 
-The manual `Restream proof image` workflow requires the dedicated
+Worker image inputs changed on `main` trigger the `Restream proof image` workflow.
+It verifies the immutable image before writing its digest to
+`/vrdex/restream/production/worker-image`. Manual workflow runs still build
+proof images without promoting them. The workflow checks for newer changes to
+worker image inputs before promotion.
+
+The production dispatcher reads this parameter when it registers a new task
+definition. Active tasks keep their registered image and continue streaming
+through a release. An unavailable or invalid parameter uses the pinned
+dispatcher image and emits `event_media_worker_image_pointer_fallback`.
+
+Bootstrap requires applying the scoped IAM and restream-worker Terraform
+changes and deploying the matching dispatcher bundle. The parameter starts at
+the current pinned image. After bootstrap, rerun the merge workflow if its
+first promotion ran before the parameter existed. For rollback, set the
+parameter to a known-good digest in the same ECR repository. New tasks use
+that digest until the next successful promotion. Terraform preserves the
+parameter value during later applies.
+
+The `Restream proof image` workflow requires the dedicated
 `vrdex-restream-proof-image` OIDC role before dispatch from main. The state-mgmt
 owner provisions it with `enable_restream_proof_image_permissions=true`, default
 false. Its exact repository-main subject and STS audience permit ECR authentication
