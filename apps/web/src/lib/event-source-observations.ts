@@ -1,4 +1,11 @@
 export type SourceObservation = { state: 'live' | 'offline' | 'unavailable' | 'unknown'; observedAt: number };
+
+export const feedStatusLabels: Record<SourceObservation['state'], string> = {
+  live: "Live",
+  offline: "Offline",
+  unavailable: "Check unavailable",
+  unknown: "Not checked",
+};
 export type PublicStatusSource = { key: string; url: string };
 export function reportedSourceState(value: SourceObservation | undefined, now: number): SourceObservation['state'] | 'unknown' {
  return value && now-value.observedAt<=60_000 && value.observedAt<=now ? value.state : 'unknown';

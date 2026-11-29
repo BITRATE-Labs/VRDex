@@ -43,8 +43,9 @@ test('source-live labels remain independent from scheduled and selected source @
   'twitch:dj_aurora':{state:'offline',observedAt:Date.now()},
  }}));
  await page.goto(path);
- await expect(page.getByText('Live now',{exact:true})).toHaveCount(4);
- await expect(page.getByText('Offline',{exact:true})).toHaveCount(2);
+ const lineup=page.getByRole('region',{name:'Lineup',exact:true});
+ await expect(lineup.getByText('Live now',{exact:true})).toHaveCount(4);
+ await expect(lineup.getByText('Offline',{exact:true})).toHaveCount(2);
  await expect(page.getByText(/Selected source/)).toHaveCount(1);
  await expect(page.getByText(/Scheduled now/)).toHaveCount(1);
  expect(await page.locator('video,audio,iframe').count()).toBe(0);
@@ -90,8 +91,9 @@ for (const partial of [false,true]) test(`R8 ${partial?'partial':'unprobed'} sta
  }: {}}));
  await page.goto(path);
  await page.getByText('Other links',{exact:true}).first().click();
- await expect(page.getByText('Unknown',{exact:true})).toHaveCount(partial?2:6);
- if(partial){await expect(page.getByText('Unavailable',{exact:true})).toHaveCount(2);await expect(page.getByText('Offline',{exact:true})).toHaveCount(2);}
+ const lineup=page.getByRole('region',{name:'Lineup',exact:true});
+ await expect(lineup.getByText('Not checked',{exact:true})).toHaveCount(partial?2:6);
+ if(partial){await expect(lineup.getByText('Unavailable',{exact:true})).toHaveCount(2);await expect(lineup.getByText('Offline',{exact:true})).toHaveCount(2);}
  await expect(page.getByText(/Selected source/)).toHaveCount(1);
  await expect(page.getByText(/Scheduled now/)).toHaveCount(1);
  for(const label of ['PC','Quest']){await page.getByRole('button',{name:`Copy ${label}`,exact:true}).first().click();await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('copied'))).toContain(label==='Quest'?'.live.ts':'rtspt://');}
@@ -122,7 +124,7 @@ test('next-link shortcut follows scheduled time and copies even when the source 
  const next=page.getByRole('region',{name:'Up next',exact:true});
  await expect(next).toBeVisible();
  await expect(next.getByText('DJ Aurora',{exact:true})).toBeVisible();
- await expect(next.getByText('Source: offline',{exact:true})).toBeVisible();
+ await expect(next.getByText('Offline',{exact:true})).toBeVisible();
  await next.getByRole('button',{name:'Copy Next PC',exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('copied'))).toBe('rtspt://stream.vrcdn.live/live/dj-aurora');
  await next.getByRole('button',{name:'Copy Next Quest',exact:true}).click();

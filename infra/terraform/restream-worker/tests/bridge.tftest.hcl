@@ -46,6 +46,11 @@ override_resource {
   values = { arn = "arn:aws:logs:us-east-1:079358094174:log-group:/aws/lambda/vrdex-restream-worker-event-bridge" }
 }
 override_resource {
+  target = aws_ssm_parameter.worker_image
+  values = { arn = "arn:aws:ssm:us-east-1:079358094174:parameter/vrdex/restream/production/worker-image" }
+}
+
+override_resource {
   target = aws_lambda_function.bridge
   values = { arn = "arn:aws:lambda:us-east-1:079358094174:function:vrdex-restream-worker-event-bridge" }
 }
@@ -75,6 +80,7 @@ run "default_disabled" {
   assert {
     condition = (
       length(aws_lambda_function.bridge) == 0 &&
+      length(aws_ssm_parameter.worker_image) == 0 &&
       length(aws_iam_role.bridge) == 0 &&
       length(aws_iam_role_policy.bridge) == 0 &&
       length(aws_iam_role_policy.bridge_worker_token) == 0 &&
@@ -148,6 +154,12 @@ run "enabled_dispatcher_permissions_and_runtime" {
           Resource  = ["arn:aws:iam::079358094174:role/vrdex-restream-worker-execution", "arn:aws:iam::079358094174:role/vrdex-restream-worker-task"]
           Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
         },
+        {
+          Sid      = "ReadProductionWorkerImage"
+          Effect   = "Allow"
+          Action   = "ssm:GetParameter"
+          Resource = "arn:aws:ssm:us-east-1:079358094174:parameter/vrdex/restream/production/worker-image"
+        },
       ]
     }
     error_message = "Dispatcher permissions must retain exact token and logs, worker family, cluster, ownership tag and existing role scopes, with the AWS-required unconditioned deregistration wildcard."
@@ -204,6 +216,7 @@ run "enabled_dispatcher_permissions_and_runtime" {
       VRDEX_EVENT_MEDIA_ECS_REGION              = "us-east-1"
       VRDEX_EVENT_MEDIA_ECS_CLUSTER             = "arn:aws:ecs:us-east-1:079358094174:cluster/vrdex-restream-worker"
       VRDEX_EVENT_MEDIA_ECS_IMAGE               = var.event_media_bridge.image
+      VRDEX_EVENT_MEDIA_ECS_IMAGE_PARAMETER     = "/vrdex/restream/production/worker-image"
       VRDEX_EVENT_MEDIA_ECS_EXECUTION_ROLE_ARN  = "arn:aws:iam::079358094174:role/vrdex-restream-worker-execution"
       VRDEX_EVENT_MEDIA_ECS_TASK_ROLE_ARN       = "arn:aws:iam::079358094174:role/vrdex-restream-worker-task"
       VRDEX_EVENT_MEDIA_ECS_LOG_GROUP           = "/aws/ecs/vrdex-restream-worker"

@@ -197,15 +197,18 @@ export function EventOperatorControls({
   const view = operatorViewState(status, elapsed, busy, stopBusy);
   const { session, active, observationFresh, scheduledAt } = view;
   const canSchedulePreShow = status.preShowStartAt !== undefined && status.preShowStartAt > status.serverNow + elapsed;
-  const workerStatus = scheduledAt !== undefined ? "Scheduled" : !session
-    ? "Stopped"
-    : ["ended", "error"].includes(session.status)
-      ? session.status
-      : view.lifecycleFresh
-        ? view.starting ? "starting" : session.status
-      : observationFresh
-        ? session.status
-        : "Unknown";
+  const workerStatus = scheduledAt !== undefined ? "Scheduled"
+    : !session || session.status === "ended" ? "Stopped"
+    : session.status === "error" ? "Worker failed"
+    : view.lifecycleFresh ? view.starting ? "Starting" : "Stopping"
+    : observationFresh ? session.status === "hold" ? "On slate" : session.status
+    : session.programObservedAt !== undefined || session.leaseExpiresAt !== undefined || view.starting && session.readyDeadlineAt !== undefined
+      ? "No recent worker report"
+      : "Waiting for worker";
+  const observedMode = observationFresh && session?.broadcastMode
+    ? session.broadcastMode
+    : session?.programObservedAt !== undefined ? "Mode unconfirmed" : "Waiting for report";
+  const switchingLabel = scheduledAt !== undefined || !active ? "Automatic" : observedMode;
 
   const sessionCommands = status.commands.filter(
     (row) =>
@@ -322,17 +325,29 @@ export function EventOperatorControls({
     change?.cancel?.();
     setChange(null);
   }
-  function outputHealth(output:OperatorStatus["outputs"][number]) {
-    if (output.authorized === false) return "Unknown";
+  function outputHealth(output: OperatorStatus["outputs"][number]) {
+    if (output.authorized === false) return "Not authorized";
     if (view.offAir || scheduledAt !== undefined) return "Off air";
-    const fresh=eventBroadcastObservationFresh({serverNow:status.serverNow,elapsedMs:elapsed,leaseExpiresAt:session?.leaseExpiresAt,observedAt:session?.outputHealthObservedAt,status:session?.status});
-    const observed = fresh ? session?.outputHealth.find(row=>row.outputId===output.outputId) : undefined;
-    return observed?.status ?? (view.lifecycleFresh && output.outputId === session?.outputId ? (view.starting ? "starting" : session?.status ?? "Unknown") : "Unknown");
+    const observed = session?.outputHealth.find(row => row.outputId === output.outputId);
+    const fresh = eventBroadcastObservationFresh({
+      serverNow: status.serverNow,
+      elapsedMs: elapsed,
+      leaseExpiresAt: session?.leaseExpiresAt,
+      observedAt: session?.outputHealthObservedAt,
+      status: session?.status,
+    });
+    if (fresh && observed) return observed.status;
+    if (view.lifecycleFresh && session?.outputId === output.outputId) {
+      return view.starting ? "Starting" : "Stopping";
+    }
+    return observed && session?.outputHealthObservedAt !== undefined
+      ? "Output unconfirmed"
+      : "No output report";
   }
   const usableOutputs = status.outputs.filter(row => row.authorized !== false && ["ready", "active"].includes(row.state));
   const primaryOutputs = usableOutputs.filter(row=>!row.simulcastEnabled);
   const readyOutputs = primaryOutputs.length ? primaryOutputs : usableOutputs;
-  const actualLabel = scheduledAt !== undefined ? "Off air" : view.observedSource ? status.sources.find(source=>source.sourceId===view.observedSource?.sourceId && source.revision===view.observedSource.revision)?.label ?? view.actual : view.actual;
+  const actualLabel = view.observedSource ? status.sources.find(source=>source.sourceId===view.observedSource?.sourceId && source.revision===view.observedSource.revision)?.label ?? view.actual : view.actual;
   const selectedOutput = readyOutputs.length === 1 ? readyOutputs[0].key : outputKey;
   const startDisabled = busy || sessionPending || !status.canControl || status.outputConfigurationLocked || !selectedOutput;
   const destination = (active ? status.outputs.find(row=>row.outputId===status.program?.currentOutputId) : undefined) ?? status.outputs.find(row => row.key === selectedOutput) ?? status.outputs[0];
@@ -348,15 +363,15 @@ export function EventOperatorControls({
           <PageActions><Link href={status.eventPath}>Event</Link><Link href={`${status.eventPath}/host`}>Host view</Link><Link href={`${status.eventPath}/edit`}>Edit event</Link></PageActions>
           <header className="flex flex-wrap items-center justify-between gap-4">
             <div><Link className="text-sm text-muted" href={status.eventPath}>{title ?? status.eventTitle}</Link><h1 className="mt-2 text-4xl font-semibold tracking-tight">Broadcast</h1></div>
-            <div className="flex items-center gap-4"><span className="text-sm capitalize" role="status">{workerStatus}</span><Button variant="secondary" disabled={stopBusy || !status.canControl || !active || session?.status === "stopping"} onClick={() => session && setChange({title:scheduledAt === undefined ? "Stop this broadcast?" : "Cancel scheduled start?",message:scheduledAt === undefined ? "The output will stop." : "The slate will stay offline.",label:scheduledAt === undefined ? "Stop broadcast" : "Cancel scheduled start",sessionId:session.sessionId,epoch:session.epoch,run:confirmAndStop})}>{scheduledAt === undefined ? "Stop" : "Cancel start"}</Button></div>
+            <div className="flex items-center gap-4"><span className="text-sm" role="status">{workerStatus}</span><Button variant="secondary" disabled={stopBusy || !status.canControl || !active || session?.status === "stopping"} onClick={() => session && setChange({title:scheduledAt === undefined ? "Stop this broadcast?" : "Cancel scheduled start?",message:scheduledAt === undefined ? "The output will stop." : "The slate will stay offline.",label:scheduledAt === undefined ? "Stop broadcast" : "Cancel scheduled start",sessionId:session.sessionId,epoch:session.epoch,run:confirmAndStop})}>{scheduledAt === undefined ? "Stop" : "Cancel start"}</Button></div>
           </header>
           <div className="grid items-start gap-8 min-[850px]:grid-cols-[minmax(0,1fr)_310px]">
             <section className="min-w-0" aria-label="Broadcast output">
-              <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-semibold">Output</h2><span className="text-sm text-muted">{actualLabel}</span></div>
+              <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-semibold">Output</h2>{active && observationFresh && outputInput && outputLink && <span className="text-sm text-muted">{actualLabel}</span>}</div>
               {active && observationFresh && outputInput && outputLink ? <EventOperatorPreview source={{label:destination?.label ?? "Output",input:outputInput,publicUrl:outputLink.url}}/> : <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-control border border-border bg-[#070b12] text-white">
-                <Radio aria-hidden="true" className="size-10 text-accent"/><strong className="text-xl">{session?.status === "error" ? "Error" : actualLabel}</strong><span className="text-sm text-slate-400">{active ? workerStatus : title ?? status.eventTitle}</span>
+                <Radio aria-hidden="true" className="size-10 text-accent"/><strong className="text-xl">{session?.status === "error" ? "Error" : actualLabel}</strong>{!active && <span className="text-sm text-slate-400">{title ?? status.eventTitle}</span>}
               </div>}
-              <dl className="flex flex-wrap gap-8 border-b border-border py-4"><div><dt className="text-xs text-muted">On air</dt><dd className="mt-1 text-sm font-medium">{active && scheduledAt === undefined ? actualLabel : "None"}</dd></div><div><dt className="text-xs text-muted">Up next</dt><dd className="mt-1 text-sm font-medium">{nextSource?.label ?? status.nextSlot?.displayLabel ?? "End of lineup"}</dd></div><div><dt className="text-xs text-muted">Switching</dt><dd className="mt-1 text-sm font-medium">{observationFresh ? session?.broadcastMode ?? "Unknown" : active ? "Unknown" : "Automatic"}</dd></div></dl>
+              <dl className="flex flex-wrap gap-8 border-b border-border py-4"><div><dt className="text-xs text-muted">On air</dt><dd className="mt-1 text-sm font-medium">{active && scheduledAt === undefined ? actualLabel : "None"}</dd></div><div><dt className="text-xs text-muted">Up next</dt><dd className="mt-1 text-sm font-medium">{nextSource?.label ?? status.nextSlot?.displayLabel ?? "End of lineup"}</dd></div><div><dt className="text-xs text-muted">Switching</dt><dd className="mt-1 text-sm font-medium">{switchingLabel}</dd></div></dl>
               <div className="mt-4 flex flex-wrap gap-3">
             {active && session?.status === "hold" && session.resumeSource && <Button disabled={disabled} onClick={()=>requestCommand("resume_previous",status.sources.find(source=>source.sourceId===session.resumeSource?.sourceId)?.key,"Resume previous source")}>Resume previous source</Button>}
             {showGo && <Button
@@ -400,7 +415,7 @@ export function EventOperatorControls({
             <aside className="min-w-0 rounded-control border border-border bg-surface p-5" aria-label="Destination">
               {destination ? <>
                 <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Destination</h2>{status.canControl && !status.outputConfigurationLocked && <Link className="text-sm text-muted" href={setupPath}>Edit connection</Link>}</div>
-                <div className="mb-4 flex items-center justify-between gap-3"><strong className="text-sm">{destination.label}</strong><span className="text-sm capitalize text-muted">{active ? outputHealth(destination) : destination.testState === "not_tested" ? "Not tested" : destination.testState === "failed" ? "Test failed" : destination.testState === "passed" ? "Test passed" : destination.state}</span></div>
+                <div className="mb-4 flex items-center justify-between gap-3"><strong className="text-sm">{destination.label}</strong><span className="text-sm text-muted">{active ? outputHealth(destination) : destination.testState === "not_tested" ? "Not tested" : destination.testState === "failed" ? "Test failed" : destination.testState === "passed" ? "Test passed" : destination.state}</span></div>
                 {!active && readyOutputs.length > 1 && <label className="mb-4 grid gap-2 text-sm">Primary output<select aria-label="Primary output" className="rounded-control border border-border bg-surface p-2" value={outputKey} onChange={e=>setOutputKey(e.target.value)}><option value="">Select output</option>{readyOutputs.map(row=><option key={row.outputId} value={row.key}>{row.label}</option>)}</select></label>}
                 {scheduledAt !== undefined && <div className="space-y-1 text-sm text-muted">
                   <p>Slate starts <ViewerLocalEventDateTime timestamp={scheduledAt} /></p>
@@ -444,6 +459,7 @@ export function EventOperatorControls({
               canCancel: view.canCancel,
               pending: view.pending ?? null,
               now: status.serverNow + elapsed,
+              nextSourceId: nextSource?.sourceId,
               observedSource: view.observedSource,
             }}
             canControl={
@@ -458,7 +474,19 @@ export function EventOperatorControls({
             onReplace={(source,input) => {
               const expected = {expectedSourceRevision:source.revision,...(active && session ? {expectedSessionId:session.sessionId,expectedIntentSequence:session.intentSequence ?? 0} : {})};
               if (!active || !session) return onReplace(source,input,expected);
-              return new Promise<boolean>(resolve => setChange({title:`Replace ${source.label}?`,message:"Update this input for the broadcast.",label:"Replace source",sessionId:session.sessionId,epoch:session.epoch,cancel:()=>resolve(false),run:async()=>resolve(await submit(()=>onReplace(source,input,expected)))}));
+              return new Promise<boolean>((resolve, reject) => setChange({
+                title: `Replace ${source.label}?`,
+                message: "Update this input for the broadcast.",
+                label: "Replace source",
+                sessionId: session.sessionId,
+                epoch: session.epoch,
+                cancel: () => resolve(false),
+                run: async () => {
+                  const saved = await submit(() => onReplace(source, input, expected));
+                  if (saved) resolve(true);
+                  else reject(new Error("Replacement failed"));
+                },
+              }));
             }}
             onRemove={source => {
               const expected = {expectedSourceRevision:source.revision,...(active && session ? {expectedSessionId:session.sessionId,expectedIntentSequence:session.intentSequence ?? 0} : {})};
@@ -492,14 +520,12 @@ export function EventOperatorControls({
             </div>
             <div>
               <dt className="text-sm text-muted">Worker</dt>
-              <dd className="capitalize">{workerStatus}</dd>
+              <dd>{workerStatus}</dd>
             </div>
             <div>
               <dt className="text-sm text-muted">Observed mode</dt>
               <dd>
-                {view.offAir ? "None" : observationFresh
-                  ? (session?.broadcastMode ?? "Unknown")
-                  : "Unknown"}
+                {view.offAir || scheduledAt !== undefined ? "None" : observedMode}
               </dd>
             </div>
             <div>

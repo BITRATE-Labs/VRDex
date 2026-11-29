@@ -51,6 +51,12 @@ resource "aws_iam_role_policy" "restream_proof_image" {
         ]
         Resource = "arn:aws:ecr:us-east-1:079358094174:repository/vrdex-restream-worker"
       },
+      {
+        Sid      = "PromoteVerifiedProductionWorkerImage"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter", "ssm:PutParameter"]
+        Resource = "arn:aws:ssm:us-east-1:079358094174:parameter/vrdex/restream/production/worker-image"
+      },
     ]
   })
 }

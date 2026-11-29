@@ -187,10 +187,18 @@ test('full isolated timeline succeeds without inventing source loss or recovery'
 test('provider guard rejects accidental source credentials and unknown configuration', () => {
  for (const key of ['VRDEX_VRCDN_POC_INGEST_SECRET_JSON', 'VRDEX_PROVIDER_REHEARSAL_OUTPUT_ACCOUNT', 'VRDEX_EVENT_MEDIA_SOURCE_SECRET_JSON']) assert.throws(() => validateRehearsal({ ...environment(), [key]: 'private-canary' }));
 });
-test('image workflow stays manual, main-bound, immutable and image-only', async () => {
+test('image workflow promotes only verified main pushes and keeps manual runs image-only', async () => {
  const { parse } = await import('yaml');
  const source = await readFile('.github/workflows/restream-image.yml', 'utf8'), workflow = parse(source);
- assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+ assert.deepEqual(workflow.on.push.branches, ['main']);
+ assert.ok(workflow.on.push.paths.includes('workers/restream/**'));
+ assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
+ const promotion = workflow.jobs.image.steps.find(step => step.name?.startsWith('Promote the verified image'));
+ assert.equal(promotion.if, "github.event_name == 'push'");
+ assert.equal(promotion.env.IMAGE_PARAMETER, '/vrdex/restream/production/worker-image');
+ assert.ok(promotion.run.includes('git diff --quiet "$RELEASE_SHA" origin/main'));
+ assert.ok(promotion.run.includes('test "$actual" = "$image"'));
+ assert.ok(workflow.jobs.image.steps.indexOf(promotion) > workflow.jobs.image.steps.findIndex(step => step.name === 'Build and publish immutable image'));
  assert.equal(workflow.jobs.image.if, "github.ref == 'refs/heads/main'");
  assert.equal(workflow.jobs.image['timeout-minutes'], 20);
  const credentials = workflow.jobs.image.steps.filter(step => step.uses?.startsWith('aws-actions/configure-aws-credentials@'));
@@ -198,7 +206,7 @@ test('image workflow stays manual, main-bound, immutable and image-only', async 
  assert.equal(credentials[0].with['role-to-assume'], 'arn:aws:iam::079358094174:role/vrdex-restream-proof-image');
  assert.ok(source.includes('git merge-base --is-ancestor "$REQUESTED_SHA" origin/main'));
  assert.ok(source.includes('proof-$REQUESTED_SHA')); assert.ok(source.includes('expected-runtime.sha256'));
- assert.ok(!/aws\s+(ecs|iam|ssm|secretsmanager|s3)\s/.test(source));
+ assert.ok(!/aws\s+(ecs|iam|secretsmanager|s3)\s/.test(source));
  const dockerfile = await readFile('workers/restream/Dockerfile', 'utf8');
  const installer = await readFile('workers/restream/install_twitch.py','utf8');
  const manifest = JSON.parse(await readFile('workers/restream/packaging-manifest.json', 'utf8'));
