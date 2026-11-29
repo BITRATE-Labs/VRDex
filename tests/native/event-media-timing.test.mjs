@@ -530,6 +530,81 @@ test("real decoder normalizes 44100Hz mono before timestamping 48000Hz stereo PC
         Number.isSafeInteger(row.pts) && Number.isSafeInteger(row.samples),
     ),
   );
+
+  await input.stop();
+  const jitteredPath = join(directory, "clock.ts");
+  execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error",
+    "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30",
+    "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000",
+    "-t", "12", "-af", "asetpts=PTS+floor(N/1024)*2+3072*gte(N\\,120000)+62400*gte(N\\,192000)",
+    "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
+    "-muxdelay", "0", "-f", "mpegts", jitteredPath,
+  ], { timeout: 15000, stdio: "ignore" });
+
+  input = createInputSupervisor({
+    source: { slotKey: "clock", sourceId: "clock", url: jitteredPath },
+    quality: { width: 64, height: 48, frameRate: 30 },
+    silenceThresholdDb: -50,
+  });
+  input.start();
+  const clockDeadline = performance.now() + 9000;
+  let ranges;
+  do {
+    await sleep(20);
+    ranges = input.buffer.audioRanges();
+  } while (performance.now() < clockDeadline && (
+    ranges.length < 5 || input.buffer.audioSamplesReceived < 60000 ||
+    !input.getObservation().analysisActive
+  ));
+  assert(input.buffer.audioSamplesReceived >= 60000, "allow the clock correction to settle");
+  assert(ranges.length >= 5, "check several real decoded AAC frame boundaries");
+  assert(input.getObservation().analysisActive);
+  assert.equal(input.getObservation().silenceSince, undefined);
+  assert(ranges.every((row, index) => !index || row.start === ranges[index - 1].end),
+    "the playout clock must not reopen a gap for each decoded packet");
+
+  let longestSilence = 0;
+  while (performance.now() < clockDeadline && input.buffer.audioSamplesReceived < 150000) {
+    let silentSamples = 0;
+    const pcm = input.buffer.pcm;
+    for (let offset = 0; offset < pcm.length; offset += 4) {
+      silentSamples = pcm.readInt32LE(offset) === 0 ? silentSamples + 1 : 0;
+      longestSilence = Math.max(longestSilence, silentSamples);
+    }
+    await sleep(20);
+  }
+  assert(input.buffer.audioSamplesReceived >= 150000, "measure the decoder after the gap");
+  assert(longestSilence >= 2600 && longestSilence <= 3500,
+    `a 64 ms source gap should be padded immediately (observed ${longestSilence} samples)`);
+  assert.equal(input.getObservation().silenceSince, undefined, "padding cannot activate SmartAdvance");
+
+  while (performance.now() < clockDeadline && input.buffer.audioSamplesReceived < 280000) {
+    assert.equal(input.buffer.timingFailed, false, "a long audio gap must not invalidate the decoder");
+    assert(input.buffer.audioBytes <= 48000, "keep the existing 250 ms PCM retention limit");
+    await sleep(20);
+  }
+  assert(input.buffer.audioSamplesReceived >= 280000, "decode audible audio beyond the 1.3 s gap");
+  assert.equal(input.buffer.timingFailed, false);
+  assert.equal(input.getObservation().analysisActive, true);
+  assert.equal(input.getObservation().silenceSince, undefined);
+  assert(input.buffer.pcm.some(byte => byte !== 0), "the original tone should resume after padding");
+
+  const padded = new LatestMediaBuffer(6);
+  const paddedSamples = 62400;
+  padded.audioTimestamp(0, 0, paddedSamples);
+  for (let offset = 0; offset < paddedSamples; offset += 4096) {
+    padded.audio(Buffer.alloc(Math.min(4096, paddedSamples - offset) * 4));
+  }
+  assert.equal(padded.audioBytes, 48000);
+  assert.deepEqual(padded.audioRanges(), [
+    { index: 50400, endIndex: paddedSamples, start: 50400, end: paddedSamples },
+  ]);
+  padded.audioTimestamp(1, paddedSamples, 1024);
+  padded.audio(pcm(1, 1024));
+  assert.equal(padded.timingFailed, false);
+  assert.equal(padded.audioBytes, 48000);
+
 });
 test("forward latest-frame skips do not reset an established continuous audio clock", () => {
   const b = new LatestMediaBuffer(6);

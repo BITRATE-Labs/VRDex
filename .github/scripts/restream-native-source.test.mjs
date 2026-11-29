@@ -11,7 +11,7 @@ test('all 46 timing cases retain the pinned source and full host test command', 
   assert.equal(await access(new URL('../../' + native, import.meta.url)).then(() => true, () => false), true, 'native suite must exist');
   assert.equal(await access(new URL('../../' + host, import.meta.url)).then(() => true, () => false), false);
   const nativeSource = (await read(native)).replace(/\r\n/g, '\n');
-  assert.equal(createHash('sha256').update(nativeSource).digest('hex'), '6e78ec6faf2e2b659d953f6bbdab4da15a5124aae23d08029e8f7eb5975da71e');
+  assert.equal(createHash('sha256').update(nativeSource).digest('hex'), '1fb302169531fa6d716f0387043036eb05e64cc4ba69c6b7a9a04a328acf6083');
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.scripts['test:scripts'], 'node --import tsx --test tests/scripts/**/*.test.ts tests/scripts/*.test.mjs');
   assert.equal(pkg.scripts['verify:vrdex-mcp'], 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm test:scripts && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
