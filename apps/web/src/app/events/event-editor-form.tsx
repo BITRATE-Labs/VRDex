@@ -17,9 +17,11 @@ import { eventTimezoneLabel } from "@/lib/event-timezones";
 import { EventTimezonePicker } from "../_components/event-timezone-picker";
 import { resolveEventLocalTime, selectEventLocalTime } from "../../../../../packages/api-contracts/src/event-intake";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
-import { Fragment, useEffect, useRef, useState, useTransition } from "react";
-import { useConvex, useConvexAuth, useMutation, useQuery } from "convex/react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useConvex, useConvexAuth, useMutation, useQueries, useQuery } from "convex/react";
 import { api } from "@convex-generated-api";
+import type { FunctionReturnType } from "convex/server";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import type { PlaybackStream } from "../../../../../convex/_eventPlayback";
 import type { PublicEvent } from "../_components/event-public-page";
@@ -443,12 +445,23 @@ function ConnectedEventEditorForm({
   const setEventCancelled = useMutation(api.events.setCommunityEventCancelled);
   const configureVrcdnOutput = useMutation(api.events.configureVrcdnOutput);
   const [currentSlug, setCurrentSlug] = useState(event?.slug);
-  const vrcdnOutputAccounts = useQuery(api.events.listVrcdnOutputAccounts, demoMode || currentSlug === undefined ? "skip" : { currentSlug });
-  const eventMediaControlStatus = useQuery(api.events.getEventMediaControlStatus, currentSlug === undefined ? "skip" : { currentSlug });
-  const eventAudit = useQuery(
-    api.events.listEventAudit,
-    currentSlug === undefined ? "skip" : { currentSlug, limit: 40 },
-  );
+  // The server can revoke edit access before the route refresh replaces this form.
+  const editorSubscriptions = useMemo((): Parameters<typeof useQueries>[0] => {
+    if (currentSlug === undefined) return {};
+    return {
+      ...(!demoMode ? { outputs: { query: api.events.listVrcdnOutputAccounts, args: { currentSlug } } } : {}),
+      media: { query: api.events.getEventMediaControlStatus, args: { currentSlug } },
+      audit: { query: api.events.listEventAudit, args: { currentSlug, limit: 40 } },
+    };
+  }, [currentSlug, demoMode]);
+  const { outputs, media, audit } = useQueries(editorSubscriptions) as {
+    outputs?: FunctionReturnType<typeof api.events.listVrcdnOutputAccounts> | Error;
+    media?: FunctionReturnType<typeof api.events.getEventMediaControlStatus> | Error;
+    audit?: FunctionReturnType<typeof api.events.listEventAudit> | Error;
+  };
+  const vrcdnOutputAccounts = outputs instanceof Error ? undefined : outputs;
+  const eventMediaControlStatus = media instanceof Error ? undefined : media;
+  const eventAudit = audit instanceof Error ? undefined : audit;
   const [status, setStatus] = useState<EventEditorStatus>({ kind: "idle" });
   const [vrcdnOutputStatus, setVrcdnOutputStatus] = useState<VrcdnOutputStatus>({ kind: "idle" });
   const [timezone, setTimezone] = useState(event?.timezone ?? "");
@@ -859,7 +872,7 @@ function ConnectedEventEditorForm({
   const doorsLocal = doorsAt == null ? "" : formatZonedDateTimeInput(doorsAt, timezone || editingTimezone);
   const doorsOccurrence = doorsAt == null ? "" : storedTimeOccurrence(doorsAt, timezone || editingTimezone);
   const vrcdnOutputAccountOptions = vrcdnOutputAccounts ?? [];
-  const vrcdnOutputAccountsLoading = vrcdnOutputAccounts === undefined;
+  const vrcdnOutputAccountsLoading = outputs === undefined;
   const canSaveVrcdnOutput =
     eventMediaControlStatus?.outputConfigurationLocked === false && vrcdnOutputStatus.kind !== "submitting" && !vrcdnOutputAccountsLoading && vrcdnOutputAccountOptions.length > 0;
   const visibleWorkerSession = chooseVisibleWorkerSession(eventMediaControlStatus?.sessions ?? []);
@@ -1000,6 +1013,14 @@ function ConnectedEventEditorForm({
   };
 
   const startControl = <div className="grid gap-2"><IntakeTime label="Starts" name="startAt" occurrenceLabel="Start occurrence" required={requiresStart} eventStart date={startClockLocal.slice(0, 10) || eventDate} value={startClockLocal ? { time: startClockLocal.slice(11), ...(startClockOccurrence ? { occurrence: startClockOccurrence } : {}) } : null} timezone={timezone || editingTimezone} displayTimezone={editingTimezone} onChange={change => changeStart(change.local ? `${change.eventDate}T${change.local.time}` : "", change.local?.occurrence ?? "")} /><EventTimezonePicker name="editingTimezone" value={editingTimezone} date={eventDate || null} instant={previewStart} preferredValue={savedTimezonePreference} onChange={changeTimezone} /></div>;
+  if (audit instanceof Error) {
+    return (
+      <section className="space-y-4">
+        <h1 className="text-2xl font-semibold">Edit event</h1>
+        <AdminModeControl placement="gate" />
+      </section>
+    );
+  }
   return (
     <EventEditorPendingContext.Provider value={pendingInputs.register}>
     <form ref={formRef} data-event-dirty={dirty} className="grid gap-8" noValidate onSubmit={onSubmit}>
@@ -1189,7 +1210,7 @@ function ConnectedEventEditorForm({
                 value={vrcdnOutput.outputAccount}
               >
                 {vrcdnOutputAccountsLoading ? <option value="">Loading accounts...</option> : null}
-                {!vrcdnOutputAccountsLoading && vrcdnOutputAccountOptions.length === 0 ? <option value="">No accounts configured</option> : null}
+                {!vrcdnOutputAccountsLoading && vrcdnOutputAccountOptions.length === 0 ? <option value="">{outputs instanceof Error ? "Accounts unavailable" : "No accounts configured"}</option> : null}
                 {vrcdnOutputAccountOptions.map((account) => (
                   <option key={account.key} value={account.key}>
                     {account.label}
