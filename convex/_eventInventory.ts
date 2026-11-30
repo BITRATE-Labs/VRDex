@@ -181,6 +181,6 @@ export async function canonicalInventoryRow(args: {
 
 export function canDiscardManagedDraft(event: Doc<"events">) {
   return event.publicationState === "draft_private" && event.eventStatus === "scheduled" &&
-    event.publishedAt === undefined && event.seriesId === undefined && event.sourceType !== "contributor" &&
+    event.seriesId === undefined && event.sourceType !== "contributor" &&
     event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined;
 }

@@ -109,12 +109,6 @@ export const discardDraft = mutation({
         throw new ConvexError({ code: "BROADCAST_ACTIVE", message: "Stop the active broadcast first." });
       }
     }
-    const savedConnection = await ctx.db.query("eventMediaOutputs")
-      .withIndex("by_eventId_type", q => q.eq("eventId", event._id))
-      .filter(q => q.neq(q.field("managedConnection"), undefined)).first();
-    if (savedConnection) {
-      throw new ConvexError({ code: "BROADCAST_CONNECTED", message: "This draft has a saved broadcast connection." });
-    }
     await ctx.db.patch(event._id, { draftDiscardedAt: now, updatedAt: now });
     await recordEventAuditEvent(ctx.db, { eventId: event._id, actor: subject, actorSurface: "browser", action: "draft_discarded", now });
   },

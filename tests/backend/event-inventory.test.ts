@@ -86,25 +86,34 @@ it("blocks discard until an older broadcast program has stopped", async () => {
   await owner.mutation(api.eventInventory.discardDraft, args);
 });
 
-it("keeps a draft with a saved broadcast connection accessible", async () => {
+it("discards an idle draft with a saved broadcast connection and preserves its history", async () => {
   const { t, actor, event, ids } = await fixture();
-  const eventId = await event({ sourceType: "manual", contributorUserId: undefined, publicationState: "draft_private" });
-  const version = await t.run(async ({ db }) => {
+  const publishedAt = Date.now() - 60_000;
+  const eventId = await event({ sourceType: "manual", contributorUserId: undefined, publicationState: "draft_private", publishedAt });
+  const { outputId, version } = await t.run(async ({ db }) => {
     const programId = await db.insert("eventMediaPrograms", {
       eventId, state: "draft", publicLinks: [], directFallbackLinks: [], createdAt: 1, updatedAt: 1,
     });
-    await db.insert("eventMediaOutputs", {
+    const outputId = await db.insert("eventMediaOutputs", {
       programId, eventId, key: "primary", type: "vrcdn", accountModel: "operator_owned", state: "ready",
       label: "VRCDN", playbackLinks: [], createdAt: 1, updatedAt: 1,
       managedConnection: { communityProfileId: ids.community, provider: "vrcdn", revision: 1,
         serverUrl: "rtmp://ingest.vrcdn.live/live", requestId: "fixture", testState: "not_tested" },
     });
-    return (await db.get(eventId))!.updatedAt;
+    return { outputId, version: (await db.get(eventId))!.updatedAt };
   });
-  await assert.rejects(actor("owner").mutation(api.eventInventory.discardDraft, {
+  const owner = actor("owner");
+  const row = (await traverse(owner)).rows.find(row => row.id === eventId);
+  assert.equal(row?.kind === "managed_event" ? row.discardVersion : undefined, version);
+
+  await owner.mutation(api.eventInventory.discardDraft, {
     draft: { kind: "managed_event", id: eventId, version },
-  }), /BROADCAST_CONNECTED/);
-  assert.equal((await t.run(({ db }) => db.get(eventId)))?.draftDiscardedAt, undefined);
+  });
+  const [discarded, output] = await t.run(({ db }) => Promise.all([db.get(eventId), db.get(outputId)]));
+  assert.ok(discarded?.draftDiscardedAt);
+  assert.equal(discarded?.publishedAt, publishedAt);
+  assert.equal(output?.managedConnection?.revision, 1);
+  assert.equal((await traverse(owner)).rows.some(row => row.id === eventId), false);
 });
 
 async function fixture() {
