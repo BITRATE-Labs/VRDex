@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useConvexAuth, useMutation, useQueries } from "convex/react";
 import type { FunctionReturnType, FunctionArgs } from "convex/server";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@convex-generated-api";
 import { EventBroadcastQuickSwitch, type PreparedBroadcastSource } from "./event-broadcast-quick-switch";
 import { Button } from "@/components/ui/button";
@@ -49,10 +49,14 @@ export function EventOperatorView({
 }) {
   const { isAuthenticated } = useConvexAuth();
   // Convex removes access as soon as elevation ends, before the route refreshes.
-  const { status, next } = useQueries(isAuthenticated ? {
-    status: { query: api.events.getEventMediaControlStatus, args: { currentSlug } },
-    next: { query: api.events.getNextEventMediaSource, args: { currentSlug } },
-  } : {}) as {
+  const subscriptions = useMemo((): Parameters<typeof useQueries>[0] => {
+    if (!isAuthenticated) return {};
+    return {
+      status: { query: api.events.getEventMediaControlStatus, args: { currentSlug } },
+      next: { query: api.events.getNextEventMediaSource, args: { currentSlug } },
+    };
+  }, [currentSlug, isAuthenticated]);
+  const { status, next } = useQueries(subscriptions) as {
     status?: OperatorStatus | Error;
     next?: FunctionReturnType<typeof api.events.getNextEventMediaSource> | Error;
   };

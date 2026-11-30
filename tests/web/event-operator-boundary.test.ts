@@ -64,17 +64,18 @@ it('shows an eligible admin the enable control without exposing an operator payl
   assert.deepEqual(f.calls, ['authorize']);
 });
 
-function operatorFixture({ isAuthenticated = true, isLoading = false, denied = false } = {}) {
+function operatorFixture({ isAuthenticated = true, isLoading = false, denied = false, realQueries = false } = {}) {
   const queries: Array<{ ref: string; args: unknown }> = [];
   const requests: Array<{ ref: string; args: any }> = [];
   const React = webRequire('react');
+  const convex = webRequire('convex/react');
   const status = { eventTitle: 'Show', eventPath: '/club/events/show', canControl: false, outputConfigurationLocked: false, serverNow: Date.now(), program: null, sessions: [], sources: [], outputs: [], commands: [], twitchAccounts: [] };
   const component = load('app/_components/event-operator-view.tsx', {
     './event-broadcast-quick-switch': {EventBroadcastQuickSwitch:()=>null},
     'next/link': { default: (props: any) => React.createElement('a', props) },
     'convex/react': {
       useConvexAuth: () => ({ isAuthenticated, isLoading }),
-      useQueries: (subscriptions: Record<string, { query: string; args: unknown }>) => {
+      useQueries: realQueries ? convex.useQueries : (subscriptions: Record<string, { query: string; args: unknown }>) => {
         return Object.fromEntries(Object.entries(subscriptions).map(([key, { query, args }]) => {
           queries.push({ ref: query, args: JSON.parse(JSON.stringify(args)) });
           return [key, denied ? new Error("Permission denied") : query === 'next' ? null : status];
@@ -83,18 +84,25 @@ function operatorFixture({ isAuthenticated = true, isLoading = false, denied = f
       useMutation: (ref: string) => async (args: any) => { requests.push({ ref, args }); },
     },
     '@/components/ui/admin-mode-control': { AdminModeControl: () => React.createElement('button', null, 'Turn on Admin mode') },
-    '@convex-generated-api': { api },
+    '@convex-generated-api': { api: realQueries ? { ...api, events: { ...api.events, getEventMediaControlStatus: 'events:status', getNextEventMediaSource: 'events:next' } } : api },
     '@/lib/event-broadcast-observation': { eventBroadcastObservationFresh: () => false },
     '@/components/ui/button': { Button: ({ variant, size, ...props }: any) => React.createElement('button', props) },
     '@/components/ui/page-shell': { PageActions: (props: any) => React.createElement('nav', props), PageContainer: ({ max, ...props }: any) => React.createElement('div', props), PageShell: (props: any) => React.createElement('div', props) },
     './viewer-local-event-times': { ViewerLocalEventDateTime: () => null, useViewerTimeZone: () => "UTC" },
     './event-host-view': { EventHostView: () => null },
   });
-  return { component, requests, queries, status, React };
+  const render = (args: any) => {
+    const { renderToStaticMarkup } = webRequire('react-dom/server');
+    let tree;
+    function Capture() { tree = component.EventOperatorView(args); return null; }
+    renderToStaticMarkup(React.createElement(Capture));
+    return tree as any;
+  };
+  return { component, requests, queries, status, React, render };
 }
 it('F2 actual operator view sends an explicit immediate request without client-clock schedule fields', async () => {
   const f = operatorFixture();
-  const tree = f.component.EventOperatorView({ currentSlug: 'show', initialStatus: f.status });
+  const tree = f.render({ currentSlug: 'show', initialStatus: f.status });
   await tree.props.children.props.onStart('primary');
   assert.equal(f.requests[0].ref, 'start');
   assert.equal(JSON.stringify(f.requests[0].args), JSON.stringify({ currentSlug: 'show', outputKey: 'primary', startImmediately: true }));
@@ -128,14 +136,19 @@ it('an unresolved replacement subscription cannot restore initial permissions or
   '@/components/ui/button':{Button:()=>null},'@/components/ui/page-shell':{PageContainer:()=>null,PageShell:()=>null},
   './viewer-local-event-times':{ViewerLocalEventDateTime:()=>null},
  });
- const tree=component.EventOperatorView({currentSlug:'new-event',initialStatus:{canControl:true,sources:[{label:'Old private source'}]}});
+ let tree: unknown;
+ function Capture() {
+   tree = component.EventOperatorView({currentSlug:'new-event',initialStatus:{canControl:true,sources:[{label:'Old private source'}]}});
+   return null;
+ }
+ webRequire('react-dom/server').renderToStaticMarkup(React.createElement(Capture));
  assert.equal(tree,null);assert(React);
 });
 
 it('operator skips privileged status reads while Convex establishes or loses authentication', () => {
   for (const isLoading of [true, false]) {
     const f = operatorFixture({ isAuthenticated: false, isLoading });
-    const tree = f.component.EventOperatorView({ currentSlug: 'show', initialStatus: { ...f.status, canControl: true } });
+    const tree = f.render({ currentSlug: 'show', initialStatus: { ...f.status, canControl: true } });
     assert.equal(tree, null);
     assert.deepEqual(f.queries, []);
     assert.deepEqual(f.requests, []);
@@ -144,7 +157,7 @@ it('operator skips privileged status reads while Convex establishes or loses aut
 
 it('operator subscribes to the exact event only after Convex confirms authentication', () => {
   const f = operatorFixture();
-  const tree = f.component.EventOperatorView({ currentSlug: 'show', initialStatus: f.status });
+  const tree = f.render({ currentSlug: 'show', initialStatus: f.status });
   assert.ok(tree);
   assert.deepEqual(f.queries, [{ ref: 'status', args: { currentSlug: 'show' } }, {ref:'next',args:{currentSlug:'show'}}]);
 });
@@ -158,4 +171,28 @@ it('removing Admin mode replaces an open console without rendering stale output 
   assert.match(html, /Broadcast unavailable/);
   assert.match(html, /Turn on Admin mode/);
   assert.doesNotMatch(html, /Private source|Cut to slate/);
+});
+
+it('renders using the real Convex subscription hooks', () => {
+  const f = operatorFixture({ realQueries: true });
+  const { renderToStaticMarkup } = webRequire('react-dom/server');
+  const { ConvexProvider } = webRequire('convex/react');
+  const { getFunctionName } = webRequire('convex/server');
+  const client = {
+    watchQuery(ref: unknown) {
+      return {
+        localQueryResult: () => getFunctionName(ref) === 'events:status' ? f.status : null,
+        onUpdate: () => () => {},
+      };
+    },
+  };
+  function OperatorAfterRefresh() {
+    const [refreshed, setRefreshed] = f.React.useState(false);
+    if (!refreshed) setRefreshed(true);
+    return f.component.EventOperatorView({ currentSlug: 'show', initialStatus: f.status });
+  }
+  const html = renderToStaticMarkup(f.React.createElement(ConvexProvider, { client },
+    f.React.createElement(OperatorAfterRefresh),
+  ));
+  assert.match(html, /Output/);
 });
