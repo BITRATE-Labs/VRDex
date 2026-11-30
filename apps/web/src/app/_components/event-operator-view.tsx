@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQueries } from "convex/react";
 import type { FunctionReturnType, FunctionArgs } from "convex/server";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@convex-generated-api";
 import { EventBroadcastQuickSwitch, type PreparedBroadcastSource } from "./event-broadcast-quick-switch";
 import { Button } from "@/components/ui/button";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { PageContainer, PageActions, PageShell } from "@/components/ui/page-shell";
 import { CopyValueRow } from "@/components/ui/copy-value-row";
 import { EventOperatorPreview } from "./event-operator-preview";
@@ -47,12 +48,14 @@ export function EventOperatorView({
   event?: PublicEvent;
 }) {
   const { isAuthenticated } = useConvexAuth();
-  // Server route authorization can finish before the browser token reaches Convex.
-  const status = useQuery(
-    api.events.getEventMediaControlStatus,
-    isAuthenticated ? { currentSlug } : "skip",
-  );
-  const nextSource = useQuery(api.events.getNextEventMediaSource,isAuthenticated ? {currentSlug} : "skip");
+  // Convex removes access as soon as elevation ends, before the route refreshes.
+  const { status, next } = useQueries(isAuthenticated ? {
+    status: { query: api.events.getEventMediaControlStatus, args: { currentSlug } },
+    next: { query: api.events.getNextEventMediaSource, args: { currentSlug } },
+  } : {}) as {
+    status?: OperatorStatus | Error;
+    next?: FunctionReturnType<typeof api.events.getNextEventMediaSource> | Error;
+  };
   const queue = useMutation(api.events.queueEventMediaCommand);
   const start = useMutation(api.events.scheduleEventMediaWorker);
   const stop = useMutation(api.events.stopEventMediaWorker);
@@ -67,12 +70,22 @@ export function EventOperatorView({
   // A loading/rejected replacement subscription must never restore old authority.
   const current = status;
   if (!isAuthenticated || !current) return null;
+  if (current instanceof Error || next instanceof Error) {
+    return (
+      <PageShell>
+        <PageContainer>
+          <h1 className="mb-4 text-2xl font-semibold">Broadcast unavailable</h1>
+          <AdminModeControl placement="gate" />
+        </PageContainer>
+      </PageShell>
+    );
+  }
   return (
     <>
       <EventOperatorControls
         key={current.eventId}
         status={current}
-        nextSource={nextSource}
+        nextSource={next}
         onCancel={(commandId) =>
           cancel({
             currentSlug,

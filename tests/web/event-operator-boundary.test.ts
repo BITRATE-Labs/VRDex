@@ -25,7 +25,7 @@ function load(relative: string, dependencies: Record<string, unknown>) {
       }
     }
     return webRequire(name);
-  }, Date, setInterval, clearInterval, performance });
+  }, Date, Error, setInterval, clearInterval, performance });
   return exports;
 }
 const api = { eventMediaSources:{create:'create',replace:'replace',remove:'remove'},eventMediaSettings:{configure:'settings'}, events: { getEventMediaControlStatus: 'status', getNextEventMediaSource:'next', scheduleEventMediaWorker: 'start', queueEventMediaCommand: 'queue', stopEventMediaWorker: 'stop', configureEventBroadcastPolicy: 'policy', configureTwitchOutput: 'twitch', cancelEventMediaOperation:'cancel' } };
@@ -64,7 +64,7 @@ it('shows an eligible admin the enable control without exposing an operator payl
   assert.deepEqual(f.calls, ['authorize']);
 });
 
-function operatorFixture({ isAuthenticated = true, isLoading = false } = {}) {
+function operatorFixture({ isAuthenticated = true, isLoading = false, denied = false } = {}) {
   const queries: Array<{ ref: string; args: unknown }> = [];
   const requests: Array<{ ref: string; args: any }> = [];
   const React = webRequire('react');
@@ -72,7 +72,17 @@ function operatorFixture({ isAuthenticated = true, isLoading = false } = {}) {
   const component = load('app/_components/event-operator-view.tsx', {
     './event-broadcast-quick-switch': {EventBroadcastQuickSwitch:()=>null},
     'next/link': { default: (props: any) => React.createElement('a', props) },
-    'convex/react': { useConvexAuth: () => ({ isAuthenticated, isLoading }), useQuery: (ref: string, args: unknown) => { queries.push({ ref, args: JSON.parse(JSON.stringify(args)) }); if (args !== 'skip' && !isAuthenticated) throw Error('A signed-in user is required.'); return args === 'skip' ? undefined : ref === 'next' ? null : status; }, useMutation: (ref: string) => async (args: any) => { requests.push({ ref, args }); } },
+    'convex/react': {
+      useConvexAuth: () => ({ isAuthenticated, isLoading }),
+      useQueries: (subscriptions: Record<string, { query: string; args: unknown }>) => {
+        return Object.fromEntries(Object.entries(subscriptions).map(([key, { query, args }]) => {
+          queries.push({ ref: query, args: JSON.parse(JSON.stringify(args)) });
+          return [key, denied ? new Error("Permission denied") : query === 'next' ? null : status];
+        }));
+      },
+      useMutation: (ref: string) => async (args: any) => { requests.push({ ref, args }); },
+    },
+    '@/components/ui/admin-mode-control': { AdminModeControl: () => React.createElement('button', null, 'Turn on Admin mode') },
     '@convex-generated-api': { api },
     '@/lib/event-broadcast-observation': { eventBroadcastObservationFresh: () => false },
     '@/components/ui/button': { Button: ({ variant, size, ...props }: any) => React.createElement('button', props) },
@@ -112,8 +122,9 @@ it('R2F1 terminal reserved output configuration stays disabled independently of 
 it('an unresolved replacement subscription cannot restore initial permissions or private sources',()=>{
  const React=webRequire('react');
  const component=load('app/_components/event-operator-view.tsx',{
-  'convex/react':{useConvexAuth:()=>({isAuthenticated:true,isLoading:false}),useQuery:()=>undefined,useMutation:()=>async()=>{}},'@convex-generated-api':{api},
+  'convex/react':{useConvexAuth:()=>({isAuthenticated:true,isLoading:false}),useQueries:()=>({}),useMutation:()=>async()=>{}},'@convex-generated-api':{api},
   'next/link':{default:()=>null},'./event-host-view':{EventHostView:()=>null},
+  '@/components/ui/admin-mode-control': { AdminModeControl: () => null },
   '@/components/ui/button':{Button:()=>null},'@/components/ui/page-shell':{PageContainer:()=>null,PageShell:()=>null},
   './viewer-local-event-times':{ViewerLocalEventDateTime:()=>null},
  });
@@ -126,7 +137,7 @@ it('operator skips privileged status reads while Convex establishes or loses aut
     const f = operatorFixture({ isAuthenticated: false, isLoading });
     const tree = f.component.EventOperatorView({ currentSlug: 'show', initialStatus: { ...f.status, canControl: true } });
     assert.equal(tree, null);
-    assert.deepEqual(f.queries, [{ ref: 'status', args: 'skip' }, {ref:'next',args:'skip'}]);
+    assert.deepEqual(f.queries, []);
     assert.deepEqual(f.requests, []);
   }
 });
@@ -136,4 +147,15 @@ it('operator subscribes to the exact event only after Convex confirms authentica
   const tree = f.component.EventOperatorView({ currentSlug: 'show', initialStatus: f.status });
   assert.ok(tree);
   assert.deepEqual(f.queries, [{ ref: 'status', args: { currentSlug: 'show' } }, {ref:'next',args:{currentSlug:'show'}}]);
+});
+
+it('removing Admin mode replaces an open console without rendering stale output controls', () => {
+  const f = operatorFixture({ denied: true });
+  const { renderToStaticMarkup } = webRequire('react-dom/server');
+  const html = renderToStaticMarkup(f.React.createElement(f.component.EventOperatorView, {
+    currentSlug: 'show', initialStatus: { ...f.status, canControl: true, sources: [{ label: 'Private source' }] },
+  }));
+  assert.match(html, /Broadcast unavailable/);
+  assert.match(html, /Turn on Admin mode/);
+  assert.doesNotMatch(html, /Private source|Cut to slate/);
 });
