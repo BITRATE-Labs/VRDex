@@ -45,6 +45,7 @@ export function DiscoveryClubCard({
           alt=""
           src={club.logoImageUrl ?? club.imageUrl}
           className={styles.clubLogo}
+          padTransparent
           fallback={<span className={styles.clubArtworkFallback} />}
           imageClassName={styles.contained}
           sizes={clubImageSizes}

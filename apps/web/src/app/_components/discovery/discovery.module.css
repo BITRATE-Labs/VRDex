@@ -1,6 +1,7 @@
 .discovery {
   --group-gap: 1.5rem;
   --card-gap: 1rem;
+  --club-artwork-ratio: 1;
   position: relative;
   border-top: 1px solid var(--border);
   margin-top: 1.25rem;
@@ -476,10 +477,6 @@
   z-index: 1;
   background: transparent;
 }
-.clubLogo:has(img) {
-  width: 68%;
-  height: 45%;
-}
 .contained {
   object-fit: contain;
 }
@@ -741,7 +738,5 @@
   }
 }
 
-.clubCard { --club-artwork-ratio: 4 / 3; }
 .clubArtwork { aspect-ratio: var(--club-artwork-ratio); background: var(--surface); }
 .clubArtwork::after { display: none; }
-.clubLogo:has(img) { width: 76%; height: 68%; }

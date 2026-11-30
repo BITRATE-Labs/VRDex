@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
+import { hasVisibleTransparency } from "@/lib/image-transparency";
 import { safeImageUrl } from "@/lib/safe-image";
 
 function initialsFor(label: string): string {
@@ -20,11 +21,13 @@ function initialsFor(label: string): string {
 function EntityImageContent({
   alt,
   fallback,
+  padTransparent,
   ...imageProps
 }: Pick<ComponentPropsWithoutRef<typeof Image>, "alt" | "className" | "priority" | "sizes" | "src"> & {
   fallback: ReactNode;
+  padTransparent: boolean;
 }) {
-  const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading");
+  const [status, setStatus] = useState<"loading" | "loaded" | "transparent" | "failed">("loading");
 
   if (status === "failed") return fallback;
 
@@ -34,11 +37,11 @@ function EntityImageContent({
       <Image
         {...imageProps}
         alt={alt}
-        className={cn(imageProps.className, status === "loading" && "opacity-0")}
+        className={cn(imageProps.className, status === "loading" && "opacity-0", status === "transparent" && "p-[7.5%]")}
         fill
         unoptimized
         onError={() => setStatus("failed")}
-        onLoad={() => setStatus("loaded")}
+        onLoad={event => setStatus(padTransparent && hasVisibleTransparency(event.currentTarget) ? "transparent" : "loaded")}
       />
     </>
   );
@@ -49,6 +52,7 @@ export function EntityImage({
   className,
   fallback,
   imageClassName,
+  padTransparent = false,
   label,
   priority,
   sizes,
@@ -58,6 +62,7 @@ export function EntityImage({
   alt?: string;
   className?: string;
   fallback?: ReactNode;
+  padTransparent?: boolean;
   imageClassName?: string;
   label: string;
   priority?: boolean;
@@ -82,6 +87,7 @@ export function EntityImage({
           className={cn("object-cover", imageClassName)}
           fallback={fallbackContent}
           key={imageUrl}
+          padTransparent={padTransparent}
           priority={priority}
           sizes={sizes}
           src={imageUrl}
