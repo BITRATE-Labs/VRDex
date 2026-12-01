@@ -702,8 +702,9 @@ test("Back from a hosted event restores the Community event list @fixture", asyn
       await expect(community).toBeVisible();
       await expect.poll(() => card.evaluate((link, enteredWithKeyboard) => {
         const active = document.activeElement;
-        return active === link || (!enteredWithKeyboard && active?.id === "profile-events");
-      }, keyboard)).toBe(true);
+        if (active === link || (!enteredWithKeyboard && active?.id === "profile-events")) return "restored";
+        return { tag: active?.tagName, id: active?.id, href: active?.getAttribute("href"), scrollY, state: history.state?.vrdexEventEditorPosition };
+      }, keyboard), { message: `Hosted event Back focus, keyboard=${keyboard}, return=${visit + 1}` }).toBe("restored");
       await expect(card).toBeInViewport({ ratio: 1 });
       await expect.poll(() => page.evaluate((expected) => Math.abs(window.scrollY - expected), scroll)).toBeLessThan(3);
 

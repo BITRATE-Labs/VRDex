@@ -12,6 +12,7 @@ const modules = {
   "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
   "../../convex/clubStaff.ts": () => import("../../convex/clubStaff"),
   "../../convex/events.ts": loadEventsWithFixtureCapacity,
+  "../../convex/eventCorrections.ts": () => import("../../convex/eventCorrections"),
   "../../convex/profiles.ts": () => import("../../convex/profiles"),
 };
 
@@ -61,6 +62,15 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   const event = await owner.mutation(api.events.createCommunityEvent, {
     title: "Fixture event", communitySlug: "first-club", startAt: now + 600_000, timezone: "UTC",
   });
+  const takeover = await owner.mutation(api.events.createCommunityEvent, {
+    title: "Takeover event", communitySlug: "second-club", startAt: now + 600_000, timezone: "UTC",
+  });
+  const takeoverArgs = { eventId: takeover.eventId };
+  await t.run(({ db }) => db.patch(takeover.eventId, {
+    contributorUserId: contributorId, sourceType: "contributor", publicationState: "published",
+  }));
+  assert.equal((await admin.query(api.eventCorrections.getEventContributionAccess, takeoverArgs)).canTakeOver, false);
+  await assert.rejects(admin.mutation(api.eventCorrections.takeOverContributedEvent, takeoverArgs), /EVENT_STAFF_REQUIRED/);
   const input = { kind: "vrcdn", streamId: "sabsabsab" } as const;
   const [slotKey, sourceId, participantId] = await t.run(async ({ db }) => {
     const eventId = event.eventId;
@@ -106,6 +116,9 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   await assert.rejects(admin.query(api.events.getEventMediaControlStatus, operate), /permission/);
 
   await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+  assert.equal((await admin.query(api.eventCorrections.getEventContributionAccess, takeoverArgs)).canTakeOver, true);
+  assert.equal((await second.query(api.eventCorrections.getEventContributionAccess, takeoverArgs)).canTakeOver, false);
+  assert.equal((await admin.mutation(api.eventCorrections.takeOverContributedEvent, takeoverArgs)).changed, true);
   assert.ok(await admin.query(api.events.getEditableBySlug, edit));
   assert.equal((await admin.query(api.events.getEventMediaControlStatus, operate)).canControl, true);
   await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, { ...attach, expectedLabel: "Wrong set" }), /Set changed/);
@@ -143,6 +156,7 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   await second.mutation(api.adminMode.setEnabled, { enabled: false });
   assert.ok(await admin.query(api.events.getEditableBySlug, edit));
   await admin.mutation(api.adminMode.setEnabled, { enabled: false });
+  await assert.rejects(admin.mutation(api.eventCorrections.takeOverContributedEvent, takeoverArgs), /EVENT_STAFF_REQUIRED/);
   await assert.rejects(admin.mutation(api.events.updateCommunityEvent, { ...operate, title: "Denied" }), /permission/);
   assert.ok(await owner.query(api.events.getEditableBySlug, edit));
 

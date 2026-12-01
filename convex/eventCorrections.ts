@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { getBrowserAdminMode } from "./adminMode";
 import { paginationOptsValidator } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -173,7 +174,7 @@ export const getEventContributionAccess = query({ args: { eventId: v.id("events"
   const own = event.contributorUserId === user._id;
   const open = event.contributorEditsClosedAt === undefined && event.eventStatus === "scheduled";
   return { canCorrect: own && open, canSuggest: own && !open,
-    canTakeOver: open && await canUpdateEvent(ctx.db, event, subject, user._id),
+    canTakeOver: open && await canUpdateEvent(ctx.db, event, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id))),
     canRemove: (await getAccountFeatureAccess(ctx.db, user._id)).superAdmin };
 } });
 
@@ -195,7 +196,7 @@ export const getEventReportAccess = query({ args: {}, returns: v.boolean(), hand
 export const takeOverContributedEvent = mutation({ args: { eventId: v.id("events") }, handler: async (ctx, args) => {
   const { userId, subject } = await requireActiveBrowserSessionSubject(ctx);
   const event = await ctx.db.get(args.eventId);
-  if (!event?.contributorUserId || !await canUpdateEvent(ctx.db, event, subject, userId)) throw new ConvexError({ code: "EVENT_STAFF_REQUIRED" });
+  if (!event?.contributorUserId || !await canUpdateEvent(ctx.db, event, subject, userId, Boolean(await getBrowserAdminMode(ctx, userId)))) throw new ConvexError({ code: "EVENT_STAFF_REQUIRED" });
   if (event.contributorEditsClosedAt !== undefined) return { eventId: event._id, changed: false };
   const now = Math.max(Date.now(), event.updatedAt + 1);
   await ctx.db.patch(event._id, contributorStaffLock(event, now));

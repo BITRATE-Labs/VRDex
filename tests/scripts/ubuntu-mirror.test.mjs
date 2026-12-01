@@ -26,12 +26,12 @@ test("Ubuntu mirror prep handles direct and mirror-list sources without changing
     await writeFile(path.join(root,"sources.list.d/microsoft.sources"),microsoftSources+"\n"+original);
     await configureUbuntuMirror(root);
     await configureUbuntuMirror(root);
-    assert.equal(await readFile(path.join(root,"sources.list"),"utf8"),"deb https://archive.ubuntu.com/ubuntu/ noble main universe\n");
-    assert.equal(await readFile(path.join(root,"sources.list.d/ubuntu.sources"),"utf8"),original.replace("https://security.ubuntu.com/ubuntu/","https://archive.ubuntu.com/ubuntu/"));
-    assert.equal(await readFile(path.join(root,"sources.list.d/previous.list"),"utf8"),"deb https://archive.ubuntu.com/ubuntu/ noble main\n");
-    assert.equal(await readFile(path.join(root,"sources.list.d/ec2.sources"),"utf8"),original.replace("https://security.ubuntu.com/ubuntu/","https://archive.ubuntu.com/ubuntu/"));
+    assert.equal(await readFile(path.join(root,"sources.list"),"utf8"),"deb https://mirrors.mit.edu/ubuntu/ noble main universe\n");
+    assert.equal(await readFile(path.join(root,"sources.list.d/ubuntu.sources"),"utf8"),original.replace("https://security.ubuntu.com/ubuntu/","https://mirrors.mit.edu/ubuntu/"));
+    assert.equal(await readFile(path.join(root,"sources.list.d/previous.list"),"utf8"),"deb https://mirrors.mit.edu/ubuntu/ noble main\n");
+    assert.equal(await readFile(path.join(root,"sources.list.d/ec2.sources"),"utf8"),original.replace("https://security.ubuntu.com/ubuntu/","https://mirrors.mit.edu/ubuntu/"));
     const mirrors=await readFile(path.join(root,"apt-mirrors.txt"),"utf8");
-    assert.equal(mirrors.split("https://archive.ubuntu.com/ubuntu/").length-1,1);
+    assert.equal(mirrors.split("https://mirrors.mit.edu/ubuntu/").length-1,1);
     assert.doesNotMatch(mirrors,/mirrors\.edge\.kernel\.org/);
     assert.match(mirrors,/https:\/\/security\.ubuntu\.com\/ubuntu\/\tpriority:3/);
     assert.match(mirrors,/priority:1/);
@@ -41,7 +41,7 @@ test("Ubuntu mirror prep handles direct and mirror-list sources without changing
     assert.match(mirrors,/us-east-2\.ec2\.archive\.ubuntu\.com\.example\.invalid/);
     assert.equal(await readFile(path.join(root,"sources.list.d/custom.list"),"utf8"),"deb https://example.invalid/packages stable main\n");
     assert.equal(await readFile(path.join(root,"sources.list.d/microsoft.list"),"utf8"),"# "+microsoftList+olderMicrosoft);
-    assert.equal(await readFile(path.join(root,"sources.list.d/microsoft.sources"),"utf8"),"Enabled: no\n"+microsoftSources+"\n"+original.replace("https://security.ubuntu.com/ubuntu/","https://archive.ubuntu.com/ubuntu/"));
+    assert.equal(await readFile(path.join(root,"sources.list.d/microsoft.sources"),"utf8"),"Enabled: no\n"+microsoftSources+"\n"+original.replace("https://security.ubuntu.com/ubuntu/","https://mirrors.mit.edu/ubuntu/"));
 
     assert.equal(await readFile(path.join(root,"apt.conf.d/20-custom"),"utf8"),"Custom::Setting true;\n");
   } finally { assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-"))); await rm(root,{recursive:true,force:true}); }
@@ -50,7 +50,7 @@ test("Ubuntu mirror prep handles direct and mirror-list sources without changing
 test("Ubuntu mirror lists handle absence, empty files, missing final newlines and duplicates", async () => {
   const root=await mkdtemp(path.join(tmpdir(),"vrdex-apt-"));
   const file=path.join(root,"apt-mirrors.txt");
-  const preferred="https://archive.ubuntu.com/ubuntu/\tpriority:1";
+  const preferred="https://mirrors.mit.edu/ubuntu/\tpriority:1";
   const fallback="https://security.ubuntu.com/ubuntu/";
   try {
     await configureUbuntuMirror(root);

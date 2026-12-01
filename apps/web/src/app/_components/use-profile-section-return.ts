@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import { eventEditorHistoryPosition } from "@/lib/event-editor-history";
 
 const profileSections = {
@@ -53,7 +53,7 @@ function onTraversal(event: PopStateEvent) {
 }
 
 export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, section: ProfileReturnSection) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const main = nav.current?.closest("main");
     if (!main) return;
     const { headingId, linkSelector } = profileSections[section];
@@ -91,16 +91,23 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           if (pending !== returned) return;
-          pending = undefined;
           const canceled = returned.input.signal.aborted;
-          returned.input.abort();
           const { visit, position } = returned;
-          if (canceled || !main.isConnected || visit.profile !== location.href
-            || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) return;
+          if (canceled || visit.profile !== location.href
+            || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) {
+            pending = undefined;
+            returned.input.abort();
+            return;
+          }
 
-          const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
-            .find((candidate) => candidate.href === visit.destination);
+          const link = nav.current?.isConnected
+            ? Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
+              .find((candidate) => candidate.href === visit.destination)
+            : undefined;
+          // A cached transition can run the previous callback before this profile mounts.
           if (!link) return;
+          pending = undefined;
+          returned.input.abort();
           const shift = link.getBoundingClientRect().top - visit.top;
           if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
 

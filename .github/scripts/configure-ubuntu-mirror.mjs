@@ -1,8 +1,8 @@
 import {readFile,writeFile,readdir,mkdir} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-const mirror="https://archive.ubuntu.com/ubuntu/";
-const replacedMirrors=new Set(["archive.ubuntu.com","azure.archive.ubuntu.com","mirrors.edge.kernel.org"].flatMap(host=>["http","https"].map(protocol=>`${protocol}://${host}/ubuntu`)));
+const mirror="https://mirrors.mit.edu/ubuntu/";
+const replacedMirrors=new Set(["archive.ubuntu.com","azure.archive.ubuntu.com","mirrors.edge.kernel.org","mirrors.mit.edu"].flatMap(host=>["http","https"].map(protocol=>`${protocol}://${host}/ubuntu`)));
 async function readOptional(file) {
   try { return await readFile(file,"utf8"); }
   catch(error) { if(error.code==="ENOENT") return null; throw error; }
