@@ -745,12 +745,12 @@ export default defineSchema({
     .index("by_checkAt", ["checkAt"]),
   clubPeopleReferences: defineTable({
     personId: v.id("clubPeople"), integrationId: v.id("communityVrchatIntegrations"), source: peopleReferenceSource,
-    sourceKey: v.string(), subject: v.optional(clubSubject), expiresAt: v.number(), checkAt: v.number(),
+    sourceKey: v.string(), subject: v.optional(clubSubject), adminModeActivationId: v.optional(v.id("adminModeActivations")), expiresAt: v.number(), checkAt: v.number(),
   }).index("by_person_key", ["personId", "sourceKey"])
     .index("by_checkAt", ["checkAt"]),
   clubProviderReadRequests: defineTable({
     communityProfileId: v.id("profiles"), integrationId: v.id("communityVrchatIntegrations"),
-    subject: clubSubject, params: providerReadParams, requestKey: v.string(),
+    subject: clubSubject, adminModeActivationId: v.optional(v.id("adminModeActivations")), params: providerReadParams, requestKey: v.string(),
     epochStartedAt: v.number(), state: v.union(v.literal("pending"),v.literal("running"),v.literal("succeeded"),v.literal("failed")),
     createdAt: v.number(), expiresAt: v.number(),
     collectorAccountId: v.optional(v.id("collectorAccounts")), credentialGeneration: v.optional(v.number()),
@@ -1924,7 +1924,7 @@ export default defineSchema({
     expiresAt: v.number(),
   }).index("by_key", ["key"]).index("by_expiresAt", ["expiresAt"]),
   communityStaffInvitations:defineTable({
-    communityProfileId:v.id("profiles"),tokenHash:v.string(),roleIds:v.array(v.id("communityRoles")),createdBySubject:clubSubject,
+    communityProfileId:v.id("profiles"),tokenHash:v.string(),roleIds:v.array(v.id("communityRoles")),createdBySubject:clubSubject,adminModeActivationId:v.optional(v.id("adminModeActivations")),
     createdAt:v.number(),expiresAt:v.number(),state:v.union(v.literal("pending"),v.literal("accepted"),v.literal("revoked"),v.literal("expired")),
     acceptedBySubject:v.optional(clubSubject),acceptedAt:v.optional(v.number()),revokedAt:v.optional(v.number()),revokedBySubject:v.optional(clubSubject),
   }).index("by_tokenHash",["tokenHash"]).index("by_communityProfileId_state",["communityProfileId","state"]),

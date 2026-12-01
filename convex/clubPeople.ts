@@ -6,7 +6,7 @@ import { peopleSource, personIdentity, PEOPLE_DAY_MS, PEOPLE_VIEW_MS, validPerso
 import { normalizeRecipients } from "./_clubInvitations";
 import { normalizeVrchatTargetId } from "./_vrchatIdentity";
 import { readManagedIntegration, readCollectionSubject } from "./_groupObservationPolicy";
-import { resolveClubActor, resolveClubSubject, requireClubPermission, canReadCategory, readClubVisibility, type ClubActor } from "./_clubAccess";
+import { resolveBrowserClubAuthority, resolveClubActor, resolveStoredClubAuthority, requireClubPermission, canReadCategory, readClubVisibility, type ClubActor } from "./_clubAccess";
 import { enabledClubFeatures, currentClubAuthority } from "./_clubConnection";
 import { readRequirement } from "./_clubProviderReads";
 import { clubOperationRequirement } from "./_clubOperationPolicy";
@@ -149,7 +149,7 @@ async function viewTargets(ctx: Ctx, integration: Integration, actor: ClubActor,
     catch { return []; } // A denied stored operation cannot authorize names or hide allowed neighbors.
   }))).flat();
 }
-async function admit(ctx: MutationCtx, integration: Integration, target: Target, subject?: Subject) {
+async function admit(ctx: MutationCtx, integration: Integration, target: Target, subject?: Subject, adminModeActivationId?: Id<"adminModeActivations">) {
   const now = Date.now();
   if (target.source.kind === "audit" && subject) {
     if (process.env.VRDEX_PEOPLE_RESOLUTION_ENABLED !== "true") return;
@@ -175,11 +175,11 @@ async function admit(ctx: MutationCtx, integration: Integration, target: Target,
     await ctx.db.patch(person._id, { dueAt: now, collectorAccountId: integration.assignedCollectorAccountId! });
   }
   if (subject) await ctx.db.patch(person._id, { priority: 0, interestUntil: now + PEOPLE_VIEW_MS });
-  const sourceKey = JSON.stringify([target.source, subject?.tokenIdentifier ?? null]);
+  const sourceKey = JSON.stringify([target.source, subject?.tokenIdentifier ?? null, ...(adminModeActivationId ? [adminModeActivationId] : [])]);
   const prior = await ctx.db.query("clubPeopleReferences").withIndex("by_person_key", q => q.eq("personId", person._id).eq("sourceKey", sourceKey)).unique();
   const data = { expiresAt: target.expiresAt, checkAt: referenceCheckAt(target.source, target.expiresAt, now) };
   if (prior) await ctx.db.patch(prior._id, data);
-  else await ctx.db.insert("clubPeopleReferences", { ...data, personId: person._id, integrationId: integration._id, source: target.source, sourceKey, ...(subject ? { subject } : {}) });
+  else await ctx.db.insert("clubPeopleReferences", { ...data, personId: person._id, integrationId: integration._id, source: target.source, sourceKey, ...(subject ? { subject } : {}), adminModeActivationId });
   if (target.canLookup && publicFreshUntil <= now && person.retryAt <= now && process.env.VRDEX_PEOPLE_RESOLUTION_ENABLED === "true" &&
       (!integration.providerAuthority || integration.providerAuthority.authority.observedAt < now - 60_000)) {
     await ctx.db.patch(integration._id, { nextPollAt: Math.min(integration.nextPollAt ?? now, now) });
@@ -196,7 +196,7 @@ export const requestView = mutation({
   args: { communityProfileId: v.id("profiles"), source: peopleSource },
   returns: v.object({ viewId: v.id("clubPeopleViews"), expiresAt: v.number(), serverNow: v.number() }),
   handler: async (ctx, args) => {
-    const actor = await resolveClubActor(ctx, args.communityProfileId);
+    const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, args.communityProfileId);
     if (!actor.subject || actor.kind === "none") throw new Error("Sign in required.");
     const integration = await scope(ctx, args.communityProfileId);
     const source: PeopleSource = args.source.kind === "invitation_review" ? { ...args.source, targetUserIds: normalizeRecipients(args.source.targetUserIds) } : args.source;
@@ -204,13 +204,13 @@ export const requestView = mutation({
     const sourceKey = source.kind === "invitation_review" ? "invitation_review" : JSON.stringify(source);
     const prior = await ctx.db.query("clubPeopleViews").withIndex("by_actor_scope_key", q => q.eq("subject.tokenIdentifier", actor.subject!.tokenIdentifier).eq("integrationId", integration._id).eq("sourceKey", sourceKey)).unique();
     if (prior && prior.expiresAt > Date.now() && prior.epochStartedAt === epoch(integration) && JSON.stringify(prior.source) === JSON.stringify(source)) {
-      for (const target of await viewTargets(ctx, integration, actor, source, prior._id)) await admit(ctx, integration, target, actor.subject);
+      for (const target of await viewTargets(ctx, integration, actor, source, prior._id)) await admit(ctx, integration, target, actor.subject, adminModeActivationId);
       return { viewId: prior._id, expiresAt: prior.expiresAt, serverNow: Date.now() };
     }
     if (prior) await ctx.db.delete(prior._id);
     const expiresAt = Date.now() + PEOPLE_VIEW_MS;
     const viewId = await ctx.db.insert("clubPeopleViews", { communityProfileId: args.communityProfileId, integrationId: integration._id, epochStartedAt: epoch(integration), subject: actor.subject, source, sourceKey, expiresAt });
-    for (const target of await viewTargets(ctx, integration, actor, source, viewId)) await admit(ctx, integration, target, actor.subject);
+    for (const target of await viewTargets(ctx, integration, actor, source, viewId)) await admit(ctx, integration, target, actor.subject, adminModeActivationId);
     return { viewId, expiresAt, serverNow: Date.now() };
   },
 });
@@ -280,7 +280,7 @@ async function validReferences(ctx: Ctx, person: Doc<"clubPeople">, forWork: boo
   for (const ref of refs.slice(0, 100)) {
     if (referenceExpiresAt(ref) <= Date.now()) continue;
     try {
-      const actor = ref.subject ? await resolveClubSubject(ctx.db, integration.communityProfileId, ref.subject) : null;
+      const actor = ref.subject ? await resolveStoredClubAuthority(ctx.db, integration.communityProfileId, ref.subject, ref.adminModeActivationId) : null;
       const entries = await sourceTargets(ctx, integration, actor, ref.source, Date.now());
       if (entries.some(target => target.userId === person.userId && (!forWork || target.canLookup)) &&
           (providerPermissions === undefined || await providerSourceAccess(ctx, ref.source, providerPermissions))) return true;
@@ -421,7 +421,7 @@ export const sweep = internalMutation({
       if (expiresAt > now && integration?.communityProfileId && person) {
         try {
           await scope(ctx, integration.communityProfileId, integration._id, person.epochStartedAt);
-          const actor = ref.subject ? await resolveClubSubject(ctx.db, integration.communityProfileId, ref.subject) : null;
+          const actor = ref.subject ? await resolveStoredClubAuthority(ctx.db, integration.communityProfileId, ref.subject, ref.adminModeActivationId) : null;
           valid = (await sourceTargets(ctx, integration, actor, ref.source, now)).some(target => target.userId === person.userId);
         } catch { /* Expired source or authority. */ }
       }

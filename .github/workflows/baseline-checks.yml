@@ -298,7 +298,7 @@ jobs:
   restream-local-checks:
     name: Restream Local Checks
     needs: [visual-selection]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
@@ -354,11 +354,12 @@ jobs:
 
       - name: Install FFmpeg
         if: steps.changes.outputs.enabled == 'true'
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
+          if command -v ffmpeg && command -v ffprobe; then exit 0; fi
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Typecheck Discord Gateway
         if: steps.changes.outputs.enabled == 'true'

@@ -8,6 +8,7 @@ const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
 const modules = {
+  "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
   "../../convex/clubAnalytics.ts": () => import("../../convex/clubAnalytics"),
   "../../convex/clubProviderReads.ts": () =>
     import("../../convex/clubProviderReads"),
@@ -785,6 +786,44 @@ it("exposes only safe member context and responds immediately to role revocation
     /access/,
   );
 });
+it("provider reads recheck the originating browser Admin mode", async (test) => {
+  test.mock.timers.enable({ apis: ["setTimeout"] });
+  const s = await setup();
+  const identity = {
+    subject: "provider-admin", issuer: "https://test.clerk.accounts.dev",
+    tokenIdentifier: "https://test.clerk.accounts.dev|provider-admin", emailVerified: true, sid: "sess_providerAdmin",
+  };
+  await s.t.run(async ctx => {
+    const userId = await ctx.db.insert("users", { clerkUserId: identity.subject, email: "admin@example.test" });
+    await ctx.db.insert("accountFeatureGrants", {
+      userId, feature: "super_admin", state: "active",
+      grantedBy: { subject: "owner", issuer: identity.issuer, tokenIdentifier: identity.issuer + "|owner" },
+      grantedAt: Date.now(), updatedAt: Date.now(),
+    });
+  });
+  const admin = s.t.withIdentity(identity);
+  const input = { communityProfileId: s.communityProfileId, params: { kind: "members", n: 10, offset: 0 } };
+  const setEnabled = makeFunctionReference<any>("adminMode:setEnabled");
+  await assert.rejects(admin.mutation(ref("request"), input), /access/);
+  await admin.mutation(setEnabled, { enabled: true });
+  const id = await admin.mutation(ref("request"), input);
+  const { authority, ...worker } = s.snapshot;
+  const claimed = await s.t.mutation(ref("claim"), worker);
+  assert.equal(claimed.requestId, id);
+  await s.t.mutation(ref("complete"), {
+    ...worker, requestId: id, claimToken: claimed.claimToken,
+    authority: { ...authority, permissions: ["group-members-manage", "group-members-viewall"] },
+    result: { items: [], nextOffset: null, observedAt: Date.now() },
+  });
+  assert.equal((await admin.query(ref("get"), { requestId: id })).state, "succeeded");
+  const pending = await admin.mutation(ref("request"), { ...input, params: { ...input.params, offset: 10 } });
+  await admin.mutation(setEnabled, { enabled: false });
+  assert.equal(await s.t.mutation(ref("claim"), worker), null);
+  assert.equal((await s.t.run(ctx => ctx.db.get(pending)))?.errorCode, "access_expired");
+  await admin.mutation(setEnabled, { enabled: true });
+  assert.notEqual(await admin.mutation(ref("request"), input), id);
+});
+
 it("revalidates pending requester authority and feature before the worker reads", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();

@@ -15,7 +15,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   resolveBrowserClubAuthority,
   resolveClubActor,
-  resolveClubOperationActor,
+  resolveStoredClubAuthority,
   resolveClubSubject,
   requireClubPermission,
   activeClubRoles,
@@ -1023,7 +1023,7 @@ export const authorizeSubmission = internalMutation({
       return reject("provider_authority");
     const resolved = await resolvedOperation(ctx, job, bound.integration);
     if (resolved.status !== "ready") return reject(resolved.code);
-    const actor = await resolveClubOperationActor(ctx.db, job);
+    const actor = await resolveStoredClubAuthority(ctx.db, job.communityProfileId, job.actor, job.adminModeActivationId);
     const roles = await activeClubRoles(ctx.db, job.communityProfileId);
     const allowedRoles = roles
       .filter((r) => actor.roleIds.includes(r._id))

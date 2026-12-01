@@ -8,6 +8,7 @@ const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
 const modules = {
+  "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
   "../../convex/clubStaff.ts": () => import("../../convex/clubStaff"),
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
 };
@@ -117,6 +118,35 @@ describe("short staff invitations", () => {
     assert.equal((await t.run((ctx) => ctx.db.query("communityActionLog").collect())).filter(
       (row) => row.action === "invitation_created",
     ).length, 1);
+  });
+
+  it("validates invitations from an administrator only while the issuing activation is active", async (test) => {
+    test.mock.timers.enable({ apis: ["setTimeout"] });
+    const { t, ownerClient, client } = await setup();
+    const operator = identity("administrator");
+    await t.run(async ctx => {
+      const userId = await ctx.db.insert("users", { clerkUserId: operator.subject, email: operator.email });
+      await ctx.db.insert("accountFeatureGrants", {
+        userId, feature: "super_admin", state: "active", grantedBy: { subject: identity("owner").subject, issuer: operator.issuer, tokenIdentifier: identity("owner").tokenIdentifier },
+        grantedAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    const admin = t.withIdentity({ ...operator, sid: "sess_inviteAdmin" });
+    const workspace = await ownerClient.query(api.clubStaff.getWorkspace, args);
+    const roleId = workspace!.roles.find(role => role.presetKey === "event_staff")!._id;
+    const create = () => admin.mutation(api.clubStaff.createStaffInvitation, { ...args, roleIds: [roleId] });
+    await assert.rejects(create(), /cannot invite/);
+    await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+    const first = await create();
+    const usable = { ...args, token: first.token };
+    assert.equal((await t.action(api.clubStaff.getInvitation, usable))?.community.slug, args.communitySlug);
+    assert.ok(first.expiresAt <= Date.now() + 3_600_000);
+    await client.action(api.clubStaff.acceptStaffInvitation, usable);
+    const second = await create();
+    await admin.mutation(api.adminMode.setEnabled, { enabled: false });
+    const expired = { ...args, token: second.token };
+    assert.equal(await t.action(api.clubStaff.getInvitation, expired), null);
+    await assert.rejects(client.action(api.clubStaff.acceptStaffInvitation, expired));
   });
 
   it("previews and accepts both new and legacy tokens through the same lifecycle", async () => {
