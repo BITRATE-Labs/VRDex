@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { Card, SectionTitle } from "@/components/ui/card";
+import { membershipChartGapLimit } from "@/lib/chart-gap-segments";
 import { ClubChart } from "@/app/account/communities/[slug]/club-chart";
 import { markMembershipMilestones } from "@/app/account/communities/[slug]/club-analytics-model";
 
 const now = Date.UTC(2026, 8, 29, 12);
 const observations = [
   { at: Date.UTC(2026, 8, 24, 12), value: 975, label: "Sep 24" },
+  { at: Date.UTC(2026, 8, 25, 12), value: null, label: "Sep 25" },
   { at: Date.UTC(2026, 8, 26, 12), value: 1120, label: "Sep 26" },
   { at: Date.UTC(2026, 8, 28, 12), value: 1234, label: "Sep 28" },
 ];
@@ -24,7 +26,7 @@ type Story = StoryObj<typeof meta>;
 export const Range: Story = {
   render: () => <Card padding="lg" className="max-w-4xl">
     <SectionTitle>Total group membership</SectionTitle>
-    <div className="mt-5"><ClubChart points={points} label="Group members" showIsolatedPoints /></div>
+    <div className="mt-5"><ClubChart points={points} maxGapMs={membershipChartGapLimit} label="Group members" showIsolatedPoints /></div>
   </Card>,
 };
 

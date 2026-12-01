@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { membershipChartGapLimit } from "@/lib/chart-gap-segments";
 import {
   CartesianGrid,
   Line,
@@ -54,8 +55,10 @@ export function PublicGroupMembershipChart({ membership }: { membership: GroupMe
       sampledLine.push(previous, point);
     } else if (skippedDay) {
       observedLine.push({ observedAt: previous.observedAt + 1, value: null });
-      if (unobservedLine.length) unobservedLine.push({ observedAt: previous.observedAt + 1, value: null });
-      unobservedLine.push(previous, point);
+      if (point.observedAt - previous.observedAt <= membershipChartGapLimit) {
+        if (unobservedLine.length) unobservedLine.push({ observedAt: previous.observedAt + 1, value: null });
+        unobservedLine.push(previous, point);
+      }
     }
     observedLine.push(point);
   }

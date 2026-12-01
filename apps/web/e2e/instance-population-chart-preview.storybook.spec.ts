@@ -4,6 +4,8 @@ test("shared instance chart retains counters and gaps @storybook-visual", async 
   await page.goto(preview);
   await expect(page.locator(".recharts-line-curve")).toHaveCount(4);
   for (const line of await page.locator(".recharts-line-curve").all()) await expect(line).toHaveAttribute("d", /M.*M/);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(7);
+  await expect(page.getByText("Unobserved", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Instance diagnostic counts", exact: true, includeHidden: true })).toHaveCount(0);
   await expect(page.locator(".recharts-line-dots circle")).toHaveCount(3);
@@ -26,7 +28,7 @@ test("legacy and zero-only queue stay absent while closure keeps tail @storybook
     await expect(page.locator('.recharts-line-curve[name="Queue"]')).toHaveCount(0);
   }
   await page.getByLabel("Sample case").selectOption("closure");
-  await expect(page.locator(".recharts-reference-line")).toHaveCount(1);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="2 4"]')).toHaveCount(1);
   await expect(page.getByText("Closed to new joins", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show data table" }).click();
   const table = page.getByRole("table", { name: "Instance population values", exact: true });

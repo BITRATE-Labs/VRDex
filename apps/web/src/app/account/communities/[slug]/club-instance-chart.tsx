@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { chartGapSegments, populationChartGapLimit } from "@/lib/chart-gap-segments";
 import { metricNumber as count } from "./club-chart";
 import type { InstanceChartPoint } from "./club-instance-chart-model";
 
@@ -20,6 +21,17 @@ export function ClubInstanceChart({ points, closedAt, performerChanges = [] }: {
   const domain = [Math.min(first, closedAt ?? first), Math.max(last, closedAt ?? last, first + 1)];
   const lineup = performerChanges.filter(change => Number.isFinite(change.at)).sort((a, b) => a.at - b.at);
   const changes = lineup.filter(change => change.at >= domain[0]! && change.at <= domain[1]!);
+  const gapSeries = [
+    ["population", "var(--accent)"],
+    ["windows", "var(--success)"],
+    ["android", "var(--warning)"],
+    ["queueSize", "var(--muted)"],
+  ] as const;
+  const gaps = gapSeries.flatMap(([key, stroke]) => {
+    if (key === "queueSize" && !hasQueue) return [];
+    return chartGapSegments(points.map(point => ({ ...point, value: point[key] })), populationChartGapLimit, closedAt)
+      .map(segment => ({ key, stroke, segment }));
+  });
   const multiDay = new Date(first).toDateString() !== new Date(domain[1]!).toDateString();
   const axisTime = new Intl.DateTimeFormat(undefined, { ...(multiDay ? { month: "short", day: "numeric" } : {}), hour: "2-digit", minute: "2-digit" });
   const isolatedDot = (key: "population" | "windows" | "android" | "queueSize", color: string) =>
@@ -39,6 +51,7 @@ export function ClubInstanceChart({ points, closedAt, performerChanges = [] }: {
             {hasQueue ? <span className="flex items-center gap-2">
               <span className="w-5 border-t-2 border-dashed border-muted" />Queue
             </span> : null}
+            {gaps.length ? <span className="flex items-center gap-2"><span aria-hidden="true" className="w-5 border-t-2 border-dotted border-muted" />Unobserved</span> : null}
             {changes.length ? <span className="flex items-center gap-2"><span className="w-5 border-t-2 border-dotted border-muted" />Scheduled DJs</span> : null}
           </div>
         </div>
@@ -71,6 +84,7 @@ export function ClubInstanceChart({ points, closedAt, performerChanges = [] }: {
                   </text>;
                 }} />)}
               {closedAt !== null ? <ReferenceLine x={closedAt} stroke="var(--muted)" strokeDasharray="2 4" ifOverflow="extendDomain" label={{ value: "Closed to new joins", position: closedAt > domain[0]! + (domain[1]! - domain[0]!) * 0.7 ? "insideTopRight" : "top", fill: "var(--muted)", fontSize: 10 }} /> : null}
+              {gaps.map(({ key, stroke, segment }) => <ReferenceLine key={key + segment[0].x} segment={segment} stroke={stroke} strokeOpacity={0.65} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" />)}
               <Line name="Population" dataKey="population" type="linear" stroke="var(--accent)" strokeWidth={2} dot={isolatedDot("population", "var(--accent)")} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />
               {hasWindows ? <Line name="Windows" dataKey="windows" type="linear" stroke="var(--success)" strokeWidth={2} dot={isolatedDot("windows", "var(--success)")} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} /> : null}
               {hasAndroid ? <Line name="Android" dataKey="android" type="linear" stroke="var(--warning)" strokeWidth={2} dot={isolatedDot("android", "var(--warning)")} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} /> : null}

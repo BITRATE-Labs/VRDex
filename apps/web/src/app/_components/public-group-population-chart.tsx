@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PublicCommunityTelemetrySchema, PublicProfileSchema } from "@vrdex/api-contracts";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { chartGapSegments, populationChartGapLimit } from "@/lib/chart-gap-segments";
 import { Field, Input } from "@/components/ui/field";
 import { buildPopulationChartModel, formatPopulationObservation, localStatisticsDate, localStatisticsDay, populationRangeInput, type PopulationSeries, type StatisticsRange } from "@/lib/public-group-statistics";
 import { type CommunityActivityEntries, CommunityActivityDetails, CommunityActivitySection, CommunityActivitySummary } from "./community-activity-layout";
@@ -20,6 +21,8 @@ export function PublicGroupPopulationChart({ series, range, onRangeChange }: {
   onRangeChange: (range: StatisticsRange) => void;
 }) {
   const model = buildPopulationChartModel(series, series.endAt);
+  const populationGaps = chartGapSegments(model.points.map(point => ({ at: point.observedAt, value: point.population })), populationChartGapLimit);
+  const instanceGaps = chartGapSegments(model.points.map(point => ({ at: point.observedAt, value: point.instanceCount })), populationChartGapLimit);
   const [selected, setSelected] = useState<number | null>(null);
   const [rangeError, setRangeError] = useState(false);
   const observation = selected === null ? undefined : model.observations[selected];
@@ -46,12 +49,14 @@ export function PublicGroupPopulationChart({ series, range, onRangeChange }: {
               const point = active && typeof label === "number" ? model.observations.find(point => point.observedAt === label) : undefined;
               return point ? <div className="rounded-card border border-border bg-surface px-3 py-2 text-sm shadow-panel"><ObservationDetails point={point} /></div> : null;
             }} />
+            {populationGaps.map(segment => <ReferenceLine key={segment[0].x} segment={segment} stroke="var(--accent)" strokeOpacity={0.65} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" />)}
+            {instanceGaps.map(segment => <ReferenceLine key={segment[0].x} segment={segment} stroke="var(--muted)" strokeOpacity={0.65} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" />)}
             <Line name="People" dataKey="population" type="linear" stroke="var(--accent)" strokeWidth={2} connectNulls={false} isAnimationActive={false} dot={({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { observedAt: number; population: number | null } }) => payload?.population == null ? <g /> : <circle cx={cx} cy={cy} r={3} fill="var(--accent)" data-observed-at={payload.observedAt} />} />
             <Line name="Instances" dataKey="instanceCount" type="linear" stroke="var(--muted)" strokeWidth={2} strokeDasharray="4 3" connectNulls={false} isAnimationActive={false} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <p className="mt-2 flex flex-wrap gap-4 text-xs text-muted"><span><span aria-hidden="true" className="mr-1 inline-block w-5 border-t-2 border-accent align-middle" />People</span><span><span aria-hidden="true" className="mr-1 inline-block w-5 border-t-2 border-dashed border-muted align-middle" />Instances</span></p>
+      <p className="mt-2 flex flex-wrap gap-4 text-xs text-muted"><span><span aria-hidden="true" className="mr-1 inline-block w-5 border-t-2 border-accent align-middle" />People</span><span><span aria-hidden="true" className="mr-1 inline-block w-5 border-t-2 border-dashed border-muted align-middle" />Instances</span>{populationGaps.length || instanceGaps.length ? <span><span aria-hidden="true" className="mr-1 inline-block w-5 border-t-2 border-dotted border-muted align-middle" />Unobserved</span> : null}</p>
       <Field className="mt-3">Observation<input aria-label="Observation" type="range" min={0} max={model.observations.length - 1} value={selected ?? 0} onFocus={() => setSelected(selected ?? 0)} onChange={event => setSelected(Number(event.target.value))} /></Field>
       {observation ? <div className="mt-2 text-sm" role="status" aria-label="Observation details"><ObservationDetails point={observation} /></div> : null}
     </>}
