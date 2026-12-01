@@ -11,7 +11,7 @@ const profile: PublicProfile = {
   community: { categoryTags: [] }, outboundLinks: [], worldCredits: [],
   upcomingEvents: [], hostedEvents: [],
   groupMembership: {
-    groupCreatedAt: Date.UTC(2026, 8, 21),
+    groupCreatedAt: Date.UTC(2022, 8, 24),
     latest: { observedAt: Date.UTC(2026, 8, 28), value: 1234 },
     points: [
       { observedAt: Date.UTC(2026, 8, 24), value: 975 },

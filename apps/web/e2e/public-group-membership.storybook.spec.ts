@@ -13,7 +13,7 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
     await expect(page.getByRole("heading", { name: "Afterglow Social", level: 1 })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("Group members", { exact: true })).toHaveCount(count ? 1 : 0);
     await expect(page.getByRole("group", { name: "Total group membership" })).toHaveCount(graph ? 1 : 0);
-    await expect(page.getByText("Group founded · 1 member", { exact: true })).toHaveCount(graph ? 1 : 0);
+    await expect(page.getByTestId("membership-time-break")).toHaveCount(graph ? 1 : 0);
     if (name === "both") {
       if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
         await testInfo.attach("membership-both", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
@@ -46,43 +46,42 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
   }
 });
 
-test("the narrow chart labels both ends and the first measured day @storybook-visual", async ({ page }) => {
+test("the narrow chart skips years without observations and labels the measured range @storybook-visual", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(story("graph-only"));
   const chart = page.getByRole("group", { name: "Total group membership" });
   const labels = chart.locator(".recharts-xAxis-tick-labels text");
-  await expect(labels).toHaveText(["Sep 21, 2026", "Sep 24, 2026", "Sep 28, 2026"]);
+  const timeBreak = page.getByTestId("membership-time-break");
+  await expect(timeBreak).toContainText("Group founded Sep 24, 2022");
+  await expect(timeBreak).toContainText("4 years unobserved");
+  await expect(timeBreak).toContainText("First observation Sep 24, 2026");
+  await expect(labels).toHaveText(["Sep 24, 2026", "Sep 28, 2026"]);
+  await expect(chart.locator('path[stroke-dasharray="3 4"]')).toHaveCount(0);
   const bounds = await labels.evaluateAll(elements => elements.map(element => {
     const { left, right } = element.getBoundingClientRect();
     return { left, right };
   }));
   expect(bounds[0].right).toBeLessThan(bounds[1].left);
-  expect(bounds[1].right).toBeLessThan(bounds[2].left);
 });
 
 test("a single observation and missing creation time remain honest @storybook-visual", async ({ page }, testInfo) => {
   await page.clock.install({ time: new Date("2026-09-29T12:00:00Z") });
   await page.goto(story("single-observation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
-  await expect(page.getByText("Unobserved", { exact: true })).toBeVisible();
-  await expect(page.locator(".recharts-line")).toHaveCount(2);
-  await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(1);
+  await expect(page.getByTestId("membership-time-break")).toContainText("First observation Sep 28, 2026");
+  await expect(page.locator(".recharts-line")).toHaveCount(1);
+  await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(0);
   await expect(page.getByTestId("group-today-dot")).toBeVisible();
   await page.getByTestId("group-today-dot").hover();
   await expect(page.locator(".recharts-tooltip-wrapper").getByText("Today", { exact: true })).toBeVisible();
   await expect(page.locator(".recharts-tooltip-wrapper").getByText("1,234 members")).toBeVisible();
-  await expect(page.getByTestId("group-founding-dot")).toBeVisible();
-  await page.getByTestId("group-founding-dot").hover();
-  await expect(page.locator(".recharts-tooltip-wrapper").getByText("Group founded", { exact: true })).toBeVisible();
-  await expect(page.locator(".recharts-tooltip-wrapper").getByText("1 member", { exact: true })).toBeVisible();
-  await expect(page.locator(".recharts-tooltip-wrapper").getByText("Sep 21, 2026")).toBeVisible();
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
     await testInfo.attach("single-observation", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   }
 
   await page.goto(story("unknown-creation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
-  await expect(page.getByText("Unobserved", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("membership-time-break")).toHaveCount(0);
   await expect(page.locator(".recharts-line")).toHaveCount(1);
 });
 
