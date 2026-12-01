@@ -165,6 +165,41 @@ worth keeping so a later need does not require a template change:
 That template's lifetime is 3600 seconds, so the revocation window described
 above is up to an hour on this instance.
 
+### Admin mode session claims
+
+Admin mode requires a Clerk session token with Convex as its audience.
+Configure the following custom claims on the **session token** of the intended
+Clerk instance. Keep existing session customizations and the legacy Convex
+template for rollback. Use the sandbox Clerk instance first.
+
+```json
+{
+  "aud": "convex",
+  "name": "{{user.full_name}}",
+  "picture": "{{user.image_url}}",
+  "email": "{{user.primary_email_address}}",
+  "email_verified": "{{user.email_verified}}"
+}
+```
+
+Clerk supplies the signed session ID. Both the browser provider and server
+routes select this token when its audience and verification claim are
+configured. Other instances continue to use the existing token template and
+cannot activate Admin mode. See the [Clerk session token reference](https://clerk.com/docs/guides/sessions/session-tokens).
+
+Only verified browser users with an active super-admin grant can enable the
+mode. It expires within an hour and stays tied to that Clerk session and
+grant. Exit and grant revocation take effect at the next permission check.
+The Account sign-out control ends the activation before handing off to Clerk.
+Broadcast commands still preparing a switch recheck the original activation.
+Existing resource audit entries use the actual operator's identity.
+
+Verify a current signed-in admin can activate the mode, open a club's event
+editor and Broadcast links, and exit. Verify a second login and a non-admin
+stay in ordinary access. Confirm the instance uses its existing Convex issuer
+and audience and confirm ordinary sign-in before promoting. The earlier
+per-club event switch is retired by this release.
+
 ### Required instance setting: disable self-service account deletion
 
 The account page opens Clerk's full profile surface, which exposes account

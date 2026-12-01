@@ -591,3 +591,13 @@ for (const editor of ['intake', 'staff']) {
     await expect(page.getByLabel('Event title', { exact: true })).toHaveValue('Unsaved return');
   });
 }
+
+test("an open editor returns to the Admin mode gate when edit access is revoked @flow @fixture", async ({ page }) => {
+  await page.goto("/playwright/event-editor/edit?revokeAccess=1");
+  await page.getByRole("button", { name: "Lineup", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Lineup", exact: true, level: 2 })).toBeVisible();
+  await page.getByRole("button", { name: "Revoke edit access" }).click();
+  await expect(page.getByRole("button", { name: "Turn on Admin mode" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+  await expect(page.getByText(/Application error/)).toHaveCount(0);
+});

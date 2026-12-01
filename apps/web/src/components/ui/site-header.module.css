@@ -39,6 +39,12 @@
     padding-inline: 8px;
   }
 
+  .navigation:has([data-admin-mode-exit]) .accountControl {
+    width: 44px;
+    min-width: 44px;
+    padding-inline: 4px;
+  }
+
   .menuToggle {
     min-width: 44px;
     padding-inline: 3px;

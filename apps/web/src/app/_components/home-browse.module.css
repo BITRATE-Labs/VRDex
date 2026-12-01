@@ -25,6 +25,7 @@
 }
 
 .home {
+  container: public-search / inline-size;
   gap: 0;
 }
 .searchRow {
@@ -51,6 +52,16 @@
   .searchRow {
     gap: 0.75rem;
     padding: 12px 0;
+  }
+}
+@container public-search (width < 13rem) {
+  .searchRow {
+    gap: 8px;
+    padding-block-start: 8px;
+  }
+
+  .searchHeading {
+    line-height: 1.1;
   }
 }
 /* Home owns the gaps between search, schedule and discovery. */

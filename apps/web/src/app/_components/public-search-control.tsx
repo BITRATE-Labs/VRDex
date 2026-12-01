@@ -15,6 +15,7 @@ import { restoreInitialInlineSearch } from "@/lib/initial-inline-search";
 import { captureProductEvent } from "@/lib/posthog";
 import { type SearchSuggestion, useSearchSuggestions } from "./use-search-suggestions";
 import { searchHref, type SearchResultFilter } from "./search-view-state";
+import styles from "./public-search-control.module.css";
 
 type PublicSearchControlProps = {
   action?: string;
@@ -92,6 +93,7 @@ function SearchControl({
   const expanded = isOpen && preview.length > 0;
   const selectedIndex = expanded && activeIndex < preview.length ? activeIndex : -1;
   const isInverse = tone === "inverse";
+  const isEntrySearch = surface === "home";
   const trimmedQuery = query.trim();
   const hasQueryDraft = Boolean(defaultQuery && trimmedQuery !== defaultQuery.trim());
   const hasPendingQuery = surface === "search" && hasQueryDraft && Boolean(trimmedQuery);
@@ -143,7 +145,7 @@ function SearchControl({
   return (
     <form
       action={action}
-      className={cn("relative flex flex-col gap-3 sm:flex-row", compact && "flex-row gap-2 sm:gap-3", className)}
+      className={cn("relative flex flex-col gap-3 sm:flex-row", compact && "flex-row gap-2 sm:gap-3", styles.searchForm, isEntrySearch && styles.entrySearch, className)}
       data-search-draft={hasQueryDraft ? "" : undefined}
       method="get"
       onSubmit={onSubmit}
@@ -294,10 +296,11 @@ function SearchControl({
             : cn(buttonVariants({ size: "lg", variant: isInverse ? "inversePrimary" : "primary" }), "min-h-14 font-semibold", iconSubmit ? "w-14 shrink-0 p-0" : "px-6"),
           compact === "mobile" && "max-sm:min-h-11 max-sm:w-11 max-sm:shrink-0 max-sm:p-0",
         )}
+        aria-label={isEntrySearch ? "Search VRDex" : undefined}
         type="submit"
       >
         {compact || iconSubmit ? <Search aria-hidden="true" className={cn("size-5", !iconSubmit && "sm:hidden")} /> : null}
-        <span className={iconSubmit ? "sr-only" : compact ? "max-sm:sr-only" : undefined}>Search VRDex</span>
+        <span className={iconSubmit ? "sr-only" : compact ? "max-sm:sr-only" : undefined}>{isEntrySearch ? "Search" : "Search VRDex"}</span>
       </button>
     </form>
   );

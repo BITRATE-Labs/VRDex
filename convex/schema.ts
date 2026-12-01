@@ -799,6 +799,14 @@ export default defineSchema({
   // that still holds legacy rows**, and the migrations that would fix one are
   // deleted here too. `docs/backend/auth-sessions.md` pins the staged revision
   // to deploy first and gives the sequence.
+  adminModeActivations: defineTable({
+    userId: v.id("users"),
+    sessionId: v.string(),
+    grantId: v.id("accountFeatureGrants"),
+    startedAt: v.number(),
+    expiresAt: v.number(),
+    endedAt: v.optional(v.number()),
+  }).index("by_user_session_ended", ["userId", "sessionId", "endedAt"]),
   users: defineTable({
     clerkUserId: v.string(),
     eventOwnerMode: v.optional(v.object({
@@ -1718,6 +1726,7 @@ export default defineSchema({
     payload:v.string(), commandId:v.id("eventMediaCommands"), createdAt:v.number(),
   }).index("by_scope_key",["eventId","sessionId","actorKey","key"]),
   eventMediaCommands: defineTable({
+    adminModeActivationId: v.optional(v.id("adminModeActivations")),
     controlTarget:v.optional(controlTargetValidator),
     priorIntent:v.optional(committedIntentValidator), priorIntentSequence:v.optional(v.number()),
     controlPhase:v.optional(v.union(v.literal("preparing"),v.literal("promoting"))),

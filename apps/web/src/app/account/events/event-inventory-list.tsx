@@ -5,7 +5,7 @@ import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
-import { EllipsisVertical } from "lucide-react";
+import { EllipsisVertical, Search } from "lucide-react";
 import { api } from "@convex-generated-api";
 
 import { ViewerLocalEventDateTime } from "@/app/_components/viewer-local-event-times";
@@ -31,16 +31,19 @@ export type EventInventoryControlsProps = {
 };
 
 export type EventInventoryListProps = {
+  label?: string;
+  showCommunity?: boolean;
   content: EventInventoryContent;
   onLoadMore: () => void;
   onRetry: () => void;
 };
 
 const views = [
-  { value: "all", label: "All" },
+  { value: "recent", label: "Recent & upcoming" },
   { value: "upcoming", label: "Upcoming" },
   { value: "drafts", label: "Drafts" },
   { value: "past", label: "Past" },
+  { value: "all", label: "All" },
 ] satisfies { value: EventInventoryView; label: string }[];
 
 const stateLabels = {
@@ -131,7 +134,7 @@ function DraftActions({ draft, title }: { draft: DiscardableDraft; title: string
   </>;
 }
 
-function InventoryRow({ row }: { row: EventInventoryRow }) {
+function InventoryRow({ row, showCommunity }: { row: EventInventoryRow; showCommunity: boolean }) {
   const titleId = useId();
   const title = row.title ?? "Untitled event";
   const draft: DiscardableDraft | null = row.kind === "intake_draft"
@@ -144,7 +147,7 @@ function InventoryRow({ row }: { row: EventInventoryRow }) {
       <EntityImage alt="" className="aspect-[4/3] w-full rounded-control" label={title} sizes="96px" src={row.thumbnailUrl} />
       <div className="min-w-0">
         <h3 className="break-words text-base font-semibold sm:text-lg" id={titleId}>{title}</h3>
-        {row.community ? <p className="mt-1 break-words text-sm text-muted">{row.community.displayName}</p> : null}
+        {showCommunity && row.community ? <p className="mt-1 break-words text-sm text-muted">{row.community.displayName}</p> : null}
         {row.schedule.eventDate ? <p className="mt-1 text-sm text-muted"><InventoryScheduleText schedule={row.schedule} /></p> : null}
       </div>
       <div className="col-start-2 flex flex-wrap items-center gap-3 sm:col-start-auto sm:justify-end sm:gap-6">
@@ -161,23 +164,29 @@ function InventoryRow({ row }: { row: EventInventoryRow }) {
 
 export function EventInventoryControls({ view, query, onViewChange, onQueryChange }: EventInventoryControlsProps) {
   return <div className="flex flex-wrap items-end justify-between gap-4">
-    <div aria-label="Event filters" className="grid w-full grid-cols-4 gap-1 sm:w-auto" role="group">
+    <div aria-label="Event filters" className="flex w-full flex-wrap gap-1 sm:w-auto" role="group">
       {views.map(item => <Button aria-pressed={view === item.value} className={view === item.value ? "border-b-2 border-accent bg-surface-strong" : "border-b-2 border-transparent"} key={item.value} onClick={() => onViewChange(item.value)} variant="ghost">{item.label}</Button>)}
     </div>
-    <Field className="w-full sm:max-w-xs">Find an event<Input maxLength={120} onChange={event => onQueryChange(event.currentTarget.value)} type="search" value={query} /></Field>
+    <Field className="w-full sm:max-w-xs">
+      Find an event
+      <span className="relative">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+        <Input className="pl-9" maxLength={120} onChange={event => onQueryChange(event.currentTarget.value)} type="search" value={query} />
+      </span>
+    </Field>
   </div>;
 }
 
-export function EventInventoryList({ content, onLoadMore, onRetry }: EventInventoryListProps) {
+export function EventInventoryList({ content, onLoadMore, onRetry, label = "My events", showCommunity = true }: EventInventoryListProps) {
   return (
     <div className="grid min-w-0 gap-4">
       {content.kind === "failed" ? <Notice role="alert" variant="error">Unable to load this page.<Button className="ml-3" onClick={onRetry} size="sm">Retry</Button></Notice> : <>
-        {content.rows.length > 0 ? <Card padding="none"><ul aria-busy={content.kind === "loading"} aria-label="My events" className="divide-y divide-border">{content.rows.map(row => <InventoryRow key={row.id} row={row} />)}</ul></Card> : null}
+        {content.rows.length > 0 ? <Card padding="none"><ul aria-busy={content.kind === "loading"} aria-label={label} className="divide-y divide-border">{content.rows.map(row => <InventoryRow key={row.id} row={row} showCommunity={showCommunity} />)}</ul></Card> : null}
         <div aria-live="polite">
           {content.kind === "loading" ? <p aria-busy="true" className="text-sm text-muted">Loading events…</p> : null}
           {content.kind === "ready" && !content.hasMore && content.rows.length === 0 ? <Notice>No events</Notice> : null}
         </div>
-        {content.hasMore ? <Button className="justify-self-start" disabled={content.kind === "loading"} onClick={onLoadMore}>Load more</Button> : null}
+        {content.hasMore ? <Button className="sr-only justify-self-start focus:not-sr-only" disabled={content.kind === "loading"} onClick={onLoadMore}>Load more</Button> : null}
       </>}
     </div>
   );

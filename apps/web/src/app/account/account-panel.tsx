@@ -2,6 +2,7 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
+import { UsersRound } from "lucide-react";
 import Link from "next/link";
 import { Component, type ReactNode } from "react";
 
@@ -14,6 +15,7 @@ import { ownerProfileDestinationPath, profileClaimPath } from "@/lib/profile-cla
 import { AccountEventTimezonePreference } from "./event-timezone-preference";
 import { ConciergeOwnershipPanel } from "./concierge-ownership-panel";
 import { AccountSignOutControl } from "./sign-out-control";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { ConnectedProfileVerificationStatus } from "./profile-verification-status";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -23,7 +25,6 @@ function ConnectedAccountPanel() {
   const viewer = useQuery(api.accounts.viewer);
   const ownedProfiles = useQuery(api.profilePrivacy.listOwnedPrivacyProfilesForAccount);
   const mediaReviewAccess = useQuery(api.profileMediaSubmissions.getReviewAccess);
-  const staffWorkspaces = useQuery(api.clubStaff.listStaffWorkspaces);
   const { openUserProfile } = useClerk();
 
   if (viewer === undefined || ownedProfiles === undefined) {
@@ -43,6 +44,7 @@ function ConnectedAccountPanel() {
 
   return (
     <div>
+      <AdminModeControl placement="account" />
       <section className="grid gap-8 border-t border-border py-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.7fr)]">
         <div>
           {/*
@@ -74,6 +76,10 @@ function ConnectedAccountPanel() {
             <AccountSignOutControl />
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/media-contributions">
               Media contributions
+            </Link>
+            <Link className={buttonVariants({ className: "gap-2", variant: "secondary" })} href="/account/communities">
+              <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+              My clubs
             </Link>
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/events">
               Events
@@ -114,21 +120,6 @@ function ConnectedAccountPanel() {
       <AccountEventTimezonePreference value={viewer.user.defaultEventTimezone} />
       {mediaReviewAccess?.superAdmin && viewer.user.emailVerified ? <ConciergeOwnershipPanel /> : null}
 
-      {staffWorkspaces && (staffWorkspaces.workspaces.length > 0 || staffWorkspaces.hasMore) ? (
-        <section aria-labelledby="staff-clubs-heading" className="border-t border-border py-8 ph-no-capture" data-ph-no-capture>
-          <h2 id="staff-clubs-heading" className="text-2xl font-semibold">Staff clubs</h2>
-          {staffWorkspaces.workspaces.length > 0 ? <ul className="mt-5 divide-y divide-border border-y border-border">
-            {staffWorkspaces.workspaces.map((club) => (
-              <li key={club.slug} className="flex flex-wrap items-center justify-between gap-3 py-4">
-                <span className="font-medium">{club.displayName}</span>
-                <Link className={buttonVariants({ size: "sm", variant: "secondary" })} href={`/account/communities/${encodeURIComponent(club.slug)}`}>Club workspace</Link>
-              </li>
-            ))}
-          </ul> : null}
-          {staffWorkspaces.hasMore ? <Notice className="mt-4">Some staff clubs are not shown here.</Notice> : null}
-        </section>
-      ) : null}
-
       <section aria-labelledby="profiles-heading" className="border-t border-border py-8">
         <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <div>
@@ -167,7 +158,6 @@ function ConnectedAccountPanel() {
                     {profile.claimState === "claimed_verified" ? <VerifiedTrustMark /> : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {profile.profileType === "community" ? <Link className={buttonVariants({ size: "sm", variant: "secondary" })} href={`/account/communities/${encodeURIComponent(profile.slug)}`}>Club workspace</Link> : null}
                     {profile.hasPublicProfile ? (
                       <Link className={buttonVariants({ size: "sm", variant: "primary" })} href={profilePath}>
                         View profile

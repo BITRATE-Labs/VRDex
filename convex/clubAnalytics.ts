@@ -700,7 +700,7 @@ async function requireSession(
 }
 export const getInstance = query({
   args: { ...base, sessionId: v.string(), freshnessNonce: v.optional(v.string()) },
-  returns: v.union(sessionView, v.null()),
+  returns: v.union(v.object({ ...sessionView.fields, androidSupported: v.optional(v.boolean()) }), v.null()),
   handler: async (ctx, args) => {
     const state = await context(ctx, args.communitySlug);
     if (!state.allowed("instance_history")) return null;
@@ -711,7 +711,12 @@ export const getInstance = query({
       return null;
     const now = Date.now();
     const liveObservedAt = (await sessionLiveness(ctx, state, now)).observedAt;
-    return projectSession(ctx, session, now, liveObservedAt(session));
+    const [view, world] = await Promise.all([
+      projectSession(ctx, session, now, liveObservedAt(session)),
+      ctx.db.query("worlds").withIndex("by_vrchatWorldId", q => q.eq("vrchatWorldId", session.vrchatWorldId)).first(),
+    ]);
+    const platforms = world?.platformCompatibility;
+    return { ...view, ...(platforms?.length ? { androidSupported: platforms.includes("android") } : {}) };
   },
 });
 export const getInstanceSeries = query({

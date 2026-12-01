@@ -4,12 +4,12 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference, type FunctionArgs, type PaginationOptions, type PaginationResult } from "convex/server";
 import schemaModule from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
-import type { Doc } from "../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { InventoryRow } from "../../convex/_eventInventory";
 import { listPage } from "../../convex/eventInventory";
 
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-const list = makeFunctionReference<"query", { view: "all" | "upcoming" | "drafts" | "past"; query: string; timeZone: string; asOf: number; paginationOpts: PaginationOptions }, PaginationResult<InventoryRow>>("eventInventory:listPage");
+const list = makeFunctionReference<"query", { view: "recent" | "all" | "upcoming" | "drafts" | "past"; query: string; timeZone: string; asOf: number; draftSection?: "personal" | Id<"profiles">; paginationOpts: PaginationOptions }, PaginationResult<InventoryRow>>("eventInventory:listPage");
 const save = makeFunctionReference<"mutation">("eventIntake:saveEventIntakeDraft");
 const criteria = { view: "all" as const, query: "", timeZone: "UTC", asOf: Date.parse("2026-10-22T12:00:00Z") };
 
@@ -86,25 +86,34 @@ it("blocks discard until an older broadcast program has stopped", async () => {
   await owner.mutation(api.eventInventory.discardDraft, args);
 });
 
-it("keeps a draft with a saved broadcast connection accessible", async () => {
+it("discards an idle draft with a saved broadcast connection and preserves its history", async () => {
   const { t, actor, event, ids } = await fixture();
-  const eventId = await event({ sourceType: "manual", contributorUserId: undefined, publicationState: "draft_private" });
-  const version = await t.run(async ({ db }) => {
+  const publishedAt = Date.now() - 60_000;
+  const eventId = await event({ sourceType: "manual", contributorUserId: undefined, publicationState: "draft_private", publishedAt });
+  const { outputId, version } = await t.run(async ({ db }) => {
     const programId = await db.insert("eventMediaPrograms", {
       eventId, state: "draft", publicLinks: [], directFallbackLinks: [], createdAt: 1, updatedAt: 1,
     });
-    await db.insert("eventMediaOutputs", {
+    const outputId = await db.insert("eventMediaOutputs", {
       programId, eventId, key: "primary", type: "vrcdn", accountModel: "operator_owned", state: "ready",
       label: "VRCDN", playbackLinks: [], createdAt: 1, updatedAt: 1,
       managedConnection: { communityProfileId: ids.community, provider: "vrcdn", revision: 1,
         serverUrl: "rtmp://ingest.vrcdn.live/live", requestId: "fixture", testState: "not_tested" },
     });
-    return (await db.get(eventId))!.updatedAt;
+    return { outputId, version: (await db.get(eventId))!.updatedAt };
   });
-  await assert.rejects(actor("owner").mutation(api.eventInventory.discardDraft, {
+  const owner = actor("owner");
+  const row = (await traverse(owner)).rows.find(row => row.id === eventId);
+  assert.equal(row?.kind === "managed_event" ? row.discardVersion : undefined, version);
+
+  await owner.mutation(api.eventInventory.discardDraft, {
     draft: { kind: "managed_event", id: eventId, version },
-  }), /BROADCAST_CONNECTED/);
-  assert.equal((await t.run(({ db }) => db.get(eventId)))?.draftDiscardedAt, undefined);
+  });
+  const [discarded, output] = await t.run(({ db }) => Promise.all([db.get(eventId), db.get(outputId)]));
+  assert.ok(discarded?.draftDiscardedAt);
+  assert.equal(discarded?.publishedAt, publishedAt);
+  assert.equal(output?.managedConnection?.revision, 1);
+  assert.equal((await traverse(owner)).rows.some(row => row.id === eventId), false);
 });
 
 async function fixture() {
@@ -182,6 +191,32 @@ it("isolates private drafts, preserves expiry and omits source evidence and rece
   assert.deepEqual(await t.run(({ db }) => db.get(saved.draftId)), before);
   assert.equal((await traverse(actor("owner"))).rows.filter(row => row.kind === "intake_draft").length, 0);
   assert.equal((await traverse(other)).rows.length, 1);
+});
+it("paginates only eligible drafts in each draft section", async () => {
+  const { actor, event, ids, t } = await fixture();
+  const owner = actor("owner");
+  const time = Date.now();
+  const personal = await owner.mutation(save, { patch: { title: "Personal work" } });
+  const community = await event({ title: "Community work", publicationState: "draft_private" });
+  const published = await event();
+  await t.run(async ({ db }) => {
+    for (let offset = 0; offset < 22; offset++) {
+      const draft = await db.insert("eventIntakeDrafts", {
+        actorUserId: ids.owner, fields: { title: "Published work" }, version: 1, provenance: [],
+        createdAt: time, updatedAt: time + offset, expiresAt: time + 100_000 + offset,
+      });
+      const receipt = await db.insert("eventContributionReceipts", {
+        actorUserId: ids.owner, draftId: draft, draftVersion: 1, eventId: published,
+        eventPath: "/club/events/night", communityProfileId: ids.community, fingerprint: "done", createdAt: time,
+      });
+      await db.patch(draft, { publishedReceiptId: receipt });
+    }
+  });
+  assert.ok(await owner.mutation(save, { patch: { title: "Another draft" } }));
+  const args = { ...criteria, view: "drafts" as const, asOf: time, paginationOpts: { cursor: null, numItems: 2 } };
+  assert.ok((await owner.query(list, { ...args, draftSection: "personal" })).page.some(row => row.id === personal.draftId));
+  assert.deepEqual((await owner.query(list, { ...args, draftSection: ids.community })).page.map(row => row.id), [community]);
+  assert.deepEqual((await actor("other").query(list, { ...args, draftSection: ids.community })).page, []);
 });
 it("matches later pages and current community names through empty candidate pages", async () => {
   const { actor, event, t, ids } = await fixture();
@@ -276,6 +311,24 @@ it("classifies undated, date-only, unknown-end and overnight schedules without i
   assert.deepEqual((await traverse(actor("owner"), { view: "past" })).rows.map(row => row.title).sort(), ["Completed", "Date past"]);
   assert.equal((await traverse(actor("owner"), { view: "drafts" })).rows[0]?.title, "Undated");
   assert.equal((await traverse(actor("owner"), { view: "past", timeZone: "Pacific/Kiritimati", asOf: Date.parse("2026-10-22T23:00:00Z") })).rows.filter(row => row.schedule.kind === "date_only").length, 2);
+});
+it("shows events and dated drafts overlapping the last 24 hours, plus future events and undated drafts", async () => {
+  const { actor, event } = await fixture();
+  const cutoff = criteria.asOf - 86_400_000;
+  const startAt = cutoff - 3_600_000;
+  const pastSchedule = { scheduleKind: "timed" as const, eventDate: "2026-10-21", startAt, sortAt: startAt };
+  await event({ ...pastSchedule, title: "Recent", endAt: cutoff });
+  await event({ ...pastSchedule, title: "Old", endAt: cutoff - 1 });
+  const futureStartAt = criteria.asOf + 3_600_000;
+  await event({ title: "Future", scheduleKind: "timed", eventDate: "2026-10-22", startAt: futureStartAt, sortAt: futureStartAt });
+  await event({ title: "Recent date only", eventDate: "2026-10-21" });
+  await event({ title: "Old date only", eventDate: "2026-10-20" });
+  const owner = actor("owner");
+  await owner.mutation(save, { patch: { title: "Undated draft" } });
+  await owner.mutation(save, { patch: { title: "Recent draft", eventDate: "2026-10-21" } });
+  await owner.mutation(save, { patch: { title: "Old draft", eventDate: "2026-10-20" } });
+  const { rows } = await traverse(owner, { view: "recent" }, 2);
+  assert.deepEqual(rows.map(row => row.title).sort(), ["Future", "Recent", "Recent date only", "Recent draft", "Undated draft"]);
 });
 it("keeps ambiguous and nonexistent intake clocks incomplete and resolves explicit DST choices", async () => {
   const { actor } = await fixture();

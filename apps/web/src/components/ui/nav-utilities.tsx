@@ -1,7 +1,7 @@
 "use client";
 
 import { useConvexAuth, useQuery } from "convex/react";
-import { Search } from "lucide-react";
+import { Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
@@ -13,6 +13,7 @@ import {
   type SearchSuggestion,
   useSearchSuggestions,
 } from "@/app/_components/use-search-suggestions";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
 import { buttonVariants } from "@/components/ui/button";
 import { EntityImage } from "@/components/ui/entity-image";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
@@ -208,6 +209,11 @@ function ConnectedAccountControl({ showMyEvents }: { showMyEvents: boolean }) {
 
   return (
     <>
+    <AdminModeControl placement="header" />
+    <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden gap-2 md:inline-flex")} href="/account/communities">
+      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      My clubs
+    </Link>
     {showMyEvents ? <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden sm:inline-flex")} href="/account/events">My events</Link> : null}
     <Link
       aria-label="Account"
@@ -227,11 +233,17 @@ function AccountControl({ mode, showMyEvents }: { mode: "auto" | "signed-out"; s
 
 const menuItem = cn(buttonVariants({ variant: "ghost" }), "min-h-11 w-full justify-start whitespace-normal text-left");
 
-function MobileMyEvents({ onNavigate }: { onNavigate: (href: string) => void }) {
+function MobileAccountLinks({ onNavigate, showMyEvents }: { onNavigate: (href: string) => void; showMyEvents: boolean }) {
   const { isAuthenticated } = useConvexAuth();
-  const href = "/account/events";
+  if (!isAuthenticated) return null;
 
-  return isAuthenticated ? <Link className={menuItem} href={href} onNavigate={() => onNavigate(href)}>My events</Link> : null;
+  return <>
+    <Link className={cn(menuItem, "gap-2")} href="/account/communities" onNavigate={() => onNavigate("/account/communities")}>
+      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      My clubs
+    </Link>
+    {showMyEvents ? <Link className={menuItem} href="/account/events" onNavigate={() => onNavigate("/account/events")}>My events</Link> : null}
+  </>;
 }
 
 function HeaderControls({ accountMode, pathname, showMyEvents }: { accountMode: "auto" | "signed-out"; pathname: string; showMyEvents: boolean }) {
@@ -321,7 +333,7 @@ function HeaderControls({ accountMode, pathname, showMyEvents }: { accountMode: 
           <div className={styles.mobilePanel} id={menuId}>
             <Link className={menuItem} href="/discovery" onNavigate={() => navigateFromMenu("/discovery")}>Discovery</Link>
             <Link className={menuItem} href="/submit" onNavigate={() => navigateFromMenu("/submit")}>Add profile</Link>
-            {showMyEvents && accountMode === "auto" && convexEnabled ? <MobileMyEvents onNavigate={navigateFromMenu} /> : null}
+            {accountMode === "auto" && convexEnabled ? <MobileAccountLinks onNavigate={navigateFromMenu} showMyEvents={showMyEvents} /> : null}
             <ThemeToggle className="min-h-11 min-w-11 justify-start gap-2 px-4 after:content-['Theme']" />
           </div>
         ) : null}

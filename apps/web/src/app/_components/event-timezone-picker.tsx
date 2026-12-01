@@ -26,7 +26,7 @@ export function EventTimezonePicker({ value, date, instant, preferredValue, name
     <input name={name} type="hidden" value={value ?? ""} />
     {open ? <div className="absolute top-full z-20 mt-1 w-full min-w-0 sm:w-96 sm:max-w-[min(24rem,80vw)] rounded-control border border-border bg-surface-elevated shadow-panel">
       <div className="p-2"><Input role="combobox" aria-label={ariaLabel} aria-autocomplete="list" aria-expanded={open} aria-controls={id} aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
-        autoComplete="off" value={query} placeholder="City, region or abbreviation"
+        autoComplete="off" data-lpignore="true" value={query} placeholder="City, region or abbreviation"
         onChange={event => { setQuery(event.target.value); setActive(-1); }}
         onKeyDown={event => {
           if (event.key === "Escape") { event.preventDefault(); close(); }

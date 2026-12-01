@@ -3,7 +3,7 @@ import { inferLineupEnds } from "@vrdex/api-contracts";
 import { useQuery } from "convex/react";
 import { ArrowUp, ChevronRight, ExternalLink, MapPin } from "lucide-react";
 import Link from "next/link";
-import { type CSSProperties, useId, useState } from "react";
+import { Fragment, type CSSProperties, useId, useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { EventContributionControls } from "../events/event-contribution-controls";
@@ -22,6 +22,7 @@ import { EventWatchForEvent } from "./event-live-watch";
 import { useCurrentTimestamp } from "./event-watch-surface";
 import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
+import { rememberEventVenue, useEventVenueReturn } from "./event-venue-return";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
@@ -324,6 +325,7 @@ export function EventPreviewCard({
                 !isSeries && "max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:[overflow-wrap:anywhere]",
               )}
               href={eventPath}
+              data-profile-event={variant === "community" || undefined}
               id={hasDatedTitle ? titleId : undefined}
               aria-labelledby={hasDatedTitle ? titleId + " " + dateId : undefined}
             >
@@ -464,7 +466,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <EventScheduleNowLabel label="Scheduled now" />
           <strong className="min-w-0 [overflow-wrap:anywhere]">{scheduledRow.displayLabel}</strong>
-          <ViewerLocalEventTimeRange className="text-muted" endAt={scheduledRow.endAt} startAt={scheduledRow.startAt} />
+          <ViewerLocalEventTimeRange className="text-muted" disambiguateOffset endAt={scheduledRow.endAt} startAt={scheduledRow.startAt} />
         </p>
       ) : null}
       <ol ref={listRef} className="mt-5 divide-y divide-border">
@@ -486,7 +488,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   <div className="flow-root" id={metadataId}>
                     {isScheduledNow ? <div className="mt-1"><EventScheduleNowLabel label="Scheduled now" /></div> : null}
                     {roleLabel ? <div className="mt-1 text-sm text-muted">{roleLabel}</div> : null}
-                    {row.startAt !== undefined ? <ViewerLocalEventTimeRange className="mt-1 block text-sm text-muted" endAt={row.endAt} startAt={row.startAt} /> : null}
+                    {row.startAt !== undefined ? <ViewerLocalEventTimeRange className="mt-1 block text-sm text-muted" disambiguateOffset endAt={row.endAt} startAt={row.startAt} /> : null}
                   </div>
                 ) : null}
               </div>
@@ -538,6 +540,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
   const linksLabel = hasMediaLinks ? "Media links" : publicLinks.length > 0 ? "Links" : undefined;
   const linksHeading = hasMediaLinks && (seriesPath || !publicLinks.every(isOpenMediaLink)) ? "Event links" : linksLabel;
   const eventPath = publicEventPath(event);
+  useEventVenueReturn(fragmentScope, eventPath ?? event.slug);
   const hasWorlds = event.worlds.length > 0;
   const hasLocationLinks = hasWorlds || Boolean(sourceUrl);
   const showHostBeforePoster = !hasLocationLinks && !event.watchSurfaceEnabled && Boolean(event.posterImageUrl && event.communitySlug);
@@ -616,7 +619,13 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
               {hasLocationLinks ? (
                 <div className={cn(styles.locationLinks, "flex flex-wrap gap-2")}>
                   {event.worlds.map((world) => (
-                    <Link className={cn(locationLinkClassName, styles.worldLink, "border-accent/50 bg-accent/10 hover:bg-accent/15")} href={`/${world.slug}`} key={world.slug}>
+                    <Link
+                      className={cn(locationLinkClassName, styles.worldLink, "border-accent/50 bg-accent/10 hover:bg-accent/15")}
+                      data-event-venue
+                      href={`/${world.slug}`}
+                      key={world.slug}
+                      onClick={rememberEventVenue}
+                    >
                       <span className={cn(actionLabelClassName, "font-semibold")}>{world.displayName}</span>
                       <span className={cn(actionMetaClassName, "flex items-center gap-1 max-sm:mt-0.5")}>
                         <MapPin aria-hidden="true" className="size-3 shrink-0 text-accent-strong" />
@@ -626,12 +635,20 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
                   ))}
                   {sourceUrl ? (
                     <a className={locationLinkClassName} href={sourceUrl.href} rel="noreferrer" target="_blank">
-                      <span className="flex items-start gap-2">
-                        <span className={cn(actionLabelClassName, "font-semibold", hasWorlds && "text-foreground decoration-border-strong")}>{sourceUrl.hostname}</span>
-                        <ExternalLink aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-strong" />
+                      <span className={cn(actionLabelClassName, "font-semibold", hasWorlds && "text-foreground decoration-border-strong")}>
+                        {sourceUrl.hostname.split(/(?<=\.)/).map((part, index) => (
+                          <Fragment key={index}>
+                            {index > 0 && <wbr />}
+                            {part}
+                          </Fragment>
+                        ))}
                       </span>
                       <span className={cn(actionMetaClassName, "max-sm:mt-0.5")}>
-                        {event.source.label} · Reference link
+                        {event.source.label} ·{" "}
+                        <span className="whitespace-nowrap">
+                          Reference link
+                          <ExternalLink aria-hidden="true" className="ms-1 inline size-3 align-text-bottom text-accent-strong" />
+                        </span>
                       </span>
                     </a>
                   ) : null}

@@ -91,6 +91,7 @@ export function PublicMediaAssetCardView({ asset, label, featured = false, compa
     )}>
       <MediaPreviewImage
         alt={asset.altText || title}
+        padTransparent
         className={cn("absolute inset-0 size-full object-contain", compact && "max-sm:[&:is(div)]:p-2 max-sm:[&_button]:mt-2")}
         src={asset.imageUrl ?? ""}
       />

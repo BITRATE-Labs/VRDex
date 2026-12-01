@@ -40,6 +40,7 @@ import {
   canReadProfile,
   PROFILE_EDITABLE_FIELDS,
   type ProfileEditableField,
+  type ProfilePermissionSubject,
 } from "./_profilePermissions";
 import { profileLinkInputValidator } from "./_profileLinks";
 import { toPublicProfile } from "./_profilePublic";
@@ -68,6 +69,7 @@ import { ensureShortLinkForTarget } from "./_shortLinks";
 import { assertIdentityNotSuppressed } from "./_suppressions";
 import { recordVocabularyTerms } from "./_vocabulary";
 import { userOwnsProfile } from "./_profileOwnership";
+import { getBrowserAdminMode } from "./adminMode";
 import {
   applyApiProfileUpdate,
   appendCommunityProfileLinks,
@@ -232,9 +234,10 @@ async function resolveProfileEditSubject(
    * correct strangers' profiles would widen a grant its user never made.
    */
   contributeGranted?: boolean,
+  adminMode = false,
 ) {
   const owns = await userOwnsProfile(db, profile._id, userId);
-  const editSubject = owns ? ("claimed_owner" as const) : ("community_submitter" as const);
+  const editSubject = adminMode && !owns ? ("moderator" as const) : owns ? ("claimed_owner" as const) : ("community_submitter" as const);
 
   // Readability first, and only then the claimed-profile message. The other
   // order tells anyone who guesses the slug of a draft or opted-out claimed
@@ -251,7 +254,7 @@ async function resolveProfileEditSubject(
 
   // Ahead of the per-field checks, so a claimed profile gives the reason
   // rather than a field name the editor cannot act on.
-  if (!owns && profile.claimState !== "unclaimed") {
+  if (!adminMode && !owns && profile.claimState !== "unclaimed") {
     throw new ConvexError({
       code: "PROFILE_CLAIMED",
       message: "This profile has been claimed, so only its owner can edit it.",
@@ -876,7 +879,8 @@ export const editableProfile = query({
     }
 
     const owns = await userOwnsProfile(ctx.db, profile._id, activeSession.user._id);
-    const subject = owns ? ("claimed_owner" as const) : ("community_submitter" as const);
+    const elevated = !owns && await getBrowserAdminMode(ctx, activeSession.user._id);
+    const subject: ProfilePermissionSubject = elevated ? "moderator" : owns ? "claimed_owner" : "community_submitter";
     const editableFields = PROFILE_EDITABLE_FIELDS.filter((field) =>
       canEditProfileField(subject, profile, field),
     );
@@ -958,7 +962,7 @@ export const previewProfileFromBrowser = query({
     const validation = validateProfileSlug(args.slug);
     const profile = validation.ok ? await getProfileBySlug(ctx.db, validation.slug) : null;
     if (!profile) throw new ConvexError({ code: "PROFILE_NOT_FOUND", message: "Profile was not found." });
-    const { owns, editSubject } = await resolveProfileEditSubject(ctx.db, profile, user._id);
+    const { owns, editSubject } = await resolveProfileEditSubject(ctx.db, profile, user._id, undefined, Boolean(await getBrowserAdminMode(ctx, user._id)));
     assertProfileRevision(profile, args.expectedUpdatedAt);
     const draft = previewProfileUpdate(profile, args, editSubject);
     await assertProfileEditNotSuppressed(ctx.db, profile, args);
@@ -1059,7 +1063,7 @@ export const updateProfileFromBrowser = mutation({
       throw new ConvexError({ code: "PROFILE_NOT_FOUND", message: "Profile was not found." });
     }
 
-    const { owns, editSubject } = await resolveProfileEditSubject(ctx.db, profile, user._id);
+    const { owns, editSubject } = await resolveProfileEditSubject(ctx.db, profile, user._id, undefined, Boolean(await getBrowserAdminMode(ctx, user._id)));
 
     assertProfileRevision(profile, args.expectedUpdatedAt);
 
@@ -1100,9 +1104,9 @@ export const updateProfileFromBrowser = mutation({
     if (changedFields.length > 0) {
       await ctx.db.insert("profileAuditEvents", {
         profileId: profile._id,
-        action: owns ? "owner_profile_updated" : "community_profile_updated",
+        action: editSubject === "moderator" ? "admin_profile_updated" : owns ? "owner_profile_updated" : "community_profile_updated",
         actor: subject,
-        sourceType: owns ? "owner" : "community",
+        sourceType: editSubject === "moderator" ? "moderator" : owns ? "owner" : "community",
         note: `${changedFields.join(", ")} updated.`,
         createdAt: now,
       });

@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
+import { canEnableAdminMode } from "@/lib/server/auth";
 
 import { EventBackendNotice } from "../_components/event-public-page";
 import { EventEditorPage } from "./event-editor-page";
@@ -34,6 +36,9 @@ export async function EventEditPage({ communitySlug, eventSlug, scope }: { commu
     return <EventBackendNotice kind={result.kind} />;
   }
 
+  if (result.event === null && await canEnableAdminMode()) {
+    return <section className="space-y-4"><h1 className="text-2xl font-semibold">Edit event</h1><AdminModeControl placement="gate" /></section>;
+  }
   if (result.event === null || result.event.communitySlug !== communitySlug) {
     notFound();
   }

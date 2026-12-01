@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { toggleSiteTheme } from "./flow-navigation";
 
 test("same-label website cards distinguish their paths without displaying query or fragment @fixture", async ({ page }) => {
@@ -477,6 +477,53 @@ test("a rich community confirms when its hosted event list is empty @fixture", a
   }
 });
 
+test("a compact community keeps its name and group link readable at 200% text @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  expect((await page.goto("/playwright-sparse-community"))?.status()).toBe(200);
+  await page.evaluate(() => document.fonts.ready);
+  const title = page.getByRole("heading", { name: "Sparse Community", level: 1 });
+  const initials = page.getByRole("img", { name: "Sparse Community display image", includeHidden: true });
+  const group = page.getByRole("link", { name: "VRChat group", exact: true });
+  await expect(initials).toBeVisible();
+  const groupLabel = group.getByText("VRChat group", { exact: true });
+  const fontSize = (label: Locator) => label.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize));
+  const [normalTitleSize, normalGroupSize] = await Promise.all([fontSize(title), fontSize(groupLabel)]);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+
+  function unbrokenWords(label: Locator) {
+    return label.evaluate(element => {
+      const text = element.firstChild;
+      if (!(text instanceof Text)) throw new Error("Expected plain label text");
+      const range = document.createRange();
+      return Array.from(text.data.matchAll(/\S+/g)).flatMap(word => {
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        return range.getClientRects().length === 1 ? [word[0]] : [];
+      });
+    });
+  }
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(group).toBeInViewport({ ratio: 1 });
+    expect(await fontSize(title)).toBe(normalTitleSize * 2);
+    expect(await fontSize(groupLabel)).toBe(normalGroupSize * 2);
+    expect(await groupLabel.evaluate(element => {
+      const label = document.createRange();
+      label.selectNodeContents(element);
+      return label.getClientRects().length;
+    })).toBe(1);
+    expect(await unbrokenWords(title)).toContain("Sparse");
+    if (width === 320) {
+      await expect(initials).toBeHidden();
+    } else {
+      expect(await unbrokenWords(title)).toContain("Community");
+      await expect(initials).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+});
+
 test("a sparse community highlights its group and confirms empty hosted events @fixture", async ({ page }) => {
   const slug = "playwright-sparse-community";
   const groupUrl = "https://vrchat.com/home/group/grp_12345678-1234-1234-1234-123456789abc";
@@ -509,6 +556,18 @@ test("a sparse community highlights its group and confirms empty hosted events @
   const eventsBounds = await events.boundingBox();
   if (!eventsBounds) throw new Error("Missing hosted events bounds");
   expect(eventsBounds.y + eventsBounds.height).toBeLessThanOrEqual(claimBounds.y);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => document.fonts.ready);
+  const [desktopGroupBounds, desktopTitleBounds] = await Promise.all([
+    group.boundingBox(),
+    identity.getByRole("heading", { name: "Sparse Community", level: 1 }).boundingBox(),
+  ]);
+  if (!desktopGroupBounds || !desktopTitleBounds) throw new Error("Missing desktop community identity or group link");
+  expect(desktopGroupBounds.height).toBeGreaterThanOrEqual(44);
+  expect(desktopGroupBounds.width).toBeLessThan(groupBounds.width);
+  expect(desktopGroupBounds.x).toBeGreaterThan(desktopTitleBounds.x + desktopTitleBounds.width);
+  expect(desktopGroupBounds.y).toBeLessThan(desktopTitleBounds.y + desktopTitleBounds.height);
 
   expect((await page.goto(`/${slug}-custom`))?.status()).toBe(200);
   await expect(page.getByRole("link", { name: "VRChat group Official meetup group", exact: true })).toHaveAttribute("href", groupUrl);
@@ -603,6 +662,59 @@ test("the rich community group shortcut uses a verified destination only when it
   await expect(page.locator(`a[href="${groupUrl}"]`)).toHaveCount(1);
   await expect(page.locator('a[href="https://vrchat.com/home/group/grp_87654321-1234-1234-1234-123456789abc"]')).toHaveCount(1);
 });
+test("Back from a hosted event restores the Community event list @fixture", async ({ page, isMobile }) => {
+  await page.setViewportSize({ width: isMobile ? 320 : 390, height: 750 });
+  const community = page.getByRole("heading", { name: "Afterglow Social", exact: true, level: 1 });
+  const hero = page.getByRole("region", { name: "Afterglow Social", exact: true });
+  const shortcut = hero.getByRole("link", { name: "Hosted events", exact: true });
+  const events = page.getByRole("heading", { name: "Hosted events", exact: true, level: 2 });
+  const eventSection = events.locator("xpath=ancestor::section[1]");
+  for (const keyboard of [false, true]) {
+    const title = keyboard ? "July Fourth Sessions" : "Afterglow Harbor Sessions";
+    const card = eventSection.getByRole("link", { name: title, exact: true });
+    const event = page.getByRole("heading", { name: title, exact: true, level: 1 });
+    await page.goto("/playwright-group-population-multiple-events");
+    const origin = page.url();
+    await page.waitForFunction(() => Boolean(history.state?.__NA));
+
+    if (keyboard) await shortcut.press("Enter");
+    else if (isMobile) await shortcut.tap();
+    else await shortcut.click();
+    await expect(page).toHaveURL(origin + "#profile-events");
+    await expect(events).toBeFocused();
+    if (keyboard) {
+      await card.focus();
+      await card.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    } else {
+      await card.scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollBy({ top: 16, behavior: "instant" }));
+    }
+    const scroll = await page.evaluate(() => window.scrollY);
+
+    if (keyboard) await page.keyboard.press("Enter");
+    else if (isMobile) await card.tap();
+    else await card.click();
+    await expect(event).toBeVisible();
+
+    for (let visit = 0; visit < 2; visit++) {
+      await page.goBack();
+      await expect(page).toHaveURL(origin + "#profile-events");
+      await expect(community).toBeVisible();
+      await expect.poll(() => card.evaluate((link, enteredWithKeyboard) => {
+        const active = document.activeElement;
+        return active === link || (!enteredWithKeyboard && active?.id === "profile-events");
+      }, keyboard)).toBe(true);
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.evaluate((expected) => Math.abs(window.scrollY - expected), scroll)).toBeLessThan(3);
+
+      if (visit === 0) {
+        await page.goForward();
+        await expect(event).toBeVisible();
+      }
+    }
+  }
+});
+
 test("an event entry stays above rich community content and the list follows the owner order @fixture", async ({ page, isMobile }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/playwright-group-population-multiple-events");

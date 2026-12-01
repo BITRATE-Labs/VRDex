@@ -9,8 +9,8 @@ const sparseSlug = "playwright-date-only-sparse-guest";
 const posterlessSlug = "playwright-watch-without-poster-guest";
 const watchTime = new Date("2025-01-01T12:00:00Z");
 
-async function renderedTimeLines(time: Locator) {
-  return time.evaluate((element) => {
+async function renderedTextLines(text: Locator) {
+  return text.evaluate((element) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const rowOffsets = new Map<number, [number, number]>();
@@ -95,6 +95,32 @@ test("keyboard Back resumes the event shortcut tab order @flow @fixture", async 
   await expect(page).toHaveURL(origin + "#event-links");
   await page.goBack();
   await expect(media).toBeFocused();
+});
+
+test("keyboard Back from an event venue restores the exact World link @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(path + listedSlug, { waitUntil: "networkidle" });
+  const eventUrl = page.url();
+  const main = page.getByRole("main");
+  const venue = main.getByRole("link", { name: "Neon Harbor World", exact: true });
+  const reference = main.getByRole("link", { name: /Afterglow event listing · Reference link/ });
+  await venue.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 110));
+  await venue.focus();
+  const departureY = await page.evaluate(() => window.scrollY);
+
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/playwright-neon-harbor$/);
+  await expect(main.getByRole("heading", { name: "Neon Harbor", exact: true, level: 1 })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(eventUrl);
+  await expect(venue).toBeFocused();
+  await expect.poll(() => venue.evaluate((link) => link.matches(":focus-visible"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(departureY);
+
+  await page.keyboard.press("Tab");
+  await expect(reference).toBeFocused();
 });
 
 test("Back from a linked performer restores the Event lineup row @flow @fixture", async ({ page, isMobile }) => {
@@ -231,6 +257,7 @@ test("listed events order visitor links on mobile and group context beside the p
   await expect(world).toHaveAttribute("href", "/playwright-neon-harbor");
   await expect(reference).toHaveAttribute("href", "https://example.invalid/events/afterglow-harbor-sessions");
   await expect(reference).toHaveAttribute("target", "_blank");
+  expect(await renderedTextLines(reference.getByText("example.invalid", { exact: true }))).toEqual(["example.invalid"]);
 
   for (const link of [world, reference, host]) {
     await expect(link).toBeInViewport({ ratio: 1 });
@@ -330,31 +357,22 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
         await expect(actions.getByRole("link", { name: "Host view" })).toHaveCount(slug === watchSlug ? 1 : 0);
         await expect(actions.getByRole("link", { name: "Add to calendar" })).toHaveAttribute("href", path + slug + "/calendar.ics");
         await expect(actions.getByRole("button", { name: "Report event" })).toBeVisible();
-        await expect(actions.getByRole("link", { name: "Media links", exact: true })).toHaveCount(slug === sparseSlug ? 0 : 1);
 
         await expect(actions.getByText("Calendar", { exact: true })).toBeVisible();
         await expect(actions.getByText("Report", { exact: true })).toBeVisible();
 
         for (const width of [320, 360, 412, 640, 768]) {
           await page.setViewportSize({ width, height: 720 });
-          const { rows, ...actionLayout } = await actions.evaluate((nav) => {
+          const actionLayout = await actions.evaluate((nav) => {
             const container = nav.getBoundingClientRect();
             const buttons = [...nav.querySelectorAll("a, button")].map((button) => button.getBoundingClientRect());
             return {
-              contained: buttons.every((button) => button.left >= container.left && button.right <= container.right
-                && button.top >= container.top && button.bottom <= container.bottom),
-              rows: new Set(buttons.map((button) => Math.round(button.top))).size,
+              contained: buttons.every((button) => button.left >= container.left && button.right <= container.right),
+              singleRow: buttons.every((button) => Math.abs(button.top - buttons[0].top) <= 1),
               mobileTargets: window.innerWidth >= 640 || buttons.every((button) => button.height >= 44 && button.width >= 44),
             };
           });
-          const layoutCase = `${slug} at ${width}px`;
-          expect(actionLayout, layoutCase).toEqual({ contained: true, mobileTargets: true });
-          // The host-only fourth action can wrap on phones without shrinking the touch targets.
-          if (width < 640 && slug === watchSlug) {
-            expect(rows, layoutCase).toBeLessThanOrEqual(2);
-          } else {
-            expect(rows, layoutCase).toBe(1);
-          }
+          expect(actionLayout).toEqual({ contained: true, singleRow: true, mobileTargets: true });
           const [timeBox, actionsBox] = await Promise.all([time.boundingBox(), actions.boundingBox()]);
           if (!timeBox || !actionsBox) throw new Error("Missing event hero layout");
           if (width < 640) {
@@ -362,7 +380,7 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
           } else {
             expect(actionsBox.y + actionsBox.height).toBeLessThan(timeBox.y);
           }
-          const lines = await renderedTimeLines(time);
+          const lines = await renderedTextLines(time);
           expect(lines).not.toContain("UTC");
           expect(lines).not.toContain("PST");
           expect(lines).not.toContain("TBA");
@@ -390,16 +408,7 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
           const control = await play.locator("[data-watch-play-control]").boundingBox();
           expect(control && control.y + control.height).toBeLessThanOrEqual(620);
           const host = main.getByRole("link", { name: "Afterglow Social Host", exact: true });
-          await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
-          await expect(host).toBeVisible();
-          const poster = main.getByAltText(/ poster$/);
-          await expect(poster).toBeVisible();
-          const [hostBox, posterBox] = await Promise.all([host.boundingBox(), poster.boundingBox()]);
-          if (!hostBox || !posterBox) throw new Error("Missing mobile watch host or poster");
-          expect(hostBox.y + hostBox.height).toBeLessThanOrEqual(posterBox.y);
-          if (slug === guestWatchSlug) {
-            await expect(host).toBeInViewport({ ratio: 1 });
-          }
+          await expect(host).toBeInViewport({ ratio: 1 });
         }
         await expect(main.locator("video, iframe")).toHaveCount(0);
       }

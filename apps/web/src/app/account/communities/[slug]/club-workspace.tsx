@@ -2,6 +2,7 @@
 
 import { useConvexAuth, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import { UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Component, createContext, useContext, type ReactNode } from "react";
@@ -117,10 +118,11 @@ export function ClubWorkspaceView({
             {data.connectionState?.replaceAll("_", " ") ?? "Not connected"}
           </p>
           <Link
-            className="mt-4 inline-block text-xs text-muted underline underline-offset-4"
-            href="/account"
+            className="mt-4 inline-flex items-center gap-1.5 text-xs text-muted underline underline-offset-4"
+            href="/account/communities"
           >
-            All profiles
+            <UsersRound aria-hidden="true" className="size-3.5 shrink-0" />
+            My clubs
           </Link>
         </aside>
         <section className="min-w-0">
