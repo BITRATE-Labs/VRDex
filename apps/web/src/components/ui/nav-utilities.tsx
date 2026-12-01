@@ -1,7 +1,7 @@
 "use client";
 
 import { useConvexAuth, useQuery } from "convex/react";
-import { Search } from "lucide-react";
+import { Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
@@ -210,7 +210,10 @@ function ConnectedAccountControl({ showMyEvents }: { showMyEvents: boolean }) {
   return (
     <>
     <AdminModeControl placement="header" />
-    <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden md:inline-flex")} href="/account/communities">My clubs</Link>
+    <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden gap-2 md:inline-flex")} href="/account/communities">
+      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      My clubs
+    </Link>
     {showMyEvents ? <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden sm:inline-flex")} href="/account/events">My events</Link> : null}
     <Link
       aria-label="Account"
@@ -235,7 +238,10 @@ function MobileAccountLinks({ onNavigate, showMyEvents }: { onNavigate: (href: s
   if (!isAuthenticated) return null;
 
   return <>
-    <Link className={menuItem} href="/account/communities" onNavigate={() => onNavigate("/account/communities")}>My clubs</Link>
+    <Link className={cn(menuItem, "gap-2")} href="/account/communities" onNavigate={() => onNavigate("/account/communities")}>
+      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      My clubs
+    </Link>
     {showMyEvents ? <Link className={menuItem} href="/account/events" onNavigate={() => onNavigate("/account/events")}>My events</Link> : null}
   </>;
 }

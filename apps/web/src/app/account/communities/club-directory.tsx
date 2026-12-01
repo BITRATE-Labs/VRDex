@@ -1,7 +1,7 @@
 "use client";
 
 import { useConvexAuth, useQuery } from "convex/react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { api } from "@convex-generated-api";
 import { buttonVariants } from "@/components/ui/button";
@@ -37,6 +37,9 @@ function ConnectedClubDirectory() {
                 className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-surface-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus sm:px-5"
                 href={`/account/communities/${encodeURIComponent(club.slug)}`}
               >
+                <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-control bg-surface-strong text-muted">
+                  <UsersRound className="size-4" />
+                </span>
                 <span className="min-w-0 flex-1 break-words font-semibold">{club.displayName}</span>
                 <span className="text-sm text-muted">{club.role}</span>
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />

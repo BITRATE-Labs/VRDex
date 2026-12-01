@@ -2,6 +2,7 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
+import { UsersRound } from "lucide-react";
 import Link from "next/link";
 import { Component, type ReactNode } from "react";
 
@@ -76,7 +77,8 @@ function ConnectedAccountPanel() {
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/media-contributions">
               Media contributions
             </Link>
-            <Link className={buttonVariants({ variant: "secondary" })} href="/account/communities">
+            <Link className={buttonVariants({ className: "gap-2", variant: "secondary" })} href="/account/communities">
+              <UsersRound aria-hidden="true" className="size-4 shrink-0" />
               My clubs
             </Link>
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/events">
