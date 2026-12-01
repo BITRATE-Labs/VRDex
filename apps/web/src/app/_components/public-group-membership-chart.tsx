@@ -24,16 +24,6 @@ const dateTime = (at: number) => new Date(at).toLocaleString("en-US", {
   month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short",
 });
 
-function observationGap(start: number, end: number) {
-  const hours = (end - start) / 3_600_000;
-  const days = hours / 24;
-  const [value, unit] = days >= 365 ? [days / 365.2425, "year"] as const
-    : days >= 1 ? [Math.floor(days), "day"] as const
-    : hours >= 1 ? [Math.floor(hours), "hour"] as const
-    : [Math.max(1, Math.floor(hours * 60)), "minute"] as const;
-  return new Intl.NumberFormat("en-US", { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 1 }).format(value);
-}
-
 export function PublicGroupMembershipChart({ membership }: { membership: GroupMembership }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -48,7 +38,7 @@ export function PublicGroupMembershipChart({ membership }: { membership: GroupMe
   const first = observations[0];
   if (!first) return null;
 
-  const foundedAt = membership.groupCreatedAt !== undefined && membership.groupCreatedAt < first.observedAt
+  const foundedAt = membership.groupCreatedAt !== undefined && membership.groupCreatedAt <= first.observedAt
     ? membership.groupCreatedAt : undefined;
   const today = membership.latest.observedAt <= now && now - membership.latest.observedAt <= 48 * 3600_000;
   type Point = { observedAt: number; value: number | null };
@@ -76,14 +66,6 @@ export function PublicGroupMembershipChart({ membership }: { membership: GroupMe
       <span aria-hidden="true" className="w-4 border-t-2 border-accent" />
       Total group membership
     </h3>
-    {foundedAt !== undefined ? <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-y border-border py-2.5 text-xs text-muted" data-testid="membership-time-break">
-      <span>Group founded <time className="whitespace-nowrap font-medium text-foreground" dateTime={new Date(foundedAt).toISOString()}>{date(foundedAt)}</time></span>
-      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-        <span aria-hidden="true" className="select-none font-semibold tracking-widest">{"//"}</span>
-        {observationGap(foundedAt, first.observedAt)} unobserved
-      </span>
-      <span>First observation <time className="whitespace-nowrap font-medium text-foreground" dateTime={new Date(first.observedAt).toISOString()}>{date(first.observedAt)}</time></span>
-    </div> : null}
     {unobservedLine.length > 0 ? <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
       <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="w-4 border-t-2 border-dotted border-muted" />Unobserved</span>
     </div> : null}
@@ -111,10 +93,16 @@ export function PublicGroupMembershipChart({ membership }: { membership: GroupMe
             if (!active || typeof label !== "number") return null;
             const point = observations.find((item) => item.observedAt === label);
             if (!point) return null;
+            const isFirst = label === first.observedAt;
             const isToday = today && label === membership.latest.observedAt;
             return <div className="rounded-card border border-border bg-surface px-3 py-2 text-sm shadow-panel">
-              <p className="text-muted">{isToday ? "Today" : date(point.observedAt)}</p>
-              {isToday ? <p className="mt-1 text-muted">{dateTime(point.observedAt)}</p> : null}
+              <p className="text-muted">{isFirst ? "First data point collected" : isToday ? "Today" : date(point.observedAt)}</p>
+              {isFirst && isToday ? <p className="mt-1 text-muted">Today</p> : null}
+              {isToday || isFirst ? <p className="mt-1 text-muted">{isToday ? dateTime(point.observedAt) : date(point.observedAt)}</p> : null}
+              {isFirst && foundedAt !== undefined ? <div className="mt-2 text-muted">
+                <p>Group founded</p>
+                <time dateTime={new Date(foundedAt).toISOString()}>{date(foundedAt)}</time>
+              </div> : null}
               <p className="mt-1 font-medium">{point.value.toLocaleString()} {point.value === 1 ? "member" : "members"}</p>
             </div>;
           }} />

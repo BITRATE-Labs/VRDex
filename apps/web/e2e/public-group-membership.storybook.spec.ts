@@ -13,7 +13,6 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
     await expect(page.getByRole("heading", { name: "Afterglow Social", level: 1 })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("Group members", { exact: true })).toHaveCount(count ? 1 : 0);
     await expect(page.getByRole("group", { name: "Total group membership" })).toHaveCount(graph ? 1 : 0);
-    await expect(page.getByTestId("membership-time-break")).toHaveCount(graph ? 1 : 0);
     if (name === "both") {
       if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
         await testInfo.attach("membership-both", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
@@ -46,15 +45,11 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
   }
 });
 
-test("the narrow chart skips years without observations and labels the measured range @storybook-visual", async ({ page }) => {
+test("the narrow chart skips years without observations and labels the measured range @storybook-visual", async ({ page, isMobile }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(story("graph-only"));
   const chart = page.getByRole("group", { name: "Total group membership" });
   const labels = chart.locator(".recharts-xAxis-tick-labels text");
-  const timeBreak = page.getByTestId("membership-time-break");
-  await expect(timeBreak).toContainText("Group founded Sep 24, 2022");
-  await expect(timeBreak).toContainText("4 years unobserved");
-  await expect(timeBreak).toContainText("First observation Sep 24, 2026");
   await expect(labels).toHaveText(["Sep 24, 2026", "Sep 28, 2026"]);
   await expect(chart.locator('path[stroke-dasharray="3 4"]')).toHaveCount(0);
   const bounds = await labels.evaluateAll(elements => elements.map(element => {
@@ -62,13 +57,28 @@ test("the narrow chart skips years without observations and labels the measured 
     return { left, right };
   }));
   expect(bounds[0].right).toBeLessThan(bounds[1].left);
+  await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
+  const dots = chart.locator(".recharts-line-dots circle");
+  if (isMobile) await dots.first().tap();
+  else await dots.first().hover();
+  const tooltip = chart.locator(".recharts-tooltip-wrapper");
+  await expect(tooltip.getByText("First data point collected", { exact: true })).toBeVisible();
+  await expect(tooltip.getByText("Sep 24, 2026", { exact: true })).toBeVisible();
+  await expect(tooltip.getByText("Group founded", { exact: true })).toBeVisible();
+  await expect(tooltip.getByText("Sep 24, 2022", { exact: true })).toBeVisible();
+  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
+    await testInfo.attach("first-point-tooltip", { body: await chart.screenshot(), contentType: "image/png" });
+  }
+  if (isMobile) await dots.nth(1).tap();
+  else await dots.nth(1).hover();
+  await expect(tooltip.getByText("Sep 25, 2026", { exact: true })).toBeVisible();
+  await expect(tooltip.getByText("Group founded", { exact: true })).toHaveCount(0);
 });
 
 test("a single observation and missing creation time remain honest @storybook-visual", async ({ page }, testInfo) => {
   await page.clock.install({ time: new Date("2026-09-29T12:00:00Z") });
   await page.goto(story("single-observation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
-  await expect(page.getByTestId("membership-time-break")).toContainText("First observation Sep 28, 2026");
   await expect(page.locator(".recharts-line")).toHaveCount(1);
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(0);
   await expect(page.getByTestId("group-today-dot")).toBeVisible();
@@ -81,8 +91,10 @@ test("a single observation and missing creation time remain honest @storybook-vi
 
   await page.goto(story("unknown-creation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
-  await expect(page.getByTestId("membership-time-break")).toHaveCount(0);
   await expect(page.locator(".recharts-line")).toHaveCount(1);
+  await page.locator(".recharts-line-dots circle").first().hover();
+  await expect(page.locator(".recharts-tooltip-wrapper").getByText("First data point collected", { exact: true })).toBeVisible();
+  await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
 });
 
 test("Today marker expires after 48 hours without a page reload @storybook-visual", async ({ page }) => {
