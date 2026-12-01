@@ -434,6 +434,12 @@ it("active browser Admin mode can publish and update Discord imports for a commu
   };
   await assert.rejects(admin.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs), /permission/);
   await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+  const getSubmission = api.discordPersonalIntake.getSubmission;
+  assert.equal((await admin.query(getSubmission, { draftId: intake.draftId })).ownerCommunitySlug, "night-club");
+  assert.equal((await other.query(getSubmission, { draftId: intake.draftId })).ownerCommunitySlug, null);
+  await admin.mutation(api.adminMode.setEnabled, { enabled: false });
+  assert.equal((await admin.query(getSubmission, { draftId: intake.draftId })).ownerCommunitySlug, null);
+  await admin.mutation(api.adminMode.setEnabled, { enabled: true });
   await assert.rejects(other.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs), /permission/);
   const created = await admin.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs);
   const next = await t.mutation(internal.discordPersonalIntake.captureSelectedMessage, {

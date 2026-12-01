@@ -72,6 +72,12 @@ export function openPersonalIntakeDrafts(db: DatabaseReader, actorUserId: Id<"us
     .eq("resolvedAt", undefined).gt("expiresAt", now));
 }
 
+export async function publicIntakeCommunityBySlug(db: DatabaseReader, slug: string | undefined) {
+  if (!slug) return null;
+  const profile = await db.query("profiles").withIndex("by_slug", q => q.eq("slug", slug)).unique();
+  return profile?.profileType === "community" && canReadProfile("public", profile) ? profile : null;
+}
+
 export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users">, args: { draftId?: Id<"eventIntakeDrafts">; expectedVersion?: number; patch: unknown }, now = Date.now(), options: { connectorDriven?: boolean; connectorId?: Id<"eventConnectors">; personalSubmissionId?: Id<"discordPersonalIntakeSubmissions">; preparationToken?: string } = {}) {
   if (!await db.get(actorUserId)) throw new Error("A signed-in user is required.");
   const patch = sanitizeEventIntakePatch(args.patch);
@@ -111,9 +117,9 @@ export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users
     ...(posterChanged || patch.posterSourceId === null ? { artworkIntentSourceId: undefined } : {}) };
   if (draft?.personalSubmissionId) {
     const submission = await db.get(draft.personalSubmissionId);
-    const community = fields.communitySlug ? await db.query("profiles").withIndex("by_slug", q => q.eq("slug", fields.communitySlug!)).unique() : null;
+    const community = await publicIntakeCommunityBySlug(db, fields.communitySlug ?? undefined);
     const subject = await userAuthSubject(db, actorUserId);
-    const ownerCommunitySlug = community?.profileType === "community" && canReadProfile("public", community) && subject && await canManageCommunityEvents(db, community._id, subject, actorUserId)
+    const ownerCommunitySlug = community && subject && await canManageCommunityEvents(db, community._id, subject, actorUserId)
       ? community.slug : submission && submission.ownerCommunitySlug === fields.communitySlug ? submission.ownerCommunitySlug : undefined;
     if (submission) await db.patch(submission._id, { expiresAt: values.expiresAt, updatedAt: now,
       ownerCommunitySlug,

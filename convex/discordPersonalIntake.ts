@@ -3,7 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireUser } from "./_identity";
-import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
+import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { EventIntakeUpdatePatchSchema, eventIntakeUpdatePatchValidator } from "./_eventConnectors";
 import { normalizeIntakePublication } from "./_eventContributionPreflight";
 import { sanitizeEventDraftInput } from "./_eventInputs";
@@ -12,7 +12,7 @@ import { correctionFields } from "./eventCorrections";
 import { enqueueEventSync } from "./_eventSync";
 import { recordEventAuditEvent, refreshEventArtworkSearch } from "./events";
 import { DISCORD_SNOWFLAKE, resolveDiscordUserId } from "./_discordIntake";
-import { attachIntakeArtwork, getActorIntakeDraft, resolvePersonalSubmission, saveIntakeDraft, EVENT_INTAKE_DRAFT_TTL_MS } from "./_eventIntake";
+import { attachIntakeArtwork, getActorIntakeDraft, publicIntakeCommunityBySlug, resolvePersonalSubmission, saveIntakeDraft, EVENT_INTAKE_DRAFT_TTL_MS } from "./_eventIntake";
 import { eventPathForRecord } from "./_eventPaths";
 import { EVENT_POSTER_MAX_BYTES, mergePersonalLineupSuggestions } from "../packages/api-contracts/src/event-intake";
 
@@ -85,9 +85,16 @@ export const getSubmission = query({
   args: { draftId: v.id("eventIntakeDrafts") },
   handler: async (ctx, args) => {
     const { userId } = await requireUser(ctx);
-    const { submission } = await ownSubmission(ctx, userId, args.draftId);
+    const { draft, submission } = await ownSubmission(ctx, userId, args.draftId);
+    let ownerCommunitySlug = submission.ownerCommunitySlug ?? null;
+    if (!ownerCommunitySlug && draft.fields.communitySlug) {
+      const session = await activeBrowserSessionSubjectOrNull(ctx);
+      if (session && await getBrowserAdminMode(ctx, session.userId)) {
+        ownerCommunitySlug = (await publicIntakeCommunityBySlug(ctx.db, draft.fields.communitySlug))?.slug ?? null;
+      }
+    }
     const status = submission.preparationStatus === "processing" && (submission.preparationExpiresAt ?? 0) <= Date.now() ? "failed" : submission.preparationStatus;
-    return { status, preparationExpiresAt: submission.preparationExpiresAt ?? null, ownerCommunitySlug: submission.ownerCommunitySlug ?? null, target: submission.reviewTarget ?? null, attachments: submission.attachments.map((item, index) => ({ id: item.id, url: item.url, label: `Poster ${index + 1}` })) };
+    return { status, preparationExpiresAt: submission.preparationExpiresAt ?? null, ownerCommunitySlug, target: submission.reviewTarget ?? null, attachments: submission.attachments.map((item, index) => ({ id: item.id, url: item.url, label: `Poster ${index + 1}` })) };
   },
 });
 
