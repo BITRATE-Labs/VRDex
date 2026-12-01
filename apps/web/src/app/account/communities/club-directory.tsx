@@ -54,6 +54,10 @@ function ConnectedClubDirectory() {
 }
 
 export function ClubDirectory() {
+  if (!process.env.NEXT_PUBLIC_CONVEX_URL) {
+    return <Link className={buttonVariants()} href={protectedRouteSignInPath("/account/communities")}>Sign in</Link>;
+  }
+
   return (
     <ClubErrorBoundary>
       <ConnectedClubDirectory />
