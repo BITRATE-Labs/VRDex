@@ -852,7 +852,7 @@ export function ProfilePublicPage({
                         className={cn(
                           "break-words font-semibold",
                           useCompactIdentity ? "text-3xl leading-tight sm:text-4xl" : "text-4xl leading-none sm:text-5xl",
-                          useSideBySideMobileIdentity && "max-sm:text-2xl max-sm:leading-tight",
+                          (useCompactCommunity || useSideBySideMobileIdentity) && "max-sm:text-2xl max-sm:leading-tight",
                         )}
                         id={`profile-title-${profile.slug}`}
                       >
@@ -882,7 +882,7 @@ export function ProfilePublicPage({
                 {visitorLinks.length > 0 ? (
                   <ProfileSectionNavigation
                     className={cn(
-                      "flex flex-wrap gap-x-1 max-sm:justify-center max-sm:rounded-control max-sm:px-1 max-sm:ring-1 max-sm:ring-white/20 max-sm:ring-inset",
+                      "flex flex-wrap gap-x-1 max-sm:justify-center max-sm:gap-x-0.5 max-sm:rounded-control max-sm:px-0.5 max-sm:ring-1 max-sm:ring-white/20 max-sm:ring-inset",
                       aboutCopy && "lg:col-span-2 lg:row-start-2",
                     )}
                   >

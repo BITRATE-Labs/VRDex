@@ -12,7 +12,7 @@ permissions:
 
 env:
   # Keep browser bootstraps compatible with the installed Convex CLI.
-  CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-09-28-5c7cb5b
+  CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-11-30-e48d3c8
 
 concurrency:
   group: baseline-checks-${{ github.ref }}
@@ -100,7 +100,8 @@ jobs:
   verify-api-mcp:
     name: Verify API and MCP
     needs: [visual-selection]
-    runs-on: ubuntu-latest
+    # Match the supported Ubuntu release used in the browser/media jobs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:
@@ -193,7 +194,8 @@ jobs:
 
   typecheck-backend:
     name: Typecheck Backend
-    runs-on: ubuntu-latest
+    # Match the supported Ubuntu release used in the browser/media jobs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -242,7 +244,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-09-28-5c7cb5b
+      CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-11-30-e48d3c8
       MIGRATION_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
 
     steps:
@@ -1137,7 +1139,7 @@ jobs:
     permissions:
       contents: read
     env:
-      CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-09-28-5c7cb5b
+      CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-11-30-e48d3c8
     steps:
       - uses: actions/checkout@v6
         with:

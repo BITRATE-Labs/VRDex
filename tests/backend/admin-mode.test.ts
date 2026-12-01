@@ -22,10 +22,10 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   const ownerSubject = newClerkUserId();
   const adminSubject = newClerkUserId();
   const ordinarySubject = newClerkUserId();
-  const grantId = await t.run(async ({ db }) => {
+  const { grantId, contributorId, personId } = await t.run(async ({ db }) => {
     const ownerId = await db.insert("users", { clerkUserId: ownerSubject, email: "owner@example.test" });
     const userId = await db.insert("users", { clerkUserId: adminSubject, email: "admin@example.test" });
-    await db.insert("users", { clerkUserId: ordinarySubject, email: "ordinary@example.test" });
+    const contributorId = await db.insert("users", { clerkUserId: ordinarySubject, email: "ordinary@example.test" });
     const common = {
       aliases: [], tags: [], claimState: "claimed_verified",
       publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: now,
@@ -39,14 +39,15 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
         profileId, userId: ownerId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now,
       });
     }
-    await db.insert("profiles", {
+    const personId = await db.insert("profiles", {
       ...common, aliases: [], tags: [], slug: "dj-name", displayName: "DJ Name", sortName: "dj name",
       profileType: "person", person: { roleTags: [] },
     });
-    return db.insert("accountFeatureGrants", {
+    const grantId = await db.insert("accountFeatureGrants", {
       userId, feature: "super_admin", state: "active", grantedAt: now, updatedAt: now,
       grantedBy: { issuer: "test", subject: "operator", tokenIdentifier: "test|operator" },
     });
+    return { grantId, contributorId, personId };
   });
   const identity = (subject: string, sid?: string, emailVerified = true) => ({
     subject, sid, emailVerified, issuer: "test", tokenIdentifier: "test|" + subject,
@@ -61,9 +62,15 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
     title: "Fixture event", communitySlug: "first-club", startAt: now + 600_000, timezone: "UTC",
   });
   const input = { kind: "vrcdn", streamId: "sabsabsab" } as const;
-  const [slotKey, sourceId] = await t.run(async ({ db }) => {
+  const [slotKey, sourceId, participantId] = await t.run(async ({ db }) => {
     const eventId = event.eventId;
     const startAt = now + 600_000;
+    await db.patch(eventId, { contributorUserId: contributorId, sourceType: "contributor", publicationState: "published" });
+    const participantId = await db.insert("eventParticipants", {
+      eventId, personProfileId: personId, eventStartAt: startAt, eventSortAt: startAt, eventEndAt: startAt,
+      eventPublicationState: "published", eventStatus: "scheduled", roleLabel: "DJ",
+      sourceType: "contributor", sourceLabel: "Fixture", confirmationState: "unconfirmed", updatedAt: now,
+    });
     const slotId = await db.insert("eventSlots", {
       eventId, eventStartAt: startAt, eventSortAt: startAt, position: 0, startAt,
       displayLabel: "Sab Nyaps", roleLabel: "DJ", sourceType: "community", sourceLabel: "Fixture",
@@ -77,7 +84,7 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
       type: "vrcdn_link", purpose: "program", state: "ready", revision: 3,
       label: "Sab Nyaps", input, createdAt: now, updatedAt: now,
     });
-    return [slotId, sourceId] as const;
+    return [slotId, sourceId, participantId] as const;
   });
   const attach = { currentSlug: event.slug, slotKey, expectedLabel: "Sab Nyaps", personSlug: "dj-name" };
   await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, attach), /permission/);
@@ -107,6 +114,13 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   assert.equal(linked?.slots[0]?.performer?.slug, "dj-name");
   assert.equal(linked?.slots[0]?.displayLabel, "Sab Nyaps");
   assert.deepEqual(linked?.slots[0]?.broadcastInput, input);
+  const participants = await t.run(({ db }) => db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", event.eventId)).collect());
+  assert.equal(participants.length, 1);
+  assert.equal(participants[0]?._id, participantId);
+  assert.equal(participants[0]?.confirmationState, "confirmed");
+  const takenOver = await t.run(({ db }) => db.get(event.eventId));
+  assert.equal(takenOver?.contributorEditsClosedAt, now);
+  assert.equal(takenOver?.contributorLockRevision, 1);
   const persistedSource = await t.run(({ db }) => db.get(sourceId));
   assert.equal(persistedSource?.eventSlotId, slotKey);
   assert.equal(persistedSource?.state, "ready");

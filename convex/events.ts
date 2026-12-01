@@ -3716,8 +3716,13 @@ export const linkExistingSlotPerformer = mutation({
     const now = Date.now();
     const participants = await ctx.db.query("eventParticipants")
       .withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
-    if (!participants.some(row => row.personProfileId === person._id && row.confirmationState === "confirmed")) {
-      if (new Set(participants.map(row => row.personProfileId).concat(person._id)).size > EVENT_PARTICIPANT_MAX_COUNT) {
+    const existing = participants.find(row => row.personProfileId === person._id);
+    if (existing) {
+      if (existing.confirmationState !== "confirmed") {
+        await ctx.db.patch(existing._id, { confirmationState: "confirmed", confirmedAt: now, updatedAt: now });
+      }
+    } else {
+      if (new Set(participants.map(row => row.personProfileId)).size >= EVENT_PARTICIPANT_MAX_COUNT) {
         throw new Error("Event participant limit reached.");
       }
       await ctx.db.insert("eventParticipants", {
@@ -3738,9 +3743,10 @@ export const linkExistingSlotPerformer = mutation({
       });
     }
     await ctx.db.patch(slot._id, { personProfileId: person._id, updatedAt: now });
-    await ctx.db.patch(event._id, { updatedAt: now });
+    const eventPatch = { updatedAt: now, ...contributorStaffLock(event, now) };
+    await ctx.db.patch(event._id, eventPatch);
     const community = event.communityProfileId ? await ctx.db.get(event.communityProfileId) : null;
-    await reindexEventSearchDocument(ctx.db, { ...event, updatedAt: now }, {
+    await reindexEventSearchDocument(ctx.db, { ...event, ...eventPatch }, {
       community: community ?? undefined, ...await eventSearchAssociations(ctx.db, event),
     }, now);
     await recordEventAuditEvent(ctx.db, { eventId: event._id, actor: subject, actorSurface: "browser", action: "updated", changedFields: ["lineup"], reason: "Linked existing slot performer", now });

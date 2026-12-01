@@ -144,7 +144,7 @@ value adds no flag. Existing ports, noninteractive force-upgrade and environment
 isolation remain in effect; force-upgrade alone does not choose a version.
 
 The dated Task 9 verification pin is exactly
-`precompiled-2026-09-28-5c7cb5b`. It is an execution input, not a repository default;
+`precompiled-2026-11-30-e48d3c8`. It is an execution input, not a repository default;
 do not append `600`. Verify the isolated cache before ROOT's canonical local
 workflow. The CLI may download missing artifacts or manage a dashboard, so this
 setting is not an offline guarantee. Record the selected native backend version

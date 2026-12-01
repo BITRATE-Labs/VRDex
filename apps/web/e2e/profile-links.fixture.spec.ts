@@ -69,8 +69,8 @@ test("multiple profile streams expose distinct copy actions and keep exact desti
   await page.goto("/playwright-dj-aurora");
 
   for (const [stream, context] of [
-    ["dj-aurora", "VRCDN dj-aurora"],
-    ["suggested-aurora", "Suggested VRCDN suggested-aurora"],
+    ["dj-aurora", "VRCDN · dj-aurora"],
+    ["suggested-aurora", "Suggested VRCDN · suggested-aurora"],
   ]) {
     const card = page.getByRole("region", { name: context, exact: true });
     await expect(card.getByText("Community-submitted", { exact: true })).toHaveCount(stream === "suggested-aurora" ? 1 : 0);

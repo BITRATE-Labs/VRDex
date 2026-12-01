@@ -5,7 +5,7 @@ import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, 
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const BACKEND_VERSION = "precompiled-2026-09-28-5c7cb5b";
+export const BACKEND_VERSION = "precompiled-2026-11-30-e48d3c8";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = "scripts/verify-event-broadcast-migration-local.mjs";
 const PRIVATE = ".migration-local-owner";
