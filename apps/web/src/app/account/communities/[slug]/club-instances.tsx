@@ -16,7 +16,7 @@ import {
   metricTime,
 } from "./club-chart";
 import { ClubInstanceChart } from "./club-instance-chart";
-import { instanceChartPoints } from "./club-instance-chart-model";
+import { filterInstanceObservations, instanceChartPoints } from "./club-instance-chart-model";
 export { observedChartPoints } from "./club-analytics-model";
 import { useClubWorkspace } from "./club-workspace";
 import { ClubEventAssociation } from "./club-event-association";
@@ -36,6 +36,7 @@ export type InstanceRow = {
   id: Id<"instanceSessions">;
   worldId: string;
   worldName: string | null;
+  androidSupported?: boolean;
   providerInstanceId: string;
   openedAt: number;
   closedAt: number | null;
@@ -62,12 +63,16 @@ function useInstancePoints(communitySlug: string, session: InstanceRow) {
     if (status === "CanLoadMore") loadMore(500);
   }, [status, loadMore]);
   const complete = query.status === "Exhausted";
+  const displayObservations = useMemo(() => complete ? filterInstanceObservations(query.results, {
+    closedAt: session.closedAt,
+    androidSupported: session.androidSupported,
+  }) : [], [complete, query.results, session.closedAt, session.androidSupported]);
   const summary = useMemo(
     () =>
-      complete ? summarizeSeries(query.results, session.openedAt, endAt) : null,
-    [complete, query.results, session.openedAt, endAt],
+      complete ? summarizeSeries(displayObservations, session.openedAt, endAt) : null,
+    [complete, displayObservations, session.openedAt, endAt],
   );
-  return { ...query, complete, summary };
+  return { complete, summary, displayObservations };
 }
 
 function InstanceMetricsRow({
@@ -295,7 +300,7 @@ function InstanceDetailContent({
         {!metrics.complete ? (
           <Notice role="status">Loading complete instance history…</Notice>
         ) : (
-          <ClubInstanceChart points={instanceChartPoints(metrics.results)} closedAt={session.closedAt} performerChanges={association?.performerChanges ?? []} />
+          <ClubInstanceChart points={instanceChartPoints(metrics.displayObservations)} closedAt={session.closedAt} performerChanges={association?.performerChanges ?? []} />
         )}
         <details className="mt-5 border-t border-border pt-4 text-sm">
           <summary className="cursor-pointer">Data completeness</summary>

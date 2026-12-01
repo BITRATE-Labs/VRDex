@@ -14,6 +14,67 @@ export type InstanceChartPoint = {
   platforms: Record<string, number> | null;
 };
 
+const minute = 60_000;
+
+function countersDisagree(point: InstanceObservation) {
+  return point.userCount != null &&
+    Math.abs(point.value - point.userCount) >= Math.max(5, 0.45 * Math.max(point.value, point.userCount));
+}
+
+export function filterInstanceObservations(
+  observations: InstanceObservation[],
+  { closedAt, androidSupported }: { closedAt?: number | null; androidSupported?: boolean } = {},
+): InstanceObservation[] {
+  const measured = observations.filter(point => point.coverage === "observed");
+  const rejected = new Set<number>();
+  const bounded = (first: InstanceObservation, last: InstanceObservation) =>
+    last.at > first.at && (closedAt == null || closedAt <= first.at || closedAt > last.at);
+  for (let index = 1; index < measured.length - 1; index++) {
+    const point = measured[index]!;
+    const before = measured[index - 1]!;
+    if (countersDisagree(point)) {
+      let end = index;
+      while (end + 1 < measured.length && countersDisagree(measured[end + 1]!) &&
+          measured[end + 1]!.at - measured[end]!.at <= 4 * minute) end++;
+      const last = measured[end]!;
+      const after = measured[end + 1];
+      if (after && !countersDisagree(before) && bounded(before, after) &&
+          last.at - point.at <= 12 * minute &&
+          point.at - before.at <= 12 * minute && after.at - last.at <= 12 * minute) {
+        for (const suspect of measured.slice(index, end + 1)) {
+          const nearby = before.value + (after.value - before.value) * (suspect.at - before.at) / (after.at - before.at);
+          if (Math.abs(suspect.value - nearby) >= 5 &&
+              Math.abs(suspect.userCount! - nearby) <= Math.max(3, 0.35 * nearby)) rejected.add(suspect.at);
+        }
+      }
+      index = end;
+    } else if (point.userCount == null) {
+      const after = measured[index + 1]!;
+      const nearbyLow = Math.min(before.value, after.value);
+      const nearbyHigh = Math.max(before.value, after.value);
+      if (bounded(before, after) && after.at - before.at <= 20 * minute &&
+          nearbyHigh - nearbyLow <= 0.30 * nearbyHigh &&
+          nearbyLow - point.value >= 8 && point.value <= 0.20 * nearbyLow) rejected.add(point.at);
+    }
+  }
+
+  let skipped = false;
+  return observations.flatMap(point => {
+    if (rejected.has(point.at)) {
+      skipped = true;
+      return [];
+    }
+    const kept = { ...point, ...(skipped ? { breakBefore: true } : {}) };
+    skipped = false;
+    if (androidSupported === false && kept.platforms) {
+      const platforms = { ...kept.platforms };
+      delete platforms.android;
+      kept.platforms = platforms;
+    }
+    return [kept];
+  });
+}
+
 export function instanceChartPoints(observations: InstanceObservation[]): InstanceChartPoint[] {
   const byTime = new Map(observations.map((point) => [point.at, point]));
   return observedChartPoints(observations).map((point) => {

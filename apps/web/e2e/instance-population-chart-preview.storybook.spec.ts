@@ -42,3 +42,18 @@ test("unknown-only coverage retains the empty state @storybook-visual", async ({
   await expect(page.getByText("No observations in this range.", { exact: true })).toBeVisible();
   await expect(page.locator(".recharts-wrapper")).toHaveCount(0);
 });
+
+test("suspect population and unsupported Android are absent from the user view @storybook-visual", async ({ page }, testInfo) => {
+  await page.goto(preview);
+  await page.getByLabel("Sample case").selectOption("filtered");
+  await expect(page.locator('.recharts-line-curve[name="Android"]')).toHaveCount(0);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(2);
+  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
+    await page.screenshot({ path: testInfo.outputPath("filtered-instance.png"), fullPage: true });
+  }
+  await page.getByRole("button", { name: "Show data table" }).click();
+  const table = page.getByRole("table", { name: "Instance population values" });
+  await expect(table.locator("tbody td:first-of-type")).toHaveText(["17", "Unknown", "17", "19", "23", "21", "11", "2"]);
+  await page.getByText("Diagnostics", { exact: true }).click();
+  await expect(page.getByRole("table", { name: "Instance diagnostic counts" })).not.toContainText("android:");
+});
