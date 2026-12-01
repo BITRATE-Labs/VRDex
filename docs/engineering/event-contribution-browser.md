@@ -407,8 +407,13 @@ retention. Expired drafts and drafts with publication receipts are omitted.
 Private source posters are not inventory thumbnails. Managed work is deduplicated
 from own contributions by identity and live authority, never title.
 
-All, Upcoming and Past visit creator intake, managed communities ordered by ID,
-then own contributions. Drafts opens a separate paginated section for each
+The default Recent & upcoming view includes future and in-progress events,
+events that ended in the last 24 hours, and undated drafts. Dated drafts use
+the same window, with date-only entries included through the cutoff's local
+calendar day. All opens the full inventory.
+
+Recent & upcoming, All, Upcoming and Past visit creator intake, managed
+communities ordered by ID, then own contributions. Drafts opens a separate paginated section for each
 managed community and a Personal drafts section. Each community section reads
 unpublished scheduled events directly. Personal intake pages use the same open
 draft index as the creation quota. Search still checks the event title and

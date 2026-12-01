@@ -44,14 +44,17 @@ test('Account Admin mode can be turned off from the header @flow @fixture', asyn
   await expect(exit).toHaveCount(0);
 });
 
-test('preserves authenticated navigation, search focus and mobile width @flow @fixture', async ({ page }, testInfo) => {
+test('preserves authenticated navigation, search focus and mobile width @flow @fixture', async ({ page, isMobile }, testInfo) => {
   test.setTimeout(60000);
   await page.route(/\/search\/suggest\?q=aurora$/, (route) => route.fulfill({
     json: { results: [{ entityType: 'profile', profileType: 'person', slug: 'aurora', title: 'Aurora', routePath: '/aurora' }] },
   }));
   await page.goto('/playwright/event-inventory?session=navigation');
   const nav = page.getByTestId('inventory-navigation');
-  await expect(nav.getByRole('link', { name: 'My events', exact: true } )).toBeVisible();
+  const menu = nav.getByRole('button', { name: 'Menu', exact: true });
+  if (isMobile) await menu.click();
+  await expect(nav.getByRole('link', { name: 'My events', exact: true })).toBeVisible();
+  if (isMobile) await page.keyboard.press('Escape');
   await expect(page.getByRole('link', { name: 'Add event', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Event reports', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Add event for Afterglow', exact: true })).toBeVisible();
@@ -77,7 +80,9 @@ test.describe('My events @fixture', () => {
   });
 
   test('filters all work and searches titles and community names with keyboard controls', async ({ page }) => {
-    await expect(page.getByRole('listitem')).toHaveCount(6);
+    await expect(page.getByRole('button', { name: 'Recent & upcoming', pressed: true })).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(3);
+    await expect(page.getByText('Past session', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Drafts', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('listitem')).toHaveCount(2);
@@ -98,6 +103,7 @@ test.describe('My events @fixture', () => {
   });
 
   test('keeps distinct equal titles and grants only authorized continuation routes', async ({ page }) => {
+    await page.getByRole('button', { name: 'All', exact: true }).click();
     const rows = page.getByRole('listitem');
     const same = rows.filter({ hasText: 'Harbor sessions' });
     await expect(same).toHaveCount(2);
@@ -144,7 +150,7 @@ test.describe('My events @fixture', () => {
   test('discards a query changed while loading and fails a source visibly with retry', async ({ page }) => {
     const input = page.getByLabel('Find an event', { exact: true });
     await input.fill('slow');
-    await expect(page.getByText('Loading eventsâ€¦', { exact: true })).toBeVisible();
+    await expect(page.getByText('Loading events…', { exact: true })).toBeVisible();
     await input.fill('harbor');
     await expect(page.getByRole('listitem')).toHaveCount(2);
     await page.evaluate(() => window.dispatchEvent(new Event('inventory-release')));
@@ -177,7 +183,7 @@ test('contributor-only inventory loads all filters with an empty search @fixture
 
 test('removes inventory rows on sign-out and keeps auth-loading queries skipped @fixture', async ({ page }) => {
   await page.goto('/playwright/event-inventory');
-  await expect(page.getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('listitem')).toHaveCount(3);
   await page.evaluate(() => window.dispatchEvent(new Event('inventory-sign-out')));
   await expect(page.getByRole('listitem')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'My events', exact: true })).toHaveCount(0);
@@ -196,14 +202,14 @@ test('metadata source failure clears the inventory and retries the whole travers
   await expect(page.getByText('No events', { exact: true })).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event('inventory-recover-shortcuts')));
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('listitem')).toHaveCount(3);
 });
 
 test('inventory mounts without React warnings @fixture', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto('/playwright/event-inventory');
-  await expect(page.getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('listitem')).toHaveCount(3);
   expect(errors).toEqual([]);
 });
 
@@ -249,7 +255,7 @@ for (const theme of ['light', 'dark'] as const) test(`inventory ${theme} state e
   await mkdir(directory, { recursive: true });
   await page.addInitScript(value => localStorage.setItem('vrdex-theme', value), theme);
   await page.goto('/playwright/event-inventory');
-  await expect(page.getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('listitem')).toHaveCount(3);
   const capture = async (state: string) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: path.join(directory, `${info.project.name}-${theme}-${state}.png`), animations: 'disabled', fullPage: true, style: 'nextjs-portal { display: none !important; }' });
@@ -260,7 +266,7 @@ for (const theme of ['light', 'dark'] as const) test(`inventory ${theme} state e
   await expect(page.getByText('No events', { exact: true })).toBeVisible();
   await capture('empty');
   await page.getByLabel('Find an event', { exact: true }).fill('slow');
-  await expect(page.getByText('Loading eventsâ€¦', { exact: true })).toBeVisible();
+  await expect(page.getByText('Loading events…', { exact: true })).toBeVisible();
   await capture('loading');
   await page.getByLabel('Find an event', { exact: true }).fill('failure');
   await expect(page.getByRole('alert').filter({ hasText: 'Unable to load this page.' })).toBeVisible();

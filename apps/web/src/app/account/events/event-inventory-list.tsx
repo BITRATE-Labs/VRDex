@@ -5,7 +5,7 @@ import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
-import { EllipsisVertical } from "lucide-react";
+import { EllipsisVertical, Search } from "lucide-react";
 import { api } from "@convex-generated-api";
 
 import { ViewerLocalEventDateTime } from "@/app/_components/viewer-local-event-times";
@@ -39,10 +39,11 @@ export type EventInventoryListProps = {
 };
 
 const views = [
-  { value: "all", label: "All" },
+  { value: "recent", label: "Recent & upcoming" },
   { value: "upcoming", label: "Upcoming" },
   { value: "drafts", label: "Drafts" },
   { value: "past", label: "Past" },
+  { value: "all", label: "All" },
 ] satisfies { value: EventInventoryView; label: string }[];
 
 const stateLabels = {
@@ -163,10 +164,16 @@ function InventoryRow({ row, showCommunity }: { row: EventInventoryRow; showComm
 
 export function EventInventoryControls({ view, query, onViewChange, onQueryChange }: EventInventoryControlsProps) {
   return <div className="flex flex-wrap items-end justify-between gap-4">
-    <div aria-label="Event filters" className="grid w-full grid-cols-4 gap-1 sm:w-auto" role="group">
+    <div aria-label="Event filters" className="flex w-full flex-wrap gap-1 sm:w-auto" role="group">
       {views.map(item => <Button aria-pressed={view === item.value} className={view === item.value ? "border-b-2 border-accent bg-surface-strong" : "border-b-2 border-transparent"} key={item.value} onClick={() => onViewChange(item.value)} variant="ghost">{item.label}</Button>)}
     </div>
-    <Field className="w-full sm:max-w-xs">Find an event<Input maxLength={120} onChange={event => onQueryChange(event.currentTarget.value)} type="search" value={query} /></Field>
+    <Field className="w-full sm:max-w-xs">
+      Find an event
+      <span className="relative">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+        <Input className="pl-9" maxLength={120} onChange={event => onQueryChange(event.currentTarget.value)} type="search" value={query} />
+      </span>
+    </Field>
   </div>;
 }
 

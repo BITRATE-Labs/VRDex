@@ -102,6 +102,7 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
       if (args.view === "drafts" && row.state !== "draft") return false;
       if (args.draftSection === "personal" && row.kind !== "intake_draft") return false;
       if (args.draftSection && args.draftSection !== "personal" && row.kind !== "managed_event") return false;
+      if (args.view === "recent" && row.state !== "draft" && row.schedule.kind !== "date_only") return false;
       if (args.view === "upcoming" && row.title !== "Date only night") return false;
       if (args.view === "past" && row.title !== "Past session") return false;
       return `${row.title ?? ""} ${row.community?.displayName ?? ""}`.toLowerCase().includes(args.query);

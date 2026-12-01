@@ -13,7 +13,7 @@ import { canDiscardManagedDraft, canonicalInventoryRow, intakeInventoryRow, inve
 import { HELD_IMPORT_LIMIT, heldImportRows, type HeldImportRow } from "./_eventIntakeHeld";
 
 export const listPage = query({
-  args: { view: v.union(v.literal("all"), v.literal("upcoming"), v.literal("drafts"), v.literal("past")), query: v.string(), timeZone: v.string(), asOf: v.number(), draftSection: v.optional(v.union(v.literal("personal"), v.id("profiles"))), paginationOpts: paginationOptsValidator },
+  args: { view: v.union(v.literal("recent"), v.literal("all"), v.literal("upcoming"), v.literal("drafts"), v.literal("past")), query: v.string(), timeZone: v.string(), asOf: v.number(), draftSection: v.optional(v.union(v.literal("personal"), v.id("profiles"))), paginationOpts: paginationOptsValidator },
   handler: async (ctx, args): Promise<PaginationResult<InventoryRow>> => {
     const { user, subject } = await requireActiveBrowserSessionSubject(ctx);
     const criteria = inventoryCriteria(args);

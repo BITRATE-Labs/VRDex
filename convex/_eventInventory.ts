@@ -11,7 +11,7 @@ import { safeHttpsUrl } from "./_publicFields";
 import { canReadProfile } from "./_profilePermissions";
 import { eventPathForSlugs } from "./_eventPaths";
 
-export type InventoryView = "all" | "upcoming" | "drafts" | "past";
+export type InventoryView = "recent" | "all" | "upcoming" | "drafts" | "past";
 export type InventorySchedule =
   | { kind: "timed"; startAt: number; endAt: number | null; eventDate: string; timezone: string | null }
   | { kind: "date_only"; eventDate: string }
@@ -131,6 +131,14 @@ export function matchesInventory(row: InventoryRow, criteria: InventoryCriteria)
   if (criteria.query && !matchesText) return false;
   if (criteria.view === "all") return true;
   if (criteria.view === "drafts") return row.state === "draft";
+  if (criteria.view === "recent") {
+    const cutoff = criteria.asOf - 24 * 60 * 60 * 1000;
+    if (row.schedule.kind === "timed") return timedEventRuntimeEndAt(row.schedule) >= cutoff;
+    const date = row.schedule.eventDate;
+    if (!date) return row.state === "draft";
+    // A date without a time can overlap the cutoff anywhere on that local day.
+    return date >= eventDateForInstant(cutoff, criteria.timeZone);
+  }
   if (row.state === "cancelled" || row.state === "retracted" || row.schedule.kind === "incomplete") return false;
   const past = row.schedule.kind === "date_only"
     ? row.schedule.eventDate < eventDateForInstant(criteria.asOf, criteria.timeZone)

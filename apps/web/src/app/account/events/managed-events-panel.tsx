@@ -93,7 +93,7 @@ function InventoryShortcuts() {
 }
 
 function ConnectedInventory({ viewerId }: { viewerId: string }) {
-  const [view, setView] = useState<EventInventoryView>("all");
+  const [view, setView] = useState<EventInventoryView>("recent");
   const [query, setQuery] = useState("");
   const [timeZone, setTimeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [refresh, setRefresh] = useState(0);
