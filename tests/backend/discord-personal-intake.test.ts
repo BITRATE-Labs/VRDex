@@ -407,3 +407,50 @@ it("rejects invalid edit dates before capture and tolerates corrupt legacy edit 
   const original = new Date(Number((BigInt(capture.message.messageId) >> 22n) + 1420070400000n)).toISOString();
   assert.equal(extraction.timeSources[0].referenceInstant, original);
 });
+
+it("active browser Admin mode can publish and update Discord imports for a community", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { t, authorityUserId, clerkUserId } = await fixture();
+  await t.run(async ctx => {
+    await ctx.db.patch(authorityUserId, { email: "admin@example.test" });
+    await ctx.db.insert("accountFeatureGrants", {
+      userId: authorityUserId, feature: "super_admin", state: "active",
+      grantedBy: { subject: "root", issuer: "test", tokenIdentifier: "test|root" },
+      grantedAt: Date.now(), updatedAt: Date.now(),
+    });
+  });
+  const identity = clerkTestIdentity(clerkUserId);
+  const admin = t.withIdentity({ ...identity, sid: "sess_discordAdmin" });
+  const other = t.withIdentity({ ...identity, sid: "sess_discordOther" });
+  const intake = await t.mutation(internal.discordPersonalIntake.captureSelectedMessage, capture);
+  if (intake.kind !== "draft") throw new Error("Expected draft");
+  const saved = await admin.mutation(api.eventIntake.saveEventIntakeDraft, {
+    draftId: intake.draftId, expectedVersion: 1,
+    patch: { communitySlug: "night-club", title: "Admin event", eventDate: "2026-12-01", timezone: "Etc/UTC", start: { time: "22:00" } },
+  });
+  const createArgs = {
+    draftId: intake.draftId, expectedVersion: saved.version, idempotencyKey: "admin-create",
+    operation: { kind: "owner_create", communitySlug: "night-club" } as const,
+  };
+  await assert.rejects(admin.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs), /permission/);
+  await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+  await assert.rejects(other.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs), /permission/);
+  const created = await admin.mutation(api.discordPersonalIntake.publishReviewedDraft, createArgs);
+  const next = await t.mutation(internal.discordPersonalIntake.captureSelectedMessage, {
+    ...capture, message: { ...capture.message, messageId: "300000000000000098" },
+  });
+  if (next.kind !== "draft") throw new Error("Expected update draft");
+  const selection = { draftId: next.draftId, expectedVersion: 1, eventId: created.eventId };
+  await assert.rejects(other.mutation(api.discordPersonalIntake.selectUpdateTarget, selection), /permission/);
+  const selected = await admin.mutation(api.discordPersonalIntake.selectUpdateTarget, selection);
+  const event = await t.run(ctx => ctx.db.get(created.eventId));
+  const updateArgs = {
+    draftId: next.draftId, expectedVersion: selected.version, idempotencyKey: "admin-update",
+    operation: { kind: "owner_update", eventId: created.eventId, expectedUpdatedAt: event!.updatedAt, artwork: "keep", patch: { title: "Updated by admin" } } as const,
+  };
+  await admin.mutation(api.adminMode.setEnabled, { enabled: false });
+  await assert.rejects(admin.mutation(api.discordPersonalIntake.publishReviewedDraft, updateArgs), /permission/);
+  await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+  await admin.mutation(api.discordPersonalIntake.publishReviewedDraft, updateArgs);
+  assert.equal((await t.run(ctx => ctx.db.get(created.eventId)))?.title, "Updated by admin");
+});

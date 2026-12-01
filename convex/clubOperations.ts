@@ -13,7 +13,9 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  resolveBrowserClubAuthority,
   resolveClubActor,
+  resolveClubOperationActor,
   resolveClubSubject,
   requireClubPermission,
   activeClubRoles,
@@ -422,7 +424,7 @@ export async function enqueueClubOperations(
     args.payloads.length > 100
   )
     throw new Error("Invalid operation batch.");
-  const actor = await resolveClubActor(ctx, args.communityProfileId);
+  const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, args.communityProfileId);
   for (const payload of args.payloads) human(actor, payload);
   const prior = await ctx.db
     .query("clubOperations")
@@ -524,6 +526,7 @@ export async function enqueueClubOperations(
         dueAt,
         readyAt: dueAt,
         actor: actor.subject!,
+        adminModeActivationId,
         createdBy: actor.subject!,
         revision: 1,
         state: "pending",
@@ -553,7 +556,7 @@ export const edit = mutation({
       throw new Error("Action is no longer pending.");
     if (args.payload.kind !== job.payload.kind)
       throw new Error("Changing the action type requires a new action.");
-    const actor = await resolveClubActor(ctx, job.communityProfileId);
+    const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, job.communityProfileId);
     editPermission(actor, job);
     if (args.expectedRevision !== job.revision)
       throw new Error("Refresh to continue.");
@@ -637,6 +640,7 @@ export const edit = mutation({
       retryAt: undefined,
       preflightAttempts: undefined,
       actor: actor.subject!,
+      adminModeActivationId,
       revision: job.revision + 1,
       updatedAt: now,
     });
@@ -1019,11 +1023,7 @@ export const authorizeSubmission = internalMutation({
       return reject("provider_authority");
     const resolved = await resolvedOperation(ctx, job, bound.integration);
     if (resolved.status !== "ready") return reject(resolved.code);
-    const actor = await resolveClubSubject(
-      ctx.db,
-      job.communityProfileId,
-      job.actor,
-    );
+    const actor = await resolveClubOperationActor(ctx.db, job);
     const roles = await activeClubRoles(ctx.db, job.communityProfileId);
     const allowedRoles = roles
       .filter((r) => actor.roleIds.includes(r._id))

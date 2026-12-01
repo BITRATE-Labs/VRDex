@@ -1,3 +1,4 @@
+import { getBrowserAdminMode } from "./adminMode";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, type MutationCtx } from "./_generated/server";
@@ -68,7 +69,7 @@ export const dismissFlag = mutation({
   handler: async (ctx, { eventId }) => {
     const { user, subject } = await requireActiveBrowserSessionSubject(ctx);
     const event = await ctx.db.get(eventId);
-    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id)) throw new Error("You do not have access to this action.");
+    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id)))) throw new Error("You do not have access to this action.");
     const now = Date.now();
     for (const link of await ctx.db.query("eventSyncLinks").withIndex("by_eventId", q => q.eq("eventId", eventId)).collect()) {
       if (link.state === "external_deleted") await ctx.db.patch(link._id, { flagReviewedAt: now });

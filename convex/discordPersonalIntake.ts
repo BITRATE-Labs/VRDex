@@ -1,3 +1,4 @@
+import { getBrowserAdminMode } from "./adminMode";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -180,7 +181,7 @@ export const selectUpdateTarget = mutation({
       return { version };
     }
     const event = await ctx.db.get(args.eventId);
-    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id)) throw new Error("You do not have permission to update this event.");
+    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id)))) throw new Error("You do not have permission to update this event.");
     const baseline = await correctionFields(ctx.db, event);
     const createFields = submission.reviewTarget ? submission.reviewTarget.createFields ?? {} : { ...Object.fromEntries(Object.keys(baseline).map(key => [key, draft.fields[key as keyof typeof draft.fields] ?? null])), tentative: draft.fields.tentative ?? null };
     const imported = createFields.tentative;
@@ -214,11 +215,12 @@ export const publishReviewedDraft = mutation({
     const { draft } = await ownSubmission(ctx, user._id, args.draftId);
     if (draft.version !== args.expectedVersion) throw new ConvexError({ code: "VERSION_CONFLICT" });
     if (draft.artworkIntentSourceId || (draft.fields.posterSourceId && !draft.artworkAssetId)) throw new Error("ARTWORK_NOT_READY");
+    const adminMode = Boolean(await getBrowserAdminMode(ctx, user._id));
     let eventId: Id<"events">;
     const outcome = args.operation.kind === "owner_create" ? "published" as const : "updated" as const;
     if (args.operation.kind === "owner_create") {
       if (draft.fields.communitySlug !== args.operation.communitySlug) throw new Error("COMMUNITY_MISMATCH");
-      const community = await requireBrowserManagedCommunity(ctx.db, args.operation.communitySlug, subject, user._id);
+      const community = await requireBrowserManagedCommunity(ctx.db, args.operation.communitySlug, subject, user._id, adminMode);
       if (draft.fields.sourceUrl?.startsWith("https://discord.com/channels/")) throw new Error("PRIVATE_SOURCE_URL");
       const normalized = normalizeIntakePublication(draft.fields);
       const startAt = normalized.schedule.startAt;
@@ -229,11 +231,11 @@ export const publishReviewedDraft = mutation({
       eventId = created.eventId;
     } else {
       const target = await ctx.db.get(args.operation.eventId);
-      if (!target || !target.slug || !await canUpdateEvent(ctx.db, target, subject, user._id)) throw new Error("You do not have permission to update this event.");
+      if (!target || !target.slug || !await canUpdateEvent(ctx.db, target, subject, user._id, adminMode)) throw new Error("You do not have permission to update this event.");
       const patch = EventIntakeUpdatePatchSchema.parse(args.operation.patch);
       // Public source attribution is kept from the canonical event, never copied from the private import.
       if ("sourceUrl" in patch) throw new Error("PRIVATE_SOURCE_URL");
-      await patchCommunityEventFieldsAsStaffRecord(ctx, { actorUserId: user._id, slug: target.slug, expectedUpdatedAt: args.operation.expectedUpdatedAt, patch, preserveUnchangedLineup: true });
+      await patchCommunityEventFieldsAsStaffRecord(ctx, { actorUserId: user._id, slug: target.slug, expectedUpdatedAt: args.operation.expectedUpdatedAt, patch, preserveUnchangedLineup: true }, adminMode);
       eventId = target._id;
       if (args.operation.artwork === "remove") await ctx.db.patch(eventId, { posterImageUrl: undefined });
     }

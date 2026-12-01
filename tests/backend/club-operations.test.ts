@@ -8,6 +8,7 @@ const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
 const modules = {
+  "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
   "../../convex/http.ts": () => import("../../convex/http"),
   "../../convex/communityTelemetry.ts": () =>
     import("../../convex/communityTelemetry"),
@@ -1697,6 +1698,41 @@ it("editing another actor's job requires scheduling authority and reattributes e
     { authorized: false, code: "staff_permission" },
   );
 });
+for (const exitBeforeDispatch of [false, true]) {
+  it(`checks queued operation Admin mode at dispatch (exited: ${exitBeforeDispatch})`, async () => {
+    const s = await queued();
+    const identity = {
+      subject: "admin", issuer: "https://test.clerk.accounts.dev",
+      tokenIdentifier: "https://test.clerk.accounts.dev|admin", emailVerified: true, sid: "sess_clubAdmin",
+    };
+    await s.t.run(async ctx => {
+      const userId = await ctx.db.insert("users", { clerkUserId: identity.subject, email: "admin@example.test" });
+      await ctx.db.insert("accountFeatureGrants", {
+        userId, feature: "super_admin", state: "active",
+        grantedBy: { subject: "root", issuer: "test", tokenIdentifier: "test|root" },
+        grantedAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    const admin = s.t.withIdentity(identity);
+    const setEnabled = makeFunctionReference<any>("adminMode:setEnabled");
+    const job = (await s.t.run(ctx => ctx.db.get(s.operationId)))!;
+    const input = {
+      communityProfileId: s.communityProfileId, requestId: "admin_request_001",
+      payloads: [job.payload], schedule: { kind: "fixed", dueAt: Date.now() },
+    };
+    await assert.rejects(admin.mutation(ref("enqueue"), input), /access/);
+    await admin.mutation(setEnabled, { enabled: true });
+    const [operationId] = await admin.mutation(ref("enqueue"), input);
+    await s.owner.mutation(ref("cancel"), { operationId: s.operationId, expectedRevision: 1 });
+    const claim = await s.t.mutation(ref("claim"), s.worker);
+    assert.equal(claim.operationId, operationId);
+    if (exitBeforeDispatch) await admin.mutation(setEnabled, { enabled: false });
+    assert.deepEqual(await s.t.mutation(ref("authorizeSubmission"), {
+      ...s.worker, operationId, nonce: claim.nonce, authority: s.authority,
+    }), { authorized: !exitBeforeDispatch, code: exitBeforeDispatch ? "staff_permission" : null });
+  });
+}
+
 it("claims, authorizes, completes once and never replays submitted writes", async () => {
   const s = await queued();
   const claim = await s.t.mutation(ref("claim"), s.worker);

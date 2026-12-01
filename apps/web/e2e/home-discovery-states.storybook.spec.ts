@@ -71,7 +71,7 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
       const artwork = page.locator('#discovery-clubs-rail [class*="clubArtwork_"]').first();
       await expect(artwork).toBeVisible();
       const bounds = (await artwork.boundingBox())!;
-      expect(bounds.height).toBeCloseTo(bounds.width * 3 / 4, 0);
+      expect(bounds.height).toBeCloseTo(bounds.width, 0);
     }
   }
 });

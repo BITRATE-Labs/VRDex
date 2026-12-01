@@ -3395,12 +3395,13 @@ export function validStaffPatch<T>(validate: () => T): T {
 export async function patchCommunityEventFieldsAsStaffRecord(
   ctx: MutationCtx,
   args: { actorUserId: Id<"users">; slug: string; expectedUpdatedAt: number; patch: unknown; preserveUnchangedLineup?: boolean },
+  adminMode = false,
 ): Promise<{ eventId: Id<"events">; updatedAt: number; changed: boolean }> {
   const { db } = ctx;
   const event = await getEventBySlug(db, args.slug);
   const community = event?.communityProfileId === undefined ? null : await db.get(event.communityProfileId);
   if (event === null || community === null) throw new ConvexError({ code: "EVENT_NOT_FOUND" });
-  if (!await userHasCommunityPermission(db, community._id, args.actorUserId, ["manage_events", "manage_integrations"])) {
+  if (!adminMode && !await userHasCommunityPermission(db, community._id, args.actorUserId, ["manage_events", "manage_integrations"])) {
     throw new ConvexError({ code: "EVENT_STAFF_REQUIRED" });
   }
   if (args.expectedUpdatedAt !== event.updatedAt) throw new ConvexError({ code: "VERSION_CONFLICT" });
