@@ -144,6 +144,8 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   await expect(localStart).toHaveAttribute("datetime", "2026-06-15T02:00:00.000Z");
   await expect(localStart.locator("span").last()).toHaveCSS("white-space", "nowrap");
 
+  await expect(heading).toBeVisible();
+  await expect(addEvent).toBeVisible();
   const [headingBounds, actionBounds] = await Promise.all([heading.boundingBox(), addEvent.boundingBox()]);
   if (!headingBounds || !actionBounds) throw new Error("Missing Discovery event header bounds");
   expect(actionBounds.height).toBeGreaterThanOrEqual(44);
@@ -178,8 +180,8 @@ test("mobile discovery jumps to the directory without hiding the heading", async
   const header = page.getByRole("banner");
   const firstProfile = heading.locator("..").getByRole("link").first();
 
-  await communities.focus();
-  await page.keyboard.press("Enter");
+  await expect(firstProfile).toBeVisible();
+  await communities.press("Enter");
   await expect(page).toHaveURL(/#communities$/);
   await expect(heading).toBeFocused();
   await expect(heading).toBeInViewport();
@@ -884,7 +886,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     const shortcutStatus = page.getByRole("navigation", { name: "Profile sections" }).getByText("Live now", { exact: true });
     const player = page.getByRole("button", { name: "Play VRCDN" });
     const preview = page.getByRole("link", { name: "Open preview" });
@@ -893,7 +895,7 @@ test.describe("fixture lookup smoke", () => {
     await expect(preview).toHaveCount(0);
     await waitForVisualReady(page);
     const copyPosition = () => vrcdnBlock.evaluate((block) => {
-      const link = block.querySelector('button[aria-label="Copy Quest for VRCDN dj-aurora"]')!;
+      const link = block.querySelector('button[aria-label="Copy Quest for VRCDN · dj-aurora"]')!;
       const linkRect = link.getBoundingClientRect();
       const blockRect = block.getBoundingClientRect();
       return { x: linkRect.x - blockRect.x, y: linkRect.y - blockRect.y,
@@ -922,7 +924,7 @@ test.describe("fixture lookup smoke", () => {
     await expect(player).toHaveCount(0);
     await expect(vrcdnBlock.getByText("Live now", { exact: true })).toHaveCount(0);
     await expect(shortcutStatus).toBeHidden();
-    await expect(vrcdnBlock.getByRole("button", { name: "Copy Quest for VRCDN dj-aurora", exact: true })).toBeVisible();
+    await expect(vrcdnBlock.getByRole("button", { name: "Copy Quest for VRCDN · dj-aurora", exact: true })).toBeVisible();
     expect(await copyPosition()).toEqual(copyBefore);
   });
 
@@ -976,7 +978,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     const player = page.getByRole("button", { name: "Play VRCDN" });
     await expect(player).toBeVisible();
     await player.click();
@@ -1025,7 +1027,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     await expect.poll(() => attempts).toBe(1);
     const player = page.getByRole("button", { name: "Play VRCDN" });
     await player.click();

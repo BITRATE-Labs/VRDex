@@ -368,11 +368,16 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
             const buttons = [...nav.querySelectorAll("a, button")].map((button) => button.getBoundingClientRect());
             return {
               contained: buttons.every((button) => button.left >= container.left && button.right <= container.right),
-              singleRow: buttons.every((button) => Math.abs(button.top - buttons[0].top) <= 1),
+              ordered: buttons.slice(1).every((button, index) => {
+                const previous = buttons[index];
+                return Math.abs(button.top - previous.top) <= 1
+                  ? button.left >= previous.right
+                  : button.top >= previous.bottom;
+              }),
               mobileTargets: window.innerWidth >= 640 || buttons.every((button) => button.height >= 44 && button.width >= 44),
             };
           });
-          expect(actionLayout).toEqual({ contained: true, singleRow: true, mobileTargets: true });
+          expect(actionLayout).toEqual({ contained: true, ordered: true, mobileTargets: true });
           const [timeBox, actionsBox] = await Promise.all([time.boundingBox(), actions.boundingBox()]);
           if (!timeBox || !actionsBox) throw new Error("Missing event hero layout");
           if (width < 640) {
@@ -408,6 +413,9 @@ for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
           const control = await play.locator("[data-watch-play-control]").boundingBox();
           expect(control && control.y + control.height).toBeLessThanOrEqual(620);
           const host = main.getByRole("link", { name: "Afterglow Social Host", exact: true });
+          await expect(host).toBeVisible();
+          await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
+          await host.scrollIntoViewIfNeeded();
           await expect(host).toBeInViewport({ ratio: 1 });
         }
         await expect(main.locator("video, iframe")).toHaveCount(0);

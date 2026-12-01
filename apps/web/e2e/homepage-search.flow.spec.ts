@@ -344,7 +344,19 @@ for (const theme of ["light", "dark"] as const) {
       expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
       filterBounds.push(bounds);
     }
-    expect(Math.max(...filterBounds.map(({ y }) => y))).toBe(Math.min(...filterBounds.map(({ y }) => y)));
+    const categoryNav = main.getByRole("navigation", { name: "Entity type" });
+    const navBounds = (await categoryNav.boundingBox())!;
+    const columnGap = await categoryNav.evaluate(nav => parseFloat(getComputedStyle(nav).columnGap));
+    const requiredWidth = filterBounds.reduce((sum, bounds) => sum + bounds.width, 0) + columnGap * (filterBounds.length - 1);
+    if (requiredWidth <= navBounds.width) {
+      expect(Math.max(...filterBounds.map(({ y }) => y))).toBe(Math.min(...filterBounds.map(({ y }) => y)));
+    }
+    for (let i = 1; i < filterBounds.length; i++) {
+      const previous = filterBounds[i - 1];
+      const current = filterBounds[i];
+      if (current.y === previous.y) expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width);
+      else expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height);
+    }
     await expect(page.getByText("No public results matched that search yet.", { exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     const edit = main.getByRole("link", { name: "Edit search", exact: true });

@@ -13,7 +13,7 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
     await expect(page.getByRole("heading", { name: "Afterglow Social", level: 1 })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("Group members", { exact: true })).toHaveCount(count ? 1 : 0);
     await expect(page.getByRole("group", { name: "Total group membership" })).toHaveCount(graph ? 1 : 0);
-    await expect(page.getByText("Group founded · 1 member", { exact: true })).toHaveCount(graph ? 1 : 0);
+    await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
     if (name === "both") {
       if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
         await testInfo.attach("membership-both", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });

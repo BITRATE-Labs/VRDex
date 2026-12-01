@@ -345,12 +345,14 @@ for (const scenario of ["paired", "paged", "legacy", "no-queue", "partial", "mul
     await expect(chart.locator('.recharts-line-curve[name="Queue"]')).toHaveCount(["legacy", "no-queue"].includes(scenario) ? 0 : 1);
     await expect(chart.locator('.recharts-line-curve[name="Windows"]')).toHaveCount(["legacy", "partial"].includes(scenario) ? 0 : 1);
     await expect(chart.locator('.recharts-line-curve[name="Android"]')).toHaveCount(scenario === "legacy" ? 0 : 1);
-    await expect(chart.locator('.recharts-reference-line')).toHaveCount(1);
+    const closure = chart.locator('.recharts-reference-line-line[stroke-dasharray="2 4"]');
+    await expect(closure).toHaveCount(1);
+    await expect(chart.getByText('Closed to new joins', { exact: true })).toBeVisible();
     if (scenario === "multi-day") {
       const path = await chart.locator('.recharts-line-curve[name="Population"]').getAttribute("d");
       const xs = Array.from((path ?? "").matchAll(/[ML]([\d.]+),/g), match => Number(match[1]));
       expect(xs[5]! - xs[4]!).toBeGreaterThan(100 * (xs[1]! - xs[0]!));
-      const marker = Number(await chart.locator('.recharts-reference-line-line').getAttribute("x1"));
+      const marker = Number(await closure.getAttribute("x1"));
       expect(marker).toBeGreaterThan(xs[5]!);
       expect(marker).toBeLessThan(xs[6]!);
     }
