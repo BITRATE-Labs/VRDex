@@ -127,6 +127,9 @@ for (const state of [
       page.getByRole("heading", { name: "Discover", exact: true }),
     ).toBeVisible();
     await waitForVisualReady(page);
+    if (state === "loading") {
+      await expect(page.getByRole("status").getByText("Loading", { exact: true })).toBeVisible();
+    }
     if (!isMobile && state === "one-event-two-clubs") {
       const event = page.getByRole("link", { name: "Open ORBIT", exact: true });
       const clubs = page.getByTestId("discovery-club-card");
