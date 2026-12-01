@@ -90,8 +90,9 @@ The overall draft payload limit still applies. The server records the last
 authored version and whether each top-level field is tentative or contributor
 authored in `provenance`.
 
-Drafts have a 48,000-character JSON payload ceiling and a maximum of 20 unexpired
-rows per actor. Each save renews the 30-day draft expiry. The hourly sweep deletes
+Drafts have a 48,000-character JSON payload ceiling. Each actor can have up to
+20 open, unexpired personal drafts. Publishing frees a slot immediately and
+preserves the receipt for retries. Each save renews the 30-day draft expiry. The hourly sweep deletes
 at most 100 expired drafts. Receipts and request bindings survive draft deletion.
 Private source-file retention is a separate source-service responsibility.
 

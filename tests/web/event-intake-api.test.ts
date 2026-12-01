@@ -76,10 +76,17 @@ it("shares actor-bound drafts, receipts and correction authority across website 
     assert.equal((await call("vrdex_event_create",{title:"No owner access",communitySlug:"public-club",startAt:Date.now()+86400000})).isError,true);
     await assert.rejects(createEventIntakeCommands({actorUserId:other,admin})("draft_get",{draftId:saved.draftId}));
     await assert.rejects(commands("draft_save",{patch:{title:"forged"},actorUserId:other}));
+    for (let i = 1; i < 20; i++) await browser.mutation(api.eventIntake.saveEventIntakeDraft,{patch:{title:"Open draft "+i}});
+    const blocked = await call("vrdex_event_intake_draft_save",{patch:{title:"Over quota"}});
+    assert.equal(blocked.isError,true);
+    assert.match(blocked.content[0].text,/Limit reached/i);
     const args={draftId:saved.draftId,expectedVersion:1,idempotencyKey:"once"};
     const first=(await call("vrdex_event_intake_publish",args)).structuredContent;
     assert.ok(first?.receiptId);assert.deepEqual(await commands("publish",args),first);
-    const nearDraft=await browser.mutation(api.eventIntake.saveEventIntakeDraft,{patch:{communitySlug:"public-club",title:"Night Dance",eventDate:"2027-10-15",timeTba:true}});
+    const replacement=await call("vrdex_event_intake_draft_save",{patch:{communitySlug:"public-club",title:"Night Dance",eventDate:"2027-10-15",timeTba:true}});
+    const nearDraft=replacement.structuredContent;
+    assert.ok(nearDraft?.draftId);
+    assert.equal((await call("vrdex_event_intake_draft_save",{patch:{title:"Over quota again"}})).isError,true);
     const near=await call("vrdex_event_intake_publish",{draftId:nearDraft.draftId,expectedVersion:1,idempotencyKey:"near"});
     assert.equal(near.isError,true);assert.match(near.content[0].text,/Near duplicate/);assert.match(near.content[0].text,/Night/);assert.doesNotMatch(near.content[0].text,/COMMAND_OUTCOME_UNKNOWN/);
     assert.deepEqual((await t.run(ctx=>ctx.db.query("eventAuditEvents").collect())).map(row=>[row.action,row.actorSurface]),[["created","mcp"]]);

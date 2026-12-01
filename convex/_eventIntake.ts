@@ -92,7 +92,9 @@ export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users
   if (!draft && !hasMeaningfulInput(fields) && !personalSource?.attachments.length) throw new Error("A draft needs at least one meaningful field.");
   if (JSON.stringify(fields).length > 48_000) throw new Error("Draft exceeds storage limit.");
   if (!draft && !options.connectorDriven && !options.connectorId) {
-    const active = await db.query("eventIntakeDrafts").withIndex("by_actor_connector_expiresAt", q => q.eq("actorUserId", actorUserId).eq("connectorId", undefined).gt("expiresAt", now)).take(EVENT_INTAKE_DRAFT_LIMIT);
+    const active = await db.query("eventIntakeDrafts").withIndex("by_actor_open_expiresAt", q => q
+      .eq("actorUserId", actorUserId).eq("connectorId", undefined).eq("publishedReceiptId", undefined)
+      .eq("resolvedAt", undefined).gt("expiresAt", now)).take(EVENT_INTAKE_DRAFT_LIMIT);
     if (active.length >= EVENT_INTAKE_DRAFT_LIMIT) throw new ConvexError({ code: "DRAFT_QUOTA" });
   }
   const version = (draft?.version ?? 0) + 1;
