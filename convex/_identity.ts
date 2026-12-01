@@ -182,3 +182,11 @@ export function isCurrentEmailVerificationAttestation(
   const age = now - attestedAt;
   return age >= -30_000 && age <= 2 * 60 * 1_000;
 }
+
+export async function browserSessionId(ctx: Pick<QueryCtx, "auth">) {
+  const identity = await ctx.auth.getUserIdentity();
+  // A signed Clerk session token carries sid. An impersonated session cannot elevate.
+  const sid = identity?.sid;
+  return typeof sid === "string" && /^sess_[a-zA-Z0-9]+$/.test(sid) && !identity?.act
+    ? sid : null;
+}

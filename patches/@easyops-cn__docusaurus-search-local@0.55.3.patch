@@ -1,0 +1,93 @@
+diff --git a/dist/client/client/theme/SearchPage/SearchPage.jsx b/dist/client/client/theme/SearchPage/SearchPage.jsx
+index 2efb8b4..263da26 100644
+--- a/dist/client/client/theme/SearchPage/SearchPage.jsx
++++ b/dist/client/client/theme/SearchPage/SearchPage.jsx
+@@ -47,7 +47,7 @@ function SearchPageContent() {
+         if (searchQuery) {
+             (async () => {
+                 const results = await searchByWorker(versionUrl, searchContext, searchQuery, 100);
+-                setSearchResults(results);
++                setSearchResults(groupResultsByHref(results));
+             })();
+         }
+         else {
+@@ -144,37 +144,64 @@ function SearchPageContent() {
+       </div>
+     </React.Fragment>);
+ }
+-function SearchResultItem({ searchResult: { document, type, page, tokens, metadata }, }) {
++function groupResultsByHref(results) {
++    const matches = new Map();
++    for (const result of results) {
++        const href = getResultHref(result);
++        const first = matches.get(href);
++        // Retain the first rank, with the earliest snippet if that hit had none.
++        if (!first || (!hasResultSnippet(first) && hasResultSnippet(result))) {
++            matches.set(href, result);
++        }
++    }
++    return Array.from(matches.values());
++}
++function hasResultSnippet({ document, type }) {
++    return (type === SearchDocumentType.Content || type === SearchDocumentType.Description) &&
++        Boolean(document.t?.trim());
++}
++function getResultHref({ document, tokens }) {
++    let search = "";
++    if (Mark && tokens.length > 0) {
++        const params = new URLSearchParams();
++        for (const token of tokens) {
++            params.append("_highlight", token);
++        }
++        search = `?${params.toString()}`;
++    }
++    return document.u + search + (document.h || "");
++}
++function SearchResultItem({ searchResult }) {
++    const { document, type, page, tokens, metadata } = searchResult;
+     const isTitle = type === SearchDocumentType.Title;
+     const isKeywords = type === SearchDocumentType.Keywords;
+     const isDescription = type === SearchDocumentType.Description;
+     const isDescriptionOrKeywords = isDescription || isKeywords;
+-    const isTitleRelated = isTitle || isDescriptionOrKeywords;
+     const isContent = type === SearchDocumentType.Content;
++    const isSection = Boolean(document.h && document.h !== "#");
+     const pathItems = (isTitle ? document.b : page.b).slice();
+     const articleTitle = (isContent || isDescriptionOrKeywords ? document.s : document.t);
+-    if (!isTitleRelated) {
++    if (pathItems[0] === "Docs") {
++        pathItems.shift();
++    }
++    if (isSection && pathItems.at(-1) !== page.t) {
+         pathItems.push(page.t);
+     }
+-    let search = "";
+-    if (Mark && tokens.length > 0) {
+-        const params = new URLSearchParams();
+-        for (const token of tokens) {
+-            params.append("_highlight", token);
+-        }
+-        search = `?${params.toString()}`;
++    if (!isSection && pathItems.at(-1) === articleTitle) {
++        pathItems.pop();
+     }
+-    return (<article className={styles.searchResultItem}>
++    const contextId = pathItems.length > 0 ? `docs-result-context-${document.i}` : undefined;
++    return (<article className={styles.searchResultItem} data-docs-search-destination={isSection ? "section" : "document"}>
++      {contextId && (<p id={contextId} className={styles.searchResultItemPath}>
++          {concatDocumentPath(pathItems)}
++        </p>)}
+       <h2>
+-        <Link to={document.u + search + (document.h || "")} dangerouslySetInnerHTML={{
++        <Link to={getResultHref(searchResult)} aria-describedby={contextId} dangerouslySetInnerHTML={{
+             __html: isContent || isDescriptionOrKeywords
+                 ? highlight(articleTitle, tokens)
+                 : highlightStemmed(articleTitle, getStemmedPositions(metadata, "t"), tokens, 100),
+         }}></Link>
+       </h2>
+-      {pathItems.length > 0 && (<p className={styles.searchResultItemPath}>
+-          {concatDocumentPath(pathItems)}
+-        </p>)}
+       {(isContent || isDescription) && (<p className={styles.searchResultItemSummary} dangerouslySetInnerHTML={{
+                 __html: highlightStemmed(document.t, getStemmedPositions(metadata, "t"), tokens, 100),
+             }}/>)}

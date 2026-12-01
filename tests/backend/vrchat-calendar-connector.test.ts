@@ -1052,6 +1052,31 @@ describe("vrchat calendar connect gate", () => {
     assert.deepEqual(await asStaff(t).query(api.vrchatCalendarConnector.availability, { communityProfileId }), { enabled: true, ready: false });
   });
 
+  it("requires durable event authority for connector creation and resumption even in Admin mode", async () => {
+    const t = convexTest({ schema, modules: {
+      ...modules, "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
+    } });
+    const { communityProfileId, connectorId } = await seedVrchatConnector(t);
+    const issuer = process.env.CLERK_JWT_ISSUER_DOMAIN!;
+    const identity = { subject: "operator", issuer, tokenIdentifier: issuer + "|operator", emailVerified: true, sid: "sess_calendarAdmin" };
+    await t.run(async ctx => {
+      const userId = await ctx.db.insert("users", { clerkUserId: identity.subject, email: "admin@example.test" });
+      await ctx.db.insert("accountFeatureGrants", {
+        userId, feature: "super_admin", state: "active",
+        grantedBy: { subject: "owner", issuer, tokenIdentifier: issuer + "|owner" },
+        grantedAt: Date.now(), updatedAt: Date.now(),
+      });
+      await ctx.db.patch(connectorId!, { state: "paused", lastError: "authority_lost" });
+    });
+    const admin = t.withIdentity(identity);
+    await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+    assert.deepEqual(await admin.query(api.vrchatCalendarConnector.availability, { communityProfileId }), { enabled: true, ready: false });
+    await assert.rejects(admin.mutation(api.eventConnectors.create, args(communityProfileId)), /CONNECTOR_FORBIDDEN/);
+    await assert.rejects(admin.mutation(api.eventConnectors.update, { connectorId: connectorId!, state: "active" }), /CONNECTOR_FORBIDDEN/);
+    assert.equal((await t.run(ctx => ctx.db.get(connectorId!)))?.state, "paused");
+    assert.equal((await connectors(t)).length, 1);
+  });
+
   it("accepts staff holding both manage_integrations and manage_events", async () => {
     const t = convexTest({ schema, modules });
     const { communityProfileId } = await seedVrchatConnector(t, { authority: "integrations_only", connector: false });

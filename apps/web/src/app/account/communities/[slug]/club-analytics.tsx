@@ -1,5 +1,7 @@
 "use client";
 
+import { membershipChartGapLimit, populationChartGapLimit } from "@/lib/chart-gap-segments";
+
 import { useEffect, useMemo, useState } from "react";
 import {
   useClubDisplayAttempt,
@@ -260,7 +262,8 @@ function DailyDetail({
   return (
     <ClubChart
       points={points}
-      showIsolatedPoints={kind === "members"}
+      showIsolatedPoints
+      maxGapMs={kind === "members" ? membershipChartGapLimit : populationChartGapLimit}
       label={kind === "population" ? "People" : "Group members"}
     />
   );
@@ -638,6 +641,7 @@ export function ClubAnalyticsContent({
                     ) : (
                       <ClubChart
                         points={memberPoints}
+                        maxGapMs={membershipChartGapLimit}
                         showIsolatedPoints
                         label="Group members"
                         onSelect={selectDay}

@@ -257,7 +257,7 @@ export async function expectSearchPage(page: Page) {
   const results = page.getByRole("region", { name: "Search results" });
   const aurora = results.getByRole("link", { name: /DJ Aurora/i }).first();
   await expect(page.getByRole("heading", { name: "Search results", exact: true })).toBeVisible();
-  await expect(results).toHaveAccessibleDescription("Results for aurora");
+  await expect(page.getByRole("region", { name: "Search results" })).toHaveAccessibleDescription("Results for aurora");
   await expect(page.getByRole("button", { name: /Search VRDex/i })).toBeVisible();
   await expect(aurora).toBeVisible();
   await expect(aurora.locator("img")).toHaveAttribute("src", /\/api\/e2e\/fixture-assets\/fixture-aurora-profile-image$/);
@@ -415,10 +415,13 @@ export async function expectNewEventPage(page: Page) {
 
 export async function expectDeveloperApiPage(page: Page) {
   await expect(page.getByRole("heading", { name: /VRDex Public API/i })).toBeVisible();
+  const tools = page.getByRole("main").locator("summary").filter({ hasText: /^API tools$/ });
+  await tools.press("Enter");
   await expect(page.getByRole("link", { name: "OpenAPI JSON" })).toBeVisible();
   await expect(page.getByRole("link", { name: "OpenAPI YAML" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Developer tokens" })).toBeVisible();
   await expect(page.getByRole("link", { name: "OAuth apps" })).toBeVisible();
+  await tools.press("Enter");
   await expect(page.getByText("operations", { exact: false })).toBeVisible();
   await expect(page.getByText("/api/v0/search", { exact: true })).toBeVisible();
   await expect(page.getByText("/api/v0/openapi.json", { exact: true })).toBeVisible();

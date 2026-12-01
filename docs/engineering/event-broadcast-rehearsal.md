@@ -862,7 +862,7 @@ confirmation remain independent final-image gates.
 
 The existing **Verify Backend Local** job owns the durable Linux rehearsal.
 It keeps the canonical `pnpm verify:backend:local` bootstrap and generated-file
-checks, using `precompiled-2026-09-28-5c7cb5b` for both bootstrap and rehearsal.
+checks, using `precompiled-2026-11-30-e48d3c8` for both bootstrap and rehearsal.
 The helper requires a fresh checkout: `.convex`, `.convex-home`, `.convex-tmp`,
 repository/web `.env.local`, ownership directory and artifact directory must be
 absent. Unexpected state fails without deletion. A private ownership marker binds

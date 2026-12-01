@@ -4,6 +4,8 @@ test("shared instance chart retains counters and gaps @storybook-visual", async 
   await page.goto(preview);
   await expect(page.locator(".recharts-line-curve")).toHaveCount(4);
   for (const line of await page.locator(".recharts-line-curve").all()) await expect(line).toHaveAttribute("d", /M.*M/);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(7);
+  await expect(page.getByText("Unobserved", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Instance diagnostic counts", exact: true, includeHidden: true })).toHaveCount(0);
   await expect(page.locator(".recharts-line-dots circle")).toHaveCount(3);
@@ -26,7 +28,7 @@ test("legacy and zero-only queue stay absent while closure keeps tail @storybook
     await expect(page.locator('.recharts-line-curve[name="Queue"]')).toHaveCount(0);
   }
   await page.getByLabel("Sample case").selectOption("closure");
-  await expect(page.locator(".recharts-reference-line")).toHaveCount(1);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="2 4"]')).toHaveCount(1);
   await expect(page.getByText("Closed to new joins", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show data table" }).click();
   const table = page.getByRole("table", { name: "Instance population values", exact: true });
@@ -39,4 +41,19 @@ test("unknown-only coverage retains the empty state @storybook-visual", async ({
   await page.getByLabel("Sample case").selectOption("unknown");
   await expect(page.getByText("No observations in this range.", { exact: true })).toBeVisible();
   await expect(page.locator(".recharts-wrapper")).toHaveCount(0);
+});
+
+test("suspect population and unsupported Android are absent from the user view @storybook-visual", async ({ page }, testInfo) => {
+  await page.goto(preview);
+  await page.getByLabel("Sample case").selectOption("filtered");
+  await expect(page.locator('.recharts-line-curve[name="Android"]')).toHaveCount(0);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(2);
+  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
+    await page.screenshot({ path: testInfo.outputPath("filtered-instance.png"), fullPage: true });
+  }
+  await page.getByRole("button", { name: "Show data table" }).click();
+  const table = page.getByRole("table", { name: "Instance population values" });
+  await expect(table.locator("tbody td:first-of-type")).toHaveText(["17", "Unknown", "17", "19", "23", "21", "11", "2"]);
+  await page.getByText("Diagnostics", { exact: true }).click();
+  await expect(page.getByRole("table", { name: "Instance diagnostic counts" })).not.toContainText("android:");
 });

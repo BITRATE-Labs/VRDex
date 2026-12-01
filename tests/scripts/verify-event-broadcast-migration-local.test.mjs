@@ -9,7 +9,7 @@ let helper;
 try { helper = await import(modulePath); } catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; }
 const requireHelper = () => { assert.ok(helper, "durable migration helper must exist"); return helper; };
 const sha = "a".repeat(40);
-const config = { ports: { cloud: 3210, site: 3211 }, backendVersion: "precompiled-2026-09-28-5c7cb5b", deploymentName: "anonymous-agent", adminKey: "private-admin", instanceSecret: "private-instance" };
+const config = { ports: { cloud: 3210, site: 3211 }, backendVersion: "precompiled-2026-11-30-e48d3c8", deploymentName: "anonymous-agent", adminKey: "private-admin", instanceSecret: "private-instance" };
 const passed = { sourceSha: sha, backendVersion: config.backendVersion, runId: "ci-test", scope: "whole-flow", status: "passed", cleanup: { status: "passed" }, evidence: [{ label: "actual-admission", data: { passed: true } }] };
 
 // Removing any preflight rejection must leave the caller's existing bytes intact.
@@ -203,10 +203,10 @@ test("artifact completeness rejects missing proof and symlink sources", () => {
 test("existing backend CI pins both phases, preserves canonical checks and uploads explicit proof on failure", async () => {
   const { parse } = await import("yaml");
   const workflow = parse(readFileSync(new URL("../../.github/workflows/baseline-checks.yml", import.meta.url), "utf8"));
-  assert.equal(workflow.env?.CONVEX_LOCAL_BACKEND_VERSION, "precompiled-2026-09-28-5c7cb5b", "browser acceptance must inherit the same compatible backend as verification");
+  assert.equal(workflow.env?.CONVEX_LOCAL_BACKEND_VERSION, "precompiled-2026-11-30-e48d3c8", "browser acceptance must inherit the same compatible backend as verification");
   const job = workflow.jobs["verify-backend-local"];
   assert.equal(job["timeout-minutes"], 10);
-  assert.equal(job.env?.CONVEX_LOCAL_BACKEND_VERSION, "precompiled-2026-09-28-5c7cb5b");
+  assert.equal(job.env?.CONVEX_LOCAL_BACKEND_VERSION, "precompiled-2026-11-30-e48d3c8");
   const commands = job.steps.map(step => step.run);
   assert.ok(commands.indexOf("node scripts/verify-event-broadcast-migration-local.mjs preflight") < commands.indexOf("pnpm verify:backend:local"));
   assert.equal(commands.filter(command => command === "git diff --exit-code -- convex/_generated").length, 2);

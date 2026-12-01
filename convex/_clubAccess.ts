@@ -6,6 +6,7 @@ import type {
   MutationCtx,
 } from "./_generated/server";
 import { activeBrowserSessionSubjectOrNull } from "./_browserSessionAuthority";
+import { getBrowserAdminMode, validAdminModeActivation } from "./adminMode";
 import type { AuthSubject } from "./_communityAuthority";
 import { userOwnsProfile, getActiveProfileOwner } from "./_profileOwnership";
 import {
@@ -22,6 +23,7 @@ export type ClubActor = {
   subject?: AuthSubject;
   roleIds: Id<"communityRoles">[];
   permissions: ClubPermission[];
+  adminModeActivationId?: Id<"adminModeActivations">;
 };
 export async function activeClubRoles(
   db: DatabaseReader,
@@ -95,16 +97,47 @@ export async function resolveClubActor(
   ctx: QueryCtx | MutationCtx,
   communityProfileId: Id<"profiles">,
 ): Promise<ClubActor> {
+  return (await resolveBrowserClubAuthority(ctx, communityProfileId)).actor;
+}
+
+export async function resolveBrowserClubAuthority(
+  ctx: QueryCtx | MutationCtx,
+  communityProfileId: Id<"profiles">,
+): Promise<{ actor: ClubActor; adminModeActivationId?: Id<"adminModeActivations"> }> {
   const session = await activeBrowserSessionSubjectOrNull(ctx);
-  if (!session) return { kind: "none", roleIds: [], permissions: [] };
+  if (!session) return { actor: { kind: "none", roleIds: [], permissions: [] } };
   if (await userOwnsProfile(ctx.db, communityProfileId, session.userId))
-    return {
-      kind: "owner",
-      subject: session.subject,
-      roleIds: [],
-      permissions: CLUB_PERMISSIONS,
-    };
-  return resolveClubSubject(ctx.db, communityProfileId, session.subject);
+    return { actor: clubOwner(session.subject) };
+  const activation = await getBrowserAdminMode(ctx, session.userId);
+  if (activation && (await ctx.db.get(communityProfileId))?.profileType === "community")
+    return { actor: clubOwner(session.subject), adminModeActivationId: activation._id };
+  return { actor: await resolveClubSubject(ctx.db, communityProfileId, session.subject) };
+}
+
+function clubOwner(subject: AuthSubject): ClubActor {
+  return { kind: "owner", subject, roleIds: [], permissions: CLUB_PERMISSIONS };
+}
+
+export async function resolveStoredClubAuthority(
+  db: DatabaseReader,
+  communityProfileId: Id<"profiles">,
+  subject: AuthSubject,
+  adminModeActivationId: Id<"adminModeActivations"> | undefined,
+  trustedIssuer = process.env.CLERK_JWT_ISSUER_DOMAIN,
+): Promise<ClubActor> {
+  if (adminModeActivationId) {
+    const activation = await db.get(adminModeActivationId);
+    if (
+      activation &&
+      subject.issuer === trustedIssuer &&
+      subject.tokenIdentifier === subject.issuer + "|" + subject.subject &&
+      (await db.get(activation.userId))?.clerkUserId === subject.subject &&
+      (await db.get(communityProfileId))?.profileType === "community" &&
+      await validAdminModeActivation(db, activation, activation.userId)
+    )
+      return clubOwner(subject);
+  }
+  return resolveClubSubject(db, communityProfileId, subject, trustedIssuer);
 }
 export function requireClubPermission(
   actor: ClubActor,

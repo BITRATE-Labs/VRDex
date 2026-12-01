@@ -78,9 +78,10 @@ for (const route of capturedRoutes) {
     await route.expectPage(page);
     await waitForVisualReady(page);
     if (route.name === "person-profile") {
-      await page
+      const images = page
         .locator('article[id^="media-"] img')
-        .evaluateAll(async (images) => {
+        .or(page.getByRole("img", { name: "DJ Aurora display image" }));
+      await images.evaluateAll(async (images) => {
           await Promise.all(
             images.map(async (image) => {
               if (image instanceof HTMLImageElement) {
@@ -90,6 +91,9 @@ for (const route of capturedRoutes) {
             }),
           );
         });
+      for (const image of await images.all()) {
+        await expect(image).toHaveCSS("opacity", "1");
+      }
     }
 
     // Several captured routes are protected and render the sign-in page after a

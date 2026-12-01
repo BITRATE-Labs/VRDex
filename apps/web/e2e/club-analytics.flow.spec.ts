@@ -168,7 +168,7 @@ test("@flow real analytics history and persisted personal dashboard", async ({
   const instanceChart = page.getByRole("group", { name: "Instance population chart", exact: true });
   await expect(instanceChart.locator('.recharts-line-curve[name="Queue"]')).toHaveCount(1);
   await expect(instanceChart.locator('.recharts-line-curve[name="Windows"]')).toHaveCount(1);
-  await expect(instanceChart.locator('.recharts-reference-line')).toHaveCount(1);
+  await expect(instanceChart.locator('.recharts-reference-line-line[stroke-dasharray="2 4"]')).toHaveCount(1);
   await page.getByRole("button", { name: "Show data table", exact: true }).click();
   const instanceValues = page.getByRole("table", { name: "Instance population values", exact: true });
   expect(await instanceValues.getByRole("row").last().getByRole("cell").allTextContents()).toEqual(["25", "20", "4", "7"]);

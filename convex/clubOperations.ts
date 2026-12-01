@@ -13,8 +13,9 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  resolveBrowserClubAuthority,
   resolveClubActor,
-  resolveClubSubject,
+  resolveStoredClubAuthority,
   requireClubPermission,
   activeClubRoles,
   type ClubActor,
@@ -39,8 +40,7 @@ import {
   type OperationPayload,
 } from "./_clubOperations";
 import { operationResult } from "./_clubOperations";
-import { userAuthSubject } from "./_eventConnectors";
-import { vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
+import { calendarConnectorSubject, vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
 import { vrchatCalendarEnabled } from "./eventSyncKinds/vrchatCalendar";
 
 // A unique nonce prevents Convex from replaying a cached clock result when a
@@ -66,10 +66,8 @@ export async function enqueueConnectorOperation(ctx: MutationCtx, args: {
   connector: Doc<"eventConnectors">; payload: OperationPayload; syncJobId: Id<"eventSyncJobs">;
 }): Promise<{ operationId: Id<"clubOperations"> } | { refused: ConnectorOperationRefusal }> {
   const { connector, payload, syncJobId } = args;
-  const subject = await userAuthSubject(ctx.db, connector.authorityUserId);
-  const actor = subject ? await resolveClubSubject(ctx.db, connector.communityProfileId, subject) : null;
-  if (!subject || !actor || (actor.kind !== "owner" && !actor.permissions.includes("manage_events")))
-    return { refused: "staff_permission" };
+  const subject = await calendarConnectorSubject(ctx.db, connector.communityProfileId, connector.authorityUserId);
+  if (!subject) return { refused: "staff_permission" };
   const readiness = await vrchatCalendarReadiness(ctx.db, connector.communityProfileId);
   if (!readiness.ready)
     return { refused: readiness.code === "feature_disabled" ? "feature_disabled" : "integration_unavailable" };
@@ -422,7 +420,7 @@ export async function enqueueClubOperations(
     args.payloads.length > 100
   )
     throw new Error("Invalid operation batch.");
-  const actor = await resolveClubActor(ctx, args.communityProfileId);
+  const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, args.communityProfileId);
   for (const payload of args.payloads) human(actor, payload);
   const prior = await ctx.db
     .query("clubOperations")
@@ -524,6 +522,7 @@ export async function enqueueClubOperations(
         dueAt,
         readyAt: dueAt,
         actor: actor.subject!,
+        adminModeActivationId,
         createdBy: actor.subject!,
         revision: 1,
         state: "pending",
@@ -553,7 +552,7 @@ export const edit = mutation({
       throw new Error("Action is no longer pending.");
     if (args.payload.kind !== job.payload.kind)
       throw new Error("Changing the action type requires a new action.");
-    const actor = await resolveClubActor(ctx, job.communityProfileId);
+    const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, job.communityProfileId);
     editPermission(actor, job);
     if (args.expectedRevision !== job.revision)
       throw new Error("Refresh to continue.");
@@ -637,6 +636,7 @@ export const edit = mutation({
       retryAt: undefined,
       preflightAttempts: undefined,
       actor: actor.subject!,
+      adminModeActivationId,
       revision: job.revision + 1,
       updatedAt: now,
     });
@@ -687,6 +687,7 @@ export async function cancelLoadedClubOperation(
 export const list = query({
   args: {
     communityProfileId: v.id("profiles"),
+    view: v.optional(v.union(v.literal("all"), v.literal("pending"), v.literal("history"))),
     paginationOpts: paginationOptsValidator,
   },
   returns: v.object({
@@ -729,10 +730,15 @@ export const list = query({
         q.eq("communityProfileId", args.communityProfileId),
       )
       .order("desc");
-    const page = await (actor.kind === "owner"
+    const allowed = actor.kind === "owner"
       ? operationQuery.filter(q => q.and(...CALENDAR_OPERATION_KINDS.map(kind => q.neq(q.field("payload.kind"), kind))))
-      : operationQuery.filter(q => q.or(...visibleKinds.map(kind => q.eq(q.field("payload.kind"), kind)))))
-      .paginate(args.paginationOpts);
+      : operationQuery.filter(q => q.or(...visibleKinds.map(kind => q.eq(q.field("payload.kind"), kind))));
+    const view = args.view ?? "all";
+    const scoped = view === "all" ? allowed : allowed.filter(q => {
+      const pending = q.or(q.eq(q.field("state"), "pending"), q.eq(q.field("state"), "claimed"), q.eq(q.field("state"), "submitted"));
+      return view === "pending" ? pending : q.not(pending);
+    });
+    const page = await scoped.paginate(args.paginationOpts);
     return {
       isDone: page.isDone,
       continueCursor: page.continueCursor,
@@ -1013,11 +1019,7 @@ export const authorizeSubmission = internalMutation({
       return reject("provider_authority");
     const resolved = await resolvedOperation(ctx, job, bound.integration);
     if (resolved.status !== "ready") return reject(resolved.code);
-    const actor = await resolveClubSubject(
-      ctx.db,
-      job.communityProfileId,
-      job.actor,
-    );
+    const actor = await resolveStoredClubAuthority(ctx.db, job.communityProfileId, job.actor, job.adminModeActivationId);
     const roles = await activeClubRoles(ctx.db, job.communityProfileId);
     const allowedRoles = roles
       .filter((r) => actor.roleIds.includes(r._id))

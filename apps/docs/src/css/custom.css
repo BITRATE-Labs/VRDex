@@ -76,30 +76,73 @@
   box-shadow: 0 16px 36px rgba(46, 71, 141, 0.22);
 }
 
-.hero--primary .button-group {
-  gap: 0.9rem;
+.docs-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
 }
 
-.hero--primary .button-group .button {
-  margin: 0;
-}
-
-.hero--primary .button--outline.button--secondary {
+.hero--primary .docs-hero-actions .button.button--outline.button--secondary {
   --ifm-button-background-color: rgba(255, 255, 255, 0.04);
   --ifm-button-border-color: rgba(225, 232, 255, 0.78);
-  --ifm-button-color: #edf2ff;
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+  color: #edf2ff;
 }
 
-.hero--primary .button--outline.button--secondary:hover {
+.hero--primary .docs-hero-actions .button.button--outline.button--secondary:hover {
   --ifm-button-background-color: rgba(185, 195, 255, 0.15);
   --ifm-button-border-color: #c9b8ff;
-  --ifm-button-color: #ffffff;
+  color: #ffffff;
+}
+
+.docs-hero-actions .button:focus-visible {
+  outline: 2px solid #edf2ff;
+  outline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .hero--primary:has(.docs-hero-actions) {
+    padding-block: 2.5rem;
+  }
+
+  .hero--primary:has(.docs-hero-actions) .hero__title {
+    font-size: 2.5rem;
+    line-height: 1.15;
+  }
+
+  .hero--primary:has(.docs-hero-actions) .hero__subtitle {
+    font-size: 1.25rem;
+    line-height: 1.5;
+  }
+
+  .docs-hero-actions {
+    display: grid;
+    max-width: 16rem;
+  }
 }
 
 .markdown h2 {
   margin-top: 2.25rem;
+}
+
+@media (max-width: 996px) {
+  .docs-doc-id-developers\/public-api .theme-doc-markdown table th,
+  .docs-doc-id-developers\/public-api .theme-doc-markdown table td {
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    padding: 0.65rem 0.625rem;
+    text-align: start;
+    vertical-align: top;
+  }
+
+  .docs-doc-id-developers\/public-api .theme-doc-markdown table td:first-child > code:only-child {
+    background: none;
+    border: 0;
+    display: block;
+    padding: 0;
+    white-space: normal;
+  }
 }
 
 html[data-theme="dark"] {
@@ -130,6 +173,53 @@ html[data-theme="dark"] #__docusaurus,
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   box-shadow: 0 16px 44px rgba(3, 7, 18, 0.22);
+}
+
+/* The open fixed drawer must use the viewport as its containing block. */
+html[data-theme="dark"] .navbar.navbar-sidebar--show {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-theme="dark"] .navbar-sidebar {
+  background-color: var(--ifm-background-color);
+}
+
+.navbar-sidebar :is(.menu__link, .menu__caret, .navbar-sidebar__back, .navbar-sidebar__close) {
+  min-height: 44px;
+}
+
+.navbar-sidebar__item.menu {
+  scrollbar-color: var(--ifm-color-emphasis-500) transparent;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.navbar-sidebar .navbar-sidebar__back {
+  color: var(--ifm-color-content);
+}
+
+.navbar-sidebar .navbar-sidebar__close {
+  --ifm-color-emphasis-600: var(--ifm-color-content);
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+}
+
+.navbar-sidebar :is(.menu__link, .menu__caret, .navbar-sidebar__back, .navbar-sidebar__close):focus-visible {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: -2px;
+}
+
+.navbar-sidebar .menu__link[aria-current="page"] {
+  background-color: color-mix(in srgb, var(--ifm-color-primary) 14%, var(--ifm-background-color));
+  border-inline-start: 3px solid var(--ifm-color-primary);
+  font-weight: 700;
+  padding-inline-start: calc(var(--ifm-menu-link-padding-horizontal) - 3px);
+}
+
+[data-theme="light"] .navbar-sidebar .menu__link[aria-current="page"] {
+  color: var(--ifm-color-primary-darkest);
 }
 
 [data-theme="dark"] .footer,
@@ -171,11 +261,29 @@ html[data-theme="dark"] #__docusaurus,
 }
 
 .docs-lanes .row {
-  gap: 1rem 0;
+  display: grid;
+  gap: 1rem;
+  margin-inline: 0;
+}
+
+.docs-lanes .row > .docs-lane {
+  max-width: none;
+}
+
+@media (min-width: 997px) {
+  .docs-lanes .row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .docs-lane {
+  background: var(--ifm-background-surface-color);
+  border: 1px solid var(--ifm-color-emphasis-300);
   border-radius: 1.15rem;
+  box-shadow: var(--ifm-global-shadow-lw);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   padding: 1.35rem;
 }
 
@@ -185,9 +293,135 @@ html[data-theme="dark"] #__docusaurus,
 
 .docs-lane p {
   color: var(--ifm-color-content-secondary);
+  margin-block-end: 0.5rem;
+}
+
+.docs-lane a {
+  align-items: center;
+  color: var(--ifm-color-primary-darkest);
+  display: inline-flex;
+  font-weight: 700;
+  margin-block-start: auto;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.docs-lane a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
 }
 
 [data-theme="dark"] .docs-lane a {
   color: #c9b8ff;
-  font-weight: 700;
+}
+
+/* The SearchPage theme owns ranking and result structure. Apply Docs tokens to its route. */
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper {
+  --vrdex-docs-search-link: var(--ifm-color-primary-darkest);
+}
+
+html[data-theme="dark"][class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper {
+  --vrdex-docs-search-link: var(--ifm-link-color);
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper .container {
+  max-width: 52rem;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper h1 {
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  line-height: 1.15;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper input[type="search"] {
+  min-height: 44px;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper :is(a, input):focus-visible {
+  outline: 2px solid var(--vrdex-docs-search-link);
+  outline-offset: 2px;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article {
+  --vrdex-docs-search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z'/%3E%3Cpath d='M14 2v6h6M8 13h8m-8 4h8'/%3E%3C/svg%3E");
+  --vrdex-docs-search-gutter: 1.75rem;
+  border-color: var(--ifm-color-emphasis-300);
+  padding-block: 0.875rem;
+  padding-inline-start: var(--vrdex-docs-search-gutter);
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article[data-docs-search-destination="section"] {
+  --vrdex-docs-search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 9h16M4 15h16M10 3 8 21m8-18-2 18'/%3E%3C/svg%3E");
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article h2 {
+  font-size: clamp(1.1875rem, 2.5vw, 1.375rem);
+  font-weight: 750;
+  line-height: 1.3;
+  position: relative;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article h2::before {
+  background-color: var(--vrdex-docs-search-link);
+  block-size: 1.125rem;
+  content: "";
+  inline-size: 1.125rem;
+  inset-block-start: 0.13em;
+  inset-inline-start: calc(-1 * var(--vrdex-docs-search-gutter));
+  mask: var(--vrdex-docs-search-glyph) center / contain no-repeat;
+  position: absolute;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article[data-docs-search-destination="section"] h2 {
+  font-size: clamp(1.0625rem, 2vw, 1.125rem);
+  font-weight: 600;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article h2 a {
+  color: var(--vrdex-docs-search-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--vrdex-docs-search-link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article mark {
+  background: color-mix(in srgb, var(--vrdex-docs-search-link) 16%, transparent);
+  border-radius: 0.14em;
+  color: inherit;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article h2 mark {
+  background: transparent;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper [class^="searchResultItemPath_"] {
+  color: var(--ifm-color-content);
+  margin: 0 0 0.2rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper [class^="searchResultItemSummary_"] {
+  font-style: normal;
+  line-height: 1.45;
+  margin-block-start: 0.3rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 576px) {
+  html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article {
+    --vrdex-docs-search-gutter: 1.375rem;
+    padding-block: 0.75rem;
+  }
+
+  html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper article h2::before {
+    block-size: 1rem;
+    inline-size: 1rem;
+  }
+
+  html[class~="plugin-@easyops-cn/docusaurus-search-local"] .main-wrapper [class^="searchResultItemSummary_"] {
+    font-size: 0.9375rem;
+  }
 }

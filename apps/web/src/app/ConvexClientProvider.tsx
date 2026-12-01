@@ -8,7 +8,7 @@ import {
   useMutation,
   useQuery,
 } from "convex/react";
-import { ConvexProviderWithClerk } from "convex/react-clerk";
+import { convexClerkTokenOptions } from "@/lib/convex-clerk-token";
 import {
   useCallback,
   useEffect,
@@ -151,6 +151,24 @@ function useUnauthenticated() {
   );
 }
 
+function useConfiguredClerkAuth() {
+  const { isLoaded, isSignedIn, getToken, sessionId, sessionClaims } = useAuth();
+  const template = convexClerkTokenOptions(sessionClaims).template;
+  const fetchAccessToken = useCallback(async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+    if (!sessionId) return null;
+    try {
+      return await getToken({ template, skipCache: forceRefreshToken });
+    } catch {
+      return null;
+    }
+  }, [getToken, sessionId, template]);
+  return useMemo(() => ({
+    isLoading: !isLoaded,
+    isAuthenticated: isSignedIn ?? false,
+    fetchAccessToken,
+  }), [isLoaded, isSignedIn, fetchAccessToken]);
+}
+
 export function ConvexClientProvider({ children }: { children: ReactNode }) {
   if (!convex) {
     return children;
@@ -165,8 +183,8 @@ export function ConvexClientProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+    <ConvexProviderWithAuth client={convex} useAuth={useConfiguredClerkAuth}>
       <ProvisionedChildren>{children}</ProvisionedChildren>
-    </ConvexProviderWithClerk>
+    </ConvexProviderWithAuth>
   );
 }

@@ -16,6 +16,7 @@ const worker = (name: string) =>
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/events.ts": loadEventsWithFixtureCapacity,
+  "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
   "../../convex/eventMediaSources.ts": () =>
     import("../../convex/eventMediaSources"),
   "../../convex/eventMediaControlMigration.ts": () =>
@@ -544,6 +545,29 @@ for (const phase of ["preparing", "promoting"] as const)
       await f.take("retry");
     }
   });
+it("ending Admin mode fences a still-preparing switch", async (test) => {
+  test.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const f = await controlFixture();
+  const subject = newClerkUserId();
+  await f.t.run(async ({ db }) => {
+    const now = Date.now();
+    const userId = await db.insert("users", { clerkUserId: subject, email: "admin@example.test" });
+    await db.insert("accountFeatureGrants", {
+      userId, state: "active", feature: "super_admin", grantedAt: now, updatedAt: now,
+      grantedBy: { issuer: "test", subject: "operator", tokenIdentifier: "test|operator" },
+    });
+  });
+  const admin = f.t.withIdentity({ subject, sid: "sess_control", emailVerified: true, issuer: "test", tokenIdentifier: `test|${subject}` });
+  await admin.mutation(api.adminMode.setEnabled, { enabled: true });
+  const command = await admin.mutation(api.events.queueEventMediaCommand, {
+    currentSlug: f.event.slug, type: "switch_source", targetSourceKey: "source_a", idempotencyKey: "admin-take",
+  });
+  assert.equal((await f.begin(command.commandId)).kind, "ok");
+  await admin.mutation(api.adminMode.setEnabled, { enabled: false });
+  assert.deepEqual(await f.promote(command.commandId), { kind: "failed", reason: "actor_revoked" });
+  assert.equal((await f.receipt(f.args.sessionId)).committedIntent.kind, "automatic");
+});
+
 for (const authority of ["owner", "delegate"] as const)
   for (const committed of [false, true])
     it(`${authority} revocation ${committed ? "after" : "before"} promotion`, async () => {

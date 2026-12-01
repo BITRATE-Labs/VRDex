@@ -244,7 +244,7 @@ export function ProfileVrcdnStreams({
           <section
             aria-label={compactLinks ? "Links" : undefined}
             className={cn(
-              compactLinks ? "px-4 pb-4 sm:px-6" : "py-8",
+              compactLinks ? "px-4 pb-4 max-sm:px-[16px] sm:px-6 lg:pb-0" : "py-8",
               compactMobileSpacing && "max-sm:py-4",
               linksHeadingId && "max-sm:pt-3",
               compactPhoneTransitions && "max-sm:pb-4",
@@ -258,7 +258,7 @@ export function ProfileVrcdnStreams({
               ) : <SectionHeading>Links</SectionHeading>
             ) : null}
             <div className={cn(
-              compactLinks ? "grid" : "mt-5 grid gap-3 sm:grid-cols-2",
+              compactLinks ? cn(styles.compactLinkGrid, "lg:justify-items-end") : "mt-5 grid gap-3 sm:grid-cols-2",
               compactMobileSpacing && "max-sm:mt-3",
               linksHeadingId && "max-sm:mt-2 max-sm:gap-2",
             )}>
@@ -273,14 +273,20 @@ export function ProfileVrcdnStreams({
                     className={cn(
                       buttonVariants({ variant: compactLinks ? "primary" : "secondary" }),
                       linkCardClassName,
-                      compactLinks && "min-h-12 rounded-control border border-transparent px-3 py-2",
+                      compactLinks && "min-h-12 rounded-control border border-transparent px-3 py-2 sm:w-fit sm:max-w-full max-sm:min-h-[48px] max-sm:gap-[12px] max-sm:px-[12px] max-sm:py-[8px]",
                     )}
                     href={link.href}
                     key={link.key}
                     rel="noreferrer"
                     target="_blank"
                   >
-                    <span aria-hidden="true" className={cn(profileLinkIconClassName, vrchat ? "[&>svg]:size-10" : "[&>svg]:size-6", compactLinks && "size-8 [&>svg]:size-8")}>
+                    <span aria-hidden="true" className={cn(
+                      profileLinkIconClassName,
+                      vrchat ? "[&>svg]:size-10" : "[&>svg]:size-6",
+                      compactLinks && "size-8 [&>svg]:size-8 max-sm:size-[32px] max-sm:[&>svg]:size-[32px]",
+                      compactLinks && link.kind === "vrchat_group" && styles.vrchatGroupMark,
+                      compactLinks && link.kind === "vrchat_group" && !link.artworkUrl && "lg:hidden",
+                    )}>
                       {link.kind && link.artworkUrl ? <ProfileDestinationArtwork kind={link.kind} src={link.artworkUrl} /> : <LinkTypeIcon type={link.kind === "discord_guild" ? "discord" : vrchat ? "vrchat_profile" : link.type ?? "website"} />}
                     </span>
                     <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", compactLinks && "[&_.text-muted]:text-inherit")}>
@@ -289,7 +295,7 @@ export function ProfileVrcdnStreams({
                       {link.live ? <span className="mt-0.5 block text-xs font-normal text-success">Live now</span> : null}
                       {link.verifiedAt !== undefined ? <ConnectionVerification at={link.verifiedAt} group={link.kind === "vrchat_group"} /> : !service ? <span className="mt-0.5 block text-xs font-normal text-muted">{destination}</span> : null}
                     </span>
-                    <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+                    <ExternalLink aria-hidden="true" className={cn("size-4 shrink-0", compactLinks && "max-sm:size-[16px]")} />
                   </a>
                 );
               })}
@@ -326,7 +332,7 @@ export function ProfileVrcdnStreams({
             const showPlayer = claimable && (
               live || lifecycle?.status === "pending_offline" || playbackActive || retained?.streamId === streamId
             );
-            const title = streams.length > 1 ? `${label} ${streamId}` : label;
+            const title = streams.length > 1 ? `${label} · ${streamId}` : label;
             const copyContext = streams.length > 1 ? title : undefined;
 
             return (

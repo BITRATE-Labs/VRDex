@@ -1,7 +1,8 @@
 import { fetchQuery } from "convex/nextjs";
 import { notFound, redirect } from "next/navigation";
 import { api } from "@convex-generated-api";
-import { convexAuthToken, signInPath } from "@/lib/server/auth";
+import { AdminModeControl } from "@/components/ui/admin-mode-control";
+import { canEnableAdminMode, convexAuthToken, signInPath } from "@/lib/server/auth";
 import { fetchPublicEventBySlug } from "@/convex/server";
 import { EventOperatorView } from "../../../../_components/event-operator-view";
 
@@ -23,6 +24,9 @@ export default async function EventOperatePage({
       { token },
     );
   } catch {
+    if (await canEnableAdminMode(token)) {
+      return <section className="space-y-4"><h1 className="text-2xl font-semibold">Broadcast</h1><AdminModeControl placement="gate" /></section>;
+    }
     notFound();
   }
   if (status.eventPath !== `/${slug}/events/${eventSlug}`)

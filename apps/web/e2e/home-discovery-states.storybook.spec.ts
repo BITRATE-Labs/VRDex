@@ -71,7 +71,7 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
       const artwork = page.locator('#discovery-clubs-rail [class*="clubArtwork_"]').first();
       await expect(artwork).toBeVisible();
       const bounds = (await artwork.boundingBox())!;
-      expect(bounds.height).toBeCloseTo(bounds.width * 3 / 4, 0);
+      expect(bounds.height).toBeCloseTo(bounds.width, 0);
     }
   }
 });
@@ -127,6 +127,9 @@ for (const state of [
       page.getByRole("heading", { name: "Discover", exact: true }),
     ).toBeVisible();
     await waitForVisualReady(page);
+    if (state === "loading") {
+      await expect(page.getByRole("status").getByText("Loading", { exact: true })).toBeVisible();
+    }
     if (!isMobile && state === "one-event-two-clubs") {
       const event = page.getByRole("link", { name: "Open ORBIT", exact: true });
       const clubs = page.getByTestId("discovery-club-card");

@@ -136,7 +136,13 @@ const useFixtureAuth = () => ({ isLoading: false, isAuthenticated: true, fetchAc
 /** The whole editor without demoMode: the flag reads on and each mutation is recorded. `?fail=1` refuses the first series create. */
 function connectedEditorClient(fail: boolean) {
   let refuseSeriesCreate = fail;
-  return {
+  let editAccess = true;
+  const listeners = new Set<() => void>();
+  const client = {
+    revokeEditAccess() {
+      editAccess = false;
+      for (const notify of listeners) notify();
+    },
     setAuth(_fetch: unknown, onChange: (authenticated: boolean) => void) { onChange(true); },
     clearAuth() {},
     async query(query: FunctionReference<"query">) {
@@ -145,7 +151,22 @@ function connectedEditorClient(fail: boolean) {
         : null;
     },
     watchQuery(query: FunctionReference<"query">) {
-      return { localQueryResult: () => getFunctionName(query) === "eventSeries:isEnabled" ? true : undefined, onUpdate: () => () => {}, journal: () => undefined };
+      const name = getFunctionName(query);
+      return {
+        localQueryResult() {
+          if (name === "eventSeries:isEnabled") return true;
+          if (name === "adminMode:status") return { available: true, expiresAt: null };
+          if (!editAccess && ["events:listEventAudit", "events:getEventMediaControlStatus", "events:listVrcdnOutputAccounts"].includes(name)) {
+            throw new Error("Event edit access ended.");
+          }
+          return undefined;
+        },
+        onUpdate(notify: () => void) {
+          listeners.add(notify);
+          return () => listeners.delete(notify);
+        },
+        journal: () => undefined,
+      };
     },
     async mutation(mutation: FunctionReference<"mutation">, args: unknown) {
       const name = getFunctionName(mutation);
@@ -157,7 +178,18 @@ function connectedEditorClient(fail: boolean) {
       }
       return { slug: "harbor-night", eventPath: "/playwright/event-editor" };
     },
-  } as unknown as ConvexReactClient;
+  };
+  return client as unknown as ConvexReactClient & { revokeEditAccess: () => void };
+}
+
+export function EventEditorRevocationPreview() {
+  const [client] = useState(() => connectedEditorClient(false));
+  return (
+    <ConvexProviderWithAuth client={client} useAuth={useFixtureAuth}>
+      <button type="button" onClick={client.revokeEditAccess}>Revoke edit access</button>
+      <EventEditorPage communityName="Afterglow" communitySlug="afterglow" event={previewEvent} />
+    </ConvexProviderWithAuth>
+  );
 }
 
 export function EventEditorPreview({ connected = false, fail = false }: { connected?: boolean; fail?: boolean }) {

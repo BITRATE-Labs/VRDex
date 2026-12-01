@@ -144,6 +144,8 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   await expect(localStart).toHaveAttribute("datetime", "2026-06-15T02:00:00.000Z");
   await expect(localStart.locator("span").last()).toHaveCSS("white-space", "nowrap");
 
+  await expect(heading).toBeVisible();
+  await expect(addEvent).toBeVisible();
   const [headingBounds, actionBounds] = await Promise.all([heading.boundingBox(), addEvent.boundingBox()]);
   if (!headingBounds || !actionBounds) throw new Error("Missing Discovery event header bounds");
   expect(actionBounds.height).toBeGreaterThanOrEqual(44);
@@ -178,8 +180,8 @@ test("mobile discovery jumps to the directory without hiding the heading", async
   const header = page.getByRole("banner");
   const firstProfile = heading.locator("..").getByRole("link").first();
 
-  await communities.focus();
-  await page.keyboard.press("Enter");
+  await expect(firstProfile).toBeVisible();
+  await communities.press("Enter");
   await expect(page).toHaveURL(/#communities$/);
   await expect(heading).toBeFocused();
   await expect(heading).toBeInViewport();
@@ -884,7 +886,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     const shortcutStatus = page.getByRole("navigation", { name: "Profile sections" }).getByText("Live now", { exact: true });
     const player = page.getByRole("button", { name: "Play VRCDN" });
     const preview = page.getByRole("link", { name: "Open preview" });
@@ -893,7 +895,7 @@ test.describe("fixture lookup smoke", () => {
     await expect(preview).toHaveCount(0);
     await waitForVisualReady(page);
     const copyPosition = () => vrcdnBlock.evaluate((block) => {
-      const link = block.querySelector('button[aria-label="Copy Quest for VRCDN dj-aurora"]')!;
+      const link = block.querySelector('button[aria-label="Copy Quest for VRCDN · dj-aurora"]')!;
       const linkRect = link.getBoundingClientRect();
       const blockRect = block.getBoundingClientRect();
       return { x: linkRect.x - blockRect.x, y: linkRect.y - blockRect.y,
@@ -922,7 +924,7 @@ test.describe("fixture lookup smoke", () => {
     await expect(player).toHaveCount(0);
     await expect(vrcdnBlock.getByText("Live now", { exact: true })).toHaveCount(0);
     await expect(shortcutStatus).toBeHidden();
-    await expect(vrcdnBlock.getByRole("button", { name: "Copy Quest for VRCDN dj-aurora", exact: true })).toBeVisible();
+    await expect(vrcdnBlock.getByRole("button", { name: "Copy Quest for VRCDN · dj-aurora", exact: true })).toBeVisible();
     expect(await copyPosition()).toEqual(copyBefore);
   });
 
@@ -976,7 +978,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     const player = page.getByRole("button", { name: "Play VRCDN" });
     await expect(player).toBeVisible();
     await player.click();
@@ -1025,7 +1027,7 @@ test.describe("fixture lookup smoke", () => {
     });
 
     await page.goto("/playwright-dj-aurora");
-    const vrcdnBlock = page.getByRole("region", { name: "VRCDN dj-aurora", exact: true });
+    const vrcdnBlock = page.getByRole("region", { name: "VRCDN · dj-aurora", exact: true });
     await expect.poll(() => attempts).toBe(1);
     const player = page.getByRole("button", { name: "Play VRCDN" });
     await player.click();
@@ -1449,4 +1451,153 @@ test.describe("fixture lookup smoke", () => {
     await expect(summaryRow).toBeVisible();
     await expect(summaryRow.locator(".text-sm")).toHaveText("BASICBIT");
   });
+});
+
+test("public OAuth failure groups the status and documented recovery", async ({ page }) => {
+  const authorizationCodeDocs = "https://docs.vrdex.net/docs/developers/api-auth#authorization-code-with-pkce";
+  for (const [query, message, docsHref] of [
+    ["?problem=invalid_request", "response_type, client_id, redirect_uri, scope, resource, and an S256 PKCE code challenge are required.", authorizationCodeDocs],
+    ["", "The OAuth consent transaction is invalid or expired.", authorizationCodeDocs],
+    ["?problem=invalid_client", "This OAuth client cannot use the requested redirect URI, resource, or scopes.", "/developers/api"],
+  ]) {
+    expect((await page.goto("/oauth/authorize/review" + query))?.status()).toBe(200);
+    const main = page.getByRole("main");
+    const card = main.getByRole("region", { name: "Authorization request failed" });
+    const heading = card.getByRole("heading", { level: 1, name: "Authorization request failed", exact: true });
+    const status = card.getByText(message, { exact: true });
+    const recovery = card.getByRole("link", { name: "API docs", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(status).toBeVisible();
+    await expect(recovery).toHaveAttribute("href", docsHref);
+    if (docsHref === authorizationCodeDocs) await expect(recovery).toHaveAttribute("referrerpolicy", "no-referrer");
+    await expect(recovery).toBeVisible();
+    const [titleBox, statusBox, linkBox] = await Promise.all([
+      heading.boundingBox(), status.boundingBox(), recovery.boundingBox(),
+    ]);
+    if (!titleBox || !statusBox || !linkBox) throw new Error("Expected all OAuth problem card elements");
+    expect(titleBox.y + titleBox.height).toBeLessThanOrEqual(statusBox.y);
+    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(linkBox.y);
+  }
+});
+
+test("VRDex Time sign-in keeps the visitor's return path", async ({ page }) => {
+  test.skip(isHostedRun, "The signed-out Time surface is tested with the local Convex binding.");
+  expect((await page.goto("/time"))?.status()).toBe(200);
+  const main = page.getByRole("main");
+  const gate = main.getByRole("region", { name: "VRDex Time", exact: true });
+  const heading = gate.getByRole("heading", { level: 1, name: "VRDex Time", exact: true });
+  await expect(heading).toBeVisible();
+  await expect(gate.getByText(/Turn phrases like/)).toContainText("next Friday at 8");
+  const signIn = gate.getByRole("link", { name: "Sign in", exact: true });
+  await expect(signIn).toHaveAttribute("href", "/sign-in?returnTo=%2Ftime");
+  const box = await signIn.boundingBox();
+  if (!box) throw new Error("Expected a visible Time sign-in action");
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await signIn.click();
+  await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Ftime$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in", exact: true })).toBeVisible();
+});
+
+test("public API reference puts endpoints in the first phone viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  expect((await page.goto("/developers/api"))?.status()).toBe(200);
+  const main = page.getByRole("main");
+  const directory = main.getByRole("region", { name: "Endpoints" });
+  const filter = directory.getByRole("searchbox", { name: "Filter endpoints" });
+  const operations = directory.getByRole("list", { name: "Operations" });
+  const rows = operations.locator(":scope > li");
+  const firstEndpoint = rows.first().locator("code");
+  const tags = directory.locator("summary").filter({ hasText: /^Tags$/ });
+  const tools = directory.locator("summary").filter({ hasText: /^API tools$/ });
+  await expect(main.getByRole("heading", { name: "VRDex Public API", exact: true, level: 1 })).toBeVisible();
+  await expect(filter).toBeVisible();
+  await expect(rows.nth(3)).toBeInViewport({ ratio: 1 });
+  const total = await rows.count();
+  expect(total).toBeGreaterThan(1);
+  await expect(directory.getByRole("status")).toHaveText(`${total} operations`);
+
+  const utilityPosition = await tools.boundingBox();
+  expect(utilityPosition).not.toBeNull();
+  await filter.fill("gET   cLaImS");
+  await expect(directory.getByRole("status")).toHaveText("1 operation");
+  expect(await tools.boundingBox()).toEqual(utilityPosition);
+  expect(await firstEndpoint.evaluate((endpoint) => {
+    const range = document.createRange();
+    range.selectNodeContents(endpoint);
+    return range.toString();
+  })).toBe("/api/v0/claims/{slug}/status");
+  await filter.fill("");
+  await expect(rows).toHaveCount(total);
+
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: width === 320 ? 760 : 900 });
+    await expect(firstEndpoint).toBeInViewport();
+    const box = await firstEndpoint.boundingBox();
+    if (!box) throw new Error("Expected a visible endpoint");
+    expect(box.y).toBeLessThan(width === 320 ? 350 : 330);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+
+  const endpointBeforeOpening = await firstEndpoint.boundingBox();
+  await tags.press("Enter");
+  await expect(tags.locator("..")).toHaveAttribute("open", "");
+  await expect(tags.locator("..").getByText("Events", { exact: true })).toBeVisible();
+  expect((await firstEndpoint.boundingBox())?.y).toBe(endpointBeforeOpening?.y);
+
+  await tools.press("Enter");
+  await expect(tags.locator("..")).not.toHaveAttribute("open", "");
+  const actions = directory.getByRole("navigation", { name: "API tools" });
+  for (const [name, href] of [
+    ["OpenAPI JSON", "/api/v0/openapi.json"],
+    ["OpenAPI YAML", "/api/v0/openapi.yaml"],
+    ["Developer tokens", "/developers/tokens"],
+    ["OAuth apps", "/developers/apps"],
+  ]) {
+    const link = actions.getByRole("link", { name, exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", href);
+    expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await tools.press("Enter");
+  await expect(actions).toBeHidden();
+
+  for (const [value, path] of [
+    ["gET   cLaImS", "/api/v0/claims/{slug}/status"],
+    ["public claim and trust", "/api/v0/claims/{slug}/status"],
+    ["eVenTs", "/api/v0/worlds/{slug}/events"],
+  ]) {
+    await filter.fill(value);
+    await expect(operations.getByText(path, { exact: true })).toBeVisible();
+    await expect.poll(() => rows.count()).toBeLessThan(total);
+    const count = await rows.count();
+    await expect(directory.getByRole("status")).toHaveText(`${count} ${count === 1 ? "operation" : "operations"}`);
+  }
+
+  await filter.fill("no-endpoint-should-match");
+  await expect(rows).toHaveCount(0);
+  await expect(directory.getByRole("status")).toHaveText("0 operations");
+  await expect(directory.getByText("No results", { exact: true })).toBeVisible();
+  await directory.getByRole("button", { name: "Reset", exact: true }).press("Enter");
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue("");
+  await expect(rows).toHaveCount(total);
+});
+
+test("public API reference and exports remain available without JavaScript", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false, viewport: { width: 320, height: 760 } });
+  try {
+    const page = await context.newPage();
+    await page.goto("/developers/api");
+    const main = page.getByRole("main");
+    const rows = main.getByRole("list", { name: "Operations" }).locator(":scope > li");
+    await expect(main.getByRole("searchbox", { name: "Filter endpoints" })).toBeHidden();
+    expect(await rows.count()).toBeGreaterThan(1);
+    await expect(main.getByRole("status")).toHaveText(`${await rows.count()} operations`);
+    await expect(rows.first().locator("code")).toBeInViewport();
+    await main.locator("summary").filter({ hasText: /^API tools$/ }).press("Enter");
+    await expect(main.getByRole("link", { name: "OpenAPI JSON" })).toHaveAttribute("href", "/api/v0/openapi.json");
+    await expect(main.getByRole("link", { name: "OpenAPI YAML" })).toHaveAttribute("href", "/api/v0/openapi.yaml");
+  } finally {
+    await context.close();
+  }
 });

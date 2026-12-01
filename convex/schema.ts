@@ -745,12 +745,12 @@ export default defineSchema({
     .index("by_checkAt", ["checkAt"]),
   clubPeopleReferences: defineTable({
     personId: v.id("clubPeople"), integrationId: v.id("communityVrchatIntegrations"), source: peopleReferenceSource,
-    sourceKey: v.string(), subject: v.optional(clubSubject), expiresAt: v.number(), checkAt: v.number(),
+    sourceKey: v.string(), subject: v.optional(clubSubject), adminModeActivationId: v.optional(v.id("adminModeActivations")), expiresAt: v.number(), checkAt: v.number(),
   }).index("by_person_key", ["personId", "sourceKey"])
     .index("by_checkAt", ["checkAt"]),
   clubProviderReadRequests: defineTable({
     communityProfileId: v.id("profiles"), integrationId: v.id("communityVrchatIntegrations"),
-    subject: clubSubject, params: providerReadParams, requestKey: v.string(),
+    subject: clubSubject, adminModeActivationId: v.optional(v.id("adminModeActivations")), params: providerReadParams, requestKey: v.string(),
     epochStartedAt: v.number(), state: v.union(v.literal("pending"),v.literal("running"),v.literal("succeeded"),v.literal("failed")),
     createdAt: v.number(), expiresAt: v.number(),
     collectorAccountId: v.optional(v.id("collectorAccounts")), credentialGeneration: v.optional(v.number()),
@@ -799,6 +799,14 @@ export default defineSchema({
   // that still holds legacy rows**, and the migrations that would fix one are
   // deleted here too. `docs/backend/auth-sessions.md` pins the staged revision
   // to deploy first and gives the sequence.
+  adminModeActivations: defineTable({
+    userId: v.id("users"),
+    sessionId: v.string(),
+    grantId: v.id("accountFeatureGrants"),
+    startedAt: v.number(),
+    expiresAt: v.number(),
+    endedAt: v.optional(v.number()),
+  }).index("by_user_session_ended", ["userId", "sessionId", "endedAt"]),
   users: defineTable({
     clerkUserId: v.string(),
     eventOwnerMode: v.optional(v.object({
@@ -1232,7 +1240,7 @@ export default defineSchema({
     createdAt: v.number(), updatedAt: v.number(), expiresAt: v.number(),
   }).index("by_actor_updatedAt", ["actorUserId", "updatedAt"])
     .index("by_actor_expiresAt", ["actorUserId", "expiresAt"])
-    .index("by_actor_connector_expiresAt", ["actorUserId", "connectorId", "expiresAt"])
+    .index("by_actor_open_expiresAt", ["actorUserId", "connectorId", "publishedReceiptId", "resolvedAt", "expiresAt"])
     .index("by_connectorId_resolvedAt_expiresAt", ["connectorId", "resolvedAt", "expiresAt"])
     .index("by_expiresAt", ["expiresAt"]),
   eventContributionReceipts: defineTable({
@@ -1718,6 +1726,7 @@ export default defineSchema({
     payload:v.string(), commandId:v.id("eventMediaCommands"), createdAt:v.number(),
   }).index("by_scope_key",["eventId","sessionId","actorKey","key"]),
   eventMediaCommands: defineTable({
+    adminModeActivationId: v.optional(v.id("adminModeActivations")),
     controlTarget:v.optional(controlTargetValidator),
     priorIntent:v.optional(committedIntentValidator), priorIntentSequence:v.optional(v.number()),
     controlPhase:v.optional(v.union(v.literal("preparing"),v.literal("promoting"))),
@@ -1888,7 +1897,7 @@ export default defineSchema({
   communityDashboardPreferences: defineTable({
     communityProfileId:v.id("profiles"),scope:v.union(v.literal("club"),v.literal("personal")),subjectTokenIdentifier:v.string(),widgets:v.array(v.string()),rangeDays:v.union(v.literal(7),v.literal(30),v.literal(90)),updatedAt:v.number(),
   }).index("by_communityProfileId_scope_subject",["communityProfileId","scope","subjectTokenIdentifier"]),
-  clubOperations:defineTable({dependencyId:v.optional(v.id("clubOperations")),dependencyRevision:v.optional(v.number()),readyAt:v.number(),preflightAttempts:v.optional(v.number()),retryAt:v.optional(v.number()),communityProfileId:v.id("profiles"),integrationId:v.id("communityVrchatIntegrations"),epochStartedAt:v.number(),requestId:v.string(),batchId:v.string(),payload:clubOperationPayload,schedule:operationSchedule,eventId:v.optional(v.id("events")),dueAt:v.number(),actor:clubSubject,createdBy:clubSubject,revision:v.number(),state:operationState,claim:v.optional(v.object({nonce:v.string(),collectorAccountId:v.id("collectorAccounts"),credentialGeneration:v.number(),workerId:v.string(),fencingToken:v.number(),expiresAt:v.number()})),submittedAt:v.optional(v.number()),completedAt:v.optional(v.number()),code:v.optional(v.string()),result:v.optional(operationResult),createdAt:v.number(),updatedAt:v.number(),
+  clubOperations:defineTable({adminModeActivationId:v.optional(v.id("adminModeActivations")),dependencyId:v.optional(v.id("clubOperations")),dependencyRevision:v.optional(v.number()),readyAt:v.number(),preflightAttempts:v.optional(v.number()),retryAt:v.optional(v.number()),communityProfileId:v.id("profiles"),integrationId:v.id("communityVrchatIntegrations"),epochStartedAt:v.number(),requestId:v.string(),batchId:v.string(),payload:clubOperationPayload,schedule:operationSchedule,eventId:v.optional(v.id("events")),dueAt:v.number(),actor:clubSubject,createdBy:clubSubject,revision:v.number(),state:operationState,claim:v.optional(v.object({nonce:v.string(),collectorAccountId:v.id("collectorAccounts"),credentialGeneration:v.number(),workerId:v.string(),fencingToken:v.number(),expiresAt:v.number()})),submittedAt:v.optional(v.number()),completedAt:v.optional(v.number()),code:v.optional(v.string()),result:v.optional(operationResult),createdAt:v.number(),updatedAt:v.number(),
     // Set only on operations a VRChat calendar connector enqueued; terminal ones resume this sync job.
     connectorSync:v.optional(v.object({connectorId:v.id("eventConnectors"),jobId:v.id("eventSyncJobs")})),
   })
@@ -1915,7 +1924,7 @@ export default defineSchema({
     expiresAt: v.number(),
   }).index("by_key", ["key"]).index("by_expiresAt", ["expiresAt"]),
   communityStaffInvitations:defineTable({
-    communityProfileId:v.id("profiles"),tokenHash:v.string(),roleIds:v.array(v.id("communityRoles")),createdBySubject:clubSubject,
+    communityProfileId:v.id("profiles"),tokenHash:v.string(),roleIds:v.array(v.id("communityRoles")),createdBySubject:clubSubject,adminModeActivationId:v.optional(v.id("adminModeActivations")),
     createdAt:v.number(),expiresAt:v.number(),state:v.union(v.literal("pending"),v.literal("accepted"),v.literal("revoked"),v.literal("expired")),
     acceptedBySubject:v.optional(clubSubject),acceptedAt:v.optional(v.number()),revokedAt:v.optional(v.number()),revokedBySubject:v.optional(clubSubject),
   }).index("by_tokenHash",["tokenHash"]).index("by_communityProfileId_state",["communityProfileId","state"]),

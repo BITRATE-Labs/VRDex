@@ -4,7 +4,8 @@ test("staff membership graph marks founding and recent observation @storybook-vi
   await page.goto("/iframe.html?id=clubs-membership-milestones--range&viewMode=story");
   await expect(page.getByTestId("staff-group-founding-dot")).toBeVisible();
   await expect(page.getByTestId("staff-group-today-dot")).toBeVisible();
-  await expect(page.locator(".recharts-reference-line")).toHaveCount(1);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="3 4"]')).toHaveCount(1);
+  await expect(page.locator('.recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(1);
   await page.getByTestId("staff-group-founding-dot").hover();
   await expect(page.locator(".recharts-tooltip-wrapper").getByText(/Group founded/)).toBeVisible();
   await expect(page.locator(".recharts-tooltip-item-name")).toHaveText("member");

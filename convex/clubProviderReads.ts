@@ -13,7 +13,8 @@ import { internal } from "./_generated/api";
 import type { Id, Doc } from "./_generated/dataModel";
 import {
   resolveClubActor,
-  resolveClubSubject,
+  resolveBrowserClubAuthority,
+  resolveStoredClubAuthority,
   requireClubPermission,
   activeClubRoles,
 } from "./_clubAccess";
@@ -276,11 +277,7 @@ async function checkRequestActor(
   row: Doc<"clubProviderReadRequests">,
   integration: Doc<"communityVrchatIntegrations">,
 ) {
-  const actor = await resolveClubSubject(
-    ctx.db,
-    row.communityProfileId,
-    row.subject,
-  );
+  const actor = await resolveStoredClubAuthority(ctx.db, row.communityProfileId, row.subject, row.adminModeActivationId);
   const requirement = readRequirement(row.params.kind);
   requireClubPermission(actor, requirement.permission);
   if (
@@ -298,7 +295,7 @@ export const request = mutation({
   returns: v.id("clubProviderReadRequests"),
   handler: async (ctx, args) => {
     const params = checkedReadParams(args.params);
-    const actor = await resolveClubActor(ctx, args.communityProfileId);
+    const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, args.communityProfileId);
     const requirement = readRequirement(params.kind);
     requireClubPermission(actor, requirement.permission);
     if (!actor.subject) throw new Error("Sign in required.");
@@ -327,6 +324,7 @@ export const request = mutation({
       params,
       account._id,
       account.credentialGeneration,
+      ...(adminModeActivationId ? [adminModeActivationId] : []),
     ]);
     const existing = await ctx.db
       .query("clubProviderReadRequests")
@@ -361,6 +359,7 @@ export const request = mutation({
       communityProfileId: args.communityProfileId,
       integrationId: integration._id,
       subject: actor.subject,
+      adminModeActivationId,
       params,
       requestKey,
       epochStartedAt,

@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { chartGapSegments } from "@/lib/chart-gap-segments";
 
 export type ClubChartPoint = {
   at: number;
@@ -42,14 +43,17 @@ export function ClubChart({
   kind = "line",
   onSelect,
   showIsolatedPoints = false,
+  maxGapMs,
 }: {
   points: ClubChartPoint[];
   label: string;
   kind?: "bar" | "line";
   onSelect?: (at: number) => void;
   showIsolatedPoints?: boolean;
+  maxGapMs?: number;
 }) {
   const [table, setTable] = useState(false);
+  const gaps = kind === "line" && maxGapMs ? chartGapSegments(points, maxGapMs) : [];
   const founding = points.find((point) => point.founding);
   const firstAfterFounding = founding && points.find((point) => point.at > founding.at && point.value !== null);
   if (!points.some((point) => point.value !== null))
@@ -73,6 +77,7 @@ export function ClubChart({
               { x: founding.at, y: founding.value! },
               { x: firstAfterFounding.at, y: firstAfterFounding.value! },
             ]} stroke="var(--muted)" strokeWidth={2} strokeDasharray="3 4" /> : null}
+            {gaps.map(segment => <ReferenceLine key={segment[0].x} segment={segment} stroke="var(--accent)" strokeOpacity={0.65} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" />)}
             <XAxis
               dataKey="at"
               tickFormatter={(at: number) => points.find((point) => point.at === at)?.label ?? ""}
@@ -159,6 +164,7 @@ export function ClubChart({
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      {gaps.length ? <p className="mt-2 flex items-center gap-2 text-xs text-muted"><span aria-hidden="true" className="w-5 border-t-2 border-dotted border-muted" />Unobserved</p> : null}
       <Button
         size="sm"
         variant="ghost"

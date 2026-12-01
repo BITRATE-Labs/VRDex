@@ -17,6 +17,7 @@ export const M2 = "300000000000000002";
 export const SECRET = "s".repeat(40);
 
 export const modules = {
+  "../../convex/adminMode.ts": () => import("../../../convex/adminMode"),
   ...connectorModules,
   "../../convex/discordPersonalIntake.ts": () => import("../../../convex/discordPersonalIntake"),
   "../../convex/discordIntake.ts": () => import("../../../convex/discordIntake"),

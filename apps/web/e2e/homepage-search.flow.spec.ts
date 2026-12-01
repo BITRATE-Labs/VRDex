@@ -74,6 +74,117 @@ test("new Home submissions and old root bookmarks retain distinct destinations @
   await expect(page.getByRole("link", { name: "Website: basicbit.net", exact: true })).toBeVisible();
 });
 
+test("Home search keeps the hint and query readable at enlarged phone text size @flow @fixture", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 320, height: 568 });
+
+  for (const scale of [150, 200]) {
+    await page.goto("/");
+    await page.addStyleTag({ content: `html { font-size: ${scale}%; }` });
+    await waitForPublicSearchHydration(page);
+    await page.evaluate(() => document.fonts.ready);
+
+    const main = page.getByRole("main");
+    const input = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+    const submit = main.getByRole("button", { name: "Search VRDex", exact: true });
+    const textFits = () => input.evaluate((element: HTMLInputElement) => {
+      const css = getComputedStyle(element);
+      const available = element.clientWidth - parseFloat(css.paddingInlineStart) - parseFloat(css.paddingInlineEnd);
+      const context = document.createElement("canvas").getContext("2d");
+      if (!context) return false;
+      context.font = css.font;
+      return available >= context.measureText(element.value || element.placeholder).width;
+    });
+
+    await expect.poll(textFits).toBe(true);
+    await input.fill("District One");
+    await expect.poll(textFits).toBe(true);
+    const clear = main.getByRole("button", { name: "Clear search", exact: true });
+    const clearBounds = (await clear.boundingBox())!;
+    expect(Math.min(clearBounds.width, clearBounds.height)).toBeGreaterThanOrEqual(44);
+    await clear.tap();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("");
+    await expect.poll(textFits).toBe(true);
+
+    const suggestion = main.getByRole("option", { name: /Afterglow Social/ }).first();
+    const viewAll = main.getByRole("link", { name: "View all results", exact: true });
+    await expect(async () => {
+      await input.fill("");
+      await input.pressSequentially("Afterglow");
+      await expect(suggestion).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 10_000 });
+    const [option, field, trust, type] = await Promise.all([
+      suggestion.boundingBox(),
+      input.boundingBox(),
+      suggestion.getByText("Community submitted", { exact: true }).boundingBox(),
+      suggestion.getByText("Community", { exact: true }).boundingBox(),
+    ]);
+    if (scale === 150) {
+      const button = (await submit.boundingBox())!;
+      expect(option!.y).toBeGreaterThanOrEqual(button.y + button.height);
+      expect(Math.min(button.width, button.height)).toBeGreaterThanOrEqual(44);
+      expect(type!.y).toBeGreaterThanOrEqual(trust!.y + trust!.height);
+    } else {
+      await expect(submit).toBeHidden();
+      expect(option!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+      expect(trust!.y).toBeGreaterThanOrEqual(type!.y + type!.height);
+    }
+    await suggestion.tap({ trial: true });
+    await input.press("Tab");
+    await expect(clear).toBeFocused();
+    await clear.press("Tab");
+    await expect(viewAll).toBeFocused();
+    await viewAll.tap({ trial: true });
+    if (scale === 150) await submit.tap();
+    else await viewAll.tap();
+    await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Afterglow");
+    await expect(publicResultRow(page, "/playwright-afterglow-social")).toBeVisible();
+  }
+});
+
+test("Home keeps the first enlarged suggestion and View all results in view @flow @fixture", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const titles = ["District One", "District Two", "District Three", "District Four", "District Five"];
+  await page.route("**/search/suggest?**", (route) => route.fulfill({
+    json: {
+      results: titles.map((title) => {
+        const slug = title.toLowerCase().replace(" ", "-");
+        return { entityType: "profile", profileType: "community", routePath: "/" + slug, slug, title, trustLabel: "community_submitted" };
+      }),
+    },
+  }));
+  await page.goto("/");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await waitForPublicSearchHydration(page);
+  await page.evaluate(() => document.fonts.ready);
+
+  const main = page.getByRole("main");
+  const input = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  const options = main.getByRole("option");
+  const viewAll = main.getByRole("link", { name: "View all results", exact: true });
+  await input.fill("District");
+  await expect(options).toHaveCount(titles.length);
+  await expect(main.getByRole("button", { name: "Search VRDex", exact: true })).toBeHidden();
+  await expect(options.first()).toBeInViewport({ ratio: 1 });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => viewAll.evaluate((link) => {
+    const form = link.closest("form");
+    return Boolean(form && form.getBoundingClientRect().bottom >= link.getBoundingClientRect().bottom);
+  })).toBe(true);
+
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(1)).toBeInViewport({ ratio: 1 });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+
+  await viewAll.tap();
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "District");
+});
+
 test("whitespace root query keeps Home and discovery reachable @flow @fixture", async ({ page }) => {
   await page.goto("/?q=%20%20%20");
   await expectHomePage(page);
@@ -146,6 +257,27 @@ test("Search identifies the applied query when the draft differs @flow @fixture"
   await expect(caption).toHaveCSS("position", "absolute");
 });
 
+test("Search category Enter keeps focus and the next category in tab order @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/search?q=Afterglow");
+  await waitForPublicSearchHydration(page);
+  const categories = page.getByRole("navigation", { name: "Entity type" });
+  const events = categories.getByRole("link", { name: "Events", exact: true });
+  const people = categories.getByRole("link", { name: "People", exact: true });
+
+  await events.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=Afterglow&type=event$/);
+  await expect(events).toHaveAttribute("aria-current", "page");
+  await expect(events).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(people).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=Afterglow&type=person$/);
+  await expect(people).toHaveAttribute("aria-current", "page");
+  await expect(people).toBeFocused();
+});
+
 test("Search recovers from empty Events with the same query and preserves history @flow @fixture", async ({ page }) => {
   await page.goto("/search");
   await waitForPublicSearchHydration(page);
@@ -212,7 +344,19 @@ for (const theme of ["light", "dark"] as const) {
       expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
       filterBounds.push(bounds);
     }
-    expect(Math.max(...filterBounds.map(({ y }) => y))).toBe(Math.min(...filterBounds.map(({ y }) => y)));
+    const categoryNav = main.getByRole("navigation", { name: "Entity type" });
+    const navBounds = (await categoryNav.boundingBox())!;
+    const columnGap = await categoryNav.evaluate(nav => parseFloat(getComputedStyle(nav).columnGap));
+    const requiredWidth = filterBounds.reduce((sum, bounds) => sum + bounds.width, 0) + columnGap * (filterBounds.length - 1);
+    if (requiredWidth <= navBounds.width) {
+      expect(Math.max(...filterBounds.map(({ y }) => y))).toBe(Math.min(...filterBounds.map(({ y }) => y)));
+    }
+    for (let i = 1; i < filterBounds.length; i++) {
+      const previous = filterBounds[i - 1];
+      const current = filterBounds[i];
+      if (current.y === previous.y) expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width);
+      else expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height);
+    }
     await expect(page.getByText("No public results matched that search yet.", { exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     const edit = main.getByRole("link", { name: "Edit search", exact: true });
@@ -994,13 +1138,65 @@ test("Discovery search and category headings fit at enlarged phone text size @fl
     await expect(option).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 10_000 });
   await expect(input).toHaveValue("Aurora");
-  await expect.poll(async () => {
-    const [result, submitButton] = await Promise.all([option.boundingBox(), submit.boundingBox()]);
-    return Boolean(result && submitButton && result.y >= submitButton.y + submitButton.height);
-  }).toBe(true);
+  await expect(submit).toBeHidden();
   await option.tap({ trial: true });
-  await submit.tap();
+  await input.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Aurora");
+});
+
+test("Discovery keeps the enlarged query and first suggestion in view @flow @fixture", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route((url) => url.pathname === "/search/suggest" && url.searchParams.get("q") === "District One", (route) => route.fulfill({
+    json: {
+      results: [{
+        entityType: "profile",
+        profileType: "community",
+        routePath: "/playwright-afterglow-social",
+        slug: "playwright-afterglow-social",
+        title: "District One",
+        trustLabel: "community_submitted",
+      }],
+    },
+  }));
+  await page.goto("/discovery");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await waitForPublicSearchHydration(page);
+  await page.evaluate(() => document.fonts.ready);
+
+  const main = page.getByRole("main");
+  const input = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  await input.fill("District One");
+  await expect.poll(() => input.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement)) return false;
+    const css = getComputedStyle(element);
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (!canvas) return false;
+    canvas.font = css.font;
+    const available = element.clientWidth - parseFloat(css.paddingInlineStart) - parseFloat(css.paddingInlineEnd);
+    return available >= canvas.measureText(element.value).width;
+  })).toBe(true);
+
+  const option = main.getByRole("option", { name: /District One/ });
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await expect(option.getByText("Community submitted", { exact: true })).toBeInViewport({ ratio: 1 });
+  const submit = main.getByRole("button", { name: "Search VRDex", exact: true });
+  const viewAll = main.getByRole("link", { name: "View all results", exact: true });
+  await expect(viewAll).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeHidden();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+
+  await input.press("Escape");
+  await expect(viewAll).toBeHidden();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue("District One");
+
+  await input.fill("");
+  await input.fill("District One");
+  await expect(viewAll).toBeVisible();
+  await expect(option).toHaveAttribute("aria-selected", "false");
+  await input.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "District One");
 });
 
 test("Discovery Back restores the keyboard-activated result @flow @fixture", async ({ page }) => {

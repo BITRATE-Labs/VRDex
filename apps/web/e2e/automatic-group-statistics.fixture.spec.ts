@@ -12,6 +12,7 @@ test("public population preserves gaps, zero and actual pointer/keyboard observa
   await expect(page.getByText("0 people", { exact: true })).toBeVisible();
   const curve = page.locator('.population-history .recharts-line-curve');
   await expect(curve).toHaveCount(2);
+  await expect(page.locator('.population-history .recharts-reference-line line[stroke-dasharray="1 4"]')).toHaveCount(2);
   for (const path of await curve.all()) expect((await path.getAttribute("d"))?.match(/M/g)?.length).toBe(2);
   await page.getByRole("slider", { name: "Observation" }).focus();
   await page.keyboard.press("Home");

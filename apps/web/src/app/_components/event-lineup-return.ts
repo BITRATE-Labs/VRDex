@@ -165,6 +165,15 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
       };
       if (!poster || poster.complete) settle();
       else {
+        // Restore the row at its current height before the cold poster arrives.
+        if (captured) {
+          frame = requestAnimationFrame(() => {
+            if (signal.aborted || pendingReturn !== captured || !row.isConnected
+              || location.href !== entry.href || innerWidth !== entry.viewportWidth) return;
+            const shift = row.getBoundingClientRect().top - entry.top;
+            if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
+          });
+        }
         poster.addEventListener("load", settle, { once: true, signal });
         poster.addEventListener("error", fromLineup ? settle : finish, { once: true, signal });
       }

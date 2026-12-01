@@ -17,7 +17,8 @@ import {
   readClubVisibility,
   requireClubPermission,
   resolveClubActor,
-  resolveClubSubject,
+  resolveBrowserClubAuthority,
+  resolveStoredClubAuthority,
   type ClubActor,
 } from "./_clubAccess";
 import {
@@ -186,8 +187,8 @@ async function context(ctx: QueryCtx | MutationCtx, slug: string) {
     .unique();
   if (!community || community.profileType !== "community")
     throw new Error("Club not found.");
-  const actor = await resolveClubActor(ctx, community._id);
-  return { community, actor };
+  const authority = await resolveBrowserClubAuthority(ctx, community._id);
+  return { community, ...authority };
 }
 function owner(actor: ClubActor) {
   if (actor.kind !== "owner")
@@ -286,10 +287,11 @@ async function invitation(
     invite.roleIds.some((id) => !roles.some((r) => r._id === id))
   )
     return null;
-  const inviter = await resolveClubSubject(
+  const inviter = await resolveStoredClubAuthority(
     ctx.db,
     community._id,
     invite.createdBySubject,
+    invite.adminModeActivationId,
     (await activeBrowserSessionSubjectOrNull(ctx))?.subject.issuer ??
       process.env.CLERK_JWT_ISSUER_DOMAIN,
   );
@@ -608,7 +610,7 @@ export const createStaffInvitation = mutation({
     expiresAt: v.number(),
   }),
   handler: async (ctx, args) => {
-    const { community, actor } = await context(ctx, args.communitySlug);
+    const { community, actor, adminModeActivationId } = await context(ctx, args.communitySlug);
     const roles = await roleSet(ctx, community._id, args.roleIds);
     if (
       !args.roleIds.length ||
@@ -618,12 +620,14 @@ export const createStaffInvitation = mutation({
       throw new Error("You cannot invite these roles.");
     const { token, tokenHash } = await newInvitationToken(ctx);
     const createdAt = Date.now();
-    const expiresAt = createdAt + 7 * 86400_000;
+    const activation = adminModeActivationId ? await ctx.db.get(adminModeActivationId) : null;
+    const expiresAt = Math.min(createdAt + 7 * 86400_000, activation?.expiresAt ?? Infinity);
     const invitationId = await ctx.db.insert("communityStaffInvitations", {
       communityProfileId: community._id,
       tokenHash,
       roleIds: args.roleIds,
       createdBySubject: actor.subject,
+      adminModeActivationId,
       createdAt,
       expiresAt,
       state: "pending",

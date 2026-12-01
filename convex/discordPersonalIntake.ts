@@ -1,8 +1,9 @@
+import { getBrowserAdminMode } from "./adminMode";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireUser } from "./_identity";
-import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
+import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { EventIntakeUpdatePatchSchema, eventIntakeUpdatePatchValidator } from "./_eventConnectors";
 import { normalizeIntakePublication } from "./_eventContributionPreflight";
 import { sanitizeEventDraftInput } from "./_eventInputs";
@@ -11,7 +12,7 @@ import { correctionFields } from "./eventCorrections";
 import { enqueueEventSync } from "./_eventSync";
 import { recordEventAuditEvent, refreshEventArtworkSearch } from "./events";
 import { DISCORD_SNOWFLAKE, resolveDiscordUserId } from "./_discordIntake";
-import { attachIntakeArtwork, getActorIntakeDraft, resolvePersonalSubmission, saveIntakeDraft, EVENT_INTAKE_DRAFT_TTL_MS } from "./_eventIntake";
+import { attachIntakeArtwork, getActorIntakeDraft, publicIntakeCommunityBySlug, resolvePersonalSubmission, saveIntakeDraft, EVENT_INTAKE_DRAFT_TTL_MS } from "./_eventIntake";
 import { eventPathForRecord } from "./_eventPaths";
 import { EVENT_POSTER_MAX_BYTES, mergePersonalLineupSuggestions } from "../packages/api-contracts/src/event-intake";
 
@@ -84,9 +85,16 @@ export const getSubmission = query({
   args: { draftId: v.id("eventIntakeDrafts") },
   handler: async (ctx, args) => {
     const { userId } = await requireUser(ctx);
-    const { submission } = await ownSubmission(ctx, userId, args.draftId);
+    const { draft, submission } = await ownSubmission(ctx, userId, args.draftId);
+    let ownerCommunitySlug = submission.ownerCommunitySlug ?? null;
+    if (!ownerCommunitySlug && draft.fields.communitySlug) {
+      const session = await activeBrowserSessionSubjectOrNull(ctx);
+      if (session && await getBrowserAdminMode(ctx, session.userId)) {
+        ownerCommunitySlug = (await publicIntakeCommunityBySlug(ctx.db, draft.fields.communitySlug))?.slug ?? null;
+      }
+    }
     const status = submission.preparationStatus === "processing" && (submission.preparationExpiresAt ?? 0) <= Date.now() ? "failed" : submission.preparationStatus;
-    return { status, preparationExpiresAt: submission.preparationExpiresAt ?? null, ownerCommunitySlug: submission.ownerCommunitySlug ?? null, target: submission.reviewTarget ?? null, attachments: submission.attachments.map((item, index) => ({ id: item.id, url: item.url, label: `Poster ${index + 1}` })) };
+    return { status, preparationExpiresAt: submission.preparationExpiresAt ?? null, ownerCommunitySlug, target: submission.reviewTarget ?? null, attachments: submission.attachments.map((item, index) => ({ id: item.id, url: item.url, label: `Poster ${index + 1}` })) };
   },
 });
 
@@ -180,7 +188,7 @@ export const selectUpdateTarget = mutation({
       return { version };
     }
     const event = await ctx.db.get(args.eventId);
-    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id)) throw new Error("You do not have permission to update this event.");
+    if (!event || !await canUpdateEvent(ctx.db, event, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id)))) throw new Error("You do not have permission to update this event.");
     const baseline = await correctionFields(ctx.db, event);
     const createFields = submission.reviewTarget ? submission.reviewTarget.createFields ?? {} : { ...Object.fromEntries(Object.keys(baseline).map(key => [key, draft.fields[key as keyof typeof draft.fields] ?? null])), tentative: draft.fields.tentative ?? null };
     const imported = createFields.tentative;
@@ -214,11 +222,12 @@ export const publishReviewedDraft = mutation({
     const { draft } = await ownSubmission(ctx, user._id, args.draftId);
     if (draft.version !== args.expectedVersion) throw new ConvexError({ code: "VERSION_CONFLICT" });
     if (draft.artworkIntentSourceId || (draft.fields.posterSourceId && !draft.artworkAssetId)) throw new Error("ARTWORK_NOT_READY");
+    const adminMode = Boolean(await getBrowserAdminMode(ctx, user._id));
     let eventId: Id<"events">;
     const outcome = args.operation.kind === "owner_create" ? "published" as const : "updated" as const;
     if (args.operation.kind === "owner_create") {
       if (draft.fields.communitySlug !== args.operation.communitySlug) throw new Error("COMMUNITY_MISMATCH");
-      const community = await requireBrowserManagedCommunity(ctx.db, args.operation.communitySlug, subject, user._id);
+      const community = await requireBrowserManagedCommunity(ctx.db, args.operation.communitySlug, subject, user._id, adminMode);
       if (draft.fields.sourceUrl?.startsWith("https://discord.com/channels/")) throw new Error("PRIVATE_SOURCE_URL");
       const normalized = normalizeIntakePublication(draft.fields);
       const startAt = normalized.schedule.startAt;
@@ -229,11 +238,11 @@ export const publishReviewedDraft = mutation({
       eventId = created.eventId;
     } else {
       const target = await ctx.db.get(args.operation.eventId);
-      if (!target || !target.slug || !await canUpdateEvent(ctx.db, target, subject, user._id)) throw new Error("You do not have permission to update this event.");
+      if (!target || !target.slug || !await canUpdateEvent(ctx.db, target, subject, user._id, adminMode)) throw new Error("You do not have permission to update this event.");
       const patch = EventIntakeUpdatePatchSchema.parse(args.operation.patch);
       // Public source attribution is kept from the canonical event, never copied from the private import.
       if ("sourceUrl" in patch) throw new Error("PRIVATE_SOURCE_URL");
-      await patchCommunityEventFieldsAsStaffRecord(ctx, { actorUserId: user._id, slug: target.slug, expectedUpdatedAt: args.operation.expectedUpdatedAt, patch, preserveUnchangedLineup: true });
+      await patchCommunityEventFieldsAsStaffRecord(ctx, { actorUserId: user._id, slug: target.slug, expectedUpdatedAt: args.operation.expectedUpdatedAt, patch, preserveUnchangedLineup: true }, adminMode);
       eventId = target._id;
       if (args.operation.artwork === "remove") await ctx.db.patch(eventId, { posterImageUrl: undefined });
     }

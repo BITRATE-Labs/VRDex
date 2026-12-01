@@ -4,32 +4,35 @@ import { useCallback, useState } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { hasVisibleTransparency } from "@/lib/image-transparency";
 
 export function MediaPreviewImage({
   alt,
   className,
+  padTransparent = false,
   src,
 }: {
   alt: string;
   className?: string;
+  padTransparent?: boolean;
   src: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ src: string; transparent: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const failed = failedSrc === src;
-  const loaded = loadedSrc === src;
+  const loaded = preview?.src === src;
   const recordCompletedImage = useCallback((image: HTMLImageElement | null) => {
     if (!image?.complete) {
       return;
     }
 
     if (image.naturalWidth > 0) {
-      setLoadedSrc(src);
+      setPreview({ src, transparent: padTransparent && hasVisibleTransparency(image) });
     } else {
       setFailedSrc(src);
     }
-  }, [src]);
+  }, [padTransparent, src]);
 
   if (failed) {
     return (
@@ -40,7 +43,7 @@ export function MediaPreviewImage({
             className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "mt-3")}
             onClick={() => {
               setFailedSrc(null);
-              setLoadedSrc(null);
+              setPreview(null);
               setAttempt((value) => value + 1);
             }}
             type="button"
@@ -75,11 +78,11 @@ export function MediaPreviewImage({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         alt={alt}
-        className={cn(className, "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
+        className={cn(className, "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0", loaded && preview.transparent && "p-[7.5%]")}
         key={attempt}
         loading="lazy"
         onError={() => setFailedSrc(src)}
-        onLoad={() => setLoadedSrc(src)}
+        onLoad={event => recordCompletedImage(event.currentTarget)}
         ref={recordCompletedImage}
         src={src}
       />
