@@ -1,7 +1,9 @@
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, MutationCtx, QueryCtx } from "./_generated/server";
-import { resolveClubActor } from "./_clubAccess";
+import { activeBrowserSessionOrNull } from "./_browserSessionAuthority";
+import { resolveClubSubject } from "./_clubAccess";
+import { userAuthSubject } from "./_eventConnectors";
 import { readManagedIntegration } from "./_groupObservationPolicy";
 import { enabledClubFeatures } from "./_clubConnection";
 import { cancelPendingSchedule } from "./_eventSync";
@@ -21,10 +23,17 @@ export async function vrchatCalendarReadiness(db: DatabaseReader, communityProfi
   return { ready: true, integration };
 }
 
-// Owner or manage_events, as enqueueConnectorOperation requires: a super admin's standing would not carry to the jobs.
+// The connector keeps running after sign-out, so use the same club authority for setup and dispatch.
+export async function calendarConnectorSubject(db: DatabaseReader, communityProfileId: Id<"profiles">, userId: Id<"users">) {
+  const subject = await userAuthSubject(db, userId);
+  if (!subject) return null;
+  const actor = await resolveClubSubject(db, communityProfileId, subject);
+  return actor.kind === "owner" || actor.permissions.includes("manage_events") ? subject : null;
+}
+
 export async function canManageCalendarEvents(ctx: QueryCtx | MutationCtx, communityProfileId: Id<"profiles">): Promise<boolean> {
-  const actor = await resolveClubActor(ctx, communityProfileId);
-  return actor.kind === "owner" || actor.permissions.includes("manage_events");
+  const session = await activeBrowserSessionOrNull(ctx);
+  return Boolean(session && await calendarConnectorSubject(ctx.db, communityProfileId, session.userId));
 }
 
 // A terminal connector operation wakes the sync job waiting on it now instead of at the end of its wait.

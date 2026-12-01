@@ -16,7 +16,6 @@ import {
   resolveBrowserClubAuthority,
   resolveClubActor,
   resolveStoredClubAuthority,
-  resolveClubSubject,
   requireClubPermission,
   activeClubRoles,
   type ClubActor,
@@ -41,8 +40,7 @@ import {
   type OperationPayload,
 } from "./_clubOperations";
 import { operationResult } from "./_clubOperations";
-import { userAuthSubject } from "./_eventConnectors";
-import { vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
+import { calendarConnectorSubject, vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
 import { vrchatCalendarEnabled } from "./eventSyncKinds/vrchatCalendar";
 
 // A unique nonce prevents Convex from replaying a cached clock result when a
@@ -68,10 +66,8 @@ export async function enqueueConnectorOperation(ctx: MutationCtx, args: {
   connector: Doc<"eventConnectors">; payload: OperationPayload; syncJobId: Id<"eventSyncJobs">;
 }): Promise<{ operationId: Id<"clubOperations"> } | { refused: ConnectorOperationRefusal }> {
   const { connector, payload, syncJobId } = args;
-  const subject = await userAuthSubject(ctx.db, connector.authorityUserId);
-  const actor = subject ? await resolveClubSubject(ctx.db, connector.communityProfileId, subject) : null;
-  if (!subject || !actor || (actor.kind !== "owner" && !actor.permissions.includes("manage_events")))
-    return { refused: "staff_permission" };
+  const subject = await calendarConnectorSubject(ctx.db, connector.communityProfileId, connector.authorityUserId);
+  if (!subject) return { refused: "staff_permission" };
   const readiness = await vrchatCalendarReadiness(ctx.db, connector.communityProfileId);
   if (!readiness.ready)
     return { refused: readiness.code === "feature_disabled" ? "feature_disabled" : "integration_unavailable" };
