@@ -253,7 +253,12 @@ test('media CI configures HTTPS mirrors without weakening package verification',
  const installs = Object.values(workflow.jobs).flatMap(job => job.steps ?? []).filter(step => ['Install script media test prerequisites', 'Install backend media test prerequisites', 'Install FFmpeg'].includes(step.name));
  assert.equal(installs.length, 3);
  for (const step of installs) {
-  assert.equal(step['timeout-minutes'], 5);
+  const restreamInstall = step.name === 'Install FFmpeg';
+  assert.equal(step['timeout-minutes'], restreamInstall ? 8 : 5);
+  if (restreamInstall) {
+   assert.ok(step.run.startsWith('if command -v ffmpeg && command -v ffprobe; then exit 0; fi'));
+   assert.match(step.run, /apt-get install -y --no-install-recommends ffmpeg/);
+  }
   const mirror = step.run.indexOf('sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs');
   assert.ok(mirror >= 0 && mirror < step.run.indexOf('sudo apt-get update'));
   assert.doesNotMatch(step.run, /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
