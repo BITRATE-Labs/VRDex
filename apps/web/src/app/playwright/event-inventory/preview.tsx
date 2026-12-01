@@ -12,6 +12,7 @@ import { ManagedEventsPanel } from "@/app/account/events/managed-events-panel";
 import type { EventInventoryRow } from "@/app/account/events/event-inventory-list";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { SiteHeader } from "@/components/ui/site-header";
+import MyClubsPage from "@/app/account/communities/page";
 
 type InventoryArgs = FunctionArgs<typeof api.eventInventory.listPage>;
 type InventoryPage = FunctionReturnType<typeof api.eventInventory.listPage>;
@@ -152,6 +153,14 @@ function inventoryFixture(contributorOnly: boolean, failShortcuts: boolean, held
       return {
         localQueryResult() {
           if (name === "accounts:viewer") return viewer;
+          if (name === "profilePrivacy:listOwnedPrivacyProfilesForAccount") return contributorOnly ? [] : [
+            { ...community, profileType: "community" },
+            { slug: "aurora", displayName: "Aurora", profileType: "person" },
+          ];
+          if (name === "clubStaff:listStaffWorkspaces") return {
+            workspaces: contributorOnly ? [] : [community, { slug: "night-market", displayName: "Night Market" }],
+            hasMore: false,
+          };
           if (name === "adminMode:status") return superAdmin ? { available: true, expiresAt: adminModeExpiresAt } : null;
           if (name === "events:listManagedCommunities") {
             if (shortcutsUnavailable) throw new Error("Fixture community source failed");
@@ -199,8 +208,10 @@ export function EventInventoryPreview({ contributorOnly, held, session }: { cont
   const useInventoryFixtureAuth = () => useFixtureAuth(session);
   return fixture ? <ConvexProviderWithAuth client={fixture.client} useAuth={useInventoryFixtureAuth}>
     <div className="ph-no-capture" data-ph-no-capture>
-      {session === "navigation" || session === "admin-mode" ? <div data-testid="inventory-navigation"><SiteHeader /></div> : null}
-      <PageShell className="py-10"><PageContainer max="5xl"><AdminModeControl placement="account" /><ManagedEventsPanel /></PageContainer></PageShell>
+      {session === "navigation" || session === "admin-mode" || session === "clubs" ? <div data-testid="inventory-navigation"><SiteHeader /></div> : null}
+      {session === "clubs" ? <MyClubsPage /> : (
+        <PageShell className="py-10"><PageContainer max="5xl"><AdminModeControl placement="account" /><ManagedEventsPanel /></PageContainer></PageShell>
+      )}
     </div>
   </ConvexProviderWithAuth> : null;
 }

@@ -118,9 +118,9 @@ export function ClubWorkspaceView({
           </p>
           <Link
             className="mt-4 inline-block text-xs text-muted underline underline-offset-4"
-            href="/account"
+            href="/account/communities"
           >
-            All profiles
+            My clubs
           </Link>
         </aside>
         <section className="min-w-0">

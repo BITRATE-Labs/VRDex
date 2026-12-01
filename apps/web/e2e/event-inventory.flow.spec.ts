@@ -44,6 +44,33 @@ test('Account Admin mode can be turned off from the header @flow @fixture', asyn
   await expect(exit).toHaveCount(0);
 });
 
+test('opens owned and staffed club workspaces from My clubs @flow @fixture', async ({ page, isMobile }, info) => {
+  await page.goto('/playwright/event-inventory?session=clubs');
+  const nav = page.getByTestId('inventory-navigation');
+  if (isMobile) await nav.getByRole('button', { name: 'Menu', exact: true }).click();
+  const entry = nav.getByRole('link', { name: 'My clubs', exact: true });
+  await expect(entry).toBeVisible();
+  await expect(entry).toHaveAttribute('href', '/account/communities');
+  if (isMobile) await page.keyboard.press('Escape');
+
+  const directory = page.getByRole('list', { name: 'My clubs' });
+  await expect(directory.getByRole('listitem')).toHaveCount(2);
+  await expect(directory.getByRole('link', { name: 'Afterglow Owner' })).toHaveAttribute('href', '/account/communities/afterglow');
+  const staffed = directory.getByRole('link', { name: 'Night Market Staff' });
+  await expect(staffed).toHaveAttribute('href', '/account/communities/night-market');
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('my-clubs.png'), fullPage: true });
+
+  await staffed.click();
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('returnTo') === '/account/communities/night-market');
+
+  await page.goto('/playwright/event-inventory?session=clubs&contributor=1');
+  await expect(page.getByText('No clubs', { exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('inventory-sign-out')));
+  await expect(directory).toHaveCount(0);
+  await expect(entry).toHaveCount(0);
+});
+
 test('preserves authenticated navigation, search focus and mobile width @flow @fixture', async ({ page, isMobile }, testInfo) => {
   test.setTimeout(60000);
   await page.route(/\/search\/suggest\?q=aurora$/, (route) => route.fulfill({
