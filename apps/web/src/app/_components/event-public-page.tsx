@@ -23,6 +23,7 @@ import { useCurrentTimestamp } from "./event-watch-surface";
 import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
 import { rememberEventVenue, useEventVenueReturn } from "./event-venue-return";
+import { LineupBilling } from "./lineup-billing";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
@@ -484,12 +485,9 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   "font-semibold [overflow-wrap:anywhere]",
                   row.performer && inlineActionClassName,
                   row.performer && "group-hover:decoration-accent",
-                )}>{row.performers?.length && (!row.performer || row.performers.length > 1) ? row.performers.map((person, index) => (
-                  <Fragment key={person.personSlug ?? index}>
-                    {index > 0 ? <span className="font-normal text-muted">{row.performers!.length === 2 ? " b2b " : ", "}</span> : null}
-                    {person.personSlug ? <Link className={inlineActionClassName} href={`/${person.personSlug}`} onClick={event => rememberLineupRow(row.key, event)}>{person.label}</Link> : person.label}
-                  </Fragment>
-                )) : row.displayLabel}</span>
+                )}>{row.performers?.length && (!row.performer || row.performers.length > 1) ? <LineupBilling label={row.displayLabel} people={row.performers} renderPerson={person => person.personSlug ? (
+                  <Link className={inlineActionClassName} href={`/${person.personSlug}`} onClick={event => rememberLineupRow(row.key, event)}>{person.label}</Link>
+                ) : person.label} /> : row.displayLabel}</span>
                 {hasMetadata ? (
                   <div className="flow-root" id={metadataId}>
                     {isScheduledNow ? <div className="mt-1"><EventScheduleNowLabel label="Scheduled now" /></div> : null}

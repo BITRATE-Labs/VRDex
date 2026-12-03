@@ -499,7 +499,7 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
     status: "scheduled", source: { sourceType: "community", label: "Fixture" },
     slots: [], participants: [], worlds: [], mediaLinks: [],
     lineup: [{
-      key: "shared", position: 0, displayLabel: "Aurora, Kite, Guest", startAt, endAt: startAt + 3600000,
+      key: "shared", position: 0, displayLabel: "Aurora & DJ Kite with a longer billing name, with Guest", startAt, endAt: startAt + 3600000,
       performers: [{ label: "Aurora", personSlug: "playwright-dj-aurora" }, { label: "DJ Kite with a longer billing name", personSlug: "playwright-dj-kite" }, { label: "Guest" }],
     }],
   });
@@ -508,7 +508,7 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
   await expect(row.getByRole("link", { name: "Aurora", exact: true })).toHaveAttribute("href", "/playwright-dj-aurora");
   await expect(row.getByRole("link", { name: "DJ Kite with a longer billing name", exact: true })).toHaveAttribute("href", "/playwright-dj-kite");
   await expect(row.getByRole("link")).toHaveCount(2);
-  await expect(row).toContainText("Guest");
+  await expect(row).toContainText("Aurora & DJ Kite with a longer billing name, with Guest");
   await expect(row.locator("time")).toHaveCount(2);
   await row.screenshot({ path: info.outputPath("shared-set.png") });
 });

@@ -20,6 +20,7 @@ import {
   ViewerLocalEventDateTime,
   ViewerLocalEventTimeRange,
 } from "../viewer-local-event-times";
+import { LineupBilling } from "../lineup-billing";
 import styles from "./event-detail.module.css";
 export type DetailPreferenceProps = {
   preferences: TimelinePreferences;
@@ -170,12 +171,7 @@ export function EventDetailContent({
               >
                 <div className={styles.rowIdentity}>
                   {row.performers?.length ? (
-                    <span>{row.performers.map((entry, index) => (
-                      <span key={entry.person?.id ?? index}>
-                        {index > 0 ? row.performers!.length === 2 ? " b2b " : ", " : null}
-                        {entry.person ? <a href={"/" + entry.person.slug}>{entry.label}</a> : entry.label}
-                      </span>
-                    ))}</span>
+                    <span><LineupBilling label={row.displayLabel} people={row.performers} renderPerson={entry => entry.person ? <a href={"/" + entry.person.slug}>{entry.label}</a> : entry.label} /></span>
                   ) : row.performer ? (
                     <a href={`/${row.performer.slug}`}>{row.displayLabel}</a>
                   ) : (

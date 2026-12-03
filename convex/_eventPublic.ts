@@ -849,6 +849,7 @@ export async function getPublicEventBySlug(
     return null;
   }
 
+  // Only eventLive discovery uses playbackOnly. It selects sources from timed slots and media links.
   const includeLineup = !options.playbackOnly;
   const record = await getPublicEventRecord(db, event, { ...options, includeLineupPeople: includeLineup });
   const projected = record === null ? null : toPublicEvent(record, true, includeLineup);

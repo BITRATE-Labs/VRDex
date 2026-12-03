@@ -182,7 +182,7 @@ export const selectUpdateTarget = mutation({
       if (submission.reviewTarget) {
         const original = submission.reviewTarget.createFields ?? {};
         const patch = { ...Object.fromEntries(Object.keys(submission.reviewTarget.baseline).map(key => [key, null])), ...original };
-        version = (await saveIntakeDraft(ctx.db, user._id, { draftId: draft._id, expectedVersion: draft.version, patch })).version;
+        version = (await saveIntakeDraft(ctx.db, user._id, { draftId: draft._id, expectedVersion: draft.version, patch: { ...patch, sharedLineup: true } })).version;
       }
       await ctx.db.patch(submission._id, { reviewTarget: undefined });
       return { version };
@@ -195,7 +195,7 @@ export const selectUpdateTarget = mutation({
     const fields = { ...Object.fromEntries(Object.entries(baseline).map(([key, value]) => [key, value ?? null])), sourceText: draft.fields.sourceText, posterSourceId: draft.fields.posterSourceId,
       tentative: { ...imported, ...(imported?.lineup ? { lineup: mergePersonalLineupSuggestions(baseline.lineup ?? [], imported.lineup) } : {}) },
       evidence: draft.fields.evidence, questions: draft.fields.questions };
-    const saved = await saveIntakeDraft(ctx.db, user._id, { draftId: draft._id, expectedVersion: draft.version, patch: fields });
+    const saved = await saveIntakeDraft(ctx.db, user._id, { draftId: draft._id, expectedVersion: draft.version, patch: { ...fields, sharedLineup: true } });
     await ctx.db.patch(submission._id, { reviewTarget: { eventId: event._id, updatedAt: event.updatedAt, baseline, createFields } });
     return { version: saved.version };
   },

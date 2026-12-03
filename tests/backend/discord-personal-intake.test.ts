@@ -372,7 +372,7 @@ it("reviewed partial owner update preserves existing lineup and source labels an
 
 it("selecting an update target saves its baseline and clears accepted fields absent from that event", async () => {
   const { t, actor, draftId, version } = await ownedDraft();
-  const created = await actor.mutation(api.events.createCommunityEvent, { communitySlug: "night-club", title: "Canonical baseline", startAt: Date.UTC(2026, 11, 2, 22), timezone: "Etc/UTC", published: true, lineup: [{ clientKey: "a-only", position: 0, performerLabel: "A only" }] });
+  const created = await actor.mutation(api.events.createCommunityEvent, { communitySlug: "night-club", title: "Canonical baseline", startAt: Date.UTC(2026, 11, 2, 22), timezone: "Etc/UTC", published: true, lineup: [{ clientKey: "a-only", position: 0, performerLabel: "A only", performers: [{ label: "A" }, { label: "B" }] }] });
   const authored = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: version, patch: { summary: "Previously accepted import", tentative: { lineup: [{ clientKey: "imported", position: 0, performerLabel: "Imported DJ" }] } } });
   const selected = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: authored.version, eventId: created.eventId });
   const draft = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
@@ -387,7 +387,8 @@ it("selecting an update target saves its baseline and clears accepted fields abs
   const switched = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: selected.version, eventId: other.eventId });
   const switchedDraft = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
   assert.deepEqual(switchedDraft.fields.tentative?.lineup?.map(row => row.performerLabel), ["B only", "Imported DJ"]);
-  const removed = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: switched.version, patch: { posterSourceId: null } });
+  const backToShared = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: switched.version, eventId: created.eventId });
+  const removed = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: backToShared.version, patch: { posterSourceId: null } });
   const cleared = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: removed.version });
   const restored = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
   assert.equal(restored.version, cleared.version);

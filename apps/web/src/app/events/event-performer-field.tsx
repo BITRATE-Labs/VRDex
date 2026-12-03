@@ -70,7 +70,7 @@ export function EventPerformerField({ value, selectedPerson, onChange, onResolve
 export type LineupPerformer = { label: string; personSlug?: string; previousCreditKey?: string };
 
 export function lineupPerformerLabel(people: LineupPerformer[]) {
-  return people.map(person => person.label.trim()).filter(Boolean).join(people.length === 2 ? " b2b " : ", ").slice(0, 120);
+  return people.map(person => person.label.trim()).filter(Boolean).join(", ").slice(0, 120);
 }
 
 export function LineupPerformerFields({ rowKey, people, initial, editor, onChange, children }: {
