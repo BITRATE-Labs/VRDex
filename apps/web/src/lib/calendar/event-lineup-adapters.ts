@@ -6,7 +6,7 @@ import type { LineupTimingRow } from "./event-lineup-timing";
 import { formatZonedDateTimeInput } from "./zoned-date-time";
 
 type SharedLineupRow = {
-  performers?: Array<{ label: string; personSlug?: string }>;
+  performers?: Array<{ label: string; personSlug?: string; previousCreditKey?: string }>;
   feedPersonEdited?: boolean;
 };
 

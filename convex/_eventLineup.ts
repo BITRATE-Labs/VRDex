@@ -52,18 +52,20 @@ export async function replaceEventLineup(
     const previousSlot = slots.find(row => (row.clientKey ?? row._id) === entry.clientKey);
     const previousUntimed = untimed.find(row => row.clientKey === entry.clientKey);
     const previousRow = previousSlot ?? previousUntimed;
-    if (previousRow?.performers !== undefined && entry.performers === undefined) {
+    if (!options.sharedLineup && previousRow?.performers !== undefined && entry.performers === undefined) {
       throw new Error("Reload the lineup before editing a shared set.");
     }
     if (entry.performers !== undefined) {
       const mayPreserve = previousSlot && options.preserveSlotAssociationIds?.includes(previousSlot._id)
         || previousUntimed && eventLineupPersonIds(previousUntimed).some(id => participants.some(row =>
           row.personProfileId === id && options.preserveParticipantAssociationIds?.includes(row._id)));
-      const people = await Promise.all(entry.performers.map(async ({ label, personSlug }) => {
-        const priorMatches = previousRow?.performers?.filter(person => person.label === label) ?? [];
+      const people = await Promise.all(entry.performers.map(async ({ label, personSlug, previousCreditKey }) => {
+        const priorMatches = previousRow?.performers?.filter(person => person.label.trim().toLowerCase() === label.trim().toLowerCase()) ?? [];
         const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
         const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label
-          ? previousRow?.personProfileId : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;
+          ? previousRow?.personProfileId
+          : previousCreditKey !== undefined ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey)?.personProfileId
+            : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;
         if (personSlug === undefined) {
           const profile = prior ? await db.get(prior) : null;
           return { label, id: prior && (!profile || !canReadProfile("public", profile)) ? prior : undefined, profile: undefined };
@@ -85,7 +87,13 @@ export async function replaceEventLineup(
       if (requestedFeed && !feed) throw new Error("Choose a feed from a performer in this set.");
       return {
         entry, profile: feed?.profile, personProfileId: feed?.id,
-        performers: people.map(person => ({ label: person.label, ...(person.id ? { personProfileId: person.id } : {}) })),
+        performers: people.map(person => ({
+          label: person.label,
+          ...(person.id ? {
+            personProfileId: person.id,
+            creditKey: previousRow?.performers?.find(prior => prior.personProfileId === person.id)?.creditKey ?? crypto.randomUUID(),
+          } : {}),
+        })),
         creditedIds: ids, explicitIds: people.flatMap(person => person.profile ? [person.profile._id] : []),
       };
     }

@@ -1,4 +1,4 @@
-import { SharedLineupPerformersSchema } from "./event-intake";
+import { LineupPerformerSchema, SharedLineupPerformersSchema } from "./event-intake";
 import * as z from "zod/v4";
 
 import { apiRouteClasses, apiScopes, oauthApiScopes } from "./auth";
@@ -567,7 +567,7 @@ export const PublicEventLineupEntrySchema = z.object({
   key: z.string(), position: z.number().int().nonnegative(), displayLabel: z.string(),
   roleLabel: z.string().optional(), startAt: timestampMs.optional(), endAt: timestampMs.optional(),
   performer: PublicEventPerformerSchema.optional(),
-  performers: SharedLineupPerformersSchema.optional(),
+  performers: z.array(LineupPerformerSchema).max(8).optional(),
 }).passthrough();
 export const EventDiscordTimestampSchema = z.object({
   shortTime: z.string(), longTime: z.string(), shortDate: z.string(), longDate: z.string(),

@@ -289,8 +289,15 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
     const editor = await getEventForEditor(db, (await db.get(eventId))!);
     assert.ok(!editor?.retainedLineupAssociations.participantIds.includes(credit._id));
     await db.patch(cohostId, { publicationState: "draft_private" });
+    const hidden = await getEventForEditor(db, (await db.get(eventId))!);
+    const previousCreditKey = hidden?.lineup[0]?.performers?.[0]?.previousCreditKey;
+    assert.ok(previousCreditKey);
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [{ label: "Kite renamed", previousCreditKey }, billing[0]],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, cohostId);
   });
-  assert.deepEqual((await read()).lineup?.[0].performers, [{ label: "Kite" }, billing[0]]);
+  assert.deepEqual((await read()).lineup?.[0].performers, [{ label: "Kite renamed" }, billing[0]]);
   await t.run(async ({ db }) => {
     await db.patch(personId, { publicationState: "draft_private" });
     await replaceEventLineup(db, (await db.get(eventId))!, [{
@@ -310,4 +317,10 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
   assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "ready");
   await replace({ ...row, performerLabel: "Replacement", performers: [{ label: "Replacement" }] });
   assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
+  await t.run(async ({ db }) => {
+    await replaceEventLineup(db, (await db.get(eventId))!, [
+      { ...row, performerLabel: "Replacement" },
+    ], now, { sharedLineup: true });
+    assert.equal((await db.get(slotId))?.performers, undefined);
+  });
 });

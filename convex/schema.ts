@@ -1546,7 +1546,7 @@ export default defineSchema({
       "eventEndAt",
     ]),
   eventLineupEntries: defineTable({
-    performers: v.optional(v.array(v.object({ label: v.string(), personProfileId: v.optional(v.id("profiles")) }))),
+    performers: v.optional(v.array(v.object({ label: v.string(), personProfileId: v.optional(v.id("profiles")), creditKey: v.optional(v.string()) }))),
     broadcastInput: v.optional(broadcastInputValidator),
     eventId: v.id("events"),
     clientKey: v.string(),
@@ -1563,7 +1563,7 @@ export default defineSchema({
     .index("by_eventId_position", ["eventId", "position"])
     .index("by_eventId_personProfileId", ["eventId", "personProfileId"]),
   eventSlots: defineTable({
-    performers: v.optional(v.array(v.object({ label: v.string(), personProfileId: v.optional(v.id("profiles")) }))),
+    performers: v.optional(v.array(v.object({ label: v.string(), personProfileId: v.optional(v.id("profiles")), creditKey: v.optional(v.string()) }))),
     broadcastInput: v.optional(broadcastInputValidator),
     clientKey: v.optional(v.string()),
     selectedStreamId: v.optional(v.string()),

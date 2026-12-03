@@ -484,7 +484,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   "font-semibold [overflow-wrap:anywhere]",
                   row.performer && inlineActionClassName,
                   row.performer && "group-hover:decoration-accent",
-                )}>{row.performers?.length ? row.performers.map((person, index) => (
+                )}>{row.performers?.length && (!row.performer || row.performers.length > 1) ? row.performers.map((person, index) => (
                   <Fragment key={person.personSlug ?? index}>
                     {index > 0 ? <span className="font-normal text-muted">{row.performers!.length === 2 ? " b2b " : ", "}</span> : null}
                     {person.personSlug ? <Link className={inlineActionClassName} href={`/${person.personSlug}`} onClick={event => rememberLineupRow(row.key, event)}>{person.label}</Link> : person.label}
@@ -504,7 +504,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
 
           return (
             <li aria-current={isScheduledNow ? "time" : undefined} className="min-w-0 py-4 first:pt-0 last:pb-0" data-lineup-row={row.key} key={row.key}>
-              {row.performer && !row.performers ? (
+              {row.performer && (row.performers?.length ?? 0) <= 1 ? (
                 <Link
                   aria-label={row.displayLabel}
                   aria-describedby={metadataId}

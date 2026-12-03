@@ -198,7 +198,7 @@ const eventDraftUpdateArgs = {
   sharedLineup: v.optional(v.literal(true)),
   lineup: v.optional(v.array(v.object({
     clientKey: v.string(), position: v.number(), performerLabel: v.string(),
-    performers: v.optional(v.array(v.object({ label: v.string(), personSlug: v.optional(v.string()) }))),
+    performers: v.optional(v.array(v.object({ label: v.string(), personSlug: v.optional(v.string()), previousCreditKey: v.optional(v.string()) }))),
     feedPersonSlug: v.optional(v.union(v.string(), v.null())),
     personSlug: v.optional(v.string()), roleLabel: v.optional(v.string()),
     startAt: v.optional(v.number()), endAt: v.optional(v.number()),

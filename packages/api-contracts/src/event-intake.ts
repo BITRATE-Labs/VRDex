@@ -27,8 +27,11 @@ export const EventIntakeLocalTimeSchema = z.strictObject({
   dayOffset: z.number().int().min(-1).max(7).optional(),
   occurrence: z.enum(["earlier", "later"]).optional(),
 });
-export const SharedLineupPerformersSchema = z.array(z.strictObject({
+export const LineupPerformerSchema = z.strictObject({
   label: text(120).min(1, "Enter a performer name."), personSlug: text(64).min(1).optional(),
+});
+export const SharedLineupPerformersSchema = z.array(LineupPerformerSchema.extend({
+  previousCreditKey: z.uuid().optional(),
 })).max(8);
 export const EventIntakeLineupSchema = z.strictObject({
   clientKey: text(120).min(1), position: z.number().int().min(0).max(79),

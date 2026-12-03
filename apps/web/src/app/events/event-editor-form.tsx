@@ -842,6 +842,7 @@ function ConnectedEventEditorForm({
   async function onResetOverride(fields: string[]) {
     if (!requestLeave(() => {}) || demoMode) return;
     for (const field of fields) await resetOverride({ eventId: event!.id as Id<"events">, field });
+    router.refresh();
   }
 
   async function onSetCancelled(cancelled: boolean) {

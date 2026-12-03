@@ -67,7 +67,7 @@ export function EventPerformerField({ value, selectedPerson, onChange, onResolve
   </div>;
 }
 
-export type LineupPerformer = { label: string; personSlug?: string };
+export type LineupPerformer = { label: string; personSlug?: string; previousCreditKey?: string };
 
 export function lineupPerformerLabel(people: LineupPerformer[]) {
   return people.map(person => person.label.trim()).filter(Boolean).join(people.length === 2 ? " b2b " : ", ").slice(0, 120);
@@ -108,7 +108,7 @@ export function LineupPerformerFields({ rowKey, people, initial, editor, onChang
         </div>
         <EventPerformerField required pendingInput={!person.label.trim()} value={editor.value(row)} selectedPerson={editor.person(person.personSlug)} onResolve={editor.resolve} onChange={value => {
           const next = editor.change(row, value);
-          onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : {}) } : item));
+          onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : item.previousCreditKey !== undefined ? { previousCreditKey: item.previousCreditKey } : {}) } : item));
         }} />
       </div>;
     })}

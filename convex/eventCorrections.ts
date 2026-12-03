@@ -53,7 +53,7 @@ export async function correctionFields(db: DatabaseReader, event: Doc<"events">)
         ? { personSlug: person && canReadProfile("public", person) ? person.slug : undefined }
         : { performers: await Promise.all(row.performers.map(async performer => {
           const profile = performer.personProfileId ? await db.get(performer.personProfileId) : null;
-          return { label: performer.label, ...(profile && canReadProfile("public", profile) ? { personSlug: profile.slug } : {}) };
+          return { label: performer.label, ...(profile && canReadProfile("public", profile) ? { personSlug: profile.slug } : performer.creditKey ? { previousCreditKey: performer.creditKey } : {}) };
         })) }),
       roleLabel: row.roleLabel,
       ...("startAt" in row ? { start: local(row.startAt), end: local(row.endAt) } : {}),

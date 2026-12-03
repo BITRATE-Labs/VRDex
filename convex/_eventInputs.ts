@@ -26,7 +26,7 @@ export type EventLineupInput = Array<{
   clientKey: string;
   position: number;
   performerLabel: string;
-  performers?: Array<{ label: string; personSlug?: string }>;
+  performers?: Array<{ label: string; personSlug?: string; previousCreditKey?: string }>;
   feedPersonSlug?: string | null;
   personSlug?: string;
   roleLabel?: string;
