@@ -296,8 +296,14 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
       ...row, performers: [{ label: "Kite renamed", previousCreditKey }, billing[0]],
     }], now + 1000, { preserveSlotAssociationIds: [slotId] });
     assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, cohostId);
+    await db.patch(cohostId, { publicationState: "published" });
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [billing[0], { label: "Kite renamed", previousCreditKey }],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[1]?.personProfileId, cohostId);
+    await db.patch(cohostId, { publicationState: "draft_private" });
   });
-  assert.deepEqual((await read()).lineup?.[0].performers, [{ label: "Kite renamed" }, billing[0]]);
+  assert.deepEqual((await read()).lineup?.[0].performers, [billing[0], { label: "Kite renamed" }]);
   await t.run(async ({ db }) => {
     await db.patch(personId, { publicationState: "draft_private" });
     await replaceEventLineup(db, (await db.get(eventId))!, [{

@@ -457,7 +457,7 @@ function ConnectedEventEditorForm({
   const resetOverride = useMutation(api.eventSeries.resetOverride);
   const performers = useEventPerformerEditor([...(event?.slots.flatMap(row => row.performer ? [row.performer] : []) ?? []), ...(event?.participants ?? []), ...(event?.lineup?.flatMap(row => row.performer ? [row.performer] : []) ?? [])].map(person => ({ kind: "person", slug: person.slug, title: person.displayName, href: `/${person.slug}`, imageUrl: person.imageUrl, imageKind: "profile", trustLabel: person.trustLabel })));
   const [untimedRows, setUntimedRows] = useState<UntimedFormRow[]>(() => (event?.lineup ?? []).filter(row => row.startAt === undefined).map(row => ({
-    clientKey: row.key, position: row.position, performerLabel: row.displayLabel, personSlug: row.feedPersonSlug ?? row.performer?.slug ?? "", performers: row.performers, roleLabel: row.roleLabel ?? "", broadcastInput: row.broadcastInput, broadcastInputChoices: row.broadcastInputChoices,
+    clientKey: row.key, position: row.position, performerLabel: row.displayLabel, personSlug: (row.performers === undefined ? row.performer?.slug : row.feedPersonSlug) ?? "", performers: row.performers, roleLabel: row.roleLabel ?? "", broadcastInput: row.broadcastInput, broadcastInputChoices: row.broadcastInputChoices,
   })));
   // A known instant does not need a canonical source zone to remain exact.
   const [startInstantOverride, setStartInstantOverride] = useState<number | undefined>(event?.timezone ? undefined : event?.startAt);

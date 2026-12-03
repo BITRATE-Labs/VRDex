@@ -100,15 +100,19 @@ test("Starts edits after removal and reset never restore deleted intake rows @fi
   await expect(page.locator('[data-lineup-row]')).toHaveCount(0);
 });
 
-async function canonicalStaff(page: Page, partial = false, generatedLabel = false) {
-  await page.addInitScript(({ partial, generatedLabel }) => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
+async function canonicalStaff(page: Page, partial = false, generatedLabel = false, untimedSingleton = false) {
+  await page.addInitScript(({ partial, generatedLabel, untimedSingleton }) => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
     id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true,
     startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: Date.UTC(2027,9,15,21), timezone: "UTC", scheduleKind: "timed", status: "scheduled", communitySlug: "afterglow", publicationState: "published",
     source: { sourceType: "contributor", label: "Afterglow" }, watchSurfaceEnabled: true, watchMode: "performer_sequence",
     mediaLinks: [], authoredMediaLinks: [], worlds: [], participants: [],
     slots: [{ clientKey: "exact-row", position: 0, startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: partial ? undefined : Date.UTC(2027,9,15,21,0,30,456), displayLabel: generatedLabel ? "Session 1" : "Aurora", roleLabel: "DJ", performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" }, source: { sourceType: "contributor", label: "Original source" }, selectedStreamId: "vrcdn:aurora" }],
-    lineup: [], preservedParticipantAssociationIds: ["protected-person"], preservedSlotAssociationIds: ["protected-slot"], preservedWorldAssociationIds: ["protected-world"],
-  })), { partial, generatedLabel });
+    lineup: untimedSingleton ? [{
+      key: "unset-feed", position: 1, displayLabel: "Aurora (untimed)",
+      performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" },
+      performers: [{ label: "Aurora (untimed)", personSlug: "aurora" }],
+    }] : [], preservedParticipantAssociationIds: ["protected-person"], preservedSlotAssociationIds: ["protected-slot"], preservedWorldAssociationIds: ["protected-world"],
+  })), { partial, generatedLabel, untimedSingleton });
   await page.goto("/playwright/event-lineup?editor");
 }
 
@@ -582,11 +586,13 @@ for (const editor of ["staff", "intake"]) for (const detailed of editor === "sta
 
 for (const editor of ["staff", "intake"]) {
   test(`${editor} saves an ordered shared set without duplicating its timing @fixture`, async ({ page }, info) => {
-    if (editor === "staff") await canonicalStaff(page, true, true);
+    if (editor === "staff") await canonicalStaff(page, true, true, true);
     else await intake(page, { lineup: [{ clientKey: "shared", position: 0, performerLabel: "Aurora", personSlug: "aurora", start: { time: "20:00" } }] });
     await nav(page, "Lineup");
-    const row = page.locator("[data-lineup-row]");
-    await expect(row).toHaveCount(1);
+    const rows = page.locator("[data-lineup-row]");
+    const row = rows.first();
+    await expect(rows).toHaveCount(editor === "staff" ? 2 : 1);
+    if (editor === "staff") await expect(rows.nth(1).getByLabel("Feed from")).toHaveValue("");
     await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
     await nav(page, "Review");
     const save = page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true });
@@ -604,7 +610,8 @@ for (const editor of ["staff", "intake"]) {
     }, editor)).toEqual([{ label: "Guest DJ" }, { label: "Aurora", personSlug: "aurora" }]);
     if (editor === "staff") {
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!));
-      expect(saved.lineup).toHaveLength(1);
+      expect(saved.lineup).toHaveLength(2);
+      expect(saved.lineup[1].feedPersonSlug).toBeUndefined();
       expect(saved.lineup[0].feedPersonSlug).toBe("aurora");
       expect(saved.lineup[0].selectedStreamId).toBe("vrcdn:aurora");
     }

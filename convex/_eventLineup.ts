@@ -62,11 +62,14 @@ export async function replaceEventLineup(
       const people = await Promise.all(entry.performers.map(async ({ label, personSlug, previousCreditKey }) => {
         const priorMatches = previousRow?.performers?.filter(person => person.label.trim().toLowerCase() === label.trim().toLowerCase()) ?? [];
         const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
+        const previousCredit = mayPreserve && previousCreditKey !== undefined
+          ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey) : undefined;
         const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label
           ? previousRow?.personProfileId
-          : previousCreditKey !== undefined ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey)?.personProfileId
+          : previousCreditKey !== undefined ? previousCredit?.personProfileId
             : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;
         if (personSlug === undefined) {
+          if (previousCredit?.personProfileId) return { label, id: previousCredit.personProfileId, profile: undefined };
           const profile = prior ? await db.get(prior) : null;
           return { label, id: prior && (!profile || !canReadProfile("public", profile)) ? prior : undefined, profile: undefined };
         }
