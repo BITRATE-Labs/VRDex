@@ -3921,7 +3921,7 @@ export const setCommunityEventCancelled = mutation({
     }
 
     if (event.eventStatus === eventStatus) {
-      return { eventId: event._id, eventStatus, changed: false as const };
+      return { eventId: event._id, eventStatus, changed: false as const, previousUpdatedAt: event.updatedAt, updatedAt: event.updatedAt };
     }
 
     if (!args.cancelled && event.publicationState === "published") {
@@ -3978,7 +3978,7 @@ export const setCommunityEventCancelled = mutation({
     });
     await enqueueEventSync(ctx.db, ctx.scheduler, event._id, "upsert");
 
-    return { eventId: event._id, eventStatus, changed: true as const };
+    return { eventId: event._id, eventStatus, changed: true as const, previousUpdatedAt: event.updatedAt, updatedAt: now };
   },
 });
 

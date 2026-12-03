@@ -360,3 +360,26 @@ it("rejectsOversizedFavoriteMembershipBatches", async () => {
   await assert.rejects(t.query(api.homeDiscovery.favoriteLineup, { eventIds: [], favoriteProfileIds: Array(26).fill("same") }), /many|maximum|limit/i);
   assert.deepEqual(await t.query(api.homeDiscovery.favoriteLineup, { eventIds: ["invalid", "invalid"], favoriteProfileIds: Array(25).fill("invalid") }), { items: [] });
 });
+
+it("finds unconfirmed shared billing in favorites and keeps discovery billing samples bounded", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const t = setup();
+  const { eventId, personId } = await t.run(async ({ db }) => {
+    const host = await db.insert("profiles", club);
+    const personId = await db.insert("profiles", person);
+    const eventId = await db.insert("events", { ...event, sourceType: "contributor", communityProfileId: host });
+    const created = (await db.get(eventId))!;
+    await replaceEventLineup(db, created, [0, 1].map(position => ({
+      clientKey: String(position), position, performerLabel: "Shared set", startAt: slot.startAt + position,
+      performers: Array.from({ length: 8 }, (_, index) =>
+        position === 1 && index === 7 ? { label: "DJ", personSlug: "dj" } : { label: "Guest " + index }),
+    })), now, { confirmPersonLinks: false });
+    assert.equal((await db.query("eventParticipants").first())?.confirmationState, "unconfirmed");
+    return { eventId, personId };
+  });
+  const signals = await t.query(api.homeDiscovery.eventSignals, { eventIds: [eventId] });
+  assert.equal(signals.items[0]?.coverage, "partial");
+  assert.equal(signals.items[0]?.manualLabels.length, 8);
+  const matches = await t.query(api.homeDiscovery.favoriteLineup, { eventIds: [eventId], favoriteProfileIds: [personId] });
+  assert.deepEqual(matches.items[0]?.performers.map(match => match.id), [personId]);
+});

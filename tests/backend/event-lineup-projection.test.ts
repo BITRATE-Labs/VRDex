@@ -305,4 +305,9 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
   assert.equal(cleared?.selectedStreamId, undefined);
   assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
   assert.deepEqual(await t.run(({ db }) => db.query("eventParticipants").collect()), []);
+  await t.run(({ db }) => db.patch(sourceId, { state: "ready" }));
+  await replace({ ...row, performerLabel: "Unmatched guest b2b Second guest", performers: [{ label: "Unmatched guest" }, { label: "Second guest" }] });
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "ready");
+  await replace({ ...row, performerLabel: "Replacement", performers: [{ label: "Replacement" }] });
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
 });

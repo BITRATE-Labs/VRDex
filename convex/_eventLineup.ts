@@ -118,10 +118,11 @@ export async function replaceEventLineup(
     for (const id of explicitIds) if (!eventLineupPersonIds(previous).includes(id)) authoredMatches.add(id);
   }
   const hasSharedRows = previousRows.some(row => row.performers !== undefined) || resolved.some(row => row.performers !== undefined);
+  const sharedPeople = new Set(resolved.flatMap(row => row.performers === undefined ? [] : row.creditedIds));
   const personConfirmations = new Map(resolved.flatMap(({ creditedIds }) => creditedIds.map(personProfileId => {
     const previous = participants.find(row => row.personProfileId === personProfileId);
     const confirmationState = previous && !authoredMatches.has(personProfileId) &&
-      (options.preservePersonConfirmation || hasSharedRows)
+      (options.preservePersonConfirmation || sharedPeople.has(personProfileId))
       ? previous.confirmationState ?? "confirmed" as const
       : options.confirmPersonLinks === false ? "unconfirmed" as const : "confirmed" as const;
     return [personProfileId, { previous, confirmationState,
@@ -166,8 +167,17 @@ export async function replaceEventLineup(
       };
       if (existing !== undefined) {
         keptSlots.add(existing._id);
-        if (performers === undefined || existing.personProfileId !== personProfileId) {
+        if (performers === undefined) {
           await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
+        } else {
+          const priorBilling = existing.performers ?? [{ label: existing.displayLabel, personProfileId: existing.personProfileId }];
+          const overlap = performers.some(person => priorBilling.some(prior =>
+            person.personProfileId && prior.personProfileId
+              ? person.personProfileId === prior.personProfileId
+              : person.label.trim().toLowerCase() === prior.label.trim().toLowerCase()));
+          if (existing.personProfileId !== personProfileId || (!personProfileId && !overlap && priorBilling.length > 0)) {
+            await resetSlotAssignmentForPerformerChange(db, existing, fields, now, { billingReplaced: !overlap });
+          }
         }
         await db.patch(existing._id, fields);
       } else await db.insert("eventSlots", { ...fields, createdAt: now });
@@ -196,6 +206,7 @@ export async function replaceEventLineup(
         eventSortAt: eventSortAt(event), eventSortEndAt: eventSortEndAt(event),
         eventPublicationState: event.publicationState, eventStatus: event.eventStatus,
         confirmationState, confirmedAt, updatedAt: now,
+        sharedLineupCredit: sharedPeople.has(personProfileId) ? true as const : undefined,
       };
       if (previous !== undefined) {
         keptParticipants.add(previous._id);

@@ -99,6 +99,7 @@ export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users
     if (source.state !== "pending" && source.state !== "ready") throw new Error("POSTER_NOT_READY");
     if ((source.state === "pending" ? source.uploadExpiresAt : Math.min(source.uploadedAt + 180 * 86_400_000, draft.updatedAt + 30 * 86_400_000)) <= now) throw new Error("POSTER_NOT_FOUND");
   }
+  delete patch.sharedLineup;
   const posterChanged = Boolean(draft && patch.posterSourceId !== undefined && patch.posterSourceId !== draft.fields.posterSourceId);
   const sourceChanged = posterChanged || Boolean(draft && patch.sourceText !== undefined && (patch.sourceText ?? "") !== (draft.fields.sourceText ?? ""));
   const fields = omitEmpty({ ...draft?.fields, ...patch,

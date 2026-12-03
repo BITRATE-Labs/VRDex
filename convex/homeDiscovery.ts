@@ -68,11 +68,11 @@ export const eventSignals = query({
       ]);
       const performers = new Map<string, DiscoveryProfileSignal>();
       const manualLabels: string[] = [];
-      const billing = [
-        ...slots.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.displayLabel }]),
-        ...lineup.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.performerLabel }]),
+      const billingBySource = [
+        slots.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.displayLabel }]),
+        lineup.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.performerLabel }]),
       ];
-      for (const row of billing) {
+      for (const row of billingBySource.flatMap(rows => rows.slice(0, DISCOVERY_ROSTER_SIZE))) {
         const performer = await reads.performer(row.personProfileId);
         if (performer !== null) performers.set(performer.id, performer);
         else if (row.personProfileId === undefined) manualLabels.push(row.label);
@@ -83,7 +83,7 @@ export const eventSignals = query({
         if (performer !== null) performers.set(performer.id, performer);
       }
       items.push({ eventId: event._id, performers: [...performers.values()], manualLabels,
-        coverage: [slots, lineup, participants].some(rows => rows.length > DISCOVERY_ROSTER_SIZE) ? "partial" : "complete" });
+        coverage: [slots, lineup, participants, ...billingBySource].some(rows => rows.length > DISCOVERY_ROSTER_SIZE) ? "partial" : "complete" });
     }
     return { items };
   },
@@ -127,7 +127,8 @@ export const favoriteLineup = query({
           ctx.db.query("eventLineupEntries")
             .withIndex("by_eventId_personProfileId", q => q.eq("eventId", event._id).eq("personProfileId", person._id)).first(),
           ctx.db.query("eventParticipants")
-            .withIndex("by_eventId_personProfileId_confirmationState", q => q.eq("eventId", event._id).eq("personProfileId", person._id).eq("confirmationState", "confirmed")).first(),
+            .withIndex("by_eventId_personProfileId_confirmationState", q => q.eq("eventId", event._id).eq("personProfileId", person._id))
+            .filter(q => q.or(q.eq(q.field("confirmationState"), "confirmed"), q.eq(q.field("sharedLineupCredit"), true))).first(),
         ]);
         if (slot !== null || lineup !== null || participant !== null) {
           performers.push({ id: person._id, slug: person.slug, displayName: person.displayName });

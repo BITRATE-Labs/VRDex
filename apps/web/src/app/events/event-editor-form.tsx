@@ -853,6 +853,7 @@ function ConnectedEventEditorForm({
         cancelled,
         ...(cancelled ? { reason: cancellationReason } : {}),
       });
+      if (savedEventVersion.current === result.previousUpdatedAt) savedEventVersion.current = result.updatedAt;
       setEventStatus(result.eventStatus);
       startTransition(() =>
         setStatus({
