@@ -108,7 +108,7 @@ export function LineupPerformerFields({ rowKey, people, initial, editor, onChang
         </div>
         <EventPerformerField required pendingInput={!person.label.trim()} value={editor.value(row)} selectedPerson={editor.person(person.personSlug)} onResolve={editor.resolve} onChange={value => {
           const next = editor.change(row, value);
-          onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : item.previousCreditKey !== undefined ? { previousCreditKey: item.previousCreditKey } : {}) } : item));
+          onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : {}), ...(next.personSlug === (item.personSlug ?? "") && item.previousCreditKey !== undefined ? { previousCreditKey: item.previousCreditKey } : {}) } : item));
         }} />
       </div>;
     })}

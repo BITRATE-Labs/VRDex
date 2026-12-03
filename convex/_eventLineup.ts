@@ -10,6 +10,10 @@ export type { EventLineupInput } from "./_eventInputs";
 
 export const LEGACY_LINEUP_CREDIT_KEY = "00000000-0000-0000-0000-000000000000";
 
+export function eventLineupCreditKey(person: { creditKey?: string } | undefined, index: number) {
+  return person?.creditKey ?? `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`;
+}
+
 export function eventLineupPersonIds(row?: { performers?: Doc<"eventSlots">["performers"]; personProfileId?: Id<"profiles"> }) {
   return row?.performers?.flatMap(person => person.personProfileId ? [person.personProfileId] : [])
     ?? (row?.personProfileId ? [row.personProfileId] : []);
@@ -64,8 +68,8 @@ export async function replaceEventLineup(
       const people = await Promise.all(entry.performers.map(async ({ label, personSlug, previousCreditKey }) => {
         const priorMatches = previousRow?.performers?.filter(person => person.label.trim().toLowerCase() === label.trim().toLowerCase()) ?? [];
         const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
-        const previousCredit = mayPreserve && previousCreditKey !== undefined
-          ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey)
+        const previousCredit = previousCreditKey !== undefined
+          ? previousRow?.performers?.find((person, index) => eventLineupCreditKey(person, index) === previousCreditKey)
             ?? (previousRow?.performers === undefined && previousCreditKey === LEGACY_LINEUP_CREDIT_KEY
               ? { personProfileId: previousRow?.personProfileId } : undefined)
           : undefined;
@@ -74,9 +78,10 @@ export async function replaceEventLineup(
           : previousCreditKey !== undefined ? previousCredit?.personProfileId
             : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;
         if (personSlug === undefined) {
-          if (previousCredit?.personProfileId) return { label, id: previousCredit.personProfileId, profile: undefined };
+          if (mayPreserve && previousCredit?.personProfileId) return { label, id: previousCredit.personProfileId, profile: undefined };
           const profile = prior ? await db.get(prior) : null;
-          return { label, id: prior && (!profile || !canReadProfile("public", profile)) ? prior : undefined, profile: undefined };
+          return { label, id: prior && (!profile || !canReadProfile("public", profile)) ? prior : undefined, profile: undefined,
+            manualKey: previousCredit && !previousCredit.personProfileId ? previousCreditKey : undefined };
         }
         const profile = await db.query("profiles").withIndex("by_slug", q => q.eq("slug", personSlug)).unique();
         if (!profile || profile.profileType !== "person" || !canReadProfile("public", profile)) {
@@ -93,16 +98,18 @@ export async function replaceEventLineup(
           (person.id === previousRow?.personProfileId && person.preservedSlug === requestedFeed))
         : people.find(person => person.id && person.id === previousRow?.personProfileId);
       if (requestedFeed && !feed) throw new Error("Choose a feed from a performer in this set.");
+      const usedKeys = new Set<string>();
       return {
         entry, profile: feed?.profile, personProfileId: feed?.id,
-        performers: people.map(person => ({
-          label: person.label,
-          ...(person.id ? {
-            personProfileId: person.id,
-            creditKey: previousRow?.performers?.find(prior => prior.personProfileId === person.id)?.creditKey
-              ?? (previousRow?.performers === undefined && previousRow?.personProfileId === person.id ? LEGACY_LINEUP_CREDIT_KEY : crypto.randomUUID()),
-          } : {}),
-        })),
+        performers: people.map(person => {
+          const previousIndex = person.id ? previousRow?.performers?.findIndex(prior => prior.personProfileId === person.id) ?? -1 : -1;
+          const previousKey = previousIndex >= 0 ? eventLineupCreditKey(previousRow?.performers?.[previousIndex], previousIndex)
+            : person.id && previousRow?.performers === undefined && previousRow?.personProfileId === person.id
+              ? LEGACY_LINEUP_CREDIT_KEY : person.manualKey;
+          const creditKey = previousKey && !usedKeys.has(previousKey) ? previousKey : crypto.randomUUID();
+          usedKeys.add(creditKey);
+          return { label: person.label, ...(person.id ? { personProfileId: person.id } : {}), creditKey };
+        }),
         creditedIds: ids, explicitIds: people.flatMap(person => person.profile ? [person.profile._id] : []),
       };
     }

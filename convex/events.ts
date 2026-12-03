@@ -2988,7 +2988,7 @@ export const createCommunityEvent = mutation({
     );
     const world = await getPublishedWorldBySlug(ctx.db, input.worldSlug);
 
-    return await insertCommunityEventRecord(ctx, {
+    const result = await insertCommunityEventRecord(ctx, {
       input,
       community,
       world,
@@ -2996,6 +2996,7 @@ export const createCommunityEvent = mutation({
       publicationState: args.published ? "published" : "draft_private",
       actorSurface: "browser",
     });
+    return { ...result, updatedAt: (await ctx.db.get(result.eventId))!.updatedAt };
   },
 });
 
@@ -3467,7 +3468,17 @@ export async function patchCommunityEventFieldsAsStaffRecord(
   let preserveParticipantAssociationIds: Id<"eventParticipants">[] | undefined;
   let retainedLineupAssociations: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] } | undefined;
   if (args.preserveUnchangedLineup && patch.lineup) {
-    const retained = patch.lineup.filter(row => current.lineup?.some(old => old.clientKey === row.clientKey && old.performerLabel === row.performerLabel && old.personSlug === row.personSlug && JSON.stringify(canonicalIntakeValue(old.performers)) === JSON.stringify(canonicalIntakeValue(row.performers))));
+    const previousRows = new Map(current.lineup?.map(row => [row.clientKey, row]));
+    const retained = patch.lineup.filter(row => {
+      const old = previousRows.get(row.clientKey);
+      if (!old) return false;
+      // A changed shared row may carry opaque credits from this exact event version.
+      // The lineup writer scopes each retained token back to its original stored row.
+      const previousKeys = new Set(old.performers?.map(person => person.previousCreditKey) ?? [old.previousCreditKey]);
+      if (row.performers?.some(person => person.previousCreditKey && previousKeys.has(person.previousCreditKey))) return true;
+      return old.performerLabel === row.performerLabel && old.personSlug === row.personSlug &&
+        JSON.stringify(canonicalIntakeValue(old.performers)) === JSON.stringify(canonicalIntakeValue(row.performers));
+    });
     const keys = new Set(retained.map(row => row.clientKey));
     const slots = await db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
     const untimed = await db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).collect();

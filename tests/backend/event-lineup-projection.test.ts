@@ -288,9 +288,11 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
     await db.patch(credit._id, { confirmationState: "unconfirmed", confirmedAt: undefined });
     const editor = await getEventForEditor(db, (await db.get(eventId))!);
     assert.ok(!editor?.retainedLineupAssociations.participantIds.includes(credit._id));
+    assert.ok(editor?.lineup[0]?.performers?.every(person => !!person.previousCreditKey));
     await db.patch(cohostId, { publicationState: "draft_private" });
     const hidden = await getEventForEditor(db, (await db.get(eventId))!);
     const previousCreditKey = hidden?.lineup[0]?.performers?.[0]?.previousCreditKey;
+    assert.equal(previousCreditKey, editor?.lineup[0]?.performers?.[0]?.previousCreditKey);
     assert.ok(previousCreditKey);
     await replaceEventLineup(db, (await db.get(eventId))!, [{
       ...row, performers: [{ label: "Kite renamed", previousCreditKey }, billing[0]],

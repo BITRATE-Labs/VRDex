@@ -69,9 +69,11 @@ export const eventSignals = query({
       const performers = new Map<string, DiscoveryProfileSignal>();
       const manualLabels: string[] = [];
       const billingBySource = [
-        slots.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.displayLabel }]),
-        lineup.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.performerLabel }]),
-      ];
+        slots.slice(0, DISCOVERY_ROSTER_SIZE).map(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.displayLabel }]),
+        lineup.slice(0, DISCOVERY_ROSTER_SIZE).map(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.performerLabel }]),
+      ].map(sets => Array.from({ length: DISCOVERY_ROSTER_SIZE }, (_, index) =>
+        sets.flatMap(set => set[index] === undefined ? [] : [set[index]]),
+      ).flat());
       for (const row of billingBySource.flatMap(rows => rows.slice(0, DISCOVERY_ROSTER_SIZE))) {
         const performer = await reads.performer(row.personProfileId);
         if (performer !== null) performers.set(performer.id, performer);

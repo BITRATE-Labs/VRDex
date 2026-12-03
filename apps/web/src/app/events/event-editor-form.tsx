@@ -735,11 +735,11 @@ function ConnectedEventEditorForm({
       const retainedEvent = currentSlug && !event ? await convex.query(api.events.getEditableBySlug, { slug: currentSlug }) : undefined;
       if (currentSlug && !event && !retainedEvent) throw new Error("You do not have permission to update this event.");
       const authorizedAssociations = retainedEvent ?? associationSnapshot;
-      const lineupVersion = savedEventVersion.current ?? retainedEvent?.updatedAt;
+      const eventVersion = savedEventVersion.current;
       const result = currentSlug
           ? await updateEvent({
             currentSlug: currentSlug!,
-            ...(payload.lineup && lineupVersion !== undefined ? { expectedUpdatedAt: lineupVersion, sharedLineup: true as const } : {}),
+            ...(eventVersion !== undefined ? { expectedUpdatedAt: eventVersion, ...(payload.lineup ? { sharedLineup: true as const } : {}) } : {}),
             preservedCommunityProfileId: retainedEvent?.preservedCommunityProfileId ?? event?.preservedCommunityProfileId,
             preservedParticipantAssociationIds: authorizedAssociations.preservedParticipantAssociationIds,
             preservedSlotAssociationIds: authorizedAssociations.preservedSlotAssociationIds,
@@ -1169,7 +1169,7 @@ function ConnectedEventEditorForm({
                   <h4 className="font-semibold">{slot.displayLabel || `Slot ${index + 1}`}</h4>
                   <span className="text-xs text-muted">{timeTba ? "Untimed" : formatLineupTimeRange({ ...timing, relative: previewStart === undefined, timezone: editingTimezone, eventDate: displayedStart.slice(0, 10) })}</span>
                 </div>
-                <LineupPerformerFields rowKey={slot.id} people={slot.performers} initial={{ label: /^Session [0-9]+$/.test(slot.displayLabel) && !slot.previousCreditKey ? performers.person(slot.personSlug)?.title ?? "" : slot.displayLabel, personSlug: slot.personSlug || undefined, previousCreditKey: slot.previousCreditKey }} editor={performers} onChange={people => {
+                <LineupPerformerFields rowKey={slot.id} people={slot.performers} initial={{ label: /^Session [0-9]+$/.test(slot.displayLabel) ? performers.person(slot.personSlug)?.title ?? (slot.previousCreditKey ? slot.displayLabel : "") : slot.displayLabel, personSlug: slot.personSlug || undefined, previousCreditKey: slot.previousCreditKey }} editor={performers} onChange={people => {
                   updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedBillingChange(row, people), displayLabel: lineupPerformerLabel(people) } : row));
                 }}>
                 <EventPerformerField value={performers.value({ key: slot.id, label: slot.displayLabel, personSlug: slot.personSlug })} selectedPerson={performers.person(slot.personSlug)} onResolve={performers.resolve} onChange={value => {

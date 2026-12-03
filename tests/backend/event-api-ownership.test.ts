@@ -2159,6 +2159,10 @@ describe("API-created event ownership", () => {
       currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt: original.updatedAt,
       lineup: [{ clientKey: "new-set", position: 0, performerLabel: "Two DJs", startAt, performers: [{ label: "One" }, { label: "Two" }] }],
     });
+    assert.equal(created.updatedAt, original.updatedAt);
+    await assert.rejects(owner.mutation(api.events.updateCommunityEvent, {
+      currentSlug, communitySlug: "faceless", expectedUpdatedAt: original.updatedAt, title: "Stale metadata",
+    }), /VERSION_CONFLICT/);
     for (const expectedUpdatedAt of [undefined, original.updatedAt]) {
       await assert.rejects(owner.mutation(api.events.updateCommunityEvent, {
         currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt, lineup: [],

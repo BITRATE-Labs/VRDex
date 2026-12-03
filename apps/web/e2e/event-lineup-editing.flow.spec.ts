@@ -102,7 +102,7 @@ test("Starts edits after removal and reset never restore deleted intake rows @fi
 
 async function canonicalStaff(page: Page, partial = false, generatedLabel = false, untimedSingleton = false) {
   await page.addInitScript(({ partial, generatedLabel, untimedSingleton }) => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
-    id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true,
+    id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true, updatedAt: 42,
     startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: Date.UTC(2027,9,15,21), timezone: "UTC", scheduleKind: "timed", status: "scheduled", communitySlug: "afterglow", publicationState: "published",
     source: { sourceType: "contributor", label: "Afterglow" }, watchSurfaceEnabled: true, watchMode: "performer_sequence",
     mediaLinks: [], authoredMediaLinks: [], worlds: [], participants: [],
@@ -128,6 +128,7 @@ test("canonical staff extends to the exact subminute end and retains assignments
   const payload = await page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!));
   expect(payload.endAt).toBe(Date.UTC(2027,9,15,21,0,30,456));
   expect(payload.lineup).toBeUndefined();
+  expect(payload.expectedUpdatedAt).toBe(42);
   expect(payload.preservedSlotAssociationIds).toEqual(["protected-slot"]);
   expect(payload.preservedParticipantAssociationIds).toEqual(["protected-person"]);
 });

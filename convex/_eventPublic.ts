@@ -1,4 +1,4 @@
-import { eventLineupPersonIds, LEGACY_LINEUP_CREDIT_KEY } from "./_eventLineup";
+import { eventLineupCreditKey, eventLineupPersonIds, LEGACY_LINEUP_CREDIT_KEY } from "./_eventLineup";
 import { inferLineupEnds } from "../packages/api-contracts/src/lineup-timing";
 import { eventProfileBroadcastInputChoices } from "./_eventBroadcastSources";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
@@ -418,7 +418,7 @@ export function toPublicEventPreviewFromRecord(
   };
 }
 
-export function toPublicEvent(record: PublicEventRecord, inferEnds = true): PublicEvent | null {
+export function toPublicEvent(record: PublicEventRecord, inferEnds = true, includeLineup = true): PublicEvent | null {
   if (record.event.slug === undefined) {
     return null;
   }
@@ -443,7 +443,7 @@ export function toPublicEvent(record: PublicEventRecord, inferEnds = true): Publ
   return {
     ...preview,
     id: record.event._id,
-    lineup: publicLineup(record, inferEnds),
+    lineup: includeLineup ? publicLineup(record, inferEnds) : [],
     slug: record.event.slug,
     watchMode: record.event.watchMode ?? "event_stream",
     watchSurfaceEnabled: record.event.scheduleKind !== "date_only" && (record.event.watchSurfaceEnabled ?? false),
@@ -780,6 +780,7 @@ async function getPublicEventRecord(
   options: {
     includeAssociationMediaKits?: boolean;
     includeUnpublished?: boolean;
+    includeLineupPeople?: boolean;
     playbackOnly?: boolean;
   } = {},
 ): Promise<PublicEventRecord | null> {
@@ -809,10 +810,10 @@ async function getPublicEventRecord(
     return null;
   }
 
-  const lineupPersonIds = new Set([...slots.map(row => row.slot), ...lineupEntries.map(row => row.entry)]
-    .flatMap(row => row.performers?.flatMap(person => person.personProfileId ? [person.personProfileId] : []) ?? []));
   const visibleLineupPeople = new Map<Id<"profiles">, Doc<"profiles">>();
-  if (!options.playbackOnly) {
+  if (options.includeLineupPeople) {
+    const lineupPersonIds = new Set([...slots.map(row => row.slot), ...lineupEntries.map(row => row.entry)]
+      .flatMap(row => row.performers === undefined ? [] : eventLineupPersonIds(row)));
     await Promise.all([...lineupPersonIds].map(async id => {
       const person = await loadRosterProfile(db, id, rosterOptions);
       if (isPublicEventPerformer(person)) visibleLineupPeople.set(id, person);
@@ -848,8 +849,9 @@ export async function getPublicEventBySlug(
     return null;
   }
 
-  const record = await getPublicEventRecord(db, event, options);
-  const projected = record === null ? null : toPublicEvent(record);
+  const includeLineup = !options.playbackOnly;
+  const record = await getPublicEventRecord(db, event, { ...options, includeLineupPeople: includeLineup });
+  const projected = record === null ? null : toPublicEvent(record, true, includeLineup);
   if (projected === null || event.seriesId === undefined) {
     return projected;
   }
@@ -861,7 +863,7 @@ export async function getPublicEventBySlug(
 
 /** Caller must authorize event operations before requesting unpublished content. */
 export async function getEventForHost(db: DatabaseReader, event: Doc<"events">): Promise<PublicEvent | null> {
-  const record = await getPublicEventRecord(db, event, { includeUnpublished: true });
+  const record = await getPublicEventRecord(db, event, { includeUnpublished: true, includeLineupPeople: true });
   const projected = record === null ? null : toPublicEvent(record, false);
   return projected && {
     ...projected,
@@ -879,6 +881,7 @@ export async function getEventForEditor(
   const record = await getPublicEventRecord(db, event, {
     includeAssociationMediaKits: false,
     includeUnpublished: true,
+    includeLineupPeople: true,
   });
   const projected = record === null ? null : toPublicEvent(record, false);
   const authoredMediaLinks = (event.mediaLinks ?? []).flatMap(safePublicEventMediaLink);
@@ -909,10 +912,9 @@ export async function getEventForEditor(
     ...(record?.participants.map(row => row.profile._id) ?? []),
   ]);
   function editableBilling(projectedBilling: PublicEventLineupEntry["performers"], stored: Doc<"eventSlots">["performers"]) {
-    return projectedBilling?.map((person, index) => {
-      const creditKey = stored?.[index]?.creditKey;
-      return !person.personSlug && creditKey ? { ...person, previousCreditKey: creditKey } : person;
-    });
+    return projectedBilling?.map((person, index) => ({
+      ...person, previousCreditKey: eventLineupCreditKey(stored?.[index], index),
+    }));
   }
   const series = event.seriesId === undefined ? null : await db.get(event.seriesId);
   const retainedLineupAssociations = {
@@ -934,7 +936,7 @@ export async function getEventForEditor(
             ...optionalField("performers", editableBilling(row.performers, untimed?.entry.performers ?? timed?.slot.performers)),
             ...optionalField("broadcastInput", input),
             ...optionalField("feedPersonSlug", profile?.slug),
-            ...optionalField("previousCreditKey", untimed?.entry.performers === undefined && untimed?.entry.personProfileId && !untimed.profile
+            ...optionalField("previousCreditKey", (untimed || timed) && row.performers === undefined
               ? LEGACY_LINEUP_CREDIT_KEY : undefined),
             broadcastInputChoices: profile === undefined ? [] : eventProfileBroadcastInputChoices(profile),
           };
@@ -944,7 +946,7 @@ export async function getEventForEditor(
           return {
             ...slot,
             ...optionalField("clientKey", source?.slot.clientKey),
-            ...optionalField("previousCreditKey", source?.slot.performers === undefined && source?.slot.personProfileId && !source.profile
+            ...optionalField("previousCreditKey", source && source.slot.performers === undefined
               ? LEGACY_LINEUP_CREDIT_KEY : undefined),
             ...optionalField("performers", editableBilling(projected.lineup.find(row => row.key === slot.playbackKey)?.performers, source?.slot.performers)),
             ...optionalField("selectedStreamId", source?.slot.selectedStreamId),

@@ -372,14 +372,15 @@ it("finds unconfirmed shared billing in favorites and keeps discovery billing sa
     await replaceEventLineup(db, created, [0, 1].map(position => ({
       clientKey: String(position), position, performerLabel: "Shared set", startAt: slot.startAt + position,
       performers: Array.from({ length: 8 }, (_, index) =>
-        position === 1 && index === 7 ? { label: "DJ", personSlug: "dj" } : { label: "Guest " + index }),
+        position === 1 && index === 0 ? { label: "DJ", personSlug: "dj" } : { label: "Guest " + index }),
     })), now, { confirmPersonLinks: false });
     assert.equal((await db.query("eventParticipants").first())?.confirmationState, "unconfirmed");
     return { eventId, personId };
   });
   const signals = await t.query(api.homeDiscovery.eventSignals, { eventIds: [eventId] });
   assert.equal(signals.items[0]?.coverage, "partial");
-  assert.equal(signals.items[0]?.manualLabels.length, 8);
+  assert.equal(signals.items[0]?.manualLabels.length, 7);
+  assert.deepEqual(signals.items[0]?.performers.map(match => match.id), [personId]);
   const matches = await t.query(api.homeDiscovery.favoriteLineup, { eventIds: [eventId], favoriteProfileIds: [personId] });
   assert.deepEqual(matches.items[0]?.performers.map(match => match.id), [personId]);
 });
