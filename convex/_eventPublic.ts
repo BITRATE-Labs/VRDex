@@ -418,7 +418,7 @@ export function toPublicEventPreviewFromRecord(
   };
 }
 
-export function toPublicEvent(record: PublicEventRecord, inferEnds = true, includeLineup = true): PublicEvent | null {
+export function toPublicEvent(record: PublicEventRecord, inferEnds = true, playbackOnly = false): PublicEvent | null {
   if (record.event.slug === undefined) {
     return null;
   }
@@ -443,7 +443,7 @@ export function toPublicEvent(record: PublicEventRecord, inferEnds = true, inclu
   return {
     ...preview,
     id: record.event._id,
-    lineup: includeLineup ? publicLineup(record, inferEnds) : [],
+    lineup: playbackOnly ? [] : publicLineup(record, inferEnds),
     slug: record.event.slug,
     watchMode: record.event.watchMode ?? "event_stream",
     watchSurfaceEnabled: record.event.scheduleKind !== "date_only" && (record.event.watchSurfaceEnabled ?? false),
@@ -504,7 +504,8 @@ export function toPublicEvent(record: PublicEventRecord, inferEnds = true, inclu
           displayLabel: slot.displayLabel,
           roleLabel: slot.roleLabel,
           discord: createDiscordTimestampSet(slot.startAt),
-          ...(profile === undefined
+          // The profile selects a stream, but a shared set is billed to the whole lineup.
+          ...(profile === undefined || (playbackOnly && slot.performers !== undefined)
             ? {}
             : {
                 performer: {
@@ -850,9 +851,8 @@ export async function getPublicEventBySlug(
   }
 
   // Only eventLive discovery uses playbackOnly. It selects sources from timed slots and media links.
-  const includeLineup = !options.playbackOnly;
-  const record = await getPublicEventRecord(db, event, { ...options, includeLineupPeople: includeLineup });
-  const projected = record === null ? null : toPublicEvent(record, true, includeLineup);
+  const record = await getPublicEventRecord(db, event, { ...options, includeLineupPeople: !options.playbackOnly });
+  const projected = record === null ? null : toPublicEvent(record, true, options.playbackOnly);
   if (projected === null || event.seriesId === undefined) {
     return projected;
   }
