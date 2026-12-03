@@ -116,7 +116,8 @@ function sharedFeedChange(personSlug: string) {
 }
 
 function sharedBillingChange(row: { personSlug: string }, people: LineupPerformer[]) {
-  return { performers: people, ...(row.personSlug && !people.some(person => person.personSlug === row.personSlug) ? sharedFeedChange("") : {}) };
+  const tracked = people.map(person => person.editorKey || person.previousCreditKey ? person : { ...person, editorKey: crypto.randomUUID() });
+  return { performers: tracked, ...(row.personSlug && !people.some(person => person.personSlug === row.personSlug) ? sharedFeedChange("") : {}) };
 }
 
 function SharedFeedPerson({ people, value, edited, onChange }: { people: LineupPerformer[]; value: string; edited?: boolean; onChange(slug: string): void }) {
@@ -727,13 +728,17 @@ function ConnectedEventEditorForm({
         mediaLinks: parseMediaLinks(mediaLinksText),
         ...((!currentSlug || lineupEditRevision.current !== savedLineupRevision.current || startAt !== savedLineupStartAt.current) ? { lineup: [
           ...slotRows.map((row, index) => ({
-            clientKey: row.id, position: row.position ?? index, ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }), performerLabel: row.displayLabel || performers.person(row.personSlug)?.title || `Session ${index + 1}`, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers, ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel),
+            clientKey: row.id, position: row.position ?? index, ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }), performerLabel: row.displayLabel || performers.person(row.personSlug)?.title || `Session ${index + 1}`, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers.map(({ label, personSlug, previousCreditKey }) => ({ label, personSlug, previousCreditKey })), ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel),
             ...(!timeTba ? { startAt: slotLinks[index]!.startAt, endAt: slotLinks[index]!.endAt, selectedStreamId: slotLinks[index]!.selectedStreamId, broadcastInput: slotLinks[index]!.broadcastInput } : {}),
           })),
-          ...untimedRows.map(row => ({ clientKey: row.clientKey, position: row.position, performerLabel: row.performers?.length === 0 ? "Open set" : row.performerLabel, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers, ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel), ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }) })),
+          ...untimedRows.map(row => ({ clientKey: row.clientKey, position: row.position, performerLabel: row.performers?.length === 0 ? "Open set" : row.performerLabel, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers.map(({ label, personSlug, previousCreditKey }) => ({ label, personSlug, previousCreditKey })), ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel), ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }) })),
         ].sort((a, b) => a.position - b.position).map((row, position) => ({ ...row, position })) } : {}),
       };
       const submittedSlotKeys = slotRows.map(row => row.id);
+      const submittedCredits = new Map([
+        ...slotRows.map(row => [row.id, row.performers] as const),
+        ...untimedRows.map(row => [row.clientKey, row.performers] as const),
+      ]);
       const submittedLineupRevision = lineupEditRevision.current;
       const submittedWorldRevision = worldEditRevision.current;
       // A retained creation has no loaded edit-page snapshot. Read its scoped
@@ -799,12 +804,19 @@ function ConnectedEventEditorForm({
       }
 
       if ("updatedAt" in result && typeof result.updatedAt === "number") savedEventVersion.current = result.updatedAt;
-      if (result.savedCreditKeys && lineupEditRevision.current === submittedLineupRevision) {
+      if (result.savedCreditKeys) {
         const keysByRow = new Map(result.savedCreditKeys.map(row => [row.clientKey, row.creditKeys]));
         function hydrate<T extends { performers?: LineupPerformer[] }>(row: T, key: string): T {
+          const submitted = submittedCredits.get(key);
           const keys = keysByRow.get(key);
-          if (!row.performers || !keys || row.performers.length !== keys.length) return row;
-          return { ...row, performers: row.performers.map((person, index) => ({ ...person, previousCreditKey: keys[index] })) };
+          if (!row.performers || !submitted || !keys || submitted.length !== keys.length) return row;
+          // Reconcile only identities from the submitted snapshot. Names and order may have changed while saving.
+          const creditIdentity = (person: LineupPerformer) => person.editorKey ?? person.previousCreditKey ?? person;
+          const savedByIdentity = new Map(submitted.map((person, index) => [creditIdentity(person), keys[index]]));
+          return { ...row, performers: row.performers.map(person => {
+            const saved = savedByIdentity.get(creditIdentity(person));
+            return saved === undefined ? person : { ...person, previousCreditKey: saved };
+          }) };
         }
         setSlotRows(rows => rows.map(row => hydrate(row, row.id)));
         setUntimedRows(rows => rows.map(row => hydrate(row, row.clientKey)));
@@ -1166,7 +1178,7 @@ function ConnectedEventEditorForm({
       <EventMediaLinksField value={mediaLinksText} onChange={setMediaLinksText} />
       </EditorDisclosure>
       </div>
-      <div hidden={activeStep !== "Lineup"} inert={isSubmitting} data-editor-step="Lineup">
+      <div hidden={activeStep !== "Lineup"} data-editor-step="Lineup">
       <EditorSection title="Lineup">
 
         {slotRows.length + untimedRows.length === 0 ? <EventLineupSetup onAddPerformer={() => addUntimed()} onGenerate={(count, durationMinutes) => { setTimeTba(false); applyTimingEdit(generateLineupTimings({ startAt: previewStart ?? 0, count, durationMinutes, keys: Array.from({ length: count }, () => crypto.randomUUID()) })); }} /> : null}
