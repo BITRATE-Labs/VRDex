@@ -65,15 +65,19 @@ export async function replaceEventLineup(
       const mayPreserve = previousSlot && options.preserveSlotAssociationIds?.includes(previousSlot._id)
         || previousUntimed && eventLineupPersonIds(previousUntimed).some(id => participants.some(row =>
           row.personProfileId === id && options.preserveParticipantAssociationIds?.includes(row._id)));
+      const submittedKeys = new Set(entry.performers.map(person => person.previousCreditKey));
+      const labelKey = (label: string) => label.trim().toLowerCase();
       const people = await Promise.all(entry.performers.map(async ({ label, personSlug, previousCreditKey }) => {
-        const priorMatches = previousRow?.performers?.filter(person => person.label.trim().toLowerCase() === label.trim().toLowerCase()) ?? [];
+        const uniqueLabel = entry.performers!.filter(person => labelKey(person.label) === labelKey(label)).length === 1;
+        const priorMatches = uniqueLabel ? previousRow?.performers?.filter((person, index) =>
+          !submittedKeys.has(eventLineupCreditKey(person, index)) && labelKey(person.label) === labelKey(label)) ?? [] : [];
         const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
         const previousCredit = previousCreditKey !== undefined
           ? previousRow?.performers?.find((person, index) => eventLineupCreditKey(person, index) === previousCreditKey)
             ?? (previousRow?.performers === undefined && previousCreditKey === LEGACY_LINEUP_CREDIT_KEY
               ? { personProfileId: previousRow?.personProfileId } : undefined)
           : undefined;
-        const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label
+        const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label && uniqueLabel && !submittedKeys.has(LEGACY_LINEUP_CREDIT_KEY)
           ? previousRow?.personProfileId
           : previousCreditKey !== undefined ? previousCredit?.personProfileId
             : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;

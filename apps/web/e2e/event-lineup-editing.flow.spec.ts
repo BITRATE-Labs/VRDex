@@ -593,7 +593,7 @@ for (const editor of ["staff", "intake"]) {
     const rows = page.locator("[data-lineup-row]");
     const row = rows.first();
     await expect(rows).toHaveCount(editor === "staff" ? 2 : 1);
-    if (editor === "staff") await expect(rows.nth(1).getByLabel("Feed from")).toHaveValue("");
+    if (editor === "staff") await expect(rows.nth(1).getByLabel("Feed from").locator("option:checked")).toHaveText("Keep current feed");
     await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
     await nav(page, "Review");
     const save = page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true });

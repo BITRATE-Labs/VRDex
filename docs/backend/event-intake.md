@@ -369,6 +369,6 @@ contributor drafts still allow partial timing.
 
 ### Shared lineup slots
 
-A lineup entry can include an ordered `performers` array of up to eight objects with a `label` and optional `personSlug`. Keep the same `clientKey` and one set of start and end times. Include the entry's `performerLabel` for compact schedule displays. Older clients can continue sending `personSlug` on solo entries. Include `sharedLineup: true` when intentionally deleting an existing shared row in a lineup replacement.
+A lineup entry can include an ordered `performers` array of up to eight objects with a `label` and optional `personSlug`. Keep the same `clientKey` and one set of start and end times. Include the entry's `performerLabel` for compact schedule displays. Older clients can continue sending `personSlug` on solo entries. Include `sharedLineup: true` when intentionally deleting an existing shared row in a lineup replacement. For events with shared sets, send the `lineup` field in place of the legacy `slotLinks` and `participantLinks` fields.
 
 Public event lineup responses include individual name and profile links on shared rows. Contributor publication applies the same profile-credit confirmation rules to every linked DJ. Owners can select the feed profile separately with `feedPersonSlug`; omitting it retains the existing selection if that DJ is still in the row. The Broadcast console can still assign a single event-specific feed to the set.

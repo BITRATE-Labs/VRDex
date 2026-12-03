@@ -114,10 +114,11 @@ function sharedBillingChange(row: { personSlug: string }, people: LineupPerforme
   return { performers: people, ...(row.personSlug && !people.some(person => person.personSlug === row.personSlug) ? sharedFeedChange("") : {}) };
 }
 
-function SharedFeedPerson({ people, value, onChange }: { people: LineupPerformer[]; value: string; onChange(slug: string): void }) {
+function SharedFeedPerson({ people, value, edited, onChange }: { people: LineupPerformer[]; value: string; edited?: boolean; onChange(slug: string): void }) {
   const linked = [...new Map(people.flatMap(person => person.personSlug ? [[person.personSlug, person] as const] : [])).values()];
-  if (!linked.length && !value) return null;
-  return <Field>Feed from<Select value={value} onChange={event => onChange(event.target.value)}>
+  if (!people.length && !value) return null;
+  return <Field>Feed from<Select value={value || (edited ? "" : ":keep-current")} onChange={event => onChange(event.target.value)}>
+    {!value && !edited ? <option value=":keep-current" disabled>Keep current feed</option> : null}
     <option value="">Choose in Broadcast</option>
     {linked.map(person => <option key={person.personSlug} value={person.personSlug}>{person.label}</option>)}
   </Select></Field>;
@@ -1027,7 +1028,7 @@ function ConnectedEventEditorForm({
         updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, performerLabel: next.label, personSlug: next.personSlug, ...(item.personSlug === next.personSlug ? {} : { broadcastInput: null, broadcastInputChoices: undefined }) } : item));
       }} />
       </LineupPerformerFields>
-      {row.performers ? <SharedFeedPerson people={row.performers} value={row.personSlug} onChange={slug => updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, ...sharedFeedChange(slug) } : item))} /> : null}
+      {row.performers ? <SharedFeedPerson people={row.performers} value={row.personSlug} edited={row.feedPersonEdited} onChange={slug => updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, ...sharedFeedChange(slug) } : item))} /> : null}
       <SlotBroadcastInput personSlug={row.personSlug} value={row.broadcastInput} choices={row.broadcastInputChoices} onChange={value=>updateUntimedRows(rows=>rows.map(item=>item.clientKey===row.clientKey?{...item,broadcastInput:value}:item))}/>
       <Field>Role<Input value={row.roleLabel} onChange={change => updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, roleLabel: change.target.value } : item))} /></Field>
       {!timeTba ? <details><summary className="cursor-pointer text-sm font-medium">Details</summary><Field className="mt-3">Slot offset minutes<Input inputMode="numeric" disabled={previewStart === undefined} onKeyDown={change => { if (change.key === "Enter") { change.preventDefault(); change.currentTarget.blur(); } }} onBlur={change => {
@@ -1183,7 +1184,7 @@ function ConnectedEventEditorForm({
                 const stored = event?.slots.find(row => (row.clientKey ?? row.playbackKey) === slot.id);
                 return stored?.playbackKey ? <LinkExistingSlotPerformer currentSlug={currentSlug} slotKey={stored.playbackKey} label={slot.displayLabel} /> : null;
               })() : null}
-              {slot.performers ? <SharedFeedPerson people={slot.performers} value={slot.personSlug} onChange={slug => updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedFeedChange(slug) } : row))} /> : null}
+              {slot.performers ? <SharedFeedPerson people={slot.performers} value={slot.personSlug} edited={slot.feedPersonEdited} onChange={slug => updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedFeedChange(slug) } : row))} /> : null}
               <SlotBroadcastInput personSlug={slot.personSlug} value={slot.broadcastInput} choices={slot.broadcastInputChoices} onChange={value=>updateSlotRows(rows=>rows.map(row=>row.id===slot.id?{...row,broadcastInput:value}:row))}/>
               {(watchMode === "performer_sequence" || !watchSurfaceEnabled) && (slot.personSlug.trim() || slot.selectedStreamId) ? <SlotStreamSelect
                 row={slot}

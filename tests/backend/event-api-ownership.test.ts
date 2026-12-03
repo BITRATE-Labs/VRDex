@@ -2168,6 +2168,11 @@ describe("API-created event ownership", () => {
         currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt, lineup: [],
       }), /VERSION_CONFLICT/);
     }
+    for (const legacyField of ["slotLinks", "participantLinks"] as const) {
+      await assert.rejects(owner.mutation(api.events.updateCommunityEvent, {
+        currentSlug, communitySlug: "faceless", expectedUpdatedAt: shared.updatedAt, [legacyField]: [],
+      }), /use the lineup field/i);
+    }
     assert.equal((await owner.query(api.events.getEditableBySlug, { slug: currentSlug }))?.lineup[0]?.performers?.length, 2);
     await owner.mutation(api.events.updateCommunityEvent, {
       currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt: shared.updatedAt, lineup: [],

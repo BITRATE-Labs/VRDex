@@ -1454,7 +1454,7 @@ async function updateCommunityEventRecord(
       db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).collect(),
     ]);
     if ([...slots, ...untimed].some(row => row.performers !== undefined)) {
-      throw new Error("Reload the lineup before editing a shared set.");
+      throw new Error("Use the lineup field to update an event with shared sets.");
     }
   }
   if (replaceLineup) await replaceEventLineup(db, updatedEvent, input.lineup!, now, {

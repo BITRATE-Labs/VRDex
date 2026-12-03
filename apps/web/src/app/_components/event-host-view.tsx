@@ -215,6 +215,7 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
                   </div>
                 </div>
                 <div className="min-w-0">
+                  {primary && row.performers && row.performer ? <p className="mb-2 text-sm text-muted">{row.performer.displayName}</p> : null}
                   {primary ? renderSource(primary) : <span className="text-sm text-muted">No links</span>}
                   {alternatives.length ? (
                     <details className="mt-3 border-t border-border pt-3" onToggle={event => {

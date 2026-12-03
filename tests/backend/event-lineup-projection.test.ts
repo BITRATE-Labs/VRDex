@@ -295,6 +295,10 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
     assert.equal(previousCreditKey, editor?.lineup[0]?.performers?.[0]?.previousCreditKey);
     assert.ok(previousCreditKey);
     await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [{ label: "Kite", previousCreditKey }, { label: "Kite" }, billing[0]],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.deepEqual((await db.get(slotId))?.performers?.map(credit => credit.personProfileId), [cohostId, undefined, personId]);
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
       ...row, performers: [{ label: "Kite renamed", previousCreditKey }, billing[0]],
     }], now + 1000, { preserveSlotAssociationIds: [slotId] });
     assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, cohostId);
