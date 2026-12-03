@@ -20,6 +20,7 @@ import {
   ViewerLocalEventDateTime,
   ViewerLocalEventTimeRange,
 } from "../viewer-local-event-times";
+import { LineupBilling } from "../lineup-billing";
 import styles from "./event-detail.module.css";
 export type DetailPreferenceProps = {
   preferences: TimelinePreferences;
@@ -169,7 +170,9 @@ export function EventDetailContent({
                 data-slot-id={row.kind === "slot" ? row.key : undefined}
               >
                 <div className={styles.rowIdentity}>
-                  {row.performer ? (
+                  {row.performers?.length ? (
+                    <span><LineupBilling label={row.displayLabel} people={row.performers} renderPerson={entry => entry.person ? <a href={"/" + entry.person.slug}>{entry.label}</a> : entry.label} /></span>
+                  ) : row.performer ? (
                     <a href={`/${row.performer.slug}`}>{row.displayLabel}</a>
                   ) : (
                     <span>{row.displayLabel}</span>
@@ -190,9 +193,9 @@ export function EventDetailContent({
                   ) : null}
                 </div>
                 <div className={styles.actions}>
-                  {row.performer ? (
-                    <Favorite person={row.performer} {...preferences} />
-                  ) : null}
+                  {(row.performers?.flatMap(entry => entry.person ? [entry.person] : []) ?? (row.performer ? [row.performer] : [])).map(person => (
+                    <Favorite key={person.id} person={person} {...preferences} />
+                  ))}
                   {row.kind === "slot" ? (
                     <Save
                       reference={{

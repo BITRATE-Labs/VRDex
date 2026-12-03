@@ -30,6 +30,17 @@ it("lineup hashes by order, not by raw position numbers", () => {
   assert.notEqual(carriedFieldsHash("discord_board", lineup(1, 2)), carriedFieldsHash("discord_board", lineup(2, 1)));
 });
 
+it("editor credit keys do not change carried lineup hashes", () => {
+  const solo = { clientKey: "solo", position: 0, performerLabel: "Solo" };
+  const shared = { clientKey: "shared", position: 1, performerLabel: "DJ A & DJ B", performers: [{ label: "DJ A" }, { label: "DJ B" }] };
+  const source = { lineup: [solo, shared] };
+  const readback = { lineup: [
+    { ...solo, previousCreditKey: "legacy-key" },
+    { ...shared, performers: shared.performers.map((credit, index) => ({ ...credit, previousCreditKey: "credit-" + index })) },
+  ] };
+  assert.equal(carriedFieldsHash("discord_board", readback), carriedFieldsHash("discord_board", source));
+});
+
 it("date-only fields hash without their time and timezone", () => {
   const dated = { title: "All Day", eventDate: "2027-05-01", timeTba: true };
   const timed = { timezone: "UTC", start: { time: "20:00" }, end: { time: "23:00" }, doors: { time: "19:30" } };

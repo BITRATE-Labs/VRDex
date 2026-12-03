@@ -312,6 +312,40 @@ it("changing a role in a reviewed lineup retains the existing private person ass
   assert.equal(participant!.confirmationState, "unconfirmed");
 });
 
+it("preserves a private shared credit and its feed across an owner Discord lineup edit", async () => {
+  const { correctionFields } = await import("../../convex/eventCorrections");
+  const { t, actor, draftId, version } = await ownedDraft();
+  const startAt = Date.UTC(2026, 11, 1, 22);
+  const personId = await t.run(ctx => ctx.db.insert("profiles", {
+    slug: "shared-private", displayName: "Private DJ", sortName: "private dj", profileType: "person",
+    person: { roleTags: [] }, aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published",
+    publicSurfacingState: "public", creationSource: "community", updatedAt: Date.now(),
+  }));
+  const original = await actor.mutation(api.events.createCommunityEvent, {
+    communitySlug: "night-club", title: "Shared lineup event", startAt, timezone: "Etc/UTC", published: true,
+    lineup: [{ clientKey: "shared-row", position: 0, performerLabel: "Private DJ b2b Guest", startAt,
+      feedPersonSlug: "shared-private", performers: [{ label: "Private DJ", personSlug: "shared-private" }, { label: "Guest" }] }],
+  });
+  const { updatedAt, row } = await t.run(async ctx => {
+    await ctx.db.patch(personId, { publicationState: "draft_private" });
+    const event = (await ctx.db.get(original.eventId))!;
+    const fields = await correctionFields(ctx.db, event);
+    return { updatedAt: event.updatedAt, row: fields.lineup![0]! };
+  });
+  const [privateCredit, guest] = row.performers!;
+  assert.ok(privateCredit?.previousCreditKey && guest?.previousCreditKey);
+  assert.equal(privateCredit.personSlug, undefined);
+  await actor.mutation(api.discordPersonalIntake.publishReviewedDraft, {
+    draftId, expectedVersion: version, idempotencyKey: "shared-private-lineup", operation: {
+      kind: "owner_update", eventId: original.eventId, expectedUpdatedAt: updatedAt, artwork: "keep",
+      patch: { lineup: [{ ...row, performerLabel: "Guest b2b New billing", performers: [guest, { ...privateCredit, label: "New billing" }] }] },
+    },
+  });
+  const slot = await t.run(ctx => ctx.db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", original.eventId)).first());
+  assert.equal(slot?.personProfileId, personId);
+  assert.deepEqual(slot?.performers?.map(person => [person.label, person.personProfileId]), [["Guest", undefined], ["New billing", personId]]);
+});
+
 it("reviewed partial owner update preserves existing lineup and source labels and rejects a stale event", async () => {
   const { t, actor, draftId, version } = await ownedDraft();
   const original = await actor.mutation(api.events.createCommunityEvent, { communitySlug: "night-club", title: "Existing event", startAt: Date.UTC(2026, 11, 1, 22), timezone: "Etc/UTC", published: true, sourceLabel: "Original organizer", lineup: [{ clientKey: "original-set", position: 0, performerLabel: "Original DJ" }] });
@@ -338,7 +372,7 @@ it("reviewed partial owner update preserves existing lineup and source labels an
 
 it("selecting an update target saves its baseline and clears accepted fields absent from that event", async () => {
   const { t, actor, draftId, version } = await ownedDraft();
-  const created = await actor.mutation(api.events.createCommunityEvent, { communitySlug: "night-club", title: "Canonical baseline", startAt: Date.UTC(2026, 11, 2, 22), timezone: "Etc/UTC", published: true, lineup: [{ clientKey: "a-only", position: 0, performerLabel: "A only" }] });
+  const created = await actor.mutation(api.events.createCommunityEvent, { communitySlug: "night-club", title: "Canonical baseline", startAt: Date.UTC(2026, 11, 2, 22), timezone: "Etc/UTC", published: true, lineup: [{ clientKey: "a-only", position: 0, performerLabel: "A only", performers: [{ label: "A" }, { label: "B" }] }] });
   const authored = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: version, patch: { summary: "Previously accepted import", tentative: { lineup: [{ clientKey: "imported", position: 0, performerLabel: "Imported DJ" }] } } });
   const selected = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: authored.version, eventId: created.eventId });
   const draft = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
@@ -353,7 +387,8 @@ it("selecting an update target saves its baseline and clears accepted fields abs
   const switched = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: selected.version, eventId: other.eventId });
   const switchedDraft = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
   assert.deepEqual(switchedDraft.fields.tentative?.lineup?.map(row => row.performerLabel), ["B only", "Imported DJ"]);
-  const removed = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: switched.version, patch: { posterSourceId: null } });
+  const backToShared = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: switched.version, eventId: created.eventId });
+  const removed = await actor.mutation(api.eventIntake.saveEventIntakeDraft, { draftId, expectedVersion: backToShared.version, patch: { posterSourceId: null } });
   const cleared = await actor.mutation(api.discordPersonalIntake.selectUpdateTarget, { draftId, expectedVersion: removed.version });
   const restored = await actor.query(api.eventIntake.getEventIntakeDraft, { draftId });
   assert.equal(restored.version, cleared.version);

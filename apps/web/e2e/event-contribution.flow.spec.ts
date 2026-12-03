@@ -126,6 +126,21 @@ test("title-only correction omits an unchanged hidden-person lineup @flow @fixtu
   await expect(page).toHaveURL(/revision=correction$/);
 });
 
+test("public correction can remove an existing shared set @flow @fixture", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("fixture-shared-correction", "true"));
+  await page.goto("/playwright/event-intake?revision=correction");
+  await page.getByRole("button", { name: "Correct event", exact: true }).click();
+  const navigation = page.getByRole("navigation", { name: "Event editor" });
+  await navigation.getByRole("button", { name: "Lineup", exact: true }).click();
+  await page.getByRole("button", { name: "Reset lineup", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Clear lineup", exact: true }).click();
+  await navigation.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(navigation).toHaveCount(0);
+  const submission = await page.evaluate(() => JSON.parse(sessionStorage.getItem("event-intake-revision-submission")!));
+  expect(submission.patch).toMatchObject({ sharedLineup: true, lineup: [] });
+});
+
 test("a date-only correction that authors Starts requires it after clearing @flow @fixture", async ({ page }) => {
   await page.goto("/playwright/event-intake?revision=correction");
   await page.getByRole("button", { name: "Correct event", exact: true }).click();

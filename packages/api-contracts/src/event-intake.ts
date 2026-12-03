@@ -27,9 +27,17 @@ export const EventIntakeLocalTimeSchema = z.strictObject({
   dayOffset: z.number().int().min(-1).max(7).optional(),
   occurrence: z.enum(["earlier", "later"]).optional(),
 });
+export const LineupPerformerSchema = z.strictObject({
+  label: text(120).min(1, "Enter a performer name."), personSlug: text(64).min(1).optional(),
+});
+export const SharedLineupPerformersSchema = z.array(LineupPerformerSchema.extend({
+  previousCreditKey: z.uuid().optional(),
+})).max(8);
 export const EventIntakeLineupSchema = z.strictObject({
   clientKey: text(120).min(1), position: z.number().int().min(0).max(79),
   performerLabel: nullable(text(120)), personSlug: nullable(text(64)), roleLabel: nullable(text(48)),
+  performers: SharedLineupPerformersSchema.optional(),
+  previousCreditKey: z.uuid().optional(),
   start: nullable(EventIntakeLocalTimeSchema), end: nullable(EventIntakeLocalTimeSchema),
   relativeTiming: z.strictObject({ offsetMinutes: z.number().int().min(-1_440).max(115_200), durationMinutes: z.number().int().positive().max(1_440) }).optional(),
 }).refine(row => !row.relativeTiming || (!row.start && !row.end), "Relative lineup timing cannot include source clocks.");
@@ -41,6 +49,7 @@ export const EventIntakeFieldsSchema = z.strictObject({
   worldSlug: nullable(text(64)),
   sourceText: nullable(text(12_000)), posterSourceId: nullable(text(200).min(1)),
   posterDeclaration: nullable(EventPosterDeclarationSchema),
+  sharedLineup: z.literal(true).optional(),
   lineup: nullable(z.array(EventIntakeLineupSchema).max(80)),
 });
 export const EventIntakePatchSchema = EventIntakeFieldsSchema.extend({
@@ -124,7 +133,7 @@ export const CompleteEventPosterUploadSchema = EventIntakeDraftIdSchema.extend({
 export const SelectEventArtworkSchema = CompleteEventPosterUploadSchema.extend({ expectedVersion: version });
 export const UpdateEventContributionSchema = z.strictObject({
   slug: text(200).min(1), expectedUpdatedAt: z.number(),
-  patch: EventIntakeFieldsSchema.pick({ title: true, eventDate: true, timeTba: true, timezone: true, start: true, end: true, doors: true, venueLabel: true, worldSlug: true, sourceUrl: true, summary: true, lineup: true }),
+  patch: EventIntakeFieldsSchema.pick({ title: true, eventDate: true, timeTba: true, timezone: true, start: true, end: true, doors: true, venueLabel: true, worldSlug: true, sourceUrl: true, summary: true, lineup: true, sharedLineup: true }),
   duplicateAcknowledgements: z.array(intakeId).max(100).optional(),
 });
 export const RetractEventContributionSchema = z.strictObject({ slug: text(200).min(1) });
@@ -180,7 +189,9 @@ export function mergePersonalLineupSuggestions(current: NonNullable<EventIntakeP
       row.personSlug ? item.personSlug === row.personSlug : item.performerLabel?.trim().toLowerCase() === row.performerLabel?.trim().toLowerCase());
     if (matches.length === 1) {
       const { item, index } = matches[0]!;
-      result[index] = { ...item, ...row, clientKey: item.clientKey, position: item.position };
+      const merged = { ...item, ...row, clientKey: item.clientKey, position: item.position };
+      if (merged.performers !== undefined) delete merged.personSlug;
+      result[index] = merged;
     } else {
       let suffix = result.length;
       while (result.some(item => item.clientKey === `import-${suffix}`)) suffix++;

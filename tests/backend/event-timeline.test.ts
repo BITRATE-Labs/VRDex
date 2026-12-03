@@ -402,3 +402,24 @@ it("detail roster continues 81+ mixed rows without range truncation and binds cu
   const revoked = await t.query(roster, {eventId:ids.eventId, range, detail:true});
   assert.deepEqual(revoked.detail, {kind:"unavailable"}); assert.deepEqual(revoked.items, []);
 });
+
+it("includes billed people on ordinary roster pages for timed and untimed shared sets", async () => {
+  const t = setup();
+  const eventId = await t.run(async ({ db }) => {
+    const eventId = await db.insert("events", { ...eventBase, sourceType: "contributor" });
+    const first = await db.insert("profiles", { ...personBase, slug: "timed-dj" });
+    const second = await db.insert("profiles", { ...personBase, slug: "untimed-dj" });
+    await db.insert("eventSlots", { ...slotBase, eventId, performers: [{ label: "Timed DJ", personProfileId: first }] });
+    await db.insert("eventLineupEntries", {
+      eventId, clientKey: "untimed", position: 1, performerLabel: "Untimed DJ",
+      performers: [{ label: "Untimed DJ", personProfileId: second }],
+      sourceType: "contributor", sourceLabel: "Fixture", updatedAt: 1,
+    });
+    return eventId;
+  });
+  const timed = await t.query(roster, { eventId, range });
+  assert.deepEqual(timed.performers.map(person => person.slug), ["timed-dj"]);
+  assert.ok(timed.cursor);
+  const untimed = await t.query(roster, { eventId, range, cursor: timed.cursor });
+  assert.deepEqual(untimed.performers.map(person => person.slug), ["untimed-dj"]);
+});

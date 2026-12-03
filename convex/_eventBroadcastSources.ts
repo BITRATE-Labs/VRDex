@@ -133,8 +133,9 @@ export async function resetSlotAssignmentForPerformerChange(
   previous: Doc<"eventSlots">,
   next: Pick<Doc<"eventSlots">, "personProfileId" | "displayLabel">,
   now: number,
+  options?: { billingReplaced: boolean },
 ) {
-  if (previous.personProfileId === next.personProfileId &&
+  if (!options?.billingReplaced && previous.personProfileId === next.personProfileId &&
       (next.personProfileId !== undefined || previous.displayLabel === next.displayLabel)) return;
   for await (const source of db.query("eventMediaSources")
     .withIndex("by_eventSlotId", q => q.eq("eventSlotId", previous._id))) {

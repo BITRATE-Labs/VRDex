@@ -23,6 +23,7 @@ import { useCurrentTimestamp } from "./event-watch-surface";
 import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
 import { rememberEventVenue, useEventVenueReturn } from "./event-venue-return";
+import { LineupBilling } from "./lineup-billing";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
@@ -394,6 +395,7 @@ export function EventBackendNotice({ kind }: { kind: "missing-url" | "error" }) 
 }
 
 export type PublicEventLineupEntry = {
+  performers?: Array<{ label: string; personSlug?: string }>;
   key: string;
   position: number;
   displayLabel: string;
@@ -483,7 +485,9 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   "font-semibold [overflow-wrap:anywhere]",
                   row.performer && inlineActionClassName,
                   row.performer && "group-hover:decoration-accent",
-                )}>{row.displayLabel}</span>
+                )}>{row.performers?.length && (!row.performer || row.performers.length > 1) ? <LineupBilling label={row.displayLabel} people={row.performers} renderPerson={person => person.personSlug ? (
+                  <Link className={inlineActionClassName} href={`/${person.personSlug}`} onClick={event => rememberLineupRow(row.key, event)}>{person.label}</Link>
+                ) : person.label} /> : row.displayLabel}</span>
                 {hasMetadata ? (
                   <div className="flow-root" id={metadataId}>
                     {isScheduledNow ? <div className="mt-1"><EventScheduleNowLabel label="Scheduled now" /></div> : null}
@@ -498,7 +502,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
 
           return (
             <li aria-current={isScheduledNow ? "time" : undefined} className="min-w-0 py-4 first:pt-0 last:pb-0" data-lineup-row={row.key} key={row.key}>
-              {row.performer ? (
+              {row.performer && (row.performers?.length ?? 0) <= 1 ? (
                 <Link
                   aria-label={row.displayLabel}
                   aria-describedby={metadataId}

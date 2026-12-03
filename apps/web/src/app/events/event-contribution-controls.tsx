@@ -25,6 +25,7 @@ function CorrectionForm({ eventId, onDone, onGuardChange }: { eventId: Id<"event
       if (JSON.stringify(patch[key]) === JSON.stringify(baseline.fields[key])) delete patch[key];
     }
     if (!Object.keys(patch).length) return { kind: "saved" };
+    if (patch.lineup !== undefined && baseline.fields.lineup?.some(row => row.performers !== undefined)) patch.sharedLineup = true;
     const result = await update({ eventId, expectedUpdatedAt: baseline.revision, patch, duplicateAcknowledgements: fields.duplicateAcknowledgements?.map(id => id as Id<"events">) }); saved.current = { fields, revision: result.updatedAt }; return { kind: "saved" };
   }} />;
 }

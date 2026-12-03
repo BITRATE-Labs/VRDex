@@ -97,14 +97,14 @@ export function carriedFields(kind: ConnectorKind): ReadonlyArray<IntakeKey> {
 }
 
 const position = (row: unknown) => (row && typeof row === "object" && typeof (row as { position?: unknown }).position === "number" ? (row as { position: number }).position : 0);
-// Canonical form for hashing: blanks drop, keys sort, lineup rows sort by position and renumber from 0, clientKey and zero dayOffset drop.
+// Canonical form for hashing: blanks drop, keys sort, lineup rows sort by position and renumber from 0, editor keys and zero dayOffset drop.
 export function canonicalIntakeValue(value: unknown): unknown {
   if (value === null || value === undefined) return undefined;
   if (typeof value === "string") return value.trim() || undefined;
   if (Array.isArray(value)) return [...value].sort((a, b) => position(a) - position(b))
     .map((row, index) => canonicalIntakeValue(row && typeof row === "object" && "position" in row ? { ...row, position: index } : row));
   if (typeof value === "object") {
-    const { clientKey: _clientKey, dayOffset, ...rest } = value as Record<string, unknown>;
+    const { clientKey: _clientKey, previousCreditKey: _previousCreditKey, dayOffset, ...rest } = value as Record<string, unknown>;
     const out: Record<string, unknown> = Object.fromEntries(Object.keys(rest).sort().flatMap(key => {
       const item = canonicalIntakeValue(rest[key]);
       return item === undefined ? [] : [[key, item]];

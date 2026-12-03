@@ -8,6 +8,7 @@ const inputEvents = ["keydown", "wheel", "pointerdown", "touchstart"] as const;
 const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
 
 type LineupReturn = {
+  performerHref?: string;
   href: string;
   rowKey: string;
   top: number;
@@ -157,7 +158,8 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
             if (fromLineup && entry.keyboard) {
               if (captured) captured.visit.entry = { ...entry, keyboard: false };
               if (focused === document.body || focused?.id === "event-lineup" || focused?.id === "main-content") {
-                row.querySelector("a")?.focus({ preventScroll: true });
+                const links = Array.from(row.querySelectorAll("a"));
+                (links.find(link => link.href === entry.performerHref) ?? links[0])?.focus({ preventScroll: true });
               }
             }
           });
@@ -221,6 +223,7 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
     if (!row || (!poster && location.hash !== "#event-lineup")) return;
     const entry: LineupReturn = {
       href: location.href,
+      performerHref: event.currentTarget.href,
       rowKey,
       top: row.getBoundingClientRect().top,
       posterHeight: poster?.getBoundingClientRect().height ?? 0,

@@ -237,3 +237,156 @@ it("host and editor projections retain authored end omissions", async () => {
   });
   assert.deepEqual((await read()).slots.map(row => row.endAt), [now + 3_600_000, now + 7_200_000]);
 });
+
+it("keeps one timed feed while crediting both DJs on a shared set", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const { t, read, eventId, personId } = await fixture();
+  const { slotId, cohostId, sourceId } = await t.run(async ({ db }) => {
+    const { _id, _creationTime, ...person } = (await db.get(personId))!;
+    const cohostId = await db.insert("profiles", { ...person, slug: "kite", displayName: "Kite" });
+    const slotId = await db.insert("eventSlots", {
+      eventId, clientKey: "set", position: 0, startAt: now, endAt: now + 1800000,
+      personProfileId: personId, selectedStreamId: "aurora-main", displayLabel: "Aurora",
+      roleLabel: "", sourceType: "community", sourceLabel: "Fixture", confidence: 1,
+      reviewState: "confirmed", updatedAt: now,
+    });
+    const programId = await db.insert("eventMediaPrograms", {
+      eventId, state: "live", publicLinks: [], directFallbackLinks: [], createdAt: now, updatedAt: now,
+    });
+    const sourceId = await db.insert("eventMediaSources", {
+      programId, eventId, eventSlotId: slotId, key: "override-" + slotId, position: 0,
+      type: "vrcdn_link", purpose: "program", state: "ready", revision: 3, label: "Shared feed",
+      input: { kind: "vrcdn", streamId: "test-shared" }, createdAt: now, updatedAt: now,
+    });
+    return { slotId, cohostId, sourceId };
+  });
+  const billing = [{ label: "Aurora", personSlug: "aurora" }, { label: "Kite", personSlug: "kite" }];
+  const row = { clientKey: "set", position: 0, startAt: now, endAt: now + 1800000, performerLabel: "Aurora b2b Kite" };
+  const replace = (entry: Parameters<typeof replaceEventLineup>[2][number]) => t.run(async ({ db }) =>
+    replaceEventLineup(db, (await db.get(eventId))!, [entry], now + 1000));
+  await replace({ ...row, performers: billing });
+  await replace({ ...row, performerLabel: "Kite b2b Aurora", performers: [...billing].reverse() });
+  const event = await read();
+  assert.equal(event.lineup?.length, 1);
+  assert.deepEqual(event.lineup[0].performers, [...billing].reverse());
+  assert.deepEqual(event.participants.map(person => person.slug).sort(), ["aurora", "kite"]);
+  assert.equal(event.slots?.length, 1);
+  assert.equal(event.slots[0].playbackKey, slotId);
+  const slot = await t.run(({ db }) => db.get(slotId));
+  assert.equal(slot?.selectedStreamId, "aurora-main");
+  assert.equal(slot?.personProfileId, personId);
+  const source = await t.run(({ db }) => db.get(sourceId));
+  assert.equal(source?.state, "ready");
+  assert.equal(source?.revision, 3);
+  await assert.rejects(t.run(async ({ db }) =>
+    replaceEventLineup(db, (await db.get(eventId))!, [], now)), /reload/i);
+  await assert.rejects(replace({ ...row, personSlug: "aurora" }), /reload/i);
+  await assert.rejects(replace({ ...row, personSlug: "aurora", feedPersonSlug: "aurora" }), /feedPersonSlug requires a performers array/i);
+  await assert.rejects(replace({ ...row, personSlug: "aurora", performers: billing }), /use feedPersonSlug/i);
+  await assert.rejects(replace({ ...row, performers: [billing[0], billing[0]] }), /once/i);
+  const { getEventForEditor } = await import("../../convex/_eventPublic");
+  await t.run(async ({ db }) => {
+    const credit = (await db.query("eventParticipants").collect()).find(row => row.personProfileId === cohostId)!;
+    await db.patch(credit._id, { confirmationState: "unconfirmed", confirmedAt: undefined });
+    const editor = await getEventForEditor(db, (await db.get(eventId))!);
+    assert.ok(!editor?.retainedLineupAssociations.participantIds.includes(credit._id));
+    assert.ok(editor?.lineup[0]?.performers?.every(person => !!person.previousCreditKey));
+    await db.patch(cohostId, { publicationState: "draft_private" });
+    const hidden = await getEventForEditor(db, (await db.get(eventId))!);
+    const previousCreditKey = hidden?.lineup[0]?.performers?.[0]?.previousCreditKey;
+    assert.equal(previousCreditKey, editor?.lineup[0]?.performers?.[0]?.previousCreditKey);
+    assert.ok(previousCreditKey);
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [{ label: "Kite", previousCreditKey }, { label: "Kite" }, billing[0]],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.deepEqual((await db.get(slotId))?.performers?.map(credit => credit.personProfileId), [cohostId, undefined, personId]);
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [{ label: "Kite renamed", previousCreditKey }, billing[0]],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, cohostId);
+    await db.patch(cohostId, { publicationState: "published" });
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, performers: [billing[0], { label: "Kite renamed", previousCreditKey }],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[1]?.personProfileId, cohostId);
+    await db.patch(cohostId, { publicationState: "draft_private" });
+  });
+  assert.deepEqual((await read()).lineup?.[0].performers, [billing[0], { label: "Kite renamed" }]);
+  await t.run(async ({ db }) => {
+    await db.patch(personId, { publicationState: "draft_private" });
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, feedPersonSlug: "aurora", performers: [billing[0], { label: "Guest" }],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.personProfileId, personId);
+    assert.equal((await db.get(sourceId))?.state, "ready");
+  });
+  await replace({ ...row, performers: [{ label: "Unmatched guest" }] });
+  const cleared = await t.run(({ db }) => db.get(slotId));
+  assert.equal(cleared?.personProfileId, undefined);
+  assert.equal(cleared?.selectedStreamId, undefined);
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
+  assert.deepEqual(await t.run(({ db }) => db.query("eventParticipants").collect()), []);
+  await t.run(({ db }) => db.patch(sourceId, { state: "ready" }));
+  await replace({ ...row, performerLabel: "Unmatched guest b2b Second guest", performers: [{ label: "Unmatched guest" }, { label: "Second guest" }] });
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "ready");
+  await replace({ ...row, performerLabel: "Replacement", performers: [{ label: "Replacement" }] });
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
+  await t.run(async ({ db }) => {
+    await replaceEventLineup(db, (await db.get(eventId))!, [
+      { ...row, performerLabel: "Replacement" },
+    ], now, { sharedLineup: true });
+    assert.equal((await db.get(slotId))?.performers, undefined);
+  });
+});
+
+it("carries an authorized private solo credit into renamed shared billing", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const { getEventForEditor } = await import("../../convex/_eventPublic");
+  const { t, read, eventId, personId } = await fixture();
+  await t.run(async ({ db }) => {
+    await db.patch(personId, { publicationState: "draft_private" });
+    const slotId = await db.insert("eventSlots", {
+      eventId, clientKey: "legacy", position: 0, startAt: now, personProfileId: personId,
+      displayLabel: "Session 1", roleLabel: "", sourceType: "community", sourceLabel: "Fixture",
+      confidence: 1, reviewState: "confirmed", updatedAt: now,
+    });
+    const event = (await db.get(eventId))!;
+    const editor = await getEventForEditor(db, event);
+    const previousCreditKey = editor?.slots[0]?.previousCreditKey;
+    assert.ok(previousCreditKey);
+    await replaceEventLineup(db, event, [{
+      clientKey: "legacy", position: 0, startAt: now, performerLabel: "Renamed b2b Guest",
+      performers: [{ label: "Renamed", previousCreditKey }, { label: "Guest" }],
+    }], now, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, personId);
+    assert.equal((await db.get(slotId))?.personProfileId, personId);
+  });
+  assert.deepEqual((await read()).lineup[0]?.performers, [{ label: "Renamed" }, { label: "Guest" }]);
+});
+
+it("keeps a slot override when manual shared credits are renamed but clears it on replacement", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const { t, eventId } = await fixture();
+  await t.run(async ({ db }) => {
+    const event = (await db.get(eventId))!;
+    const row = { clientKey: "set", position: 0, startAt: now, performerLabel: "Guest One b2b Guest Two" };
+    const save = (performers: { label: string; previousCreditKey?: string }[]) =>
+      replaceEventLineup(db, event, [{ ...row, performers }], now);
+    await save([{ label: "Guest One" }, { label: "Guest Two" }]);
+    const slot = (await db.query("eventSlots").first())!;
+    const programId = await db.insert("eventMediaPrograms", {
+      eventId, state: "live", publicLinks: [], directFallbackLinks: [], createdAt: now, updatedAt: now,
+    });
+    const sourceId = await db.insert("eventMediaSources", {
+      programId, eventId, eventSlotId: slot._id, key: "override-" + slot._id, position: 0,
+      type: "vrcdn_link", purpose: "program", state: "ready", revision: 3, label: "Shared feed",
+      input: { kind: "vrcdn", streamId: "test-shared" }, createdAt: now, updatedAt: now,
+    });
+    await save(slot.performers!.map((credit, index) => ({
+      label: "Corrected " + index, previousCreditKey: credit.creditKey,
+    })));
+    assert.equal((await db.get(sourceId))?.state, "ready");
+    await save([{ label: "Replacement DJ" }]);
+    assert.equal((await db.get(sourceId))?.state, "disabled");
+  });
+});

@@ -85,6 +85,11 @@ export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users
   if (draft ? draft.version !== args.expectedVersion : args.expectedVersion !== undefined) throw new ConvexError({ code: "VERSION_CONFLICT" });
   if (draft?.publishedReceiptId) throw new Error("Published drafts cannot be edited. Use the event correction flow.");
   if (draft?.resolvedAt !== undefined) throw new Error("Draft not found.");
+  if (draft && patch.lineup !== undefined && patch.sharedLineup !== true &&
+      (draft.fields.lineup ?? []).some((row: NonNullable<EventIntakePatch["lineup"]>[number]) =>
+        row.performers !== undefined && !(patch.lineup ?? []).some(next => next.clientKey === row.clientKey && next.performers !== undefined))) {
+    throw new Error("Reload the lineup before editing a shared set.");
+  }
   for (const group of [patch, patch.tentative]) {
     const rawId = group?.posterSourceId;
     if (!rawId) continue;
@@ -94,6 +99,7 @@ export async function saveIntakeDraft(db: DatabaseWriter, actorUserId: Id<"users
     if (source.state !== "pending" && source.state !== "ready") throw new Error("POSTER_NOT_READY");
     if ((source.state === "pending" ? source.uploadExpiresAt : Math.min(source.uploadedAt + 180 * 86_400_000, draft.updatedAt + 30 * 86_400_000)) <= now) throw new Error("POSTER_NOT_FOUND");
   }
+  delete patch.sharedLineup;
   const posterChanged = Boolean(draft && patch.posterSourceId !== undefined && patch.posterSourceId !== draft.fields.posterSourceId);
   const sourceChanged = posterChanged || Boolean(draft && patch.sourceText !== undefined && (patch.sourceText ?? "") !== (draft.fields.sourceText ?? ""));
   const fields = omitEmpty({ ...draft?.fields, ...patch,
