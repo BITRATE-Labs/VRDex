@@ -1,3 +1,4 @@
+import { SharedLineupPerformersSchema } from "./event-intake";
 import * as z from "zod/v4";
 
 import { apiRouteClasses, apiScopes, oauthApiScopes } from "./auth";
@@ -566,6 +567,7 @@ export const PublicEventLineupEntrySchema = z.object({
   key: z.string(), position: z.number().int().nonnegative(), displayLabel: z.string(),
   roleLabel: z.string().optional(), startAt: timestampMs.optional(), endAt: timestampMs.optional(),
   performer: PublicEventPerformerSchema.optional(),
+  performers: SharedLineupPerformersSchema.optional(),
 }).passthrough();
 export const EventDiscordTimestampSchema = z.object({
   shortTime: z.string(), longTime: z.string(), shortDate: z.string(), longDate: z.string(),
@@ -705,9 +707,10 @@ export const ApiEventUpdateRequestSchema = ApiEventCreateRequestSchema.omit({ re
     scheduleKind: z.enum(["timed", "date_only"]).optional(),
     eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     venueLabel: z.string().max(160).optional(),
+    sharedLineup: z.literal(true).optional(),
     lineup: z.array(z.object({
       clientKey: z.string().min(1).max(120), position: z.number().int().min(0).max(79),
-      performerLabel: z.string().min(1).max(120), personSlug: slug.optional(), roleLabel: z.string().max(48).optional(),
+      performerLabel: z.string().min(1).max(120), performers: SharedLineupPerformersSchema.optional(), feedPersonSlug: slug.nullable().optional(), personSlug: slug.optional(), roleLabel: z.string().max(48).optional(),
       broadcastInput: BroadcastInputRefSchema.nullable().optional(),
       startAt: timestampMs.optional(), endAt: timestampMs.optional(), selectedStreamId: z.string().max(120).nullable().optional(),
     }).strict()).max(80).optional(),

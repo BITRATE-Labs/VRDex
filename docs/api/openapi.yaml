@@ -200,6 +200,9 @@ paths:
                             - sha256
                           additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                     lineup:
                       anyOf:
                         - maxItems: 80
@@ -230,6 +233,23 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                  required:
+                                    - label
+                                  additionalProperties: false
                               start:
                                 anyOf:
                                   - type: object
@@ -432,6 +452,9 @@ paths:
                                     - sha256
                                   additionalProperties: false
                                 - type: "null"
+                            sharedLineup:
+                              type: boolean
+                              const: true
                             lineup:
                               anyOf:
                                 - maxItems: 80
@@ -462,6 +485,23 @@ paths:
                                           - type: string
                                             maxLength: 48
                                           - type: "null"
+                                      performers:
+                                        maxItems: 8
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            label:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 120
+                                            personSlug:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 64
+                                          required:
+                                            - label
+                                          additionalProperties: false
                                       start:
                                         anyOf:
                                           - type: object
@@ -823,6 +863,9 @@ paths:
                               - sha256
                             additionalProperties: false
                           - type: "null"
+                      sharedLineup:
+                        type: boolean
+                        const: true
                       lineup:
                         anyOf:
                           - maxItems: 80
@@ -853,6 +896,23 @@ paths:
                                     - type: string
                                       maxLength: 48
                                     - type: "null"
+                                performers:
+                                  maxItems: 8
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      label:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 120
+                                      personSlug:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 64
+                                    required:
+                                      - label
+                                    additionalProperties: false
                                 start:
                                   anyOf:
                                     - type: object
@@ -1055,6 +1115,9 @@ paths:
                                       - sha256
                                     additionalProperties: false
                                   - type: "null"
+                              sharedLineup:
+                                type: boolean
+                                const: true
                               lineup:
                                 anyOf:
                                   - maxItems: 80
@@ -1085,6 +1148,23 @@ paths:
                                             - type: string
                                               maxLength: 48
                                             - type: "null"
+                                        performers:
+                                          maxItems: 8
+                                          type: array
+                                          items:
+                                            type: object
+                                            properties:
+                                              label:
+                                                type: string
+                                                minLength: 1
+                                                maxLength: 120
+                                              personSlug:
+                                                type: string
+                                                minLength: 1
+                                                maxLength: 64
+                                            required:
+                                              - label
+                                            additionalProperties: false
                                         start:
                                           anyOf:
                                             - type: object
@@ -1409,6 +1489,9 @@ paths:
                             - sha256
                           additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                     lineup:
                       anyOf:
                         - maxItems: 80
@@ -1439,6 +1522,23 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                  required:
+                                    - label
+                                  additionalProperties: false
                               start:
                                 anyOf:
                                   - type: object
@@ -1641,6 +1741,9 @@ paths:
                                     - sha256
                                   additionalProperties: false
                                 - type: "null"
+                            sharedLineup:
+                              type: boolean
+                              const: true
                             lineup:
                               anyOf:
                                 - maxItems: 80
@@ -1671,6 +1774,23 @@ paths:
                                           - type: string
                                             maxLength: 48
                                           - type: "null"
+                                      performers:
+                                        maxItems: 8
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            label:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 120
+                                            personSlug:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 64
+                                          required:
+                                            - label
+                                          additionalProperties: false
                                       start:
                                         anyOf:
                                           - type: object
@@ -2636,6 +2756,9 @@ paths:
                               - sha256
                             additionalProperties: false
                           - type: "null"
+                      sharedLineup:
+                        type: boolean
+                        const: true
                       lineup:
                         anyOf:
                           - maxItems: 80
@@ -2666,6 +2789,23 @@ paths:
                                     - type: string
                                       maxLength: 48
                                     - type: "null"
+                                performers:
+                                  maxItems: 8
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      label:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 120
+                                      personSlug:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 64
+                                    required:
+                                      - label
+                                    additionalProperties: false
                                 start:
                                   anyOf:
                                     - type: object
@@ -2916,6 +3056,23 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                  required:
+                                    - label
+                                  additionalProperties: false
                               start:
                                 anyOf:
                                   - type: object
@@ -2976,6 +3133,9 @@ paths:
                               - position
                             additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                   additionalProperties: false
                 duplicateAcknowledgements:
                   maxItems: 100
@@ -6701,6 +6861,9 @@ components:
         venueLabel:
           type: string
           maxLength: 160
+        sharedLineup:
+          type: boolean
+          const: true
         lineup:
           maxItems: 80
           type: array
@@ -6719,6 +6882,29 @@ components:
                 type: string
                 minLength: 1
                 maxLength: 120
+              performers:
+                maxItems: 8
+                type: array
+                items:
+                  type: object
+                  properties:
+                    label:
+                      type: string
+                      minLength: 1
+                      maxLength: 120
+                    personSlug:
+                      type: string
+                      minLength: 1
+                      maxLength: 64
+                  required:
+                    - label
+                  additionalProperties: false
+              feedPersonSlug:
+                anyOf:
+                  - type: string
+                    minLength: 1
+                    maxLength: 160
+                  - type: "null"
               personSlug:
                 type: string
                 minLength: 1
@@ -11046,6 +11232,23 @@ components:
                       - trustLabel
                       - outboundLinks
                     additionalProperties: false
+                  performers:
+                    maxItems: 8
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label:
+                          type: string
+                          minLength: 1
+                          maxLength: 120
+                        personSlug:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - label
+                      additionalProperties: false
                 required:
                   - key
                   - position
@@ -11812,6 +12015,23 @@ components:
                       - trustLabel
                       - outboundLinks
                     additionalProperties: false
+                  performers:
+                    maxItems: 8
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label:
+                          type: string
+                          minLength: 1
+                          maxLength: 120
+                        personSlug:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - label
+                      additionalProperties: false
                 required:
                   - key
                   - position

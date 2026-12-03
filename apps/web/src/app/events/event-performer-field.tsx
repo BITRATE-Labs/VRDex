@@ -1,7 +1,9 @@
 "use client";
 
 import { usePendingEventInput } from "./use-event-editor-leave-guard";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { EventIdentityPicker } from "./event-identity-picker";
 import { eventPerformerLabel, savedEventPerformer, selectEventPerformer, type EventIdentityOption, type EventPerformerValue } from "@/lib/event-editor-identity";
@@ -61,5 +63,58 @@ export function EventPerformerField({ value, selectedPerson, onChange, onResolve
       <summary className="cursor-pointer text-muted">Display name as</summary>
       <Field className="mt-2"><span className="sr-only">Display name as</span><Input data-pending-event-input={value.billing.kind === "override" && !value.billing.label.trim() || undefined} required={required && override} pattern={".*\\S.*"} disabled={disabled} value={value.billing.kind === "override" ? value.billing.label : ""} placeholder={person?.title} onChange={event => onChange({ ...value, billing: event.currentTarget.value ? { kind: "override", label: event.currentTarget.value } : { kind: "default" } })} /></Field>
     </details> : null}
+  </div>;
+}
+
+export type LineupPerformer = { label: string; personSlug?: string };
+
+export function lineupPerformerLabel(people: LineupPerformer[]) {
+  return people.map(person => person.label.trim()).filter(Boolean).join(people.length === 2 ? " b2b " : ", ").slice(0, 120);
+}
+
+export function LineupPerformerFields({ rowKey, people, initial, editor, onChange, children }: {
+  rowKey: string;
+  people?: LineupPerformer[];
+  initial: LineupPerformer;
+  editor: ReturnType<typeof useEventPerformerEditor>;
+  onChange(people: LineupPerformer[]): void;
+  children: ReactNode;
+}) {
+  const [keys, setKeys] = useState<string[]>([]);
+  const count = people?.length ?? 0;
+  const keysFor = (length: number) => Array.from({ length }, (_, index) => keys[index] ?? "initial-" + index);
+  usePendingEventInput(Boolean(people?.some(person => !person.label.trim())));
+  function move(index: number, target: number) {
+    if (!people) return;
+    const next = [...people];
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    const nextKeys = keysFor(count);
+    [nextKeys[index], nextKeys[target]] = [nextKeys[target]!, nextKeys[index]!];
+    setKeys(nextKeys);
+    onChange(next);
+  }
+  return <div className="grid min-w-0 gap-3">
+    {people === undefined ? children : people.map((person, index) => {
+      const row = { key: rowKey + ":performer:" + (keys[index] ?? "initial-" + index), ...person };
+      return <div key={row.key} className="grid min-w-0 gap-2">
+        <div className="flex flex-wrap gap-1">
+          <Button type="button" variant="secondary" aria-label={"Move performer " + (index + 1) + " up"} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" className="size-4" /></Button>
+          <Button type="button" variant="secondary" aria-label={"Move performer " + (index + 1) + " down"} disabled={index === count - 1} onClick={() => move(index, index + 1)}><ArrowDown aria-hidden="true" className="size-4" /></Button>
+          <Button type="button" variant="secondary" aria-label={"Remove performer " + (index + 1)} onClick={() => {
+            setKeys(keysFor(count).filter((_, position) => position !== index));
+            onChange(people.filter((_, position) => position !== index));
+          }}><X aria-hidden="true" className="size-4" /></Button>
+        </div>
+        <EventPerformerField required value={editor.value(row)} selectedPerson={editor.person(person.personSlug)} onResolve={editor.resolve} onChange={value => {
+          const next = editor.change(row, value);
+          onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : {}) } : item));
+        }} />
+      </div>;
+    })}
+    {count < 8 ? <Button type="button" variant="secondary" className="w-fit" onClick={() => {
+      const existing = people ?? (initial.label.trim() || initial.personSlug ? [initial] : []);
+      setKeys([...keysFor(existing.length), crypto.randomUUID()]);
+      onChange([...existing, { label: "" }]);
+    }}><Plus aria-hidden="true" className="size-4" />Add performer to set</Button> : null}
   </div>;
 }

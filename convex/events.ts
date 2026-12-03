@@ -31,7 +31,7 @@ import {
 } from "./_communityAuthority";
 import { requireUser } from "./_identity";
 import { contributorStaffLock } from "./_eventContributorLock";
-import { replaceEventLineup } from "./_eventLineup";
+import { eventLineupPersonIds, replaceEventLineup } from "./_eventLineup";
 import { eventContributionFingerprint, normalizeIntakePublication } from "./_eventContributionPreflight";
 import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import {
@@ -195,8 +195,11 @@ const eventDraftUpdateArgs = {
   scheduleKind: v.optional(v.union(v.literal("timed"), v.literal("date_only"))),
   eventDate: v.optional(v.string()),
   venueLabel: v.optional(v.string()),
+  sharedLineup: v.optional(v.literal(true)),
   lineup: v.optional(v.array(v.object({
     clientKey: v.string(), position: v.number(), performerLabel: v.string(),
+    performers: v.optional(v.array(v.object({ label: v.string(), personSlug: v.optional(v.string()) }))),
+    feedPersonSlug: v.optional(v.union(v.string(), v.null())),
     personSlug: v.optional(v.string()), roleLabel: v.optional(v.string()),
     startAt: v.optional(v.number()), endAt: v.optional(v.number()),
     selectedStreamId: v.optional(v.union(v.string(), v.null())),
@@ -1347,7 +1350,7 @@ async function updateCommunityEventRecord(
     updateFields,
     world,
   } = options;
-  const now = Date.now();
+  const now = Math.max(Date.now(), event.updatedAt + 1);
   const shouldUpdate = (field: keyof EventOwnerDraftInput) => updateFields === undefined || updateFields.has(field);
   if (event.moderationRemovedAt !== undefined) throw new ConvexError({ code: "REMOVED_EVENT" });
   const slug = event.slug;
@@ -1445,8 +1448,18 @@ async function updateCommunityEventRecord(
   const replaceLineup = input.lineup !== undefined;
   const replaceSlots = !replaceLineup && shouldUpdate("slotLinks");
   const replaceParticipants = !replaceLineup && shouldUpdate("participantLinks");
+  if (replaceSlots || replaceParticipants) {
+    const [slots, untimed] = await Promise.all([
+      db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect(),
+      db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).collect(),
+    ]);
+    if ([...slots, ...untimed].some(row => row.performers !== undefined)) {
+      throw new Error("Reload the lineup before editing a shared set.");
+    }
+  }
   if (replaceLineup) await replaceEventLineup(db, updatedEvent, input.lineup!, now, {
     preserveSlotAssociationIds, preserveParticipantAssociationIds,
+    sharedLineup: input.sharedLineup,
     preservePersonConfirmation: options.preserveLineupConfirmation,
     retainedAssociations: options.retainedLineupAssociations,
   });
@@ -1456,6 +1469,7 @@ async function updateCommunityEventRecord(
       await db.insert("eventLineupEntries", {
         eventId: event._id, clientKey: slot.clientKey ?? slot._id, position: slot.position,
         performerLabel: slot.displayLabel, personProfileId: slot.personProfileId, broadcastInput: slot.broadcastInput,
+        performers: slot.performers,
         roleLabel: slot.roleLabel, updatedAt: now,
         sourceType: slot.sourceType, sourceLabel: slot.sourceLabel,
         sourceUrl: slot.sourceUrl, notes: slot.notes,
@@ -1512,6 +1526,7 @@ async function updateCommunityEventRecord(
     eventId: event._id,
     slug,
     eventPath: eventPathForSlugs(community.slug, slug),
+    updatedAt: now,
   };
 }
 
@@ -3437,7 +3452,10 @@ export async function patchCommunityEventFieldsAsStaffRecord(
     }
     if (touchesSchedule || has("end")) update.endAt = n.endAt ?? null;
     if (touchesSchedule || has("doors")) update.doorsOpenAt = n.doorsOpenAt ?? null;
-    if (has("lineup")) update.lineup = n.lineup;
+    if (has("lineup")) {
+      update.lineup = n.lineup;
+      update.sharedLineup = patch.sharedLineup;
+    }
   }
   if (patch.title) update.title = patch.title;
   if (has("venueLabel")) update.venueLabel = patch.venueLabel ?? "";
@@ -3450,15 +3468,15 @@ export async function patchCommunityEventFieldsAsStaffRecord(
   let preserveParticipantAssociationIds: Id<"eventParticipants">[] | undefined;
   let retainedLineupAssociations: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] } | undefined;
   if (args.preserveUnchangedLineup && patch.lineup) {
-    const retained = patch.lineup.filter(row => current.lineup?.some(old => old.clientKey === row.clientKey && old.performerLabel === row.performerLabel && old.personSlug === row.personSlug));
+    const retained = patch.lineup.filter(row => current.lineup?.some(old => old.clientKey === row.clientKey && old.performerLabel === row.performerLabel && old.personSlug === row.personSlug && JSON.stringify(canonicalIntakeValue(old.performers)) === JSON.stringify(canonicalIntakeValue(row.performers))));
     const keys = new Set(retained.map(row => row.clientKey));
     const slots = await db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
     const untimed = await db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).collect();
     preserveSlotAssociationIds = slots.filter(row => keys.has(row.clientKey ?? row._id)).map(row => row._id);
-    const retainedPeople = new Set([...slots.filter(row => keys.has(row.clientKey ?? row._id)), ...untimed.filter(row => keys.has(row.clientKey))].map(row => row.personProfileId));
+    const retainedPeople = new Set([...slots.filter(row => keys.has(row.clientKey ?? row._id)), ...untimed.filter(row => keys.has(row.clientKey))].flatMap(eventLineupPersonIds));
     const participants = await db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
     preserveParticipantAssociationIds = participants.filter(row => keys.has(row._id) || retainedPeople.has(row.personProfileId)).map(row => row._id);
-    const representedPeople = new Set([...slots, ...untimed].map(row => row.personProfileId));
+    const representedPeople = new Set([...slots, ...untimed].flatMap(eventLineupPersonIds));
     retainedLineupAssociations = { participantIds: participants.filter(row => !representedPeople.has(row.personProfileId)).map(row => row._id), slotIds: [] };
   }
   await applyOwnerEventUpdate(ctx, event, update, { kind: "staff", actorUserId: args.actorUserId, preserveSlotAssociationIds, preserveParticipantAssociationIds, preserveLineupConfirmation: args.preserveUnchangedLineup, retainedLineupAssociations });
@@ -3474,6 +3492,7 @@ export const patchCommunityEventFieldsAsStaff = internalMutation({
 export const updateCommunityEvent = mutation({
   args: {
     currentSlug: v.string(),
+    expectedUpdatedAt: v.optional(v.number()),
     published: v.optional(v.boolean()),
     preservedCommunityProfileId: v.optional(v.id("profiles")),
     preservedParticipantAssociationIds: v.optional(v.array(v.id("eventParticipants"))),
@@ -3503,6 +3522,9 @@ export const updateCommunityEvent = mutation({
       throw new Error("You do not have permission to update this event.");
     }
 
+    if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== event.updatedAt) {
+      throw new ConvexError({ code: "VERSION_CONFLICT" });
+    }
     if (args.retainedLineupAssociations !== undefined) {
       if (args.lineup === undefined) throw new Error("Retained lineup associations require a lineup update.");
       for (const [ids, snapshot] of [[args.retainedLineupAssociations.participantIds, args.preservedParticipantAssociationIds], [args.retainedLineupAssociations.slotIds, args.preservedSlotAssociationIds]] as const) {
@@ -3708,7 +3730,7 @@ export const linkExistingSlotPerformer = mutation({
     const { event } = await getEditableEventBySlug(ctx, args.currentSlug, subject);
     const slotId = ctx.db.normalizeId("eventSlots", args.slotKey);
     const slot = slotId ? await ctx.db.get(slotId) : null;
-    if (!slot || slot.eventId !== event._id || slot.displayLabel !== args.expectedLabel || slot.personProfileId !== undefined) {
+    if (!slot || slot.eventId !== event._id || slot.displayLabel !== args.expectedLabel || slot.personProfileId !== undefined || slot.performers !== undefined) {
       throw new Error("Set changed. Reload before linking the profile.");
     }
     const person = await getPublishedPersonBySlug(ctx.db, args.personSlug);

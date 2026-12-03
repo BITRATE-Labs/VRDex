@@ -579,3 +579,30 @@ for (const editor of ["staff", "intake"]) for (const detailed of editor === "sta
     expect(await storedSchedule()).toEqual(restoredBaseline);
   });
 }
+
+for (const editor of ["staff", "intake"]) {
+  test(`${editor} saves an ordered shared set without duplicating its timing @fixture`, async ({ page }, info) => {
+    if (editor === "staff") await canonicalStaff(page, true);
+    else await intake(page, { lineup: [{ clientKey: "shared", position: 0, performerLabel: "Aurora", personSlug: "aurora", start: { time: "20:00" } }] });
+    await nav(page, "Lineup");
+    const row = page.locator("[data-lineup-row]");
+    await expect(row).toHaveCount(1);
+    await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
+    await choosePerformer(row.locator("[data-performer-field]").nth(1), "Guest DJ", true);
+    await row.getByRole("button", { name: "Move performer 2 up", exact: true }).click();
+    await row.screenshot({ path: info.outputPath("shared-set-editor.png") });
+    await nav(page, "Review");
+    await page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true }).click();
+    await expect.poll(() => page.evaluate(editor => {
+      const stored = editor === "staff"
+        ? localStorage.getItem("event-lineup-fixture-v1-submission") : sessionStorage.getItem("event-intake-fixture");
+      return stored ? JSON.parse(stored)?.lineup?.[0]?.performers : undefined;
+    }, editor)).toEqual([{ label: "Guest DJ" }, { label: "Aurora", personSlug: "aurora" }]);
+    if (editor === "staff") {
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!));
+      expect(saved.lineup).toHaveLength(1);
+      expect(saved.lineup[0].feedPersonSlug).toBe("aurora");
+      expect(saved.lineup[0].selectedStreamId).toBe("vrcdn:aurora");
+    }
+  });
+}

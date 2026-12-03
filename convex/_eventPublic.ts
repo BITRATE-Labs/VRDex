@@ -45,6 +45,7 @@ export type PublicEventRecord = {
   participants: PublicEventParticipantRecord[];
   slots: PublicEventSlotRecord[];
   lineupEntries?: PublicEventLineupRecord[];
+  visibleLineupPeople?: ReadonlyMap<Id<"profiles">, string>;
 };
 
 type PublicEventLineupRecord = {
@@ -192,6 +193,7 @@ export type PublicEventLineupEntry = {
   startAt?: number;
   endAt?: number;
   authoredEndAt?: number;
+  performers?: Array<{ label: string; personSlug?: string }>;
   performer?: NonNullable<PublicEvent["slots"][number]["performer"]>;
 };
 
@@ -221,17 +223,26 @@ function publicLineup(record: PublicEventRecord, inferEnds = true): PublicEventL
       ...optionalField("avatarAppearance", row.avatarAppearance),
     } };
   }
+  const visiblePeople = record.visibleLineupPeople;
+  function billing(stored: Doc<"eventSlots">["performers"], row: Parameters<typeof performer>[0]) {
+    if (stored === undefined) return performer(row);
+    return { performers: stored.map(person => {
+      const slug = person.personProfileId ? visiblePeople?.get(person.personProfileId) : undefined;
+      if (slug && person.personProfileId) represented.add(person.personProfileId);
+      return { label: person.label, ...optionalField("personSlug", slug) };
+    }) };
+  }
   const authoredEnds = new Map(record.slots.map(({ slot }) => [slot._id, slot.endAt]));
   const rows: PublicEventLineupEntry[] = [
     ...effectivePublicSlots(record, inferEnds).map(row => ({
       key: row.slot._id, position: row.slot.position, displayLabel: /^Session \d+$/.test(row.slot.displayLabel) ? row.profile?.displayName ?? `Slot ${row.slot.position + 1}` : row.slot.displayLabel,
       ...optionalField("roleLabel", row.slot.roleLabel || undefined),
       startAt: row.slot.startAt, ...optionalField("endAt", row.slot.endAt),
-      ...optionalField("authoredEndAt", authoredEnds.get(row.slot._id)), ...performer(row),
+      ...optionalField("authoredEndAt", authoredEnds.get(row.slot._id)), ...billing(row.slot.performers, row),
     })),
     ...(record.lineupEntries ?? []).map(row => ({
       key: row.entry._id, position: row.entry.position, displayLabel: row.entry.performerLabel,
-      ...optionalField("roleLabel", row.entry.roleLabel), ...performer(row),
+      ...optionalField("roleLabel", row.entry.roleLabel), ...billing(row.entry.performers, row),
     })),
   ];
   rows.sort((a, b) => a.position - b.position || (a.startAt ?? Infinity) - (b.startAt ?? Infinity));
@@ -381,7 +392,7 @@ export function toPublicEventPreviewFromRecord(
         ...optionalField("endAt", slot.endAt),
         displayLabel: slot.displayLabel,
         roleLabel: slot.roleLabel,
-        ...(profile === undefined
+        ...(profile === undefined || slot.performers !== undefined
           ? {}
           : {
               performer: {
@@ -795,6 +806,15 @@ async function getPublicEventRecord(
     return null;
   }
 
+  const lineupPersonIds = new Set([...slots.map(row => row.slot), ...lineupEntries.map(row => row.entry)]
+    .flatMap(row => row.performers?.flatMap(person => person.personProfileId ? [person.personProfileId] : []) ?? []));
+  const visibleLineupPeople = new Map<Id<"profiles">, string>();
+  if (!options.playbackOnly) {
+    await Promise.all([...lineupPersonIds].map(async id => {
+      const person = await loadRosterProfile(db, id, rosterOptions);
+      if (isPublicEventPerformer(person)) visibleLineupPeople.set(id, person.slug);
+    }));
+  }
   const communityMediaKit = community === undefined || options.playbackOnly
     ? undefined
     : await getPublicProfileMediaKit(db, community, { surface: "discovery" });
@@ -808,6 +828,7 @@ async function getPublicEventRecord(
     participants,
     slots,
     lineupEntries,
+    visibleLineupPeople,
     ...media,
     ...optionalField("community", community),
     ...optionalField("communityImageUrl", communityImageUrl),
@@ -838,7 +859,14 @@ export async function getPublicEventBySlug(
 /** Caller must authorize event operations before requesting unpublished content. */
 export async function getEventForHost(db: DatabaseReader, event: Doc<"events">): Promise<PublicEvent | null> {
   const record = await getPublicEventRecord(db, event, { includeUnpublished: true });
-  return record === null ? null : toPublicEvent(record, false);
+  const projected = record === null ? null : toPublicEvent(record, false);
+  return projected && {
+    ...projected,
+    lineup: projected.lineup.map(row => row.performers === undefined ? row : {
+      ...row,
+      ...optionalField("performer", projected.slots.find(slot => slot.playbackKey === row.key)?.performer),
+    }),
+  };
 }
 
 export async function getEventForEditor(
@@ -886,6 +914,7 @@ export async function getEventForEditor(
     ? null
     : {
         ...projected,
+        updatedAt: event.updatedAt,
         usesCanonicalLineup: event.sourceType === "contributor" || Boolean(record?.lineupEntries?.length) || slotAssociations.some(slot => slot.clientKey !== undefined),
         lineup: projected.lineup.map(row => {
           const untimed = record?.lineupEntries?.find(entry => entry.entry._id === row.key);
@@ -894,6 +923,7 @@ export async function getEventForEditor(
           const profile = untimed?.profile ?? timed?.profile;
           return { ...row, key: untimed?.entry.clientKey ?? row.key,
             ...optionalField("broadcastInput", input),
+            ...optionalField("feedPersonSlug", profile?.slug),
             broadcastInputChoices: profile === undefined ? [] : eventProfileBroadcastInputChoices(profile),
           };
         }),
@@ -902,6 +932,7 @@ export async function getEventForEditor(
           return {
             ...slot,
             ...optionalField("clientKey", source?.slot.clientKey),
+            ...optionalField("performers", projected.lineup.find(row => row.key === slot.playbackKey)?.performers),
             ...optionalField("selectedStreamId", source?.slot.selectedStreamId),
             ...optionalField("broadcastInput", source?.slot.broadcastInput),
             broadcastInputChoices: source?.profile === undefined ? [] : eventProfileBroadcastInputChoices(source.profile),

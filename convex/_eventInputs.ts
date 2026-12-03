@@ -1,3 +1,4 @@
+import { SharedLineupPerformersSchema } from "../packages/api-contracts/src/event-intake";
 import { normalizeBroadcastInput, type BroadcastInputRef } from "./_eventBroadcastSources";
 import { normalizeProfileInlineText, sanitizeProfileTextList } from "./_profileSubmissions";
 import {
@@ -25,6 +26,8 @@ export type EventLineupInput = Array<{
   clientKey: string;
   position: number;
   performerLabel: string;
+  performers?: Array<{ label: string; personSlug?: string }>;
+  feedPersonSlug?: string | null;
   personSlug?: string;
   roleLabel?: string;
   startAt?: number;
@@ -51,6 +54,8 @@ export function sanitizeEventLineupInput(input: EventLineupInput): EventLineupIn
       clientKey, position: entry.position,
       ...(entry.broadcastInput === undefined ? {} : { broadcastInput: entry.broadcastInput === null ? null : normalizeBroadcastInput(entry.broadcastInput) }),
       performerLabel: requireBoundedText(entry.performerLabel, "Performer name", 1, 120),
+      ...(entry.performers === undefined ? {} : { performers: SharedLineupPerformersSchema.parse(entry.performers) }),
+      ...optionalObjectField("feedPersonSlug", entry.feedPersonSlug === null ? null : optionalBoundedText(entry.feedPersonSlug, "Feed person slug", 64)),
       ...optionalObjectField("personSlug", optionalBoundedText(entry.personSlug, "Person slug", 64)),
       ...optionalObjectField("roleLabel", optionalBoundedText(entry.roleLabel, "Role", EVENT_PARTICIPANT_ROLE_MAX_LENGTH)),
       ...optionalObjectField("startAt", startAt), ...optionalObjectField("endAt", endAt),
@@ -142,6 +147,7 @@ export type EventOwnerDraftInput = Omit<EventDraftInput, "startAt"> & {
   eventDate?: string;
   venueLabel?: string;
   lineup?: EventLineupInput;
+  sharedLineup?: true;
 };
 
 export type EventDraftUpdateInput = Omit<Partial<EventOwnerDraftInput>, EventDraftNullableField> & {
@@ -432,7 +438,7 @@ function assertDerivedParticipantLimit(
   }
 }
 
-export type SanitizedEventOwnerDraftInput = Omit<SanitizedEventDraftInput, "startAt"> & Pick<EventOwnerDraftInput, "startAt" | "scheduleKind" | "eventDate" | "venueLabel" | "lineup">;
+export type SanitizedEventOwnerDraftInput = Omit<SanitizedEventDraftInput, "startAt"> & Pick<EventOwnerDraftInput, "startAt" | "scheduleKind" | "eventDate" | "venueLabel" | "lineup" | "sharedLineup">;
 export function sanitizeEventDraftInput(input: EventDraftInput): SanitizedEventDraftInput;
 export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput;
 export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput {
@@ -479,7 +485,7 @@ export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedE
     startAt,
     ...(dateOnly ? { scheduleKind: "date_only" as const, eventDate: input.eventDate } : {}),
     ...optionalObjectField("venueLabel", optionalBoundedText(input.venueLabel, "Venue", 160)),
-    ...(input.lineup === undefined ? {} : { lineup: sanitizeEventLineupInput(input.lineup) }),
+    ...(input.lineup === undefined ? {} : { lineup: sanitizeEventLineupInput(input.lineup), ...(input.sharedLineup ? { sharedLineup: true as const } : {}) }),
     ...optionalObjectField("doorsOpenAt", doorsOpenAt),
     ...(endAt ? { endAt } : {}),
     ...optionalObjectField("timezone", timezone),

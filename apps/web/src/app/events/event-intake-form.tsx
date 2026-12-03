@@ -29,7 +29,7 @@ import type { EventIdentityOption } from "@/lib/event-editor-identity";
 import { EventEditorPreview, EventCommunitySummary, useEventCommunity } from "./event-editor-preview";
 import { eventLocalDate, formatIntakeDateTimeInput, parseIntakeDateTimeInput } from "@/lib/calendar/event-intake-date-time";
 import { acceptIntakeSuggestion, rebaseIntakeTime as rebaseTime, rebaseIntakeTimes, rebaseIntakeSuggestions, isImportedTimezoneQuestion, setImportedEventTimezone, type IntakeSuggestionAcceptance } from "@/lib/calendar/event-intake-suggestions";
-import { EventPerformerField, useEventPerformerEditor } from "./event-performer-field";
+import { EventPerformerField, LineupPerformerFields, lineupPerformerLabel, useEventPerformerEditor } from "./event-performer-field";
 import { applyIntakeLineupTimings, intakeLocalFromInstant, readIntakeInstant, readIntakeLineupTimings } from "@/lib/calendar/event-lineup-adapters";
 import { changeLineupDuration, generateLineupTimings, getLineupEndAt, getLineupEndConflict, insertLineupSlot, removeLineupSlot, shiftLineupStart, type LineupEditResult, type LineupTimingRow } from "@/lib/calendar/event-lineup-timing";
 import { EventSlotRemove, EventLineupSetup, EventLineupInsert, EventSlotDuration, EventLineupReset, EventLineupConflict } from "./event-lineup-controls";
@@ -380,10 +380,14 @@ export function EventIntakeFieldsForm({ initialFields, initialRevision = 0, corr
         const gap = timing?.startAt !== undefined && previousEnd !== undefined ? (timing.startAt - previousEnd) / 60_000 : 0;
         const duration = timing?.startAt !== undefined && timing.endAt !== undefined && timing.endAt > timing.startAt ? (timing.endAt - timing.startAt) / 60_000 : undefined;
         return <Fragment key={row.clientKey}>{gap !== 0 ? <p className={gap < 0 ? "text-sm text-danger" : "text-sm text-muted"}>{gap < 0 ? "Overlap" : "Break"}: {Math.abs(gap)} min</p> : null}<fieldset data-lineup-row={row.clientKey} className="grid gap-3 rounded-control border border-border p-4"><legend className="px-1">Slot {index + 1}</legend>
+        <LineupPerformerFields rowKey={row.clientKey} people={row.performers} initial={{ label: row.performerLabel ?? "", personSlug: row.personSlug || undefined }} editor={performers} onChange={people => {
+          set("lineup", fields.lineup!.map(item => item.clientKey === row.clientKey ? { ...item, performers: people, performerLabel: lineupPerformerLabel(people) || "Open set", personSlug: undefined } : item));
+        }}>
         <EventPerformerField required value={performers.value({ key: row.clientKey, label: row.performerLabel ?? "", personSlug: row.personSlug })} selectedPerson={performers.person(row.personSlug)} onResolve={performers.resolve} onChange={value => {
           const next = performers.change({ key: row.clientKey, label: row.performerLabel ?? "", personSlug: row.personSlug }, value);
           set("lineup", fields.lineup!.map(item => item.clientKey === row.clientKey ? { ...item, performerLabel: next.label, personSlug: next.personSlug || undefined } : item));
         }} />
+        </LineupPerformerFields>
         {!fields.timeTba || row.relativeTiming ? <div className="flex flex-wrap items-end justify-between gap-3"><p className="text-sm text-muted">{formatLineupTimeRange({ ...timing, relative: Boolean(row.relativeTiming && eventStartAt === undefined), timezone: editingTimezone, eventDate: eventStartAt === undefined ? fields.eventDate : projectEditorTime({ instant: eventStartAt, timezone: editingTimezone }).value.slice(0, 10) })}</p><EventSlotDuration value={duration} onCommit={minutes => applyTimingEdit(changeLineupDuration(timings, row.clientKey, minutes))} /></div> : null}
         <details><summary className="cursor-pointer text-sm font-medium">Details</summary><div className="mt-3 grid gap-3">
         <Field>Role<Input value={row.roleLabel ?? ""} onChange={event => set("lineup", fields.lineup!.map(item => item.clientKey === row.clientKey ? { ...item, roleLabel: event.target.value } : item))} /></Field>
@@ -421,7 +425,7 @@ function ConnectedIntake({ draftId, initialCommunitySlug, heading }: { draftId?:
     if (current.revision === undefined) current.revision = (await convex.query(api.eventCorrections.getOwnContributedEvent, { eventId: current.completion.eventId })).updatedAt;
     const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => key !== "duplicateAcknowledgements" && authoredSnapshot(value) !== authoredSnapshot(current.fields[key as keyof EventIntakeFields])));
     if (Object.keys(patch).length) {
-      const result = await updateContribution({ eventId: current.completion.eventId, expectedUpdatedAt: current.revision, patch, duplicateAcknowledgements: fields.duplicateAcknowledgements?.map(id => id as Id<"events">) });
+      const result = await updateContribution({ eventId: current.completion.eventId, expectedUpdatedAt: current.revision, patch: Object.hasOwn(patch, "lineup") ? { ...patch, sharedLineup: true } : patch, duplicateAcknowledgements: fields.duplicateAcknowledgements?.map(id => id as Id<"events">) });
       current.revision = result.updatedAt;
       current.fields = fields;
     }
@@ -497,7 +501,7 @@ function ConnectedIntake({ draftId, initialCommunitySlug, heading }: { draftId?:
     const current = saved.current ?? (loaded ? { draftId: loaded._id, version: initialVersion } : null);
     // Time TBA on a connector draft with no start is the form's reading, not a staff decision: publication derives it again.
     const derivedTimeTba = loaded?.connectorId && !loaded.fields.timeTba && !fields.start;
-    const result = await save({ ...(current ? { draftId: current.draftId, expectedVersion: current.version } : {}), patch: derivedTimeTba ? { ...fields, timeTba: undefined } : fields });
+    const result = await save({ ...(current ? { draftId: current.draftId, expectedVersion: current.version } : {}), patch: { ...fields, ...(fields.lineup !== undefined ? { sharedLineup: true } : {}), ...(derivedTimeTba ? { timeTba: undefined } : {}) } });
     saved.current = { ...result, fields: serialized };
     window.history.replaceState(window.history.state, "", `/events/new?draft=${result.draftId}`);
     return saved.current;

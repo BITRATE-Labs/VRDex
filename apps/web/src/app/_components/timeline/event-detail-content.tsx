@@ -169,7 +169,14 @@ export function EventDetailContent({
                 data-slot-id={row.kind === "slot" ? row.key : undefined}
               >
                 <div className={styles.rowIdentity}>
-                  {row.performer ? (
+                  {row.performers?.length ? (
+                    <span>{row.performers.map((entry, index) => (
+                      <span key={entry.person?.id ?? index}>
+                        {index > 0 ? row.performers!.length === 2 ? " b2b " : ", " : null}
+                        {entry.person ? <a href={"/" + entry.person.slug}>{entry.label}</a> : entry.label}
+                      </span>
+                    ))}</span>
+                  ) : row.performer ? (
                     <a href={`/${row.performer.slug}`}>{row.displayLabel}</a>
                   ) : (
                     <span>{row.displayLabel}</span>
@@ -190,9 +197,9 @@ export function EventDetailContent({
                   ) : null}
                 </div>
                 <div className={styles.actions}>
-                  {row.performer ? (
-                    <Favorite person={row.performer} {...preferences} />
-                  ) : null}
+                  {(row.performers?.flatMap(entry => entry.person ? [entry.person] : []) ?? (row.performer ? [row.performer] : [])).map(person => (
+                    <Favorite key={person.id} person={person} {...preferences} />
+                  ))}
                   {row.kind === "slot" ? (
                     <Save
                       reference={{

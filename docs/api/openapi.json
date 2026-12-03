@@ -353,6 +353,10 @@
                           }
                         ]
                       },
+                      "sharedLineup": {
+                        "type": "boolean",
+                        "const": true
+                      },
                       "lineup": {
                         "anyOf": [
                           {
@@ -403,6 +407,29 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "performers": {
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 120
+                                      },
+                                      "personSlug": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "required": [
+                                      "label"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 },
                                 "start": {
                                   "anyOf": [
@@ -758,6 +785,10 @@
                                   }
                                 ]
                               },
+                              "sharedLineup": {
+                                "type": "boolean",
+                                "const": true
+                              },
                               "lineup": {
                                 "anyOf": [
                                   {
@@ -808,6 +839,29 @@
                                               "type": "null"
                                             }
                                           ]
+                                        },
+                                        "performers": {
+                                          "maxItems": 8,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "label": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 120
+                                              },
+                                              "personSlug": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64
+                                              }
+                                            },
+                                            "required": [
+                                              "label"
+                                            ],
+                                            "additionalProperties": false
+                                          }
                                         },
                                         "start": {
                                           "anyOf": [
@@ -1424,6 +1478,10 @@
                             }
                           ]
                         },
+                        "sharedLineup": {
+                          "type": "boolean",
+                          "const": true
+                        },
                         "lineup": {
                           "anyOf": [
                             {
@@ -1474,6 +1532,29 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "performers": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 120
+                                        },
+                                        "personSlug": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64
+                                        }
+                                      },
+                                      "required": [
+                                        "label"
+                                      ],
+                                      "additionalProperties": false
+                                    }
                                   },
                                   "start": {
                                     "anyOf": [
@@ -1829,6 +1910,10 @@
                                     }
                                   ]
                                 },
+                                "sharedLineup": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
                                 "lineup": {
                                   "anyOf": [
                                     {
@@ -1879,6 +1964,29 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "performers": {
+                                            "maxItems": 8,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 120
+                                                },
+                                                "personSlug": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64
+                                                }
+                                              },
+                                              "required": [
+                                                "label"
+                                              ],
+                                              "additionalProperties": false
+                                            }
                                           },
                                           "start": {
                                             "anyOf": [
@@ -2476,6 +2584,10 @@
                           }
                         ]
                       },
+                      "sharedLineup": {
+                        "type": "boolean",
+                        "const": true
+                      },
                       "lineup": {
                         "anyOf": [
                           {
@@ -2526,6 +2638,29 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "performers": {
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 120
+                                      },
+                                      "personSlug": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "required": [
+                                      "label"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 },
                                 "start": {
                                   "anyOf": [
@@ -2881,6 +3016,10 @@
                                   }
                                 ]
                               },
+                              "sharedLineup": {
+                                "type": "boolean",
+                                "const": true
+                              },
                               "lineup": {
                                 "anyOf": [
                                   {
@@ -2931,6 +3070,29 @@
                                               "type": "null"
                                             }
                                           ]
+                                        },
+                                        "performers": {
+                                          "maxItems": 8,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "label": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 120
+                                              },
+                                              "personSlug": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64
+                                              }
+                                            },
+                                            "required": [
+                                              "label"
+                                            ],
+                                            "additionalProperties": false
+                                          }
                                         },
                                         "start": {
                                           "anyOf": [
@@ -4791,6 +4953,10 @@
                             }
                           ]
                         },
+                        "sharedLineup": {
+                          "type": "boolean",
+                          "const": true
+                        },
                         "lineup": {
                           "anyOf": [
                             {
@@ -4841,6 +5007,29 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "performers": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 120
+                                        },
+                                        "personSlug": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64
+                                        }
+                                      },
+                                      "required": [
+                                        "label"
+                                      ],
+                                      "additionalProperties": false
+                                    }
                                   },
                                   "start": {
                                     "anyOf": [
@@ -5308,6 +5497,29 @@
                                     }
                                   ]
                                 },
+                                "performers": {
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 120
+                                      },
+                                      "personSlug": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "required": [
+                                      "label"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
                                 "start": {
                                   "anyOf": [
                                     {
@@ -5404,6 +5616,10 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "sharedLineup": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "additionalProperties": false
@@ -12251,6 +12467,10 @@
             "type": "string",
             "maxLength": 160
           },
+          "sharedLineup": {
+            "type": "boolean",
+            "const": true
+          },
           "lineup": {
             "maxItems": 80,
             "type": "array",
@@ -12271,6 +12491,41 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 120
+                },
+                "performers": {
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "personSlug": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "feedPersonSlug": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "personSlug": {
                   "type": "string",
@@ -18108,6 +18363,29 @@
                         "outboundLinks"
                       ],
                       "additionalProperties": false
+                    },
+                    "performers": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "personSlug": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -19135,6 +19413,29 @@
                         "outboundLinks"
                       ],
                       "additionalProperties": false
+                    },
+                    "performers": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "personSlug": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [

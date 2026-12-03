@@ -5,7 +5,12 @@ import { readIntakeEditorClock } from "./event-editor-time";
 import type { LineupTimingRow } from "./event-lineup-timing";
 import { formatZonedDateTimeInput } from "./zoned-date-time";
 
-export type SlotFormRow = {
+type SharedLineupRow = {
+  performers?: Array<{ label: string; personSlug?: string }>;
+  feedPersonEdited?: boolean;
+};
+
+export type SlotFormRow = SharedLineupRow & {
   position?: number;
   selectedStreamId?: string;
   broadcastInput?: BroadcastInputRef | null;
@@ -23,7 +28,7 @@ export type SlotFormRow = {
   durationMsOverride?: number;
 };
 
-export type UntimedFormRow = {
+export type UntimedFormRow = SharedLineupRow & {
   clientKey: string;
   position: number;
   performerLabel: string;
@@ -37,6 +42,7 @@ export function timeUntimedLineupRow({ row, offsetMinutes, eventStartAt }: {
   row: UntimedFormRow; offsetMinutes: string; eventStartAt: number;
 }): SlotFormRow {
   return { id: row.clientKey, position: row.position, personSlug: row.personSlug,
+    performers: row.performers, feedPersonEdited: row.feedPersonEdited,
     displayLabel: row.performerLabel, roleLabel: row.roleLabel, offsetMinutes,
     ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }),
     broadcastInputChoices: row.broadcastInputChoices,

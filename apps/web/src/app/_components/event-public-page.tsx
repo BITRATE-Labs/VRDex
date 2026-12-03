@@ -394,6 +394,7 @@ export function EventBackendNotice({ kind }: { kind: "missing-url" | "error" }) 
 }
 
 export type PublicEventLineupEntry = {
+  performers?: Array<{ label: string; personSlug?: string }>;
   key: string;
   position: number;
   displayLabel: string;
@@ -483,7 +484,12 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   "font-semibold [overflow-wrap:anywhere]",
                   row.performer && inlineActionClassName,
                   row.performer && "group-hover:decoration-accent",
-                )}>{row.displayLabel}</span>
+                )}>{row.performers?.length ? row.performers.map((person, index) => (
+                  <Fragment key={person.personSlug ?? index}>
+                    {index > 0 ? <span className="font-normal text-muted">{row.performers!.length === 2 ? " b2b " : ", "}</span> : null}
+                    {person.personSlug ? <Link className={inlineActionClassName} href={`/${person.personSlug}`} onClick={event => rememberLineupRow(row.key, event)}>{person.label}</Link> : person.label}
+                  </Fragment>
+                )) : row.displayLabel}</span>
                 {hasMetadata ? (
                   <div className="flow-root" id={metadataId}>
                     {isScheduledNow ? <div className="mt-1"><EventScheduleNowLabel label="Scheduled now" /></div> : null}
@@ -498,7 +504,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
 
           return (
             <li aria-current={isScheduledNow ? "time" : undefined} className="min-w-0 py-4 first:pt-0 last:pb-0" data-lineup-row={row.key} key={row.key}>
-              {row.performer ? (
+              {row.performer && !row.performers ? (
                 <Link
                   aria-label={row.displayLabel}
                   aria-describedby={metadataId}

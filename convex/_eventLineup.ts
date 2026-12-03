@@ -1,12 +1,17 @@
 import { authoredBroadcastInput, resetSlotAssignmentForPerformerChange } from "./_eventBroadcastSources";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseWriter } from "./_generated/server";
-import { sanitizeEventLineupInput, type EventLineupInput } from "./_eventInputs";
+import { EVENT_PARTICIPANT_MAX_COUNT, sanitizeEventLineupInput, type EventLineupInput } from "./_eventInputs";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import { canReadProfile } from "./_profilePermissions";
 import { eventProfileStreamChoices } from "./_eventPlayback";
 
 export type { EventLineupInput } from "./_eventInputs";
+
+export function eventLineupPersonIds(row?: { performers?: Doc<"eventSlots">["performers"]; personProfileId?: Id<"profiles"> }) {
+  return row?.performers?.flatMap(person => person.personProfileId ? [person.personProfileId] : [])
+    ?? (row?.personProfileId ? [row.personProfileId] : []);
+}
 
 /** Replaces the whole authored lineup. Call inside the authorized event mutation. */
 export async function replaceEventLineup(
@@ -15,6 +20,7 @@ export async function replaceEventLineup(
     preserveSlotAssociationIds?: Id<"eventSlots">[];
     preserveParticipantAssociationIds?: Id<"eventParticipants">[];
     confirmPersonLinks?: boolean;
+    sharedLineup?: boolean;
     preservePersonConfirmation?: boolean;
     retainedAssociations?: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] };
   } = {},
@@ -28,6 +34,12 @@ export async function replaceEventLineup(
   // Stable participant keys are editor-only identities, authorized by the loaded
   // snapshot and scoped again to the event rows fetched above.
   const previousParticipant = (key: string) => participants.find(row => row._id === key && options.preserveParticipantAssociationIds?.includes(row._id));
+  const previousRows = [...slots, ...untimed];
+  if (!options.sharedLineup && previousRows.some(row => row.performers !== undefined &&
+      !normalized.some(entry => entry.clientKey === (row.clientKey ?? row._id) && entry.performers !== undefined))) {
+    throw new Error("Reload the lineup before editing a shared set.");
+  }
+  const previousRoster = new Set(previousRows.flatMap(eventLineupPersonIds));
   const resolved = await Promise.all(normalized.map(async entry => {
     if (entry.startAt !== undefined) {
       if (event.scheduleKind === "date_only" || event.startAt === undefined) throw new Error("Timed sets require a timed event.");
@@ -39,6 +51,43 @@ export async function replaceEventLineup(
     // association that was included in the editor's authorized readback.
     const previousSlot = slots.find(row => (row.clientKey ?? row._id) === entry.clientKey);
     const previousUntimed = untimed.find(row => row.clientKey === entry.clientKey);
+    const previousRow = previousSlot ?? previousUntimed;
+    if (previousRow?.performers !== undefined && entry.performers === undefined) {
+      throw new Error("Reload the lineup before editing a shared set.");
+    }
+    if (entry.performers !== undefined) {
+      const mayPreserve = previousSlot && options.preserveSlotAssociationIds?.includes(previousSlot._id)
+        || previousUntimed && eventLineupPersonIds(previousUntimed).some(id => participants.some(row =>
+          row.personProfileId === id && options.preserveParticipantAssociationIds?.includes(row._id)));
+      const people = await Promise.all(entry.performers.map(async ({ label, personSlug }) => {
+        const priorMatches = previousRow?.performers?.filter(person => person.label === label) ?? [];
+        const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
+        const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label
+          ? previousRow?.personProfileId : priorMatches.length === 1 ? priorMatches[0]?.personProfileId : undefined;
+        if (personSlug === undefined) {
+          const profile = prior ? await db.get(prior) : null;
+          return { label, id: prior && (!profile || !canReadProfile("public", profile)) ? prior : undefined, profile: undefined };
+        }
+        const profile = await db.query("profiles").withIndex("by_slug", q => q.eq("slug", personSlug)).unique();
+        if (!profile || profile.profileType !== "person" || !canReadProfile("public", profile)) {
+          if (profile && mayPreserve && eventLineupPersonIds(previousRow).includes(profile._id)) return { label, id: profile._id, profile: undefined };
+          throw new Error("Lineup match must be a published public person.");
+        }
+        return { label, id: profile._id, profile };
+      }));
+      const ids = people.flatMap(person => person.id ? [person.id] : []);
+      if (ids.length !== new Set(ids).size) throw new Error("A performer can only appear once in a set.");
+      const requestedFeed = entry.feedPersonSlug;
+      const feed = requestedFeed === null ? undefined : requestedFeed !== undefined
+        ? people.find(person => person.profile?.slug === requestedFeed)
+        : people.find(person => person.id && person.id === previousRow?.personProfileId);
+      if (requestedFeed && !feed) throw new Error("Choose a feed from a performer in this set.");
+      return {
+        entry, profile: feed?.profile, personProfileId: feed?.id,
+        performers: people.map(person => ({ label: person.label, ...(person.id ? { personProfileId: person.id } : {}) })),
+        creditedIds: ids, explicitIds: people.flatMap(person => person.profile ? [person.profile._id] : []),
+      };
+    }
     const preservedPersonId = previousSlot !== undefined && options.preserveSlotAssociationIds?.includes(previousSlot._id)
       ? previousSlot.personProfileId
       : previousUntimed?.personProfileId !== undefined && participants.some(row =>
@@ -48,40 +97,47 @@ export async function replaceEventLineup(
       const previousProfile = await db.get(preservedPersonId);
       if ((previousProfile === null || !canReadProfile("public", previousProfile)) &&
           (entry.personSlug === undefined || entry.personSlug === previousProfile?.slug)) {
-        return { entry, profile: previousProfile ?? undefined, personProfileId: preservedPersonId };
+        return { entry, profile: previousProfile ?? undefined, personProfileId: preservedPersonId, creditedIds: [preservedPersonId], explicitIds: [] };
       }
     }
-    if (entry.personSlug === undefined) return { entry, profile: undefined, personProfileId: undefined };
+    if (entry.personSlug === undefined) return { entry, profile: undefined, personProfileId: undefined, creditedIds: [], explicitIds: [] };
     const profile = await db.query("profiles").withIndex("by_slug", q => q.eq("slug", entry.personSlug!)).unique();
     if (profile === null || profile.profileType !== "person" || !canReadProfile("public", profile)) {
       throw new Error("Lineup match must be a published public person.");
     }
-    return { entry, profile, personProfileId: profile._id };
+    return { entry, profile, personProfileId: profile._id, creditedIds: [profile._id], explicitIds: [profile._id] };
   }));
   // A new explicit match confirms that person even if another unchanged row for
   // them appears first. Timing and order changes never count as match approval.
   const authoredMatches = new Set<Id<"profiles">>();
-  for (const { entry, personProfileId } of resolved) {
-    if (personProfileId === undefined || entry.personSlug === undefined) continue;
+  for (const { entry, explicitIds } of resolved) {
     const previous = slots.find(row => (row.clientKey ?? row._id) === entry.clientKey)
       ?? untimed.find(row => row.clientKey === entry.clientKey)
       ?? previousParticipant(entry.clientKey);
-    if (previous?.personProfileId !== personProfileId) authoredMatches.add(personProfileId);
+    for (const id of explicitIds) if (!eventLineupPersonIds(previous).includes(id)) authoredMatches.add(id);
   }
-  const personConfirmations = new Map(resolved.flatMap(({ personProfileId }) => {
-    if (personProfileId === undefined) return [];
+  const hasSharedRows = previousRows.some(row => row.performers !== undefined) || resolved.some(row => row.performers !== undefined);
+  const personConfirmations = new Map(resolved.flatMap(({ creditedIds }) => creditedIds.map(personProfileId => {
     const previous = participants.find(row => row.personProfileId === personProfileId);
-    const confirmationState = options.confirmPersonLinks === false ? "unconfirmed" as const
-      : options.preservePersonConfirmation && !authoredMatches.has(personProfileId)
-        ? previous?.confirmationState ?? "confirmed" as const : "confirmed" as const;
-    return [[personProfileId, { previous, confirmationState,
+    const confirmationState = previous && !authoredMatches.has(personProfileId) &&
+      (options.preservePersonConfirmation || hasSharedRows)
+      ? previous.confirmationState ?? "confirmed" as const
+      : options.confirmPersonLinks === false ? "unconfirmed" as const : "confirmed" as const;
+    return [personProfileId, { previous, confirmationState,
       confirmedAt: confirmationState === "confirmed" ? previous?.confirmedAt ?? now : undefined,
-    }] as const];
-  }));
+    }] as const;
+  })));
   const keptParticipants = new Set(participants.filter(row => options.retainedAssociations?.participantIds.includes(row._id)).map(row => row._id));
   const keptSlots = new Set(slots.filter(row => options.retainedAssociations?.slotIds.includes(row._id)).map(row => row._id));
+  if (hasSharedRows) {
+    if (options.retainedAssociations === undefined) {
+      for (const row of participants) if (!previousRoster.has(row.personProfileId)) keptParticipants.add(row._id);
+    }
+    const linked = new Set([...personConfirmations.keys(), ...participants.filter(row => keptParticipants.has(row._id)).map(row => row.personProfileId)]);
+    if (linked.size > EVENT_PARTICIPANT_MAX_COUNT) throw new Error("Lineup can include at most 80 linked performers.");
+  }
   const matchedPeople = new Set<Id<"profiles">>();
-  for (const { entry, profile, personProfileId } of resolved) {
+  for (const { entry, profile, personProfileId, performers, creditedIds } of resolved) {
     if (entry.startAt !== undefined) {
       const existing = slots.find(slot => !keptSlots.has(slot._id) && (
         (slot.clientKey ?? slot._id) === entry.clientKey || (slot.clientKey === undefined && slot.startAt === entry.startAt
@@ -98,7 +154,7 @@ export async function replaceEventLineup(
       }
       const source = existing ?? untimed.find(row => row.clientKey === entry.clientKey) ?? previousParticipant(entry.clientKey);
       const fields = {
-        selectedStreamId, broadcastInput,
+        selectedStreamId, broadcastInput, performers,
         eventId: event._id, clientKey: entry.clientKey, position: entry.position,
         eventStartAt: event.startAt, eventSortAt: eventSortAt(event),
         startAt: entry.startAt, endAt: entry.endAt, personProfileId,
@@ -109,7 +165,7 @@ export async function replaceEventLineup(
       };
       if (existing !== undefined) {
         keptSlots.add(existing._id);
-        await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
+        if (performers === undefined) await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
         await db.patch(existing._id, fields);
       } else await db.insert("eventSlots", { ...fields, createdAt: now });
     } else {
@@ -119,6 +175,7 @@ export async function replaceEventLineup(
       const broadcastInput = authoredBroadcastInput({ value: entry.broadcastInput, previous: source && "broadcastInput" in source ? source.broadcastInput : undefined, samePerson: source?.personProfileId === personProfileId, profile });
       await db.insert("eventLineupEntries", {
         broadcastInput,
+        ...(performers === undefined ? {} : { performers }),
         eventId: event._id, clientKey: entry.clientKey, position: entry.position,
         performerLabel: entry.performerLabel, personProfileId,
         roleLabel: entry.roleLabel, updatedAt: now,
@@ -126,7 +183,8 @@ export async function replaceEventLineup(
         sourceUrl: source?.sourceUrl, notes: source?.notes,
       });
     }
-    if (personProfileId !== undefined && !matchedPeople.has(personProfileId)) {
+    for (const personProfileId of creditedIds) {
+      if (matchedPeople.has(personProfileId)) continue;
       matchedPeople.add(personProfileId);
       const { previous, confirmationState, confirmedAt } = personConfirmations.get(personProfileId)!;
       const fields = {

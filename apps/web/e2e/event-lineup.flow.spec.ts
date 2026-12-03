@@ -491,3 +491,24 @@ test("performer sequence hides output operations and event stream restores them"
   await page.locator("summary").filter({ hasText: /^Advanced/ }).click();
   await expect(page.getByLabel("Watch mode", { exact: true })).toHaveValue("event_stream");
 });
+
+test("shared set shows each profile link and one time range @flow @fixture", async ({ page }, info) => {
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
+    id: "shared-lineup", slug: "shared-lineup", title: "Shared lineup", startAt, endAt: startAt + 3600000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [],
+    lineup: [{
+      key: "shared", position: 0, displayLabel: "Aurora, Kite, Guest", startAt, endAt: startAt + 3600000,
+      performers: [{ label: "Aurora", personSlug: "playwright-dj-aurora" }, { label: "DJ Kite with a longer billing name", personSlug: "playwright-dj-kite" }, { label: "Guest" }],
+    }],
+  });
+  await page.goto("/playwright/event-lineup");
+  const row = page.locator('[data-lineup-row="shared"]');
+  await expect(row.getByRole("link", { name: "Aurora", exact: true })).toHaveAttribute("href", "/playwright-dj-aurora");
+  await expect(row.getByRole("link", { name: "DJ Kite with a longer billing name", exact: true })).toHaveAttribute("href", "/playwright-dj-kite");
+  await expect(row.getByRole("link")).toHaveCount(2);
+  await expect(row).toContainText("Guest");
+  await expect(row.locator("time")).toHaveCount(2);
+  await row.screenshot({ path: info.outputPath("shared-set.png") });
+});

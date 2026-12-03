@@ -202,15 +202,15 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
             };
 
             return (
-              <section key={row.key} aria-label={row.performer?.displayName ?? row.displayLabel} className="grid min-w-0 gap-4 border-b border-border p-4 last:border-b-0 sm:p-5 lg:grid-cols-[9rem_14rem_minmax(0,1fr)] lg:gap-5">
+              <section key={row.key} aria-label={row.performers ? row.displayLabel : row.performer?.displayName ?? row.displayLabel} className="grid min-w-0 gap-4 border-b border-border p-4 last:border-b-0 sm:p-5 lg:grid-cols-[9rem_14rem_minmax(0,1fr)] lg:gap-5">
                 <div className="text-sm">
                   {row.startAt !== undefined ? <ViewerLocalEventTimeRange startAt={row.startAt} endAt={row.endAt} /> : <span className="text-muted">Time TBA</span>}
                   {scheduled ? <p className="mt-1 text-xs text-accent">Scheduled now</p> : null}
                 </div>
                 <div className="flex min-w-0 items-start gap-3">
-                  <EntityImage label={row.performer?.displayName ?? row.displayLabel} src={row.performer?.imageUrl} className="size-10 rounded-control" sizes="40px" />
+                  <EntityImage label={row.performers ? row.displayLabel : row.performer?.displayName ?? row.displayLabel} src={row.performer?.imageUrl} className="size-10 rounded-control" sizes="40px" />
                   <div className="min-w-0">
-                    <h2 className="font-semibold [overflow-wrap:anywhere]">{row.performer ? <Link className="hover:underline focus-visible:underline" href={`/${row.performer.slug}`}>{row.performer.displayName}</Link> : row.displayLabel}</h2>
+                    <h2 className="font-semibold [overflow-wrap:anywhere]">{row.performer && !row.performers ? <Link className="hover:underline focus-visible:underline" href={`/${row.performer.slug}`}>{row.performer.displayName}</Link> : row.displayLabel}</h2>
                     {row.roleLabel ? <p className="mt-1 text-xs text-muted">{row.roleLabel}</p> : null}
                   </div>
                 </div>

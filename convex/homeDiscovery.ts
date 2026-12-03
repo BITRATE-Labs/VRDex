@@ -68,15 +68,14 @@ export const eventSignals = query({
       ]);
       const performers = new Map<string, DiscoveryProfileSignal>();
       const manualLabels: string[] = [];
-      for (const row of slots.slice(0, DISCOVERY_ROSTER_SIZE)) {
+      const billing = [
+        ...slots.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.displayLabel }]),
+        ...lineup.slice(0, DISCOVERY_ROSTER_SIZE).flatMap(row => row.performers ?? [{ personProfileId: row.personProfileId, label: row.performerLabel }]),
+      ];
+      for (const row of billing) {
         const performer = await reads.performer(row.personProfileId);
         if (performer !== null) performers.set(performer.id, performer);
-        else if (row.personProfileId === undefined) manualLabels.push(row.displayLabel);
-      }
-      for (const row of lineup.slice(0, DISCOVERY_ROSTER_SIZE)) {
-        const performer = await reads.performer(row.personProfileId);
-        if (performer !== null) performers.set(performer.id, performer);
-        else if (row.personProfileId === undefined) manualLabels.push(row.performerLabel);
+        else if (row.personProfileId === undefined) manualLabels.push(row.label);
       }
       for (const row of participants.slice(0, DISCOVERY_ROSTER_SIZE)) {
         if (row.confirmationState !== "confirmed" || row.roleLabel.trim().toLowerCase() !== "dj") continue;

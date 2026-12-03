@@ -1,3 +1,4 @@
+import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { encodeTimelineCursor, readTimelineCursor, timelineDateBounds, timelineEventIdentity, timelineLimit, timelinePerformer, timelineSchedule, timelineSlot, touchesTimeline, validateTimelineRange } from "./_eventTimeline";
@@ -94,6 +95,15 @@ export const listPublicRoster = query({
     const options = { numItems: 80, cursor: state.databaseCursor, maximumRowsRead: 80 };
     const items: TimelineRosterPage["items"] = [];
     const people = new Map<string, TimelineRosterPage["performers"][number]>();
+    async function billing(row: { performers?: Doc<"eventSlots">["performers"] }) {
+      if (row.performers === undefined) return {};
+      const performers = await Promise.all(row.performers.map(async entry => {
+        const person = await timelinePerformer(ctx.db, entry.personProfileId);
+        if (person) people.set(person.id, person);
+        return { label: entry.label, ...(person ? { person } : {}) };
+      }));
+      return { performers };
+    }
     let continuation: { isDone: boolean; continueCursor: string };
     switch (state.phase) {
       case "slots": {
@@ -108,7 +118,7 @@ export const listPublicRoster = query({
           if (args.detail) rows.push({kind: "slot", key: slot.id, position: row.position, displayLabel: slot.displayLabel,
             roleLabel: row.roleLabel || undefined, startAt: slot.schedule.startAt,
             ...(slot.schedule.kind === "timed" ? {endAt: slot.schedule.endAt} : {}),
-            ...(slot.performer ? {performer: slot.performer} : {})});
+            ...(slot.performer ? {performer: slot.performer} : {}), ...await billing(row)});
         }
         break;
       }
@@ -119,7 +129,7 @@ export const listPublicRoster = query({
           const person = await timelinePerformer(ctx.db, row.personProfileId);
           if (person !== undefined) people.set(person.id, person);
           if (args.detail) rows.push({kind: "lineup", key: row._id, position: row.position, displayLabel: row.performerLabel,
-            roleLabel: row.roleLabel, ...(person ? {performer: person} : {})});
+            roleLabel: row.roleLabel, ...(person ? {performer: person} : {}), ...await billing(row)});
         }
         break;
       }

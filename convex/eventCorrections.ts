@@ -23,7 +23,7 @@ import { recordOccurrenceOverrides } from "./_eventSeries";
 import { canUpdateEvent, eventParticipantRoleLabels, linkedPublishedEventWorld, managedCommunitiesForBrowser, reconcileEventMediaScheduleChange, recordEventAuditEvent, replaceEventWorldLink, retireConfirmedEventInstanceAssociations, settleEventMediaForCancellation, syncPreservedEventAssociations } from "./events";
 
 export const REMOVED_EVENT_SUPPRESSION_MS = 30 * 86_400_000;
-const patchKeys = new Set(["title", "eventDate", "timeTba", "timezone", "start", "end", "doors", "venueLabel", "worldSlug", "sourceUrl", "summary", "lineup"]);
+const patchKeys = new Set(["title", "eventDate", "timeTba", "timezone", "start", "end", "doors", "venueLabel", "worldSlug", "sourceUrl", "summary", "lineup", "sharedLineup"]);
 const updateArgs = { eventId: v.id("events"), expectedUpdatedAt: v.number(), patch: v.any(), duplicateAcknowledgements: v.optional(v.array(v.id("events"))) };
 
 async function ownEvent(db: DatabaseReader, actorUserId: Id<"users">, eventId: Id<"events">) {
@@ -49,7 +49,13 @@ export async function correctionFields(db: DatabaseReader, event: Doc<"events">)
     const person = row.personProfileId ? await db.get(row.personProfileId) : null;
     return { clientKey: row.clientKey ?? row._id, position: row.position ?? position,
       performerLabel: "performerLabel" in row ? row.performerLabel : row.displayLabel ?? person?.displayName ?? "",
-      personSlug: person && canReadProfile("public", person) ? person.slug : undefined, roleLabel: row.roleLabel,
+      ...(row.performers === undefined
+        ? { personSlug: person && canReadProfile("public", person) ? person.slug : undefined }
+        : { performers: await Promise.all(row.performers.map(async performer => {
+          const profile = performer.personProfileId ? await db.get(performer.personProfileId) : null;
+          return { label: performer.label, ...(profile && canReadProfile("public", profile) ? { personSlug: profile.slug } : {}) };
+        })) }),
+      roleLabel: row.roleLabel,
       ...("startAt" in row ? { start: local(row.startAt), end: local(row.endAt) } : {}),
     };
   }));
@@ -96,6 +102,7 @@ export async function updateActorContribution(ctx: MutationCtx, actorUserId: Id<
     preserveSlotAssociationIds: preserved[0].map(row => row._id),
     preserveParticipantAssociationIds: preserved[1].map(row => row._id),
     confirmPersonLinks: false,
+    sharedLineup: patch.sharedLineup,
   });
   if (updated.startAt !== event.startAt) {
     await syncClubEventOperations(ctx, event._id);
