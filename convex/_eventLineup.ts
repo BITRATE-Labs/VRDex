@@ -194,11 +194,12 @@ export async function replaceEventLineup(
         if (performers === undefined) {
           await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
         } else {
-          const priorBilling = existing.performers ?? [{ label: existing.displayLabel, personProfileId: existing.personProfileId }];
-          const overlap = performers.some(person => priorBilling.some(prior =>
+          const priorBilling = existing.performers ?? [{ label: existing.displayLabel, personProfileId: existing.personProfileId, creditKey: LEGACY_LINEUP_CREDIT_KEY }];
+          const overlap = performers.some(person => priorBilling.some((prior, index) =>
             person.personProfileId && prior.personProfileId
               ? person.personProfileId === prior.personProfileId
-              : person.label.trim().toLowerCase() === prior.label.trim().toLowerCase()));
+              : (!person.personProfileId && !prior.personProfileId && person.creditKey === eventLineupCreditKey(prior, index)) ||
+                person.label.trim().toLowerCase() === prior.label.trim().toLowerCase()));
           if (existing.personProfileId !== personProfileId || (!personProfileId && !overlap && priorBilling.length > 0)) {
             await resetSlotAssignmentForPerformerChange(db, existing, fields, now, { billingReplaced: !overlap });
           }

@@ -357,3 +357,30 @@ it("carries an authorized private solo credit into renamed shared billing", asyn
   });
   assert.deepEqual((await read()).lineup[0]?.performers, [{ label: "Renamed" }, { label: "Guest" }]);
 });
+
+it("keeps a slot override when manual shared credits are renamed but clears it on replacement", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const { t, eventId } = await fixture();
+  await t.run(async ({ db }) => {
+    const event = (await db.get(eventId))!;
+    const row = { clientKey: "set", position: 0, startAt: now, performerLabel: "Guest One b2b Guest Two" };
+    const save = (performers: { label: string; previousCreditKey?: string }[]) =>
+      replaceEventLineup(db, event, [{ ...row, performers }], now);
+    await save([{ label: "Guest One" }, { label: "Guest Two" }]);
+    const slot = (await db.query("eventSlots").first())!;
+    const programId = await db.insert("eventMediaPrograms", {
+      eventId, state: "live", publicLinks: [], directFallbackLinks: [], createdAt: now, updatedAt: now,
+    });
+    const sourceId = await db.insert("eventMediaSources", {
+      programId, eventId, eventSlotId: slot._id, key: "override-" + slot._id, position: 0,
+      type: "vrcdn_link", purpose: "program", state: "ready", revision: 3, label: "Shared feed",
+      input: { kind: "vrcdn", streamId: "test-shared" }, createdAt: now, updatedAt: now,
+    });
+    await save(slot.performers!.map((credit, index) => ({
+      label: "Corrected " + index, previousCreditKey: credit.creditKey,
+    })));
+    assert.equal((await db.get(sourceId))?.state, "ready");
+    await save([{ label: "Replacement DJ" }]);
+    assert.equal((await db.get(sourceId))?.state, "disabled");
+  });
+});
