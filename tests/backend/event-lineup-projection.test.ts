@@ -281,6 +281,7 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
   await assert.rejects(t.run(async ({ db }) =>
     replaceEventLineup(db, (await db.get(eventId))!, [], now)), /reload/i);
   await assert.rejects(replace({ ...row, personSlug: "aurora" }), /reload/i);
+  await assert.rejects(replace({ ...row, personSlug: "aurora", feedPersonSlug: "aurora" }), /feedPersonSlug requires a performers array/i);
   await assert.rejects(replace({ ...row, performers: [billing[0], billing[0]] }), /once/i);
   const { getEventForEditor } = await import("../../convex/_eventPublic");
   await t.run(async ({ db }) => {

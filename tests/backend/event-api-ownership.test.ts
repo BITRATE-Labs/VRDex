@@ -2159,6 +2159,10 @@ describe("API-created event ownership", () => {
       currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt: original.updatedAt,
       lineup: [{ clientKey: "new-set", position: 0, performerLabel: "Two DJs", startAt, performers: [{ label: "One" }, { label: "Two" }] }],
     });
+    const [sharedKeys] = shared.savedCreditKeys ?? [];
+    assert.equal(sharedKeys?.clientKey, "new-set");
+    assert.equal(sharedKeys?.creditKeys.length, 2);
+    assert.equal((await owner.query(api.events.getEditableBySlug, { slug: currentSlug }))?.lineup[0]?.performers?.[0]?.previousCreditKey, sharedKeys?.creditKeys[0]);
     assert.equal(created.updatedAt, original.updatedAt);
     await assert.rejects(owner.mutation(api.events.updateCommunityEvent, {
       currentSlug, communitySlug: "faceless", expectedUpdatedAt: original.updatedAt, title: "Stale metadata",

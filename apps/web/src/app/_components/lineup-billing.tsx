@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { lineupPerformerLabel } from "@/lib/calendar/lineup-billing";
 
 export function LineupBilling<Credit extends { label: string }>({ label, people, renderPerson }: {
   label: string;
@@ -20,10 +21,11 @@ export function LineupBilling<Credit extends { label: string }>({ label, people,
   </>;
 
   // Free-form billing may use an alias or a different name order.
+  const customLabel = label !== lineupPerformerLabel(people) ? label : "";
   return <>
-    {label ? label + " (" : null}
+    {customLabel ? customLabel + " (" : null}
     {people.map((person, index) => <Fragment key={index}>{index > 0 ? ", " : null}{renderPerson(person)}</Fragment>)}
-    {label ? ")" : null}
+    {customLabel ? ")" : null}
   </>;
 }
 

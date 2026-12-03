@@ -1,3 +1,4 @@
+import { lineupPerformerLabel } from "../src/lib/calendar/lineup-billing";
 import { linkedPerformer } from "./event-performer-helpers";
 import { expect, test } from "@playwright/test";
 
@@ -494,6 +495,9 @@ test("performer sequence hides output operations and event stream restores them"
 
 test("shared set shows each profile link and one time range @flow @fixture", async ({ page }, info) => {
   const startAt = Date.UTC(2027, 9, 15, 23);
+  const longCredits = ["Aurora", "Kite", "Guest"].map((name, index) => ({ label: `${name} ${String(index).repeat(48)}` }));
+  const compactBilling = lineupPerformerLabel(longCredits);
+  expect(compactBilling).toBe(longCredits.slice(0, 2).map(person => person.label).join(", ") + "…");
   await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
     id: "shared-lineup", slug: "shared-lineup", title: "Shared lineup", startAt, endAt: startAt + 3600000,
     status: "scheduled", source: { sourceType: "community", label: "Fixture" },
@@ -501,6 +505,9 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
     lineup: [{
       key: "shared", position: 0, displayLabel: "Aurora & DJ Kite with a longer billing name, with Guest", startAt, endAt: startAt + 3600000,
       performers: [{ label: "Aurora", personSlug: "playwright-dj-aurora" }, { label: "DJ Kite with a longer billing name", personSlug: "playwright-dj-kite" }, { label: "Guest" }],
+    }, {
+      key: "long-set", position: 1, displayLabel: compactBilling,
+      performers: longCredits,
     }],
   });
   await page.goto("/playwright/event-lineup");
@@ -510,5 +517,6 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
   await expect(row.getByRole("link")).toHaveCount(2);
   await expect(row).toContainText("Aurora & DJ Kite with a longer billing name, with Guest");
   await expect(row.locator("time")).toHaveCount(2);
+  await expect(page.locator('[data-lineup-row="long-set"]').getByText(longCredits.map(person => person.label).join(", "), { exact: true })).toBeVisible();
   await row.screenshot({ path: info.outputPath("shared-set.png") });
 });

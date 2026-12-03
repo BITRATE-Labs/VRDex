@@ -46,7 +46,8 @@ import { seriesCreateArgs, seriesNoteActions, seriesRepeatAvailable, type Editab
 import { EventLocationField } from "./event-location-field";
 import type { EventIdentityOption } from "@/lib/event-editor-identity";
 import { EventEditorPreview, EventCommunitySummary, useEventCommunity } from "./event-editor-preview";
-import { EventPerformerField, LineupPerformerFields, lineupPerformerLabel, useEventPerformerEditor, type LineupPerformer } from "./event-performer-field";
+import { lineupPerformerLabel } from "@/lib/calendar/lineup-billing";
+import { EventPerformerField, LineupPerformerFields, useEventPerformerEditor, type LineupPerformer } from "./event-performer-field";
 
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -105,6 +106,10 @@ type VrcdnOutputAccountOption = {
     url: string;
   }>;
 };
+
+function authoredBilling(people: LineupPerformer[] | undefined) {
+  return people?.map(({ label, personSlug }) => ({ label, personSlug }));
+}
 
 function sharedFeedChange(personSlug: string) {
   return { personSlug, feedPersonEdited: true, selectedStreamId: undefined, streamChoices: undefined, broadcastInput: null, broadcastInputChoices: undefined };
@@ -539,7 +544,7 @@ function ConnectedEventEditorForm({
   const [, startTransition] = useTransition();
   const pendingInputs = useEventEditorPending();
   const snapshot = authoredSnapshot({ ...authored, repeat, location, timeTba, eventDate, startLocal, occurrence, endLocal, endOccurrence, startInstantOverride, endAtOverride, doorsAtOverride, doorsOpenMinutes, timezone, watchSurfaceEnabled, watchMode, mediaLinksText,
-    slots: slotRows.map(row => ({ position: row.position, offsetMinutes: row.offsetMinutes, durationMinutes: row.durationMinutes, startAtOverride: row.startAtOverride, offsetMsOverride: row.offsetMsOverride, endAtOverride: row.endAtOverride, durationMsOverride: row.durationMsOverride, personSlug: row.personSlug, performers: row.performers, feedPersonEdited: row.feedPersonEdited, displayLabel: row.displayLabel, roleLabel: row.roleLabel, selectedStreamId: row.selectedStreamId, broadcastInput: row.broadcastInput })), untimed: untimedRows.map(row => ({ position: row.position, performerLabel: row.performerLabel || "Open set", personSlug: row.personSlug, performers: row.performers, feedPersonEdited: row.feedPersonEdited, roleLabel: row.roleLabel, broadcastInput: row.broadcastInput })) });
+    slots: slotRows.map(row => ({ position: row.position, offsetMinutes: row.offsetMinutes, durationMinutes: row.durationMinutes, startAtOverride: row.startAtOverride, offsetMsOverride: row.offsetMsOverride, endAtOverride: row.endAtOverride, durationMsOverride: row.durationMsOverride, personSlug: row.personSlug, performers: authoredBilling(row.performers), feedPersonEdited: row.feedPersonEdited, displayLabel: row.displayLabel, roleLabel: row.roleLabel, selectedStreamId: row.selectedStreamId, broadcastInput: row.broadcastInput })), untimed: untimedRows.map(row => ({ position: row.position, performerLabel: row.performerLabel || "Open set", personSlug: row.personSlug, performers: authoredBilling(row.performers), feedPersonEdited: row.feedPersonEdited, roleLabel: row.roleLabel, broadcastInput: row.broadcastInput })) });
   const [persisted, setPersisted] = useState(snapshot);
   const dirty = hasUnsavedEventChanges({ current: snapshot, persisted, pendingInput: pendingInputs.pending })
     || authoredSnapshot(vrcdnOutput) !== authoredSnapshot(persistedVrcdnOutput);
@@ -794,6 +799,16 @@ function ConnectedEventEditorForm({
       }
 
       if ("updatedAt" in result && typeof result.updatedAt === "number") savedEventVersion.current = result.updatedAt;
+      if (result.savedCreditKeys && lineupEditRevision.current === submittedLineupRevision) {
+        const keysByRow = new Map(result.savedCreditKeys.map(row => [row.clientKey, row.creditKeys]));
+        function hydrate<T extends { performers?: LineupPerformer[] }>(row: T, key: string): T {
+          const keys = keysByRow.get(key);
+          if (!row.performers || !keys || row.performers.length !== keys.length) return row;
+          return { ...row, performers: row.performers.map((person, index) => ({ ...person, previousCreditKey: keys[index] })) };
+        }
+        setSlotRows(rows => rows.map(row => hydrate(row, row.id)));
+        setUntimedRows(rows => rows.map(row => hydrate(row, row.clientKey)));
+      }
       if (payload.lineup) {
         savedLineupRevision.current = submittedLineupRevision;
         savedLineupStartAt.current = startAt;
@@ -1151,7 +1166,7 @@ function ConnectedEventEditorForm({
       <EventMediaLinksField value={mediaLinksText} onChange={setMediaLinksText} />
       </EditorDisclosure>
       </div>
-      <div hidden={activeStep !== "Lineup"} data-editor-step="Lineup">
+      <div hidden={activeStep !== "Lineup"} inert={isSubmitting} data-editor-step="Lineup">
       <EditorSection title="Lineup">
 
         {slotRows.length + untimedRows.length === 0 ? <EventLineupSetup onAddPerformer={() => addUntimed()} onGenerate={(count, durationMinutes) => { setTimeTba(false); applyTimingEdit(generateLineupTimings({ startAt: previewStart ?? 0, count, durationMinutes, keys: Array.from({ length: count }, () => crypto.randomUUID()) })); }} /> : null}

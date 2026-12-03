@@ -31,7 +31,7 @@ import {
 } from "./_communityAuthority";
 import { requireUser } from "./_identity";
 import { contributorStaffLock } from "./_eventContributorLock";
-import { eventLineupPersonIds, replaceEventLineup } from "./_eventLineup";
+import { eventLineupCreditKey, eventLineupPersonIds, replaceEventLineup } from "./_eventLineup";
 import { eventContributionFingerprint, normalizeIntakePublication } from "./_eventContributionPreflight";
 import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import {
@@ -2967,6 +2967,19 @@ export const recordEventMediaWorkerBridgeTaskStatus = mutation({
   },
 });
 
+async function savedLineupCreditKeys(
+  db: DatabaseReader, eventId: Id<"events">, slots?: Doc<"eventSlots">[],
+) {
+  const [timed, untimed] = await Promise.all([
+    slots ?? db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", eventId)).collect(),
+    db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", eventId)).collect(),
+  ]);
+  return [...timed, ...untimed].flatMap(row => row.performers === undefined ? [] : [{
+    clientKey: row.clientKey ?? row._id,
+    creditKeys: row.performers.map(eventLineupCreditKey),
+  }]);
+}
+
 export const createCommunityEvent = mutation({
   args: {
     published: v.optional(v.boolean()),
@@ -2996,7 +3009,9 @@ export const createCommunityEvent = mutation({
       publicationState: args.published ? "published" : "draft_private",
       actorSurface: "browser",
     });
-    return { ...result, updatedAt: (await ctx.db.get(result.eventId))!.updatedAt };
+    return { ...result, updatedAt: (await ctx.db.get(result.eventId))!.updatedAt,
+      ...(args.lineup?.some(row => row.performers !== undefined) ? { savedCreditKeys: await savedLineupCreditKeys(ctx.db, result.eventId) } : {}),
+    };
   },
 });
 
@@ -3700,6 +3715,7 @@ export const updateCommunityEvent = mutation({
     return {
       ...result,
       updatedAt: (await ctx.db.get(event._id))!.updatedAt,
+      ...(args.lineup?.some(row => row.performers !== undefined) ? { savedCreditKeys: await savedLineupCreditKeys(ctx.db, event._id, slotAssociations) } : {}),
       ...(args.worldSlug === undefined ? {} : { editableWorldAssociation }),
       preservedParticipantAssociationIds: participantAssociations.map(
         (association) => association._id,

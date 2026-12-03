@@ -596,13 +596,14 @@ for (const editor of ["staff", "intake"]) {
     if (editor === "staff") await expect(rows.nth(1).getByLabel("Feed from").locator("option:checked")).toHaveText("Keep current feed");
     await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
     await nav(page, "Review");
-    const save = page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true });
+    const save = page.getByRole("button", { name: editor === "staff" ? "Unpublish and save draft" : "Save draft", exact: true });
     await save.click();
     await expect(row.locator('input[data-pending-event-input="true"]')).toBeFocused();
     await choosePerformer(row.locator("[data-performer-field]").nth(1), "Guest DJ", true);
     await row.getByRole("button", { name: "Move performer 2 up", exact: true }).click();
     await row.screenshot({ path: info.outputPath("shared-set-editor.png") });
     await nav(page, "Review");
+    if (editor === "staff") page.once("dialog", dialog => dialog.accept());
     await save.click();
     await expect.poll(() => page.evaluate(editor => {
       const stored = editor === "staff"
@@ -615,6 +616,14 @@ for (const editor of ["staff", "intake"]) {
       expect(saved.lineup[1].feedPersonSlug).toBeUndefined();
       expect(saved.lineup[0].feedPersonSlug).toBe("aurora");
       expect(saved.lineup[0].selectedStreamId).toBe("vrcdn:aurora");
+      await expect(page.locator("form[data-event-dirty]")).toHaveAttribute("data-event-dirty", "false");
+      await nav(page, "Lineup");
+      await row.getByRole("textbox", { name: "Performer", exact: true }).fill("Renamed Guest");
+      await nav(page, "Review");
+      await page.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!).lineup[0].performers[0])).toEqual({
+        label: "Renamed Guest", previousCreditKey: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      });
     }
   });
 }
