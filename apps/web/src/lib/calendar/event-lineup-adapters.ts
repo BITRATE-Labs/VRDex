@@ -6,6 +6,7 @@ import type { LineupTimingRow } from "./event-lineup-timing";
 import { formatZonedDateTimeInput } from "./zoned-date-time";
 
 type SharedLineupRow = {
+  previousCreditKey?: string;
   performers?: Array<{ label: string; personSlug?: string; previousCreditKey?: string }>;
   feedPersonEdited?: boolean;
 };
@@ -42,7 +43,7 @@ export function timeUntimedLineupRow({ row, offsetMinutes, eventStartAt }: {
   row: UntimedFormRow; offsetMinutes: string; eventStartAt: number;
 }): SlotFormRow {
   return { id: row.clientKey, position: row.position, personSlug: row.personSlug,
-    performers: row.performers, feedPersonEdited: row.feedPersonEdited,
+    performers: row.performers, feedPersonEdited: row.feedPersonEdited, previousCreditKey: row.previousCreditKey,
     displayLabel: row.performerLabel, roleLabel: row.roleLabel, offsetMinutes,
     ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }),
     broadcastInputChoices: row.broadcastInputChoices,

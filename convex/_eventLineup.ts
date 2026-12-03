@@ -8,6 +8,8 @@ import { eventProfileStreamChoices } from "./_eventPlayback";
 
 export type { EventLineupInput } from "./_eventInputs";
 
+export const LEGACY_LINEUP_CREDIT_KEY = "00000000-0000-0000-0000-000000000000";
+
 export function eventLineupPersonIds(row?: { performers?: Doc<"eventSlots">["performers"]; personProfileId?: Id<"profiles"> }) {
   return row?.performers?.flatMap(person => person.personProfileId ? [person.personProfileId] : [])
     ?? (row?.personProfileId ? [row.personProfileId] : []);
@@ -63,7 +65,10 @@ export async function replaceEventLineup(
         const priorMatches = previousRow?.performers?.filter(person => person.label.trim().toLowerCase() === label.trim().toLowerCase()) ?? [];
         const priorLabel = previousSlot?.displayLabel ?? previousUntimed?.performerLabel;
         const previousCredit = mayPreserve && previousCreditKey !== undefined
-          ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey) : undefined;
+          ? previousRow?.performers?.find(person => person.creditKey === previousCreditKey)
+            ?? (previousRow?.performers === undefined && previousCreditKey === LEGACY_LINEUP_CREDIT_KEY
+              ? { personProfileId: previousRow?.personProfileId } : undefined)
+          : undefined;
         const prior = !mayPreserve ? undefined : previousRow?.performers === undefined && priorLabel === label
           ? previousRow?.personProfileId
           : previousCreditKey !== undefined ? previousCredit?.personProfileId
@@ -94,7 +99,8 @@ export async function replaceEventLineup(
           label: person.label,
           ...(person.id ? {
             personProfileId: person.id,
-            creditKey: previousRow?.performers?.find(prior => prior.personProfileId === person.id)?.creditKey ?? crypto.randomUUID(),
+            creditKey: previousRow?.performers?.find(prior => prior.personProfileId === person.id)?.creditKey
+              ?? (previousRow?.performers === undefined && previousRow?.personProfileId === person.id ? LEGACY_LINEUP_CREDIT_KEY : crypto.randomUUID()),
           } : {}),
         })),
         creditedIds: ids, explicitIds: people.flatMap(person => person.profile ? [person.profile._id] : []),

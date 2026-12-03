@@ -380,7 +380,7 @@ export function EventIntakeFieldsForm({ initialFields, initialRevision = 0, corr
         const gap = timing?.startAt !== undefined && previousEnd !== undefined ? (timing.startAt - previousEnd) / 60_000 : 0;
         const duration = timing?.startAt !== undefined && timing.endAt !== undefined && timing.endAt > timing.startAt ? (timing.endAt - timing.startAt) / 60_000 : undefined;
         return <Fragment key={row.clientKey}>{gap !== 0 ? <p className={gap < 0 ? "text-sm text-danger" : "text-sm text-muted"}>{gap < 0 ? "Overlap" : "Break"}: {Math.abs(gap)} min</p> : null}<fieldset data-lineup-row={row.clientKey} className="grid gap-3 rounded-control border border-border p-4"><legend className="px-1">Slot {index + 1}</legend>
-        <LineupPerformerFields rowKey={row.clientKey} people={row.performers} initial={{ label: row.performerLabel ?? "", personSlug: row.personSlug || undefined }} editor={performers} onChange={people => {
+        <LineupPerformerFields rowKey={row.clientKey} people={row.performers} initial={{ label: row.performerLabel ?? "", personSlug: row.personSlug || undefined, previousCreditKey: row.previousCreditKey }} editor={performers} onChange={people => {
           set("lineup", fields.lineup!.map(item => item.clientKey === row.clientKey ? { ...item, performers: people, performerLabel: lineupPerformerLabel(people) || "Open set", personSlug: undefined } : item));
         }}>
         <EventPerformerField required value={performers.value({ key: row.clientKey, label: row.performerLabel ?? "", personSlug: row.personSlug })} selectedPerson={performers.person(row.personSlug)} onResolve={performers.resolve} onChange={value => {

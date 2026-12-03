@@ -113,7 +113,7 @@ export function LineupPerformerFields({ rowKey, people, initial, editor, onChang
       </div>;
     })}
     {count < 8 ? <Button type="button" variant="secondary" className="w-fit" onClick={() => {
-      const existing = people ?? (initial.label.trim() || initial.personSlug ? [initial] : []);
+      const existing = people ?? (initial.label.trim() || initial.personSlug || initial.previousCreditKey ? [initial] : []);
       setKeys([...keysFor(existing.length), crypto.randomUUID()]);
       onChange([...existing, { label: "" }]);
     }}><Plus aria-hidden="true" className="size-4" />Add performer to set</Button> : null}

@@ -95,10 +95,20 @@ export const listPublicRoster = query({
     const options = { numItems: 80, cursor: state.databaseCursor, maximumRowsRead: 80 };
     const items: TimelineRosterPage["items"] = [];
     const people = new Map<string, TimelineRosterPage["performers"][number]>();
+    const profileCache = new Map<string, ReturnType<typeof timelinePerformer>>();
+    function readPerformer(id: Doc<"eventSlots">["personProfileId"]) {
+      if (id === undefined) return Promise.resolve(undefined);
+      const cached = profileCache.get(id) ?? timelinePerformer(ctx.db, id);
+      profileCache.set(id, cached);
+      return cached;
+    }
+    function preload(page: Array<Pick<Doc<"eventSlots">, "personProfileId" | "performers">>) {
+      return Promise.all(page.flatMap(row => [readPerformer(row.personProfileId), ...(row.performers ?? []).map(credit => readPerformer(credit.personProfileId))]));
+    }
     async function billing(row: { performers?: Doc<"eventSlots">["performers"] }) {
       if (row.performers === undefined) return {};
       const performers = await Promise.all(row.performers.map(async entry => {
-        const person = await timelinePerformer(ctx.db, entry.personProfileId);
+        const person = await readPerformer(entry.personProfileId);
         if (person) people.set(person.id, person);
         return { label: entry.label, ...(person ? { person } : {}) };
       }));
@@ -109,9 +119,10 @@ export const listPublicRoster = query({
       case "slots": {
         const page = await ctx.db.query("eventSlots").withIndex("by_eventId_reviewState_startAt", q => q.eq("eventId", eventId).eq("reviewState", "confirmed")).paginate(options);
         continuation = page;
+        await preload(page.page);
         for (const row of page.page) {
           if (event.scheduleKind === "date_only") continue;
-          const slot = await timelineSlot(ctx.db, row);
+          const slot = await timelineSlot(ctx.db, row, readPerformer);
           if (slot === null) continue;
           if (slot.performer !== undefined) people.set(slot.performer.id, slot.performer);
           if (args.detail || touchesTimeline(slot.schedule, args.range)) items.push(slot);
@@ -126,8 +137,9 @@ export const listPublicRoster = query({
       case "lineup": {
         const page = await ctx.db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", eventId)).paginate(options);
         continuation = page;
+        await preload(page.page);
         for (const row of page.page) {
-          const person = await timelinePerformer(ctx.db, row.personProfileId);
+          const person = await readPerformer(row.personProfileId);
           if (person !== undefined) people.set(person.id, person);
           const shared = await billing(row);
           if (args.detail) rows.push({kind: "lineup", key: row._id, position: row.position, displayLabel: row.performerLabel,
@@ -140,7 +152,7 @@ export const listPublicRoster = query({
         continuation = page;
         for (const row of page.page) {
           if (row.confirmationState !== "confirmed") continue;
-          const person = await timelinePerformer(ctx.db, row.personProfileId);
+          const person = await readPerformer(row.personProfileId);
           if (person !== undefined) people.set(person.id, person);
           if (args.detail && person) rows.push({kind: "participant", key: row._id, position: 0, displayLabel: person.displayName,
             roleLabel: row.roleLabel || undefined, performer: person});

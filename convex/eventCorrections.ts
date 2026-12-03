@@ -12,7 +12,7 @@ import { sanitizeEventIntakePatch } from "./_eventIntake";
 import { eventContributionFingerprint, preflightEventContribution } from "./_eventContributionPreflight";
 import { eventDateForInstant, eventLocalTime, requireDateOnlyEventsEnabled } from "./_eventSchedule";
 import type { EventIntakePatch } from "../packages/api-contracts/src/event-intake";
-import { replaceEventLineup } from "./_eventLineup";
+import { LEGACY_LINEUP_CREDIT_KEY, replaceEventLineup } from "./_eventLineup";
 import { contributorStaffLock } from "./_eventContributorLock";
 import { syncClubEventOperations } from "./_clubOperationEvents";
 import { reindexEventSearchDocument } from "./_searchDocuments";
@@ -50,7 +50,8 @@ export async function correctionFields(db: DatabaseReader, event: Doc<"events">)
     return { clientKey: row.clientKey ?? row._id, position: row.position ?? position,
       performerLabel: "performerLabel" in row ? row.performerLabel : row.displayLabel ?? person?.displayName ?? "",
       ...(row.performers === undefined
-        ? { personSlug: person && canReadProfile("public", person) ? person.slug : undefined }
+        ? (person && canReadProfile("public", person) ? { personSlug: person.slug }
+          : row.personProfileId ? { previousCreditKey: LEGACY_LINEUP_CREDIT_KEY } : {})
         : { performers: await Promise.all(row.performers.map(async performer => {
           const profile = performer.personProfileId ? await db.get(performer.personProfileId) : null;
           return { label: performer.label, ...(profile && canReadProfile("public", profile) ? { personSlug: profile.slug } : performer.creditKey ? { previousCreditKey: performer.creditKey } : {}) };

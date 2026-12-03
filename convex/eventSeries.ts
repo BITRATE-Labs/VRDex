@@ -207,7 +207,7 @@ export const update = mutation({
 
 export const resetOverride = mutation({
   args: { eventId: v.id("events"), field: v.string() },
-  handler: async (ctx, { eventId, field }): Promise<{ eventId: Id<"events">; changed: boolean }> => {
+  handler: async (ctx, { eventId, field }): Promise<{ eventId: Id<"events">; changed: boolean; previousUpdatedAt: number; updatedAt: number }> => {
     requireRecurringEventsEnabled();
     const event = await ctx.db.get(eventId);
     if (event === null) throw new Error("Event was not found.");
@@ -218,7 +218,7 @@ export const resetOverride = mutation({
     if (!isSeriesOwnedEventField(field) || !overrides.includes(field)) throw new Error("Field is not overridden on this night.");
     const series = event.seriesId === undefined ? null : await ctx.db.get(event.seriesId);
     if (series === null) throw new Error("Series was not found.");
-    const now = Date.now();
+    const now = Math.max(Date.now(), event.updatedAt + 1);
     if (!isUpcomingNight(series, event, now)) throw new Error("Only upcoming nights can be reset.");
     await ctx.db.patch(eventId, { overrides: overrides.filter((name) => name !== field), updatedAt: now });
     const changed = await applySeriesFields(ctx, series, (await ctx.db.get(eventId))!, [field], now);
@@ -228,6 +228,6 @@ export const resetOverride = mutation({
       throw new Error("Series times do not fit this night.");
     }
     await enqueueEventSync(ctx.db, ctx.scheduler, eventId, "upsert");
-    return { eventId, changed };
+    return { eventId, changed, previousUpdatedAt: event.updatedAt, updatedAt: after.updatedAt };
   },
 });

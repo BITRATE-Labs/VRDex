@@ -330,3 +330,28 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
     assert.equal((await db.get(slotId))?.performers, undefined);
   });
 });
+
+it("carries an authorized private solo credit into renamed shared billing", async () => {
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  const { getEventForEditor } = await import("../../convex/_eventPublic");
+  const { t, read, eventId, personId } = await fixture();
+  await t.run(async ({ db }) => {
+    await db.patch(personId, { publicationState: "draft_private" });
+    const slotId = await db.insert("eventSlots", {
+      eventId, clientKey: "legacy", position: 0, startAt: now, personProfileId: personId,
+      displayLabel: "Session 1", roleLabel: "", sourceType: "community", sourceLabel: "Fixture",
+      confidence: 1, reviewState: "confirmed", updatedAt: now,
+    });
+    const event = (await db.get(eventId))!;
+    const editor = await getEventForEditor(db, event);
+    const previousCreditKey = editor?.slots[0]?.previousCreditKey;
+    assert.ok(previousCreditKey);
+    await replaceEventLineup(db, event, [{
+      clientKey: "legacy", position: 0, startAt: now, performerLabel: "Renamed b2b Guest",
+      performers: [{ label: "Renamed", previousCreditKey }, { label: "Guest" }],
+    }], now, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.performers?.[0]?.personProfileId, personId);
+    assert.equal((await db.get(slotId))?.personProfileId, personId);
+  });
+  assert.deepEqual((await read()).lineup[0]?.performers, [{ label: "Renamed" }, { label: "Guest" }]);
+});

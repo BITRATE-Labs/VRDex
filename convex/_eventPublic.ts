@@ -1,4 +1,4 @@
-import { eventLineupPersonIds } from "./_eventLineup";
+import { eventLineupPersonIds, LEGACY_LINEUP_CREDIT_KEY } from "./_eventLineup";
 import { inferLineupEnds } from "../packages/api-contracts/src/lineup-timing";
 import { eventProfileBroadcastInputChoices } from "./_eventBroadcastSources";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
@@ -934,6 +934,8 @@ export async function getEventForEditor(
             ...optionalField("performers", editableBilling(row.performers, untimed?.entry.performers ?? timed?.slot.performers)),
             ...optionalField("broadcastInput", input),
             ...optionalField("feedPersonSlug", profile?.slug),
+            ...optionalField("previousCreditKey", untimed?.entry.performers === undefined && untimed?.entry.personProfileId && !untimed.profile
+              ? LEGACY_LINEUP_CREDIT_KEY : undefined),
             broadcastInputChoices: profile === undefined ? [] : eventProfileBroadcastInputChoices(profile),
           };
         }),
@@ -942,6 +944,8 @@ export async function getEventForEditor(
           return {
             ...slot,
             ...optionalField("clientKey", source?.slot.clientKey),
+            ...optionalField("previousCreditKey", source?.slot.performers === undefined && source?.slot.personProfileId && !source.profile
+              ? LEGACY_LINEUP_CREDIT_KEY : undefined),
             ...optionalField("performers", editableBilling(projected.lineup.find(row => row.key === slot.playbackKey)?.performers, source?.slot.performers)),
             ...optionalField("selectedStreamId", source?.slot.selectedStreamId),
             ...optionalField("broadcastInput", source?.slot.broadcastInput),
