@@ -282,10 +282,27 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
     replaceEventLineup(db, (await db.get(eventId))!, [], now)), /reload/i);
   await assert.rejects(replace({ ...row, personSlug: "aurora" }), /reload/i);
   await assert.rejects(replace({ ...row, performers: [billing[0], billing[0]] }), /once/i);
-  await t.run(({ db }) => db.patch(cohostId, { publicationState: "draft_private" }));
+  const { getEventForEditor } = await import("../../convex/_eventPublic");
+  await t.run(async ({ db }) => {
+    const credit = (await db.query("eventParticipants").collect()).find(row => row.personProfileId === cohostId)!;
+    await db.patch(credit._id, { confirmationState: "unconfirmed", confirmedAt: undefined });
+    const editor = await getEventForEditor(db, (await db.get(eventId))!);
+    assert.ok(!editor?.retainedLineupAssociations.participantIds.includes(credit._id));
+    await db.patch(cohostId, { publicationState: "draft_private" });
+  });
   assert.deepEqual((await read()).lineup?.[0].performers, [{ label: "Kite" }, billing[0]]);
+  await t.run(async ({ db }) => {
+    await db.patch(personId, { publicationState: "draft_private" });
+    await replaceEventLineup(db, (await db.get(eventId))!, [{
+      ...row, feedPersonSlug: "aurora", performers: [billing[0], { label: "Guest" }],
+    }], now + 1000, { preserveSlotAssociationIds: [slotId] });
+    assert.equal((await db.get(slotId))?.personProfileId, personId);
+    assert.equal((await db.get(sourceId))?.state, "ready");
+  });
   await replace({ ...row, performers: [{ label: "Unmatched guest" }] });
   const cleared = await t.run(({ db }) => db.get(slotId));
   assert.equal(cleared?.personProfileId, undefined);
   assert.equal(cleared?.selectedStreamId, undefined);
+  assert.equal((await t.run(({ db }) => db.get(sourceId)))?.state, "disabled");
+  assert.deepEqual(await t.run(({ db }) => db.query("eventParticipants").collect()), []);
 });

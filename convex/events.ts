@@ -1526,7 +1526,6 @@ async function updateCommunityEventRecord(
     eventId: event._id,
     slug,
     eventPath: eventPathForSlugs(community.slug, slug),
-    updatedAt: now,
   };
 }
 
@@ -3689,6 +3688,7 @@ export const updateCommunityEvent = mutation({
     const editableWorldAssociation = selectedWorldAssociations.find(association => association !== null) ?? null;
     return {
       ...result,
+      updatedAt: (await ctx.db.get(event._id))!.updatedAt,
       ...(args.worldSlug === undefined ? {} : { editableWorldAssociation }),
       preservedParticipantAssociationIds: participantAssociations.map(
         (association) => association._id,

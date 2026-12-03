@@ -1,3 +1,4 @@
+import { eventLineupPersonIds } from "./_eventLineup";
 import { inferLineupEnds } from "../packages/api-contracts/src/lineup-timing";
 import { eventProfileBroadcastInputChoices } from "./_eventBroadcastSources";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
@@ -901,8 +902,8 @@ export async function getEventForEditor(
   );
   const preservedSlotAssociationIds = slotAssociations.map((association) => association._id);
   const representedPersonIds = new Set([
-    ...(record?.slots.flatMap(row => row.slot.personProfileId ? [row.slot.personProfileId] : []) ?? []),
-    ...(record?.lineupEntries?.flatMap(row => row.entry.personProfileId ? [row.entry.personProfileId] : []) ?? []),
+    ...(record?.slots.flatMap(row => eventLineupPersonIds(row.slot)) ?? []),
+    ...(record?.lineupEntries?.flatMap(row => eventLineupPersonIds(row.entry)) ?? []),
     ...(record?.participants.map(row => row.profile._id) ?? []),
   ]);
   const series = event.seriesId === undefined ? null : await db.get(event.seriesId);

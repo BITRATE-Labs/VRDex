@@ -179,6 +179,7 @@ const userSafeErrorPatterns = [
   /Output account is required\./,
   /Output account is not configured\./,
   /Output label is required\./,
+  /Lineup can include at most \d+ linked performers\./,
   /A performer can only appear once in a set\./,
   /Reload the lineup before editing a shared set\./,
   /Choose a feed from a performer in this set\./,
@@ -1159,7 +1160,7 @@ function ConnectedEventEditorForm({
                   <h4 className="font-semibold">{slot.displayLabel || `Slot ${index + 1}`}</h4>
                   <span className="text-xs text-muted">{timeTba ? "Untimed" : formatLineupTimeRange({ ...timing, relative: previewStart === undefined, timezone: editingTimezone, eventDate: displayedStart.slice(0, 10) })}</span>
                 </div>
-                <LineupPerformerFields rowKey={slot.id} people={slot.performers} initial={{ label: /^Session [0-9]+$/.test(slot.displayLabel) ? "" : slot.displayLabel, personSlug: slot.personSlug || undefined }} editor={performers} onChange={people => {
+                <LineupPerformerFields rowKey={slot.id} people={slot.performers} initial={{ label: /^Session [0-9]+$/.test(slot.displayLabel) ? performers.person(slot.personSlug)?.title ?? "" : slot.displayLabel, personSlug: slot.personSlug || undefined }} editor={performers} onChange={people => {
                   updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedBillingChange(row, people), displayLabel: lineupPerformerLabel(people) } : row));
                 }}>
                 <EventPerformerField value={performers.value({ key: slot.id, label: slot.displayLabel, personSlug: slot.personSlug })} selectedPerson={performers.person(slot.personSlug)} onResolve={performers.resolve} onChange={value => {

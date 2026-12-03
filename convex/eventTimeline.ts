@@ -115,10 +115,11 @@ export const listPublicRoster = query({
           if (slot === null) continue;
           if (slot.performer !== undefined) people.set(slot.performer.id, slot.performer);
           if (args.detail || touchesTimeline(slot.schedule, args.range)) items.push(slot);
+          const shared = await billing(row);
           if (args.detail) rows.push({kind: "slot", key: slot.id, position: row.position, displayLabel: slot.displayLabel,
             roleLabel: row.roleLabel || undefined, startAt: slot.schedule.startAt,
             ...(slot.schedule.kind === "timed" ? {endAt: slot.schedule.endAt} : {}),
-            ...(slot.performer ? {performer: slot.performer} : {}), ...await billing(row)});
+            ...(slot.performer ? {performer: slot.performer} : {}), ...shared});
         }
         break;
       }
@@ -128,8 +129,9 @@ export const listPublicRoster = query({
         for (const row of page.page) {
           const person = await timelinePerformer(ctx.db, row.personProfileId);
           if (person !== undefined) people.set(person.id, person);
+          const shared = await billing(row);
           if (args.detail) rows.push({kind: "lineup", key: row._id, position: row.position, displayLabel: row.performerLabel,
-            roleLabel: row.roleLabel, ...(person ? {performer: person} : {}), ...await billing(row)});
+            roleLabel: row.roleLabel, ...(person ? {performer: person} : {}), ...shared});
         }
         break;
       }

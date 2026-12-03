@@ -70,7 +70,7 @@ export async function replaceEventLineup(
         }
         const profile = await db.query("profiles").withIndex("by_slug", q => q.eq("slug", personSlug)).unique();
         if (!profile || profile.profileType !== "person" || !canReadProfile("public", profile)) {
-          if (profile && mayPreserve && eventLineupPersonIds(previousRow).includes(profile._id)) return { label, id: profile._id, profile: undefined };
+          if (profile && mayPreserve && eventLineupPersonIds(previousRow).includes(profile._id)) return { label, id: profile._id, profile: undefined, preservedSlug: profile.slug };
           throw new Error("Lineup match must be a published public person.");
         }
         return { label, id: profile._id, profile };
@@ -79,7 +79,8 @@ export async function replaceEventLineup(
       if (ids.length !== new Set(ids).size) throw new Error("A performer can only appear once in a set.");
       const requestedFeed = entry.feedPersonSlug;
       const feed = requestedFeed === null ? undefined : requestedFeed !== undefined
-        ? people.find(person => person.profile?.slug === requestedFeed)
+        ? people.find(person => person.profile?.slug === requestedFeed ||
+          (person.id === previousRow?.personProfileId && person.preservedSlug === requestedFeed))
         : people.find(person => person.id && person.id === previousRow?.personProfileId);
       if (requestedFeed && !feed) throw new Error("Choose a feed from a performer in this set.");
       return {
@@ -165,7 +166,9 @@ export async function replaceEventLineup(
       };
       if (existing !== undefined) {
         keptSlots.add(existing._id);
-        if (performers === undefined) await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
+        if (performers === undefined || existing.personProfileId !== personProfileId) {
+          await resetSlotAssignmentForPerformerChange(db, existing, fields, now);
+        }
         await db.patch(existing._id, fields);
       } else await db.insert("eventSlots", { ...fields, createdAt: now });
     } else {

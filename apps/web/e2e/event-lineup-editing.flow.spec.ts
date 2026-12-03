@@ -100,15 +100,15 @@ test("Starts edits after removal and reset never restore deleted intake rows @fi
   await expect(page.locator('[data-lineup-row]')).toHaveCount(0);
 });
 
-async function canonicalStaff(page: Page, partial = false) {
-  await page.addInitScript(partial => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
+async function canonicalStaff(page: Page, partial = false, generatedLabel = false) {
+  await page.addInitScript(({ partial, generatedLabel }) => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
     id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true,
     startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: Date.UTC(2027,9,15,21), timezone: "UTC", scheduleKind: "timed", status: "scheduled", communitySlug: "afterglow", publicationState: "published",
     source: { sourceType: "contributor", label: "Afterglow" }, watchSurfaceEnabled: true, watchMode: "performer_sequence",
     mediaLinks: [], authoredMediaLinks: [], worlds: [], participants: [],
-    slots: [{ clientKey: "exact-row", position: 0, startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: partial ? undefined : Date.UTC(2027,9,15,21,0,30,456), displayLabel: "Aurora", roleLabel: "DJ", performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" }, source: { sourceType: "contributor", label: "Original source" }, selectedStreamId: "vrcdn:aurora" }],
+    slots: [{ clientKey: "exact-row", position: 0, startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: partial ? undefined : Date.UTC(2027,9,15,21,0,30,456), displayLabel: generatedLabel ? "Session 1" : "Aurora", roleLabel: "DJ", performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" }, source: { sourceType: "contributor", label: "Original source" }, selectedStreamId: "vrcdn:aurora" }],
     lineup: [], preservedParticipantAssociationIds: ["protected-person"], preservedSlotAssociationIds: ["protected-slot"], preservedWorldAssociationIds: ["protected-world"],
-  })), partial);
+  })), { partial, generatedLabel });
   await page.goto("/playwright/event-lineup?editor");
 }
 
@@ -582,7 +582,7 @@ for (const editor of ["staff", "intake"]) for (const detailed of editor === "sta
 
 for (const editor of ["staff", "intake"]) {
   test(`${editor} saves an ordered shared set without duplicating its timing @fixture`, async ({ page }, info) => {
-    if (editor === "staff") await canonicalStaff(page, true);
+    if (editor === "staff") await canonicalStaff(page, true, true);
     else await intake(page, { lineup: [{ clientKey: "shared", position: 0, performerLabel: "Aurora", personSlug: "aurora", start: { time: "20:00" } }] });
     await nav(page, "Lineup");
     const row = page.locator("[data-lineup-row]");
