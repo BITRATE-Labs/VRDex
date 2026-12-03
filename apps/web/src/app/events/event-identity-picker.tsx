@@ -21,6 +21,7 @@ export type EventIdentityPickerProps = {
   shortcuts?: readonly EventIdentityOption[];
   disabled?: boolean;
   required?: boolean;
+  pendingInput?: boolean;
   onSelect(option: EventIdentityOption): void;
   /** Presentation hydration only; never treat this as an authored selection. */
   onResolve?(option: EventIdentityOption): void;
@@ -43,6 +44,7 @@ export function EventIdentityPicker({
   shortcuts = [],
   disabled,
   required,
+  pendingInput,
   onSelect,
   onResolve,
   onClear,
@@ -295,6 +297,7 @@ export function EventIdentityPicker({
           />
           <Input
             required={required && !selectedSlug}
+            data-pending-event-input={pendingInput || undefined}
             // Identity-only search text must be explicitly selected.
             pattern={required && !selectedSlug && !freeform ? "(?!)" : undefined}
             maxLength={freeform ? 120 : undefined}

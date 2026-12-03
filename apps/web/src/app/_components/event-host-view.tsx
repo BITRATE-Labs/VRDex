@@ -156,7 +156,7 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
           <Card padding="sm" aria-label="Up next" className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <h2 className="text-sm text-muted">Up next</h2>
-              <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{next.performer ? <Link className="hover:underline focus-visible:underline" href={`/${next.performer.slug}`}>{next.performer.displayName}</Link> : next.displayLabel}</p>
+              <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{next.performer && !next.performers ? <Link className="hover:underline focus-visible:underline" href={`/${next.performer.slug}`}>{next.performer.displayName}</Link> : next.displayLabel}</p>
               <div className="mt-1 text-sm text-muted"><ViewerLocalEventTimeRange startAt={next.startAt!} endAt={next.endAt} /></div>
             </div>
             <div className="flex flex-wrap items-center gap-2">

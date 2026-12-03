@@ -28,7 +28,7 @@ export const EventIntakeLocalTimeSchema = z.strictObject({
   occurrence: z.enum(["earlier", "later"]).optional(),
 });
 export const SharedLineupPerformersSchema = z.array(z.strictObject({
-  label: text(120).min(1), personSlug: text(64).min(1).optional(),
+  label: text(120).min(1, "Enter a performer name."), personSlug: text(64).min(1).optional(),
 })).max(8);
 export const EventIntakeLineupSchema = z.strictObject({
   clientKey: text(120).min(1), position: z.number().int().min(0).max(79),

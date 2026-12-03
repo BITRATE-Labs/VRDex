@@ -3521,7 +3521,7 @@ export const updateCommunityEvent = mutation({
       throw new Error("You do not have permission to update this event.");
     }
 
-    if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== event.updatedAt) {
+    if ((args.sharedLineup || args.expectedUpdatedAt !== undefined) && args.expectedUpdatedAt !== event.updatedAt) {
       throw new ConvexError({ code: "VERSION_CONFLICT" });
     }
     if (args.retainedLineupAssociations !== undefined) {

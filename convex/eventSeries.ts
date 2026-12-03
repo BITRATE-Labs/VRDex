@@ -133,7 +133,7 @@ export const getPublic = query({
 
 export const create = mutation({
   args: { eventSlug: v.string(), repeat: seriesRepeatValidator },
-  handler: async (ctx, { eventSlug, repeat }): Promise<{ seriesId: Id<"eventSeries">; created: number }> => {
+  handler: async (ctx, { eventSlug, repeat }): Promise<{ seriesId: Id<"eventSeries">; created: number; previousUpdatedAt: number; updatedAt: number }> => {
     requireRecurringEventsEnabled();
     const validation = validateEventSlug(eventSlug);
     if (!validation.ok) throw new Error("Current event code is invalid.");
@@ -142,7 +142,9 @@ export const create = mutation({
     // An event without a community has no club to manage it.
     if (event.communityProfileId === undefined) throw new Error("You do not have access to this action.");
     requireClubPermission(await resolveClubActor(ctx, event.communityProfileId), "manage_events");
-    return createSeriesFromEvent(ctx, event, repeat, (await requireUser(ctx)).userId, Date.now());
+    const updatedAt = Math.max(Date.now(), event.updatedAt + 1);
+    const result = await createSeriesFromEvent(ctx, event, repeat, (await requireUser(ctx)).userId, updatedAt);
+    return { ...result, previousUpdatedAt: event.updatedAt, updatedAt };
   },
 });
 

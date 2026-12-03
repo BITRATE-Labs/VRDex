@@ -588,11 +588,15 @@ for (const editor of ["staff", "intake"]) {
     const row = page.locator("[data-lineup-row]");
     await expect(row).toHaveCount(1);
     await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
+    await nav(page, "Review");
+    const save = page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true });
+    await save.click();
+    await expect(row.locator('input[data-pending-event-input="true"]')).toBeFocused();
     await choosePerformer(row.locator("[data-performer-field]").nth(1), "Guest DJ", true);
     await row.getByRole("button", { name: "Move performer 2 up", exact: true }).click();
     await row.screenshot({ path: info.outputPath("shared-set-editor.png") });
     await nav(page, "Review");
-    await page.getByRole("button", { name: editor === "staff" ? "Save changes" : "Save draft", exact: true }).click();
+    await save.click();
     await expect.poll(() => page.evaluate(editor => {
       const stored = editor === "staff"
         ? localStorage.getItem("event-lineup-fixture-v1-submission") : sessionStorage.getItem("event-intake-fixture");

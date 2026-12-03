@@ -33,13 +33,14 @@ export function useEventPerformerEditor(initialPeople: EventIdentityOption[] = [
   return { value, change, resolve, person: (slug?: string | null) => slug ? peopleRef.current.get(slug) : undefined };
 }
 
-export function EventPerformerField({ value, selectedPerson, onChange, onResolve, disabled, required }: {
+export function EventPerformerField({ value, selectedPerson, onChange, onResolve, disabled, required, pendingInput }: {
   value: EventPerformerValue;
   selectedPerson?: EventIdentityOption;
   onChange(value: EventPerformerValue): void;
   onResolve?(person: EventIdentityOption): void;
   disabled?: boolean;
   required?: boolean;
+  pendingInput?: boolean;
 }) {
   usePendingEventInput(value.kind === "linked" && value.billing.kind === "override" && !value.billing.label.trim());
   const [linking, setLinking] = useState(false);
@@ -50,10 +51,10 @@ export function EventPerformerField({ value, selectedPerson, onChange, onResolve
   function resolve(option: EventIdentityOption) { setCached(option); onResolve?.(option); }
   return <div className="grid min-w-0 gap-3" data-performer-field>
     {manual ? <div className="grid gap-2">
-      <Field>Performer<Input required={required} pattern={".*\\S.*"} value={value.label} disabled={disabled} onChange={event => onChange({ kind: "manual", label: event.currentTarget.value })} /></Field>
+      <Field>Performer<Input data-pending-event-input={pendingInput || undefined} required={required} pattern={".*\\S.*"} value={value.label} disabled={disabled} onChange={event => onChange({ kind: "manual", label: event.currentTarget.value })} /></Field>
       <div className="flex items-center justify-between gap-3 text-sm"><span className="text-muted">Unlinked</span><button type="button" disabled={disabled} onClick={() => setLinking(true)}>Link profile</button></div>
     </div> : null}
-    {!manual || linking ? <EventIdentityPicker kind="person" selectedSlug={value.kind === "linked" ? value.personSlug : undefined} selectedOption={person} disabled={disabled} required={required && !manual}
+    {!manual || linking ? <EventIdentityPicker kind="person" selectedSlug={value.kind === "linked" ? value.personSlug : undefined} selectedOption={person} disabled={disabled} required={required && !manual} pendingInput={pendingInput}
       onResolve={resolve}
       onSelect={option => { resolve(option); onChange(selectEventPerformer({ current: value, person: option })); setLinking(false); }}
       onClear={() => { onChange({ kind: "manual", label: eventPerformerLabel({ value, profileName: person?.title }) }); setLinking(false); }}
@@ -105,7 +106,7 @@ export function LineupPerformerFields({ rowKey, people, initial, editor, onChang
             onChange(people.filter((_, position) => position !== index));
           }}><X aria-hidden="true" className="size-4" /></Button>
         </div>
-        <EventPerformerField required value={editor.value(row)} selectedPerson={editor.person(person.personSlug)} onResolve={editor.resolve} onChange={value => {
+        <EventPerformerField required pendingInput={!person.label.trim()} value={editor.value(row)} selectedPerson={editor.person(person.personSlug)} onResolve={editor.resolve} onChange={value => {
           const next = editor.change(row, value);
           onChange(people.map((item, position) => position === index ? { label: next.label, ...(next.personSlug ? { personSlug: next.personSlug } : {}) } : item));
         }} />

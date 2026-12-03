@@ -179,6 +179,7 @@ const userSafeErrorPatterns = [
   /Output account is required\./,
   /Output account is not configured\./,
   /Output label is required\./,
+  /Enter a performer name\./,
   /Lineup can include at most \d+ linked performers\./,
   /A performer can only appear once in a set\./,
   /Reload the lineup before editing a shared set\./,
@@ -650,7 +651,8 @@ function ConnectedEventEditorForm({
       requestAnimationFrame(() => { field.focus(); field.reportValidity(); });
     }
     const invalidStart = slotRows.length ? form.querySelector<HTMLInputElement>('[name="startAt"]:invalid') : null;
-    const invalid = invalidStart ?? form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:invalid, select:invalid, textarea:invalid");
+    const pending = form.querySelector<HTMLInputElement>('input[data-pending-event-input="true"]');
+    const invalid = invalidStart ?? pending ?? form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:invalid, select:invalid, textarea:invalid");
     if (invalid && (intent === "publish" || invalid === invalidStart || invalid.dataset.timePending === "true" || invalid.dataset.pendingEventInput === "true")) {
       if (invalid.dataset.timePending === "true") setStatus({ kind: "error", message: invalid.validationMessage });
       revealField(invalid);
@@ -717,7 +719,7 @@ function ConnectedEventEditorForm({
         watchSurfaceEnabled,
         watchMode,
         mediaLinks: parseMediaLinks(mediaLinksText),
-        ...((!currentSlug || lineupEditRevision.current !== savedLineupRevision.current || startAt !== savedLineupStartAt.current) ? { ...(currentSlug ? { sharedLineup: true as const } : {}), lineup: [
+        ...((!currentSlug || lineupEditRevision.current !== savedLineupRevision.current || startAt !== savedLineupStartAt.current) ? { lineup: [
           ...slotRows.map((row, index) => ({
             clientKey: row.id, position: row.position ?? index, ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }), performerLabel: row.displayLabel || performers.person(row.personSlug)?.title || `Session ${index + 1}`, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers, ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel),
             ...(!timeTba ? { startAt: slotLinks[index]!.startAt, endAt: slotLinks[index]!.endAt, selectedStreamId: slotLinks[index]!.selectedStreamId, broadcastInput: slotLinks[index]!.broadcastInput } : {}),
@@ -733,12 +735,11 @@ function ConnectedEventEditorForm({
       const retainedEvent = currentSlug && !event ? await convex.query(api.events.getEditableBySlug, { slug: currentSlug }) : undefined;
       if (currentSlug && !event && !retainedEvent) throw new Error("You do not have permission to update this event.");
       const authorizedAssociations = retainedEvent ?? associationSnapshot;
+      const lineupVersion = savedEventVersion.current ?? retainedEvent?.updatedAt;
       const result = currentSlug
           ? await updateEvent({
             currentSlug: currentSlug!,
-            ...(payload.lineup && (payload.lineup.some(row => "performers" in row) ||
-              event?.lineup?.some(row => row.performers !== undefined) || event?.slots.some(row => row.performers !== undefined))
-              ? { expectedUpdatedAt: savedEventVersion.current ?? retainedEvent?.updatedAt } : {}),
+            ...(payload.lineup && lineupVersion !== undefined ? { expectedUpdatedAt: lineupVersion, sharedLineup: true as const } : {}),
             preservedCommunityProfileId: retainedEvent?.preservedCommunityProfileId ?? event?.preservedCommunityProfileId,
             preservedParticipantAssociationIds: authorizedAssociations.preservedParticipantAssociationIds,
             preservedSlotAssociationIds: authorizedAssociations.preservedSlotAssociationIds,
@@ -798,7 +799,10 @@ function ConnectedEventEditorForm({
       }
       // The flag query is skipped in demoMode, so a demo save never creates a series.
       const seriesArgs = seriesCreateArgs({ ...repeatGate, intent, eventSlug: result.slug, repeat, enabled: recurringEnabled === true });
-      if (seriesArgs) await createSeries(seriesArgs);
+      if (seriesArgs) {
+        const series = await createSeries(seriesArgs);
+        if (savedEventVersion.current === series.previousUpdatedAt) savedEventVersion.current = series.updatedAt;
+      }
       setPersisted(submittedSnapshot);
       if (intent === "publish") setReturnPath(result.eventPath ?? `/${communitySlug}/events/${result.slug}`);
       startTransition(() =>
