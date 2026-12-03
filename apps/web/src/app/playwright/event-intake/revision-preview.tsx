@@ -20,7 +20,9 @@ function revisionFixture(correction: boolean, sourceMode?: string, staff = false
   let personalCreateFields: EventIntakePatch | undefined;
   let personalTarget: { eventId: string; updatedAt: number; baseline: EventIntakePatch } | null = null;
   let fields: EventIntakePatch = { communitySlug: "afterglow", title: "Original title", eventDate: "2027-07-15", timeTba: true, venueLabel: "Original venue" };
-  if (correction) fields.lineup = [{ clientKey: "private-person", position: 0, performerLabel: "Private performer" }];
+  if (correction) fields.lineup = typeof sessionStorage !== "undefined" && sessionStorage.getItem("fixture-shared-correction")
+    ? [{ clientKey: "shared", position: 0, performerLabel: "Aurora and Kite", performers: [{ label: "Aurora" }, { label: "Kite" }] }]
+    : [{ clientKey: "private-person", position: 0, performerLabel: "Private performer" }];
   if (sourceMode) fields = {};
   if (personalMode) fields = { sourceText: "Harbor Sessions Friday, JustIvy 22:00 UTC" };
   const heldImport = { communitySlug: "afterglow", title: "Held night", eventDate: "2027-07-15" };
@@ -173,7 +175,7 @@ function revisionFixture(correction: boolean, sourceMode?: string, staff = false
       }
       if (sessionStorage.getItem("fixture-save-fail") === "true") throw new Error("Fixture save failed");
       const patch = args.patch as EventIntakePatch;
-      if (name === "eventCorrections:updateOwnContributedEvent" && Object.keys(patch).some(key => !["title", "eventDate", "timeTba", "timezone", "start", "end", "doors", "venueLabel", "worldSlug", "sourceUrl", "summary", "lineup"].includes(key))) throw new ConvexError({ code: "PATCH_FIELD" });
+      if (name === "eventCorrections:updateOwnContributedEvent" && Object.keys(patch).some(key => !["title", "eventDate", "timeTba", "timezone", "start", "end", "doors", "venueLabel", "worldSlug", "sourceUrl", "summary", "lineup", "sharedLineup"].includes(key))) throw new ConvexError({ code: "PATCH_FIELD" });
       refresh(patch);
       return name === "eventIntake:saveEventIntakeDraft" ? { draftId: draft._id, version } : { eventId: event.eventId, updatedAt: version };
     },

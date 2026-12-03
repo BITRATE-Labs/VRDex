@@ -189,7 +189,9 @@ export function mergePersonalLineupSuggestions(current: NonNullable<EventIntakeP
       row.personSlug ? item.personSlug === row.personSlug : item.performerLabel?.trim().toLowerCase() === row.performerLabel?.trim().toLowerCase());
     if (matches.length === 1) {
       const { item, index } = matches[0]!;
-      result[index] = { ...item, ...row, clientKey: item.clientKey, position: item.position };
+      const merged = { ...item, ...row, clientKey: item.clientKey, position: item.position };
+      if (merged.performers !== undefined) delete merged.personSlug;
+      result[index] = merged;
     } else {
       let suffix = result.length;
       while (result.some(item => item.clientKey === `import-${suffix}`)) suffix++;

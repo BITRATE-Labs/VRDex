@@ -123,7 +123,7 @@ function SharedFeedPerson({ people, value, edited, onChange }: { people: LineupP
   const linked = [...new Map(people.flatMap(person => person.personSlug ? [[person.personSlug, person] as const] : [])).values()];
   if (!people.length && !value) return null;
   return <Field>Feed from<Select value={value || (edited ? "" : ":keep-current")} onChange={event => onChange(event.target.value)}>
-    {!value && !edited ? <option value=":keep-current" disabled>Keep current feed</option> : null}
+    {!value && !edited ? <option value=":keep-current" disabled>No change</option> : null}
     <option value="">Choose in Broadcast</option>
     {linked.map(person => <option key={person.personSlug} value={person.personSlug}>{person.label}</option>)}
   </Select></Field>;

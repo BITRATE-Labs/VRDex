@@ -2147,7 +2147,7 @@ describe("API-created event ownership", () => {
 
   it("rejects stale or unversioned shared lineup deletion from the browser", async () => {
     const t = convexTest({ schema, modules });
-    const { identity } = await seedOwnedCommunity(t);
+    const { identity, userId } = await seedOwnedCommunity(t);
     const owner = t.withIdentity(identity);
     const startAt = NOW + 3_600_000;
     const created = await owner.mutation(api.events.createCommunityEvent, {
@@ -2180,6 +2180,14 @@ describe("API-created event ownership", () => {
     assert.equal((await owner.query(api.events.getEditableBySlug, { slug: currentSlug }))?.lineup[0]?.performers?.length, 2);
     await owner.mutation(api.events.updateCommunityEvent, {
       currentSlug, communitySlug: "faceless", sharedLineup: true, expectedUpdatedAt: shared.updatedAt, lineup: [],
+    });
+    assert.equal((await owner.query(api.events.getEditableBySlug, { slug: currentSlug }))?.lineup.length, 0);
+    const restApi = { actorKind: "personal_api_token" as const, ownerUserId: userId, currentSlug };
+    await t.mutation(internal.events.updateCommunityEventForApiOwner, {
+      ...restApi, lineup: [{ clientKey: "api-set", position: 0, performerLabel: "Two DJs", startAt, performers: [{ label: "One" }, { label: "Two" }] }],
+    });
+    await t.mutation(internal.events.updateCommunityEventForApiOwner, {
+      ...restApi, lineup: [], sharedLineup: true,
     });
     assert.equal((await owner.query(api.events.getEditableBySlug, { slug: currentSlug }))?.lineup.length, 0);
   });

@@ -50,6 +50,7 @@ export function sanitizeEventLineupInput(input: EventLineupInput): EventLineupIn
     const endAt = entry.endAt === undefined ? undefined : requireValidTimestamp(entry.endAt, "Set end time");
     if (endAt !== undefined && (startAt === undefined || endAt <= startAt)) throw new Error("Set end time requires an earlier start time.");
     if (entry.feedPersonSlug !== undefined && entry.performers === undefined) throw new Error("feedPersonSlug requires a performers array.");
+    if (entry.personSlug && entry.performers !== undefined) throw new Error("Use feedPersonSlug to select the feed for a shared set.");
     return {
       ...(entry.selectedStreamId === undefined ? {} : { selectedStreamId: entry.selectedStreamId }),
       clientKey, position: entry.position,
