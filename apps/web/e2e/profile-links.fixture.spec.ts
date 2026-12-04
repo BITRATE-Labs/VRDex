@@ -531,9 +531,7 @@ test("a sparse community highlights its group and confirms empty hosted events @
   expect((await page.goto(`/${slug}`))?.status()).toBe(200);
 
   const identity = page.getByRole("region", { name: "Sparse Community", exact: true });
-  const status = identity.getByText("Unclaimed", { exact: true });
-  await expect(status).toBeVisible();
-  await expect(page.getByText("Unclaimed", { exact: true })).toHaveCount(1);
+  await expect(identity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
   const group = identity.getByRole("link", { name: "VRChat group", exact: true });
   await expect(group).toHaveAttribute("href", groupUrl);
   await expect(group).toBeInViewport({ ratio: 1 });
@@ -588,13 +586,12 @@ test("a sparse community highlights its group and confirms empty hosted events @
   expect(richGroupBox.height).toBeGreaterThanOrEqual(44);
   await expect(groupedEntry).toBeInViewport({ ratio: 1 });
   await expect(richGroup).toBeInViewport({ ratio: 1 });
-  await expect(groupedEntry.getByText("Hosted event", { exact: true })).toBeVisible();
+  await expect(groupedEntry.getByText(/^(Hosted|Next) event$/)).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 720 });
   expect((await page.goto("/playwright-afterglow-social"))?.status()).toBe(200);
   await expect(richGroup).toHaveCount(0);
-  await expect(richIdentity.getByText("Unclaimed", { exact: true })).toBeVisible();
-  await expect(page.getByText("Unclaimed", { exact: true })).toHaveCount(1);
+  await expect(richIdentity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
   await expect(claim).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
   await expect(ownership.getByRole("link", { name: "Suggest an edit", exact: true })).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
   const richEventsHeading = page.getByRole("heading", { name: "Hosted events", exact: true });
@@ -722,7 +719,7 @@ test("an event entry stays above rich community content and the list follows the
   const entry = identity.getByRole("link", { name: /Afterglow Harbor Sessions/ });
   const list = identity.getByRole("link", { name: "Hosted events", exact: true });
   const links = page.getByRole("heading", { name: "Links", exact: true });
-  const activity = page.getByRole("heading", { name: "Activity", exact: true });
+  const activity = page.getByRole("region", { name: "Group activity", exact: true });
   const worlds = page.getByRole("heading", { name: "Worlds", exact: true });
   const events = page.getByRole("heading", { name: "Hosted events", exact: true });
   const eventSection = events.locator("xpath=ancestor::section[1]");

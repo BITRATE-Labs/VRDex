@@ -20,6 +20,7 @@ export const PUBLIC_TELEMETRY_DEFINITIONS = {
 export async function getPublicGroupMembership(
   db: DatabaseReader,
   communityProfileId: Id<"profiles">,
+  includeRecentGrowth = false,
 ) {
   const groupId = await readPublicGroupId(db, communityProfileId);
   if (!groupId) return null;
@@ -28,6 +29,9 @@ export async function getPublicGroupMembership(
   if (policy.kind !== "automatic_aggregate" && (await readClubVisibility(db, communityProfileId)).group_size.audience !== "public") return null;
   const integration = policy.integration;
   const historyStartAt = policy.historyStartAt;
+  const showGrowth = includeRecentGrowth && (policy.kind === "automatic_aggregate"
+    || (policy.kind === "managed" && policy.categories.membership_movement.audience === "public"
+      && (await readClubVisibility(db, communityProfileId)).membership_movement.audience === "public"));
 
   const groupQuery = () => db.query("vrchatGroupMemberSnapshots")
     .withIndex("by_vrchatGroupId_observedAt", (q) => q.eq("vrchatGroupId", groupId).gte("observedAt", historyStartAt));
@@ -150,12 +154,18 @@ export async function getPublicGroupMembership(
     return omittedKnownPoint || sampledIndices.has(index) ? { ...point, sampledBefore: true as const } : point;
   });
   const latest = allPoints[allPoints.length - 1]!;
+  const dayMs = 86_400_000;
+  const growthStart = showGrowth ? allPoints.find(point => point.observedAt >= latest.observedAt - 30 * dayMs) : undefined;
+  const growthDays = growthStart ? Math.floor((latest.observedAt - growthStart.observedAt) / dayMs) : 0;
   const groupCreatedAt = groupMetadata?.groupCreatedAt
     ?? groupRecent.find((row) => row.groupCreatedAt !== undefined)?.groupCreatedAt
     ?? groupFirst?.groupCreatedAt;
   return {
     ...(groupCreatedAt === undefined ? {} : { groupCreatedAt }),
     latest,
+    ...(growthStart && growthDays > 0 ? { recentGrowth: {
+      value: latest.value - growthStart.value, startAt: growthStart.observedAt, endAt: latest.observedAt, days: growthDays,
+    } } : {}),
     points,
   };
 }
@@ -228,15 +238,16 @@ async function getAutomaticGroupTelemetry(
   historyStartAt: number,
   now: number,
   range: { startAt: number; endAt: number },
+  summaryOnly: boolean,
 ) {
   historyStartAt = Math.max(historyStartAt, integration.telemetryEpochStartedAt ?? integration.createdAt);
-  const populationSeries = await readPopulationSeries(db, integration._id, historyStartAt, now, range);
+  const populationSeries = summaryOnly ? undefined : await readPopulationSeries(db, integration._id, historyStartAt, now, range);
   const [latestPopulation, membership, hourlyRollups] = await Promise.all([
     db.query("communityPopulationObservations")
       .withIndex("by_integrationId_observedAt", q => q.eq("integrationId", integration._id)
         .gte("observedAt", historyStartAt).lte("observedAt", now)).order("desc").first(),
-    getPublicGroupMembership(db, profileId),
-    readIntegrationRollups(db, integration, { grain: "hour", startAt: historyStartAt, endAt: now + 1, limit: 168 }),
+    summaryOnly ? null : getPublicGroupMembership(db, profileId),
+    summaryOnly ? [] : readIntegrationRollups(db, integration, { grain: "hour", startAt: historyStartAt, endAt: now + 1, limit: 168 }),
   ]);
   const latest = membership?.latest;
   const first = membership?.points[0];
@@ -283,13 +294,14 @@ export async function getPublicCommunityTelemetry(
   communityProfileId: Id<"profiles">,
   now: number,
   range?: { startAt: number; endAt: number },
+  summaryOnly = false,
 ) {
   const bounds = publicStatisticsRange(now, range);
   const groupId = await readPublicGroupId(db, communityProfileId);
   if (!groupId) return null;
   const policy = await resolveGroupObservationPolicy(db, { vrchatGroupId: groupId, profileId: communityProfileId, now });
   if (policy.kind === "hidden" || policy.kind === "member_metadata") return null;
-  if (policy.kind === "automatic_aggregate") return getAutomaticGroupTelemetry(db, communityProfileId, policy.integration, policy.historyStartAt, now, bounds);
+  if (policy.kind === "automatic_aggregate") return getAutomaticGroupTelemetry(db, communityProfileId, policy.integration, policy.historyStartAt, now, bounds, summaryOnly);
   const integration = policy.integration;
   const visibility = policy.categories;
   const profileVisibility = await readClubVisibility(db, communityProfileId);
@@ -298,7 +310,7 @@ export async function getPublicCommunityTelemetry(
   if (!Object.values(publicMetrics).some(Boolean)) return null;
   const epochStartedAt = Math.max(policy.historyStartAt, integration.telemetryEpochStartedAt ?? integration.createdAt);
 
-  const populationSeries = publicMetrics.populationHistory
+  const populationSeries = !summaryOnly && publicMetrics.populationHistory
     ? await readPopulationSeries(db, integration._id, epochStartedAt, now, bounds) : undefined;
   const [latestPopulation, memberCounts, hourlyRollups, eventRollups] = await Promise.all([
     db.query("communityPopulationObservations")
@@ -313,8 +325,8 @@ export async function getPublicCommunityTelemetry(
       )
       .order("desc")
       .take(500),
-    readIntegrationRollups(db, integration, { grain: "hour", startAt: epochStartedAt, limit: 168 }),
-    readIntegrationRollups(db, integration, { grain: "event", startAt: epochStartedAt, limit: 20 }),
+    summaryOnly ? [] : readIntegrationRollups(db, integration, { grain: "hour", startAt: epochStartedAt, limit: 168 }),
+    publicMetrics.eventRecaps ? readIntegrationRollups(db, integration, { grain: "event", startAt: epochStartedAt, limit: 20 }) : [],
   ]);
   const latestMember = memberCounts[0];
   const earliestMember = memberCounts[memberCounts.length - 1];
@@ -326,7 +338,7 @@ export async function getPublicCommunityTelemetry(
   const foundingAt = groupMetadata?.groupCreatedAt !== undefined && latestMember &&
     groupMetadata.groupCreatedAt >= policy.historyStartAt &&
     groupMetadata.groupCreatedAt <= latestMember.observedAt ? groupMetadata.groupCreatedAt : undefined;
-  const sessions = publicMetrics.instanceHistory
+  const sessions = !summaryOnly && publicMetrics.instanceHistory
     ? await db.query("instanceSessions")
       .withIndex("by_integration_canonical_openedAt", (query) =>
         query.eq("integrationId", integration._id).eq("mergedIntoSessionId", undefined).gte("openedAt", epochStartedAt),

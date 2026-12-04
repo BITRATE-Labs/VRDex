@@ -91,3 +91,13 @@ test("profile portrait derivative retains 512px detail and strips provider metad
   assert.equal(metadata.exif, undefined);
   assert.equal(metadata.format, "webp");
 });
+
+test("a club banner keeps its aspect ratio and strips provider metadata", async () => {
+  const source = await sharp({ create: { width: 1600, height: 400, channels: 3, background: "#123456" } })
+    .withMetadata().png().toBuffer();
+  const metadata = await sharp(await sanitizeProfileLinkDestinationArtwork(source, "image/png", "banner")).metadata();
+  assert.equal(metadata.format, "webp");
+  assert.equal(metadata.width, 1280);
+  assert.equal(metadata.height, 320);
+  assert.equal(metadata.exif, undefined);
+});

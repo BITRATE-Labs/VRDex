@@ -16,15 +16,15 @@ test("public group resolver fetches exactly one ID and projects no private accou
   const paths = [];
   const result = await resolveProfileLinkDestination(group, { requestVrchat: async path => {
     paths.push(path);
-    return { id, name: "Group name", privacy: "default", iconUrl: artwork, myMember: { roleIds: ["private"] } };
+    return { id, name: "Group name", privacy: "default", iconUrl: artwork, bannerUrl: portraitThumbnail, myMember: { roleIds: ["private"] } };
   } });
   assert.deepEqual(paths, [`/groups/${id}`]);
-  assert.deepEqual(result, { status: "resolved", entityId: id, displayName: "Group name", artworkSourceUrl: artwork, artworkType: "group_icon", groupMetadata: { visibility: "public", joinPolicy: "unknown" } });
+  assert.deepEqual(result, { status: "resolved", entityId: id, displayName: "Group name", artworkSourceUrl: artwork, artworkType: "group_icon", bannerSourceUrl: portraitThumbnail, groupMetadata: { visibility: "public", joinPolicy: "unknown" } });
 });
 
 test("private or unknown-privacy groups cannot publish names or artwork", async () => {
   for (const privacy of ["private", "unknown", undefined]) {
-    assert.deepEqual(await resolveProfileLinkDestination(group, { requestVrchat: async () => ({ id, name: "Private", privacy, iconUrl: artwork }) }), { status: "inaccessible", groupMetadata: { visibility: privacy === "private" ? "private" : "unknown", joinPolicy: "unknown" } });
+    assert.deepEqual(await resolveProfileLinkDestination(group, { requestVrchat: async () => ({ id, name: "Private", privacy, iconUrl: artwork, bannerUrl: portraitThumbnail }) }), { status: "inaccessible", groupMetadata: { visibility: privacy === "private" ? "private" : "unknown", joinPolicy: "unknown" } });
   }
 });
 

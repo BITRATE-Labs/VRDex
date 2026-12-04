@@ -6,6 +6,7 @@ import {
   type TelemetryDashboardData,
 } from "../../account/communities/[slug]/telemetry/community-telemetry-dashboard";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
+import { CommunityPopulationHistory } from "../../_components/public-group-population-chart";
 import { ProfilePublicPage } from "../../_components/profile-public-page";
 import { getPlaywrightPublicProfileFixture } from "@/convex/playwright-fixtures";
 
@@ -56,10 +57,61 @@ export default async function CommunityTelemetryPreviewPage({
 }) {
   if (process.env.VRDEX_ENABLE_PLAYWRIGHT_FIXTURES !== "true") notFound();
   const { state } = await searchParams;
+  if (state?.startsWith("club-")) {
+    const profile = getPlaywrightPublicProfileFixture("playwright-group-population-managed", "community");
+    if (profile?.profileType !== "community" || !profile.telemetry) notFound();
+
+    const now = profile.telemetry.groupMemberCount?.observedAt ?? 0;
+    const previousEvent = {
+      title: "Afterglow night", slug: "fixture-night", communitySlug: profile.slug,
+      startAt: now - 86_400_000, endAt: now - 80_000_000,
+      source: { sourceType: "manual" as const, label: "Afterglow" },
+      worlds: [], participantCount: 0, slotCount: 0, nextSlots: [],
+    };
+    const current = state === "club-group" || state === "club-automatic";
+    return <ProfilePublicPage yearReferenceAt={now} mediaKitGalleryEnabled={false} profile={{
+      ...profile,
+      trustLabel: "unclaimed",
+      bannerImageUrl: state === "club-owner" ? "/test-media/profile-image.png"
+        : state === "club-group" ? process.env.VRDEX_PLAYWRIGHT_CLUB_BANNER ?? "/test-media/event-poster.png" : undefined,
+      hostedEvents: state === "club-sparse" ? [] : [{
+        ...previousEvent, title: "Afterglow Harbor Sessions", slug: "upcoming",
+        startAt: now + 86_400_000, endAt: now + 90_000_000,
+      }],
+      recentEvents: state === "club-sparse" ? [] : [
+        previousEvent,
+        { ...previousEvent, title: "Open Decks", slug: "open-decks", startAt: now - 2 * 86_400_000 },
+        { ...previousEvent, title: "Late Night", slug: "no-coverage", startAt: now - 3 * 86_400_000 },
+      ],
+      telemetry: {
+        ...profile.telemetry,
+        freshness: current ? "current" : "stale",
+        publicationPolicy: state === "club-automatic" ? "automatic_aggregate" : "managed_categories",
+        currentPopulation: { value: 48, activeInstanceCount: 2, observedAt: now },
+        eventRecaps: [...profile.telemetry.eventRecaps ?? [], {
+          event: { slug: "no-coverage", title: "Late Night" }, startAt: now - 3 * 86_400_000,
+          peakConcurrency: 87, playerHours: 0, durationMinutes: 0, coverageRatio: 0,
+        }],
+      },
+      groupMembership: {
+        latest: { value: 125, observedAt: now },
+        points: [{ value: 120, observedAt: now - 2 * 86_400_000 }, { value: 125, observedAt: now }],
+        recentGrowth: { value: 5, startAt: now - 2 * 86_400_000, endAt: now, days: 2 },
+      },
+    }} />;
+  }
   if (state?.startsWith("public")) {
     const profile = getPlaywrightPublicProfileFixture(`playwright-group-population${state.slice("public".length)}`, "community");
     if (!profile) notFound();
-    return <ProfilePublicPage profile={profile} mediaKitGalleryEnabled={false} />;
+    if (profile.profileType !== "community") notFound();
+    return <PageShell><PageContainer>
+      <CommunityPopulationHistory slug={profile.slug} initialActivity={{
+        telemetry: profile.telemetry,
+        groupMembership: profile.groupMembership,
+        showCount: true,
+        showHistory: true,
+      }} now={profile.telemetry?.populationSeries?.endAt ?? 0} />
+    </PageContainer></PageShell>;
   }
   if (state === "forbidden" || state === "signed-out") {
     return (

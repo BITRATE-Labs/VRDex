@@ -382,3 +382,42 @@ it("non-group destinations never acquire group metadata", async () => {
  await t.mutation(internal.profileLinkDestinations.recordResult,{key,leaseToken:job.leaseToken,result:{status:"resolved",entityId:"123456789012345678",displayName:"Guild",groupMetadata:{visibility:"public",joinPolicy:"request"}}});
  assert.equal((await t.run(ctx => ctx.db.query("profileLinkDestinations").withIndex("by_key",q=>q.eq("key",key)).unique()))!.groupMetadata,undefined);
 });
+
+it("club banners use only a selected public VRChat group and yield to an authored banner", async () => {
+  const { t, profileId } = await fixture();
+  const groupId = "grp_00000000-0000-4000-8000-000000000001";
+  const groupKey = "vrchat_group:" + groupId;
+  const bannerSourceUrl = "https://api.vrchat.cloud/api/1/file/file_22222222-2222-4222-8222-222222222222/1/file";
+  const authored = "https://example.test/owner-banner.png";
+  await t.run(async ctx => {
+    const { _id, _creationTime, person, ...profile } = (await ctx.db.get(profileId))!;
+    await ctx.db.replace(profileId, {
+      ...profile, profileType: "community", community: { categoryTags: [] },
+      outboundLinks: [{ type: "other", url: "https://vrchat.com/home/group/" + groupId, label: "VRChat", source: "reviewed" }],
+    });
+    await ctx.db.insert("profileLinkDestinations", {
+      provider: "vrchat", locator: groupId, entityId: groupId, name: "Group",
+      kind: "vrchat_group", key: groupKey, status: "resolved", observedAt: 100,
+      groupMetadata: { visibility: "public", joinPolicy: "free" }, bannerSourceUrl,
+    });
+  });
+  const club = () => t.query(api.profiles.getPublicBySlug, { slug: "sloth-destinations", includeClubPage: true });
+  const banner = () => t.query(api.profileLinkDestinations.lookupArtworkSource, { profileId, key: groupKey, banner: true });
+  assert.match((await club())!.bannerImageUrl!, /[&]size=banner$/);
+  assert.equal((await banner())?.artworkSourceUrl, bannerSourceUrl);
+
+  await t.run(ctx => ctx.db.patch(profileId, { bannerImageUrl: authored }));
+  assert.equal((await club())?.bannerImageUrl, authored);
+  assert.equal(await banner(), null);
+  await t.run(ctx => ctx.db.patch(profileId, { bannerImageUrl: undefined, fieldVisibility: { bannerImageUrl: "private" } }));
+  assert.equal((await club())?.bannerImageUrl, undefined);
+  assert.equal(await banner(), null);
+
+  await t.run(async ctx => {
+    await ctx.db.patch(profileId, { fieldVisibility: undefined });
+    const row = (await ctx.db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", groupKey)).unique())!;
+    await ctx.db.patch(row._id, { groupMetadata: { visibility: "private", joinPolicy: "invite" } });
+  });
+  assert.equal((await club())?.bannerImageUrl, undefined);
+  assert.equal(await banner(), null);
+});

@@ -77,6 +77,7 @@ export async function fetchPublicProfileBySlug(
       ...(profileType === undefined ? {} : { profileType }),
       now: yearReferenceAt,
       includeShareCard: true,
+      includeClubPage: true,
     });
 
     const { publicProfile, shareCard } = profile === null

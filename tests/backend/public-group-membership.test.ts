@@ -456,3 +456,29 @@ it("does not expose old integration membership after the primary group changes",
   assert.equal(removed?.populationHistory?.[0]?.groupMemberGrowth, undefined);
   assert.equal((await s.read("first-group"))?.groupMembership, undefined);
 });
+
+it("club recent events are public, ended, and newest first", async () => {
+  const { t, now, firstId, secondId } = await setup();
+  const hour = 3_600_000;
+  await t.run(async ctx => {
+    for (const [slug, offset, endOffset, publicationState, communityProfileId] of [
+      ["older", -6, -5, "published", firstId],
+      ["recent", -4, -3, "published", firstId],
+      ["draft", -3, -2, "draft_private", firstId],
+      ["other-club", -3, -2, "published", secondId],
+      ["still-running", -1, 1, "published", firstId],
+      ["next", 2, 3, "published", firstId],
+    ] as const) {
+      const startAt = now + offset * hour;
+      const endAt = now + endOffset * hour;
+      await ctx.db.insert("events", {
+        title: slug, sortTitle: slug, slug, startAt, endAt, sortAt: startAt,
+        communityProfileId, sourceType: "manual", sourceLabel: "test", eventStatus: "scheduled",
+        publicationState, updatedAt: now,
+      });
+    }
+  });
+  const profile = await t.query(api.profiles.getPublicBySlug, { slug: "first-group", now, includeClubPage: true });
+  assert.deepEqual(profile?.recentEvents?.map(event => event.slug), ["recent", "older"]);
+  assert.deepEqual(profile?.hostedEvents.map(event => event.slug), ["still-running", "next"]);
+});

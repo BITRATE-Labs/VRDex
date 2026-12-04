@@ -4,7 +4,7 @@ import { canReadProfile } from "./_profilePermissions";
 import { visibleProfileList } from "./_profileFieldVisibility";
 import { destinationGroupMetadataValidator, parseProfileLinkDestination } from "./_profileLinkDestination";
 import { v } from "convex/values";
-import { automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
+import { automaticClubBanner, automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { DatabaseReader } from "./_generated/server";
 import { queueProfileLinkDestinations, syncDestinationQueue, destinationWorkHint } from "./_profileLinkDestinationCache";
@@ -81,7 +81,7 @@ export const claimPending = internalMutation({
 export const recordResult = internalMutation({
   args: {
     key: v.string(), leaseToken: v.string(), worker: v.optional(workerValidator),
-    result: v.object({groupMetadata: v.optional(destinationGroupMetadataValidator), status: v.union(v.literal("resolved"), v.literal("invalid"), v.literal("inaccessible"), v.literal("transient")), entityId: v.optional(v.string()), displayName: v.optional(v.string()), artworkSourceUrl: v.optional(v.string()), artworkType: v.optional(v.union(v.literal("profile_picture"), v.literal("user_icon"),v.literal("group_icon"),v.literal("server_icon"))), retryAfterMs: v.optional(v.number())}),
+    result: v.object({groupMetadata: v.optional(destinationGroupMetadataValidator), status: v.union(v.literal("resolved"), v.literal("invalid"), v.literal("inaccessible"), v.literal("transient")), entityId: v.optional(v.string()), displayName: v.optional(v.string()), artworkSourceUrl: v.optional(v.string()), bannerSourceUrl: v.optional(v.string()), artworkType: v.optional(v.union(v.literal("profile_picture"), v.literal("user_icon"),v.literal("group_icon"),v.literal("server_icon"))), retryAfterMs: v.optional(v.number())}),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", args.key)).unique();
@@ -113,6 +113,8 @@ export const recordResult = internalMutation({
         entityId: result.status === "resolved" ? result.entityId : undefined,
         name: result.status === "resolved" ? result.displayName!.trim().slice(0, 120) : undefined,
         artworkSourceUrl: result.status === "resolved" ? allowedDestinationArtworkUrl(result.artworkSourceUrl, row.kind) : undefined,
+        bannerSourceUrl: result.status === "resolved" && row.kind === "vrchat_group" && result.groupMetadata?.visibility === "public"
+          ? allowedDestinationArtworkUrl(result.bannerSourceUrl, row.kind) : undefined,
         artworkType: result.status === "resolved" ? result.artworkType : undefined,
         groupMetadata: row.kind === "vrchat_group" ? result.groupMetadata : undefined,
         observedAt: now,
@@ -137,7 +139,7 @@ export const release = internalMutation({
 });
 
 export const lookupArtworkSource = query({
-  args: {key: v.string(), profileId: v.string(), surface: v.optional(v.union(v.literal("profile_page"),v.literal("discovery"))), profileImage: v.optional(v.boolean())},
+  args: {key: v.string(), profileId: v.string(), surface: v.optional(v.union(v.literal("profile_page"),v.literal("discovery"))), profileImage: v.optional(v.boolean()), banner: v.optional(v.boolean())},
   handler: async (ctx, args) => {
     // Authorize against the exact rendering profile, so stale references on
     // unrelated profiles cannot hide a valid destination or widen its access.
@@ -146,6 +148,16 @@ export const lookupArtworkSource = query({
     if (!profile || !canReadProfile("public", profile)) return null;
     const surface = args.surface ?? "profile_page";
     if (!visibleProfileList(profile, "outboundLinks", profile.outboundLinks ?? [], surface).some(link => parseProfileLinkDestination(link)?.key === args.key)) return null;
+    if (args.banner) {
+      if (surface !== "profile_page" || args.profileImage) return null;
+      const placements = await ctx.db.query("profileAssetPlacements").withIndex("by_profileId_state", q => q.eq("profileId", profile._id).eq("state", "active")).collect();
+      if (placements.some(placement => placement.placement === "banner")) return null;
+      const selected = await automaticClubBanner(ctx.db, profile);
+      if (!selected?.startsWith(`/api/profile-link-artwork/${encodeURIComponent(args.key)}?`)) return null;
+      const row = await ctx.db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", args.key)).unique();
+      if (!row?.bannerSourceUrl) return null;
+      return { kind: row.kind, artworkSourceUrl: row.bannerSourceUrl, observedAt: row.observedAt };
+    }
     if (args.profileImage) {
       const placements = await ctx.db.query("profileAssetPlacements").withIndex("by_profileId_state", q => q.eq("profileId",profile._id).eq("state","active")).collect();
       const selected = await automaticProfileImage(ctx.db, profile, surface, placements.some(p => p.placement === "profile_image" || p.placement === "primary_logo"));

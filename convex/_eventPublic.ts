@@ -1026,6 +1026,21 @@ export async function getPublicCommunityHostedEvents(
   return getPublicEventPreviews(db, events, { now, limit, order: "input" });
 }
 
+export async function getPublicCommunityRecentEvents(
+  db: DatabaseReader,
+  communityProfileId: Id<"profiles">,
+  now: number,
+): Promise<PublicEventPreview[]> {
+  const dateField = dateOnlyEventsEnabled() ? "sortAt" : "startAt";
+  const started = await db.query("events")
+    .withIndex(dateOnlyEventsEnabled() ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt",
+      q => q.eq("communityProfileId", communityProfileId).eq("publicationState", "published")
+        .eq("eventStatus", "scheduled").lt(dateField, now))
+    .order("desc")
+    .take(EVENT_ASSOCIATION_SCAN_LIMIT);
+  return getPublicEventPreviews(db, started.filter(event => eventEndsAt(event) < now), { limit: 6, order: "input" });
+}
+
 export async function getPublicPersonUpcomingEvents(
   db: DatabaseReader,
   personProfileId: Id<"profiles">,
