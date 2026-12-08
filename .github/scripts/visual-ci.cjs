@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, selectCoverage } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, selectBrowserJobs, selectCoverage } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -19,10 +19,24 @@ function evaluateVerification({ needs, artifacts }) {
     const parsed = JSON.parse(outputs?.jobs);
     if (Array.isArray(parsed) && parsed.every(job => OPTIONAL_JOBS.includes(job)) && new Set(parsed).size === parsed.length) jobs = parsed;
   } catch { /* Missing or malformed job selection fails verification below. */ }
+  let plannedJobs = jobs;
+  if (outputs?.browsers === "true") {
+    const plan = needs["browser-job-plan"];
+    try {
+      const narrowable = JSON.parse(outputs.narrowable);
+      const skips = JSON.parse(plan.outputs.skips);
+      if (plan.result !== "success" || !Array.isArray(narrowable) ||
+          !narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group)) ||
+          (outputs.full === "true" && narrowable.length > 0) ||
+          typeof skips !== "string") throw new Error("Invalid browser plan");
+      plannedJobs = selectBrowserJobs({ jobs, narrowable }, skips);
+      if (JSON.stringify(plannedJobs) !== plan.outputs.jobs) throw new Error("Inconsistent browser plan");
+    } catch { plannedJobs = null; }
+  }
   const validSelection = selection?.result === "success"
     && ["browsers", "visuals", "full", "flows", "media", "claimAuth", "analytics", "scripts", "restream"].every(flag => ["true", "false"].includes(outputs?.[flag]))
     && !(outputs.visuals === "true" && outputs.browsers !== "true")
-    && jobs !== null && (outputs.browsers === "true" || jobs.length === 0)
+    && jobs !== null && plannedJobs !== null && (outputs.browsers === "true" || jobs.length === 0)
     && (outputs.visuals === "true" || !jobs.some(job => COMPARISON_JOBS.has(job)))
     && (outputs.flows !== "true" || Boolean(outputs.flowPattern))
     && (!jobs.includes("playwright-public-preview") || Boolean(outputs.publicPattern))
@@ -41,10 +55,10 @@ function evaluateVerification({ needs, artifacts }) {
   }
   for (const job of CORE_JOBS) requireSuccess(job);
   if (validSelection) for (const job of OPTIONAL_JOBS) {
-    if (jobs.includes(job)) requireSuccess(job, job !== "build-storybook");
+    if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");
     else requireSkip(job, "relevant changes");
   }
-  return { browsers, visuals, errors, jobs: validSelection ? jobs : null };
+  return { browsers, visuals, errors, jobs: validSelection ? plannedJobs : null, waived: validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : [] };
 }
 
 function checkReviewCaptures(directory, selected) {

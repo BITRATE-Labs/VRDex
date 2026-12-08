@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, selectCoverage } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, selectBrowserJobs, selectCoverage } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {
@@ -48,6 +48,7 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
   const artifacts = full.jobs.map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["visual-selection"].outputs.flowPattern = "only-one-test";
@@ -78,6 +79,7 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const coverage = select(["apps/web/src/lib/timeline/plan-actions.ts"], ["ci:visuals"]);
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
   const artifacts = coverage.jobs.map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["playwright-data-flow"].result = "skipped";
@@ -153,4 +155,29 @@ test('timeline comparisons retain the full home baseline and every current story
       assert.ok(select([imported], ['ci:visuals']).jobs.includes('storybook-image-diff'), `${story}: ${imported}`);
     }
   }
+});
+
+test("Luna narrows only eligible groups, keeping their dependent jobs together", () => {
+  const selection = select(["workers/restream/encode.mjs"], ["ci:visuals"]);
+  const skips = ",storybook,public-preview,public-smoke,";
+  assert.deepEqual(selectBrowserJobs(selection, skips), [
+    "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow",
+  ]);
+  assert.deepEqual(selectBrowserJobs(selection, "public-preview"), selection.jobs);
+  assert.deepEqual(selectBrowserJobs(selection, ""), selection.jobs);
+  for (const [file, labels] of [
+    ["docs/readme.md", ["ci:full"]],
+    ["apps/web/src/app/auth/callback.ts", ["ci:visuals"]],
+    [".github/workflows/baseline-checks.yml", ["ci:visuals"]],
+    ["apps/web/src/app/layout.tsx", ["ci:visuals"]],
+    ["apps/web/src/app/globals.css", ["ci:visuals"]],
+    ["tsconfig.base.json", ["ci:visuals"]],
+    ["apps/web/e2e/public-routes.visual.spec.ts", ["ci:visuals"]],
+  ]) {
+    const coverage = select([file], labels);
+    assert.deepEqual(selectBrowserJobs(coverage, skips), coverage.jobs, file);
+  }
+
+  const mixed = select(["workers/restream/encode.mjs", "apps/web/src/lib/now-playing.ts"], ["ci:visuals"]);
+  assert.deepEqual(selectBrowserJobs(mixed, skips), mixed.jobs);
 });

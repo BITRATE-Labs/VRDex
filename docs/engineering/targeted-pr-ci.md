@@ -39,7 +39,19 @@ The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
 selected for its runtime, shared dependencies and CI changes. Main retains both.
 
-The report validates the immutable selected-job list. Selected jobs require
+Labeled browser runs can make one call to the commit-pinned shared CI selector.
+Luna can narrow the broad fallback for the Storybook group, the public preview
+and image comparison group, or public smoke. Mapped surfaces, direct browser
+inputs, sensitive paths, and `ci:full` retain their path-selected coverage.
+Run `ci:full` when complete coverage is required.
+
+The selector uses the base branch's `.github/ci-context.md`. Configure a
+repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
+Actions secret. Recreate or rotate it in the repository's Actions settings
+using a dedicated OpenAI project key. A missing key, an uncertain decision, or
+a failed call retains the path-selected jobs.
+
+The report validates the immutable selected-job list and records Luna skips. Selected jobs require
 success and current artifacts. Unselected jobs must skip and appear as
 NOT SELECTED. Missing, malformed or inconsistent selection fails verification.
 Label removal preserves historical failures; it does not reclassify an old run.

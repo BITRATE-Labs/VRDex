@@ -6,12 +6,14 @@ test("an unselected broadcast rehearsal needs a successful selector but no nativ
   const input = fixture({ browsers: true });
   input.needs["broadcast-native-acceptance"].result = "skipped";
   input.needs["visual-selection"].outputs.jobs = JSON.stringify(JSON.parse(input.needs["visual-selection"].outputs.jobs).filter(job => job !== "broadcast-native-acceptance"));
+  input.needs["browser-job-plan"].outputs.jobs = input.needs["visual-selection"].outputs.jobs;
   input.artifacts = input.artifacts.filter(a => a.name !== "broadcast-native-acceptance");
   assert.deepEqual(evaluateVerification(input).errors, []);
   input.needs["broadcast-native-acceptance"].result = "failure";
   assert.match(evaluateVerification(input).errors.join(" "), /broadcast-native-acceptance/);
   input.needs["broadcast-native-acceptance"].result = "success";
   input.needs["visual-selection"].outputs.jobs = JSON.stringify([...JSON.parse(input.needs["visual-selection"].outputs.jobs), "broadcast-native-acceptance"]);
+  input.needs["browser-job-plan"].outputs.jobs = input.needs["visual-selection"].outputs.jobs;
   assert.match(evaluateVerification(input).errors.join(" "), /broadcast-native-acceptance.*artifact/);
 });
 const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
@@ -19,7 +21,8 @@ const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadca
 const comparisons = ["playwright-image-diff", "storybook-image-diff"];
 function fixture({ browsers = false, visuals = false } = {}) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
-  needs["visual-selection"] = { result: "success", outputs: { full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
+  needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of comparisons) needs[job] = { result: visuals ? "success" : "skipped" };
@@ -43,7 +46,7 @@ test("PR labels select three modes, with visuals implying browsers", () => {
 });
 
 test("default runs require core checks and expect all browsers and Storybook build to skip", () => {
-  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [] });
+  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [] });
   for (const job of [...coreJobs, "visual-selection"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const input = fixture(); input.needs[job].result = result;
@@ -128,4 +131,23 @@ test("CLI snapshots event labels into both workflow outputs", () => {
       assert.ok(fs.readFileSync(output, "utf8").startsWith(expected));
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("the report accepts grouped skips and rejects a missing or altered plan", () => {
+  const input = fixture({ browsers: true, visuals: true });
+  const selection = input.needs["visual-selection"].outputs;
+  selection.narrowable = '["public-preview"]';
+  const plan = input.needs["browser-job-plan"];
+  plan.outputs.skips = JSON.stringify(",public-preview,");
+  const waived = ["playwright-public-preview", "playwright-image-diff"];
+  plan.outputs.jobs = JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job)));
+  for (const job of waived) input.needs[job].result = "skipped";
+  input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
+  assert.deepEqual(evaluateVerification(input).errors, []);
+  assert.deepEqual(evaluateVerification(input).waived, waived);
+
+  plan.outputs.jobs = JSON.stringify(JSON.parse(plan.outputs.jobs).filter(job => job !== "playwright-data-flow"));
+  assert.match(evaluateVerification(input).errors.join(" "), /selection/i);
+  delete input.needs["browser-job-plan"];
+  assert.match(evaluateVerification(input).errors.join(" "), /selection/i);
 });

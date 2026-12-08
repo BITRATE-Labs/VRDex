@@ -190,6 +190,7 @@ function buildReport({
     `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
     `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
+    ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
     ...(selectionChanged ? ["Test selection changed since this run. Run results below describe the original selection; request a new normal PR run for current selected coverage.", ""] : []),
     ...(needsAttention ? evaluation.errors.map(error => `- ${error}`) : []),
     "",
