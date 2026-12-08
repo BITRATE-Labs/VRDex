@@ -789,4 +789,4 @@ export const InstanceChartLegacy: Story = { render: () => <AnalyticsFixture mode
 export const InstanceChartNoQueue: Story = { render: () => <AnalyticsFixture mode="instances" initialInstance="fixture-session-2" chartScenario="noQueue" /> };
 export const InstanceChartPartial: Story = { render: () => <AnalyticsFixture mode="instances" initialInstance="fixture-session-2" chartScenario="partial" /> };
 export const InstanceChartMultiDay: Story = { render: () => <AnalyticsFixture mode="instances" initialInstance="fixture-session-2" chartScenario="multiDay" /> };
-// CI probe for the deterministic Storybook path.
+// Verify that skipping Luna still allows Storybook and its visual jobs to run.
