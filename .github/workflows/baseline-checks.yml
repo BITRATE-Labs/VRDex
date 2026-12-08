@@ -478,7 +478,16 @@ jobs:
 
   build-storybook:
     name: Build Storybook
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'build-storybook')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.lint-web.result == 'success' &&
+          needs.verify-docs.result == 'success' &&
+          needs.typecheck-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'build-storybook') }}
     needs: [lint-web, verify-docs, typecheck-web, visual-selection, browser-job-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -576,7 +585,14 @@ jobs:
 
   playwright-public-smoke:
     name: Playwright Public Smoke
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-smoke')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-smoke') }}
     needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
@@ -819,7 +835,14 @@ jobs:
 
   playwright-public-preview:
     name: Playwright Public Preview
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-preview')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-preview') }}
     needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
@@ -948,7 +971,14 @@ jobs:
 
   playwright-image-diff:
     name: Playwright Image Diff
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.visuals == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-image-diff')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.visuals == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-image-diff') }}
     needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
@@ -1031,7 +1061,14 @@ jobs:
 
   storybook-component-preview:
     name: Storybook Component Preview
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-component-preview')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-storybook.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-component-preview') }}
     needs: [build-storybook, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
@@ -1106,7 +1143,14 @@ jobs:
 
   storybook-image-diff:
     name: Storybook Image Diff
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.visuals == 'true' && contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-image-diff')
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.visuals == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-storybook.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-image-diff') }}
     needs: [build-storybook, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
