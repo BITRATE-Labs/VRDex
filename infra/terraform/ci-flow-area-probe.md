@@ -1,1 +1,1 @@
-Temporary verification note for a read-only CI probe. No Terraform configuration changes.
+Temporary CI verification note. This Markdown file changes no Terraform or app configuration.
