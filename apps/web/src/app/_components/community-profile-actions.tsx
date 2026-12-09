@@ -4,7 +4,7 @@ import { EllipsisVertical } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { PROFILE_SUGGESTION_LABEL, PROFILE_SUGGESTION_QUERY } from "@/lib/auth-copy";
 import { cn } from "@/lib/cn";
 import { profileClaimPath } from "@/lib/profile-claim";
@@ -39,17 +39,17 @@ export function CommunityProfileActions({ slug }: { slug: string }) {
         }
       }}
     >
-      <Button
+      <button
         ref={control}
+        type="button"
         aria-label="Club options"
         aria-expanded={open}
         aria-controls={optionsId}
-        size="sm"
-        className="size-11 p-0"
+        className={cn(buttonVariants({ size: "sm" }), "size-11 p-0")}
         onClick={() => setOpen(current => !current)}
       >
         <EllipsisVertical aria-hidden="true" className="size-5" />
-      </Button>
+      </button>
       <div id={optionsId} hidden={!open} className="absolute right-0 mt-1 w-max rounded-control border border-border bg-surface-elevated p-1 text-foreground shadow-lg">
         <Link className={optionClassName} href={profileClaimPath(slug, "profile")}>Claim profile</Link>
         <Link className={optionClassName} href={`/${slug}/edit${PROFILE_SUGGESTION_QUERY}`}>{PROFILE_SUGGESTION_LABEL}</Link>
