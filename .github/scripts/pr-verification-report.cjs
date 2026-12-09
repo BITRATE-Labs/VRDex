@@ -147,10 +147,10 @@ function buildReport({
 
     const optional = COMPARISON_JOBS.has(row.job) || BROWSER_JOBS.includes(row.job) || row.job === "build-storybook";
     const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
+    if (evaluation.waived.includes(row.job) && result === "skipped") {
+      return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
+    }
     if (expected === false && job.result === "skipped") {
-      if (evaluation.waived.includes(row.job)) {
-        return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
-      }
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
     let label = evaluation.visuals === false && evaluation.browsers === true
@@ -210,7 +210,7 @@ function buildReport({
     `Visual comparisons selected: ${evaluation.jobs === null ? "UNKNOWN" : comparisonsSelected ? "yes" : "no"}.`,
     `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
     `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
-    `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
+    `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" && !evaluation.waived.includes("restream-local-checks") ? "yes" : "no"}.`,
     `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
     ...(evaluation.waivedFlowSpecs.length ? [

@@ -1,8 +1,21 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveRestream } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
+
+test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
+  const files = [".github/workflows/baseline-checks.yml"];
+  const plan = select(files, []);
+  assert.equal(plan.restream, true);
+  assert.equal(plan.browsers, false);
+  assert.equal(waiveRestream(plan, ",storybook,restream-local,"), true);
+  for (const skips of ["", ",storybook,", ",restream-local-extra,", "restream-local"]) {
+    assert.equal(waiveRestream(plan, skips), false, skips);
+  }
+  assert.equal(waiveRestream(select(files, ["ci:full"]), ",restream-local,"), false);
+  assert.equal(waiveRestream(select(["docs/readme.md"], []), ",restream-local,"), false);
+});
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {
   const files = ["apps/web/src/lib/timeline/geometry.ts", "apps/web/e2e/home-timeline.flow.spec.ts", "tests/web/timeline-saved-expiry.test.ts"];
@@ -48,7 +61,7 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false" } };
   const artifacts = full.jobs.map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["visual-selection"].outputs.flowPattern = "only-one-test";
@@ -79,7 +92,7 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const coverage = select(["apps/web/src/lib/timeline/plan-actions.ts"], ["ci:visuals"]);
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false" } };
   const artifacts = coverage.jobs.map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["playwright-data-flow"].result = "skipped";

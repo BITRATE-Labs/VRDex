@@ -37,7 +37,7 @@ Lint, types, unit tests, docs, API/MCP verification, backend bootstrap and the w
 build remain baseline checks, including the cheap web-source script contracts.
 The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
-selected for its runtime, shared dependencies and CI changes. Main retains both.
+  selected for its runtime, shared dependencies and CI changes. Main retains both.
 
 Labeled browser runs can make one call to the commit-pinned shared CI selector.
 Luna can narrow the broad fallback for the Storybook group, the public preview
@@ -53,10 +53,19 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/42be59e9012f505663511cb786174ebc22e8090d/.github/workflows/select-ci.yml)
+The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/acb380fab3fa9a0fadb3024a1d8fc7840060519c/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
 context file, and check descriptions to the Decisions API.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
+
+When the path plan selects native restream work on a same-repository PR, Luna
+can waive the whole Restream Local Checks job. This also applies to unlabeled
+CI changes. Changes to `.github/workflows/baseline-checks.yml` include their
+bounded diff hunks so Luna can distinguish Restream changes from other jobs.
+An uncertain decision, a selector failure, or missing patch evidence keeps
+the path plan. Build Web accepts an explicit waiver and still requires
+Restream Local Checks to succeed when it runs. `ci:full` and main pushes keep
+their existing Restream coverage.
 
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,

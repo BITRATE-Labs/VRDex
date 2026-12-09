@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveRestream } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -21,6 +21,19 @@ function evaluateVerification({ needs, artifacts }) {
   } catch { /* Missing or malformed job selection fails verification below. */ }
   const plan = needs["browser-job-plan"];
   const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
+  let restreamWaived = false;
+  if (plan?.result === "success") {
+    try {
+      const skips = JSON.parse(plan.outputs.skips);
+      const waived = waiveRestream({ restream: outputs?.restream === "true", full: outputs?.full !== "false" }, skips);
+      if (typeof skips !== "string" || String(waived) !== plan.outputs["restream-waived"]) {
+        throw new Error("Inconsistent restream waiver");
+      }
+      restreamWaived = waived;
+    } catch {
+      errors.push("Restream waiver is missing, invalid or inconsistent.");
+    }
+  }
   let plannedJobs = jobs;
   let waivedFlowSpecs = [];
   if (planUnavailable) {
@@ -61,7 +74,11 @@ function evaluateVerification({ needs, artifacts }) {
   function requireSkip(job, coverage) {
     if (needs[job]?.result !== "skipped") errors.push(`${job} must skip when ${coverage} are not selected.`);
   }
-  for (const job of CORE_JOBS) requireSuccess(job);
+  for (const job of CORE_JOBS) {
+    if (job === "restream-local-checks" && restreamWaived) {
+      if (needs[job]?.result !== "skipped") errors.push(`${job} must skip when waived by Luna.`);
+    } else requireSuccess(job);
+  }
   if (validSelection) for (const job of OPTIONAL_JOBS) {
     if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");
     else requireSkip(job, "relevant changes");
@@ -69,7 +86,10 @@ function evaluateVerification({ needs, artifacts }) {
   return {
     browsers, visuals, errors,
     jobs: validSelection ? plannedJobs : null,
-    waived: validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : [],
+    waived: [
+      ...(validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : []),
+      ...(restreamWaived ? ["restream-local-checks"] : []),
+    ],
     waivedFlowSpecs: validSelection ? waivedFlowSpecs : [],
   };
 }

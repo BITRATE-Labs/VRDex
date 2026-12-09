@@ -7,7 +7,7 @@ const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadca
 function fixture(browsers = true, visuals = true) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of ["playwright-image-diff", "storybook-image-diff"]) needs[job] = { result: visuals ? "success" : "skipped" };
@@ -82,6 +82,7 @@ test("the report distinguishes Luna skips and reflects effective analytics selec
   input.needs["browser-job-plan"].outputs = {
     jobs: JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job))),
     skips: JSON.stringify(",storybook,public-preview,public-smoke,"),
+    "restream-waived": "false",
   };
   for (const job of waived) input.needs[job].result = "skipped";
   input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
@@ -112,6 +113,17 @@ test("the report lists skipped flow specs while retaining the mutation data-flow
     "home-timeline-time-regressions.flow.spec.ts",
     "home-timeline.flow.spec.ts",
   ]);
+});
+
+test("the report names a whole Restream job waiver even without browser coverage", () => {
+  const input = fixture(false, false);
+  input.needs["browser-job-plan"].outputs.skips = '",restream-local,"';
+  input.needs["browser-job-plan"].outputs["restream-waived"] = "true";
+  input.needs["restream-local-checks"].result = "skipped";
+  const report = buildReport(input);
+  assert.match(report, /Restream checks \| SKIPPED BY LUNA/);
+  assert.match(report, /Native restream acceptance selected: no/);
+  assert.match(report, /Web build \| PASSED/);
 });
 
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {

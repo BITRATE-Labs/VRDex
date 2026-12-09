@@ -302,7 +302,9 @@ describe("optional browser and visual evidence contract", () => {
     for (const name of ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web", "build-storybook"]) {
       assert.ok(workflow.jobs["pr-verification-report"].needs.includes(name), name);
       if (name !== "build-storybook") {
-        assert.equal(workflow.jobs[name].if, undefined, name);
+        if (name !== "restream-local-checks" && name !== "build-web") {
+          assert.equal(workflow.jobs[name].if, undefined, name);
+        }
         assert.equal((workflow.jobs[name].needs ?? []).includes("visual-selection"), ["verify-api-mcp", "restream-local-checks"].includes(name), name);
       }
     }
@@ -358,6 +360,24 @@ describe("optional browser and visual evidence contract", () => {
     assert.ok(steps.some((step: { run?: string }) => step.run === "pnpm test:e2e:hosted:account-visual"));
     assert.ok(steps.some((step: { run?: string }) => step.run?.includes("--check-captures apps/web/playwright-artifacts/screenshots")));
     assert.equal(new Set(steps.map((step: { env?: Record<string,string> }) => step.env?.PLAYWRIGHT_JSON_REPORT_FILE).filter(Boolean)).size, 3);
+  });
+  it("waives Restream on eligible PRs while preserving Build Web prerequisites", () => {
+    const selector = workflow.jobs["ci-selector"];
+    assert.ok(selector.if.includes("needs.visual-selection.outputs.restream == 'true'"));
+    assert.ok(selector.if.includes("needs.visual-selection.outputs.full == 'false'"));
+    assert.deepEqual(JSON.parse(selector.with["patch-paths"]), [".github/workflows/baseline-checks.yml"]);
+    assert.ok(JSON.parse(selector.with.checks)["restream-local"]);
+    const restream = workflow.jobs["restream-local-checks"];
+    assert.ok(restream.needs.includes("browser-job-plan"));
+    assert.ok(restream.if.includes("needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.restream-waived != 'true'"));
+    const build = workflow.jobs["build-web"];
+    assert.ok(build.if.includes("needs.restream-local-checks.result == 'success'"));
+    assert.ok(build.if.includes("needs.restream-local-checks.result == 'skipped'"));
+    assert.ok(build.if.includes("needs.browser-job-plan.result == 'success'"));
+    assert.ok(build.if.includes("needs.browser-job-plan.outputs.restream-waived == 'true'"));
+    for (const job of build.needs.filter((name: string) => name !== "browser-job-plan")) {
+      assert.ok(build.if.includes(`needs.${job}.result == 'success'`), job);
+    }
   });
   it("requires real current-branch claim coverage on a local backend without exposing keys to forks", () => {
     assert.equal(workflow.jobs["playwright-data-flow"]["timeout-minutes"], "${{ needs.visual-selection.outputs.flowPattern == '.*' && needs.visual-selection.outputs.media == 'true' && 70 || 45 }}", "Only full data-flow runs with media need the larger job budget");
