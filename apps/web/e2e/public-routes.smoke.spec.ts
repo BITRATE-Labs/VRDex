@@ -424,6 +424,7 @@ test("direct and ineligible profile edits keep the ordinary editor entry", async
 });
 
 test("Clerk account switches retain the contribution return target", async ({ page }) => {
+  test.skip(process.env.PLAYWRIGHT_SKIP_CLERK_SWITCH === "true", "The deployed health workflow has no canonical Clerk origin.");
   const returnTo = "/submit";
   const clerkBaseUrl = process.env.PLAYWRIGHT_CLERK_BASE_URL?.trim();
 
@@ -460,7 +461,10 @@ test("Clerk account switches retain the contribution return target", async ({ pa
     await switchTo("Sign in", "/sign-in");
     await expectSignInPage(page, "Add profile");
   }
+});
 
+test("direct account routes preserve or reject return targets on the smoke host", async ({ page }) => {
+  const returnTo = "/submit";
   await page.goto("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
   await expectSignInPage(page, "Add profile");
   await page.goto("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
