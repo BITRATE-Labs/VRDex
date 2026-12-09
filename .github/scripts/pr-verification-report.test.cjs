@@ -95,6 +95,19 @@ test("the report distinguishes Luna skips and reflects effective analytics selec
   assert.match(buildReport(fixture()), /Synthetic analytics selected: yes/);
 });
 
+test("the report lists skipped flow specs while retaining the mutation data-flow job", () => {
+  const input = fixture();
+  input.needs["visual-selection"].outputs.narrowable = '["flow-home-discovery","flow-search"]';
+  input.needs["browser-job-plan"].outputs.skips = JSON.stringify(",flow-home-discovery,");
+
+  const report = buildReport(input);
+  assert.match(report, /All required checks and retained coverage passed/);
+  assert.match(report, /Mutation data flow \| PASSED/);
+  assert.match(report, /Luna skipped 3 mutation-backed flow specs/);
+  assert.match(report, /home-timeline\.flow\.spec\.ts/);
+  assert.doesNotMatch(report, /homepage-search\.flow\.spec\.ts/);
+});
+
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {
   const input = fixture(false, false); input.needs["visual-selection"].outputs = {};
   const report = buildReport(input);

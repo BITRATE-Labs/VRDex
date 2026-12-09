@@ -46,7 +46,7 @@ test("PR labels select three modes, with visuals implying browsers", () => {
 });
 
 test("default runs require core checks and expect all browsers and Storybook build to skip", () => {
-  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [] });
+  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [] });
   for (const job of [...coreJobs, "visual-selection"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const input = fixture(); input.needs[job].result = result;

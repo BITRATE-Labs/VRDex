@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, selectBrowserJobs, selectCoverage } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {
@@ -193,4 +193,43 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
 
   const mixed = select(["workers/restream/encode.mjs", "apps/web/src/lib/now-playing.ts"], ["ci:visuals"]);
   assert.deepEqual(selectBrowserJobs(mixed, skips), mixed.jobs);
+});
+
+test("mutation specs skip only when every assigned area explicitly skips", () => {
+  const coverage = select(["infra/terraform/example/notes.md"], ["ci:browsers"]);
+  const areas = Object.keys(FLOW_AREA_SPECS);
+  assert.equal(areas.length, 5);
+  assert.ok(areas.every(area => coverage.narrowable.includes(area)));
+
+  const homeOnly = selectFlowSpecs(coverage, ",flow-home-discovery,");
+  assert.ok(homeOnly.skipped.includes("home-timeline.flow.spec.ts"));
+  assert.ok(!homeOnly.skipped.includes("homepage-search.flow.spec.ts"));
+  assert.ok(!new RegExp(homeOnly.pattern).test("/runner/vrdex/apps/web/e2e/home-timeline.flow.spec.ts"));
+  assert.ok(!new RegExp(homeOnly.pattern).test("D:\\vrdex\\apps\\web\\e2e\\home-timeline.flow.spec.ts"));
+  assert.ok(new RegExp(homeOnly.pattern).test("/runner/vrdex/apps/web/e2e/new-home-timeline.flow.spec.ts"));
+  assert.ok(new RegExp(homeOnly.pattern).test("/runner/vrdex/apps/web/e2e/homepage-search.flow.spec.ts"));
+  assert.ok(selectFlowSpecs(coverage, ",flow-home-discovery,flow-search,").skipped.includes("homepage-search.flow.spec.ts"));
+  assert.ok(!selectFlowSpecs(coverage, ",flow-profiles-contributions,").skipped.includes("profile-submission.flow.spec.ts"));
+  assert.ok(!selectFlowSpecs(coverage, ",flow-events-clubs,").skipped.includes("event-broadcast-setup.flow.spec.ts"));
+
+  const all = `,${areas.join(",")},`;
+  const allSkipped = selectFlowSpecs(coverage, all);
+  assert.deepEqual(new Set(allSkipped.skipped), new Set(Object.values(FLOW_AREA_SPECS).flat()));
+  for (const spec of allSkipped.skipped) {
+    assert.match(readFileSync(join("apps/web/e2e", spec), "utf8"), /@flow/, spec);
+  }
+  for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
+    assert.ok(new RegExp(allSkipped.pattern).test(`/runner/vrdex/apps/web/e2e/${spec}`), spec);
+  }
+  for (const skipList of ["", "flow-home-discovery", ",unknown,", ",flow-home-discovery,\n"]) {
+    assert.deepEqual(selectFlowSpecs(coverage, skipList), { pattern: ".*", skipped: [] });
+  }
+  for (const protectedPlan of [
+    select(["docs/readme.md"], ["ci:full"]),
+    select(["convex/schema.ts"]),
+    select(["apps/web/src/lib/timeline/geometry.ts", "infra/terraform/example/notes.md"]),
+    select(["apps/web/src/lib/timeline/geometry.ts"]),
+  ]) {
+    assert.deepEqual(selectFlowSpecs(protectedPlan, all), { pattern: protectedPlan.flowPattern, skipped: [] });
+  }
 });

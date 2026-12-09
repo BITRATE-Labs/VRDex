@@ -8,6 +8,51 @@ const SELECTOR_GROUPS = {
   "public-smoke": ["playwright-public-smoke"],
 };
 
+const FLOW_AREA_SPECS = {
+  "flow-home-discovery": [
+    "home-discovery.flow.spec.ts",
+    "home-timeline.flow.spec.ts",
+    "home-timeline-review.flow.spec.ts",
+    "home-timeline-time-regressions.flow.spec.ts",
+    "homepage-search.flow.spec.ts",
+  ],
+  "flow-search": [
+    "home-discovery.flow.spec.ts",
+    "homepage-search.flow.spec.ts",
+    "profile-submission.flow.spec.ts",
+  ],
+  "flow-profiles-contributions": [
+    "event-contribution.flow.spec.ts",
+    "media-history.fixture.spec.ts",
+    "profile-submission.flow.spec.ts",
+    "public-media-details.flow.spec.ts",
+  ],
+  "flow-events-clubs": [
+    "club-analytics.flow.spec.ts",
+    "event-broadcast-setup.flow.spec.ts",
+    "event-contribution.flow.spec.ts",
+    "event-editor-date-only-compat.flow.spec.ts",
+    "event-editor-identities.flow.spec.ts",
+    "event-editor-lineup-save.flow.spec.ts",
+    "event-editor-preview-polish.flow.spec.ts",
+    "event-editor-unsaved.flow.spec.ts",
+    "event-held-imports.flow.spec.ts",
+    "event-intake-source.flow.spec.ts",
+    "event-inventory.flow.spec.ts",
+    "event-lineup-editing.flow.spec.ts",
+    "event-lineup.flow.spec.ts",
+    "public-event-layout.flow.spec.ts",
+  ],
+  "flow-broadcast-playback": [
+    "event-broadcast-setup.flow.spec.ts",
+    "event-editor-lineup-save.flow.spec.ts",
+    "event-lineup-editing.flow.spec.ts",
+    "event-lineup.flow.spec.ts",
+    "public-event-layout.flow.spec.ts",
+    "public-media-details.flow.spec.ts",
+  ],
+};
+
 const DIRECT_BROWSER_INPUT = /^(?:apps\/web\/|\.github\/|convex\/|packages\/|scripts\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/;
 
 // Unknown application changes retain broad coverage unless the selector can narrow it.
@@ -65,6 +110,8 @@ function selectCoverage({ eventName, labels, files }) {
     if (broad && !keepPathPlan) {
       if (!storybook) narrowable.push("storybook");
       if (!previews.size) narrowable.push("public-preview", "public-smoke");
+      // A mixed change must keep the spec coverage that an existing path rule selected.
+      if (!flows.size) narrowable.push(...Object.keys(FLOW_AREA_SPECS));
     }
     if (broad) {
       flows.clear(); flows.add(".*");
@@ -86,7 +133,7 @@ function selectCoverage({ eventName, labels, files }) {
 }
 
 function selectBrowserJobs({ jobs, narrowable }, skipList = "") {
-  if (!/^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) || skipList.trim() !== skipList) return jobs;
+  if (!validSkipList(skipList)) return jobs;
   const waived = new Set();
   for (const [group, groupJobs] of Object.entries(SELECTOR_GROUPS)) {
     if (narrowable.includes(group) && skipList.includes(`,${group},`)) {
@@ -96,4 +143,23 @@ function selectBrowserJobs({ jobs, narrowable }, skipList = "") {
   return jobs.filter(job => !waived.has(job));
 }
 
-module.exports = { OPTIONAL_JOBS, SELECTOR_GROUPS, selectBrowserJobs, selectCoverage };
+function validSkipList(skipList) {
+  return /^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) && skipList.trim() === skipList;
+}
+
+function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
+  if (flowPattern !== ".*" || !validSkipList(skipList)) return { pattern: flowPattern, skipped: [] };
+  const retained = new Set();
+  const candidates = new Set();
+  for (const [area, specs] of Object.entries(FLOW_AREA_SPECS)) {
+    const files = narrowable.includes(area) && skipList.includes(`,${area},`) ? candidates : retained;
+    for (const spec of specs) files.add(spec);
+  }
+  const skipped = [...candidates].filter(spec => !retained.has(spec)).sort();
+  // Playwright matches file filters against absolute paths. Exclude exact basenames only.
+  const names = skipped.map(spec => spec.replaceAll(".", "\\.")).join("|");
+  const pattern = skipped.length ? `^(?!(?:.*[/\\\\])?(?:${names})$).*` : flowPattern;
+  return { pattern, skipped };
+}
+
+module.exports = { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs };

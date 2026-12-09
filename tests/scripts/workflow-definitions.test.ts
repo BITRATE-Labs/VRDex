@@ -387,6 +387,23 @@ describe("optional browser and visual evidence contract", () => {
     assert.ok(upload.with.path.includes(claim.env.PLAYWRIGHT_OUTPUT_DIR));
     assert.ok(upload.with.path.includes(claim.env.PLAYWRIGHT_HTML_REPORT_DIR));
   });
+  it("applies area waivers only to the selected mutation-backed Playwright invocation", () => {
+    const selector = workflow.jobs["ci-selector"];
+    const areas = Object.keys(JSON.parse(selector.with.checks)).filter(key => key.startsWith("flow-"));
+    assert.deepEqual(areas, [
+      "flow-home-discovery", "flow-search", "flow-profiles-contributions",
+      "flow-events-clubs", "flow-broadcast-playback",
+    ]);
+    const dataFlow = workflow.jobs["playwright-data-flow"];
+    assert.ok(dataFlow.needs.includes("ci-selector"));
+    assert.ok(dataFlow.if.includes("!cancelled()"));
+    for (const job of ["build-web", "visual-selection"]) {
+      assert.ok(dataFlow.if.includes(`needs.${job}.result == 'success'`), job);
+    }
+    const planner = dataFlow.steps.find((step: { id?: string }) => step.id === "flow-plan");
+    assert.ok(planner.env.LUNA_SKIPS.includes("needs.ci-selector.result == 'success'"));
+    assert.equal(dataFlow.steps.find((step: { id?: string }) => step.id === "flow").env.CI_FLOW_PATTERN, "${{ steps.flow-plan.outputs.pattern }}");
+  });
   it("keeps existing functional diagnostic captures independent of review selection", () => {
     for (const name of ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow"]) {
       assert.equal(workflow.jobs[name].env?.PLAYWRIGHT_CAPTURE_SCREENSHOTS, undefined, name);

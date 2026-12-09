@@ -58,6 +58,13 @@ limits the selector job to two minutes and sends changed paths, the base-branch
 context file, and check descriptions to the Decisions API.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
+The same call can narrow mutation-backed Playwright Data Flow specs by area:
+Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
+and Broadcasting & Playback. A spec skips only when Luna explicitly skips
+every area assigned to it. Unmapped specs still run. Existing path selections,
+signed-in claim and host regressions, and isolated media acceptance keep their
+own rules. The PR verification report lists the specs Luna skipped.
+
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require
 success and current artifacts. Checks waived by the selector appear as
 SKIPPED BY LUNA. Coverage outside the path plan appears as NOT SELECTED.

@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, selectBrowserJobs, selectCoverage } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -22,6 +22,7 @@ function evaluateVerification({ needs, artifacts }) {
   const plan = needs["browser-job-plan"];
   const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
   let plannedJobs = jobs;
+  let waivedFlowSpecs = [];
   if (planUnavailable) {
     plannedJobs = null;
   } else if (outputs?.browsers === "true") {
@@ -29,11 +30,13 @@ function evaluateVerification({ needs, artifacts }) {
       const narrowable = JSON.parse(outputs.narrowable);
       const skips = JSON.parse(plan.outputs.skips);
       if (!Array.isArray(narrowable) ||
-          !narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group)) ||
+          !narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group) ||
+            (outputs.flowPattern === ".*" && jobs?.includes("playwright-data-flow") && Object.hasOwn(FLOW_AREA_SPECS, group))) ||
           (outputs.full === "true" && narrowable.length > 0) ||
           typeof skips !== "string") throw new Error("Invalid browser plan");
       plannedJobs = selectBrowserJobs({ jobs, narrowable }, skips);
       if (JSON.stringify(plannedJobs) !== plan.outputs.jobs) throw new Error("Inconsistent browser plan");
+      waivedFlowSpecs = selectFlowSpecs({ flowPattern: outputs.flowPattern, narrowable }, skips).skipped;
     } catch { plannedJobs = null; }
   }
   const validSelection = selection?.result === "success"
@@ -63,7 +66,12 @@ function evaluateVerification({ needs, artifacts }) {
     if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");
     else requireSkip(job, "relevant changes");
   }
-  return { browsers, visuals, errors, jobs: validSelection ? plannedJobs : null, waived: validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : [] };
+  return {
+    browsers, visuals, errors,
+    jobs: validSelection ? plannedJobs : null,
+    waived: validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : [],
+    waivedFlowSpecs: validSelection ? waivedFlowSpecs : [],
+  };
 }
 
 function checkReviewCaptures(directory, selected) {

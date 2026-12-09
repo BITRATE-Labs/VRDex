@@ -189,7 +189,7 @@ function buildReport({
     "",
     needsAttention
       ? "One or more reported checks need attention."
-      : evaluation.waived.length
+      : evaluation.waived.length || evaluation.waivedFlowSpecs.length
         ? "All required checks and retained coverage passed. Luna skipped some coverage."
         : "All required checks and selected coverage passed.",
     "",
@@ -201,6 +201,14 @@ function buildReport({
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
     `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
+    ...(evaluation.waivedFlowSpecs.length ? [
+      "",
+      `<details><summary>Luna skipped ${evaluation.waivedFlowSpecs.length} mutation-backed flow specs</summary>`,
+      "",
+      ...evaluation.waivedFlowSpecs.map(spec => `- \`${spec}\``),
+      "",
+      "</details>",
+    ] : []),
     ...(selectionChanged ? ["Test selection changed since this run. Run results below describe the original selection; request a new normal PR run for current selected coverage.", ""] : []),
     ...(needsAttention ? evaluation.errors.map(error => `- ${error}`) : []),
     "",
