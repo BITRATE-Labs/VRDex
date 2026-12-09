@@ -76,6 +76,7 @@ jobs:
     needs: [visual-selection, ci-selector]
     if: ${{ !cancelled() && needs.visual-selection.result == 'success' && needs.visual-selection.outputs.browsers == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -184,8 +185,17 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes ffmpeg
+          install_ffmpeg() {
+            sudo timeout -k 5s 125s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! install_ffmpeg; then
+            # The preferred MIT mirror can stall on hosted runners. Retry through Ubuntu's signed archive.
+            printf '%s\n' 'https://security.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+            install_ffmpeg
+          fi
           ffmpeg -version
 
       - name: Run MCP package verification

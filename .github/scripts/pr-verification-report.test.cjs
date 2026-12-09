@@ -73,6 +73,26 @@ test("default core failures and selected unexpected skips remain failures", () =
   assert.match(buildReport(failedDefault), /Mutation data flow \| FAILED/);
 });
 
+test("the report distinguishes Luna skips and reflects effective analytics selection", () => {
+  const input = fixture();
+  const waived = ["playwright-public-smoke", "playwright-public-preview", "playwright-image-diff"];
+  const selection = input.needs["visual-selection"].outputs;
+  selection.narrowable = '["public-preview","public-smoke"]';
+  input.needs["browser-job-plan"].outputs = {
+    jobs: JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job))),
+    skips: JSON.stringify(",public-preview,public-smoke,"),
+  };
+  for (const job of waived) input.needs[job].result = "skipped";
+  input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
+
+  const report = buildReport(input);
+  assert.match(report, /All required checks and selected coverage passed/);
+  assert.match(report, /Synthetic analytics selected: no/);
+  assert.match(report, /Public route smoke \| SKIPPED BY LUNA \| No evidence generated/);
+  assert.match(report, /Public route image diff \| SKIPPED BY LUNA \| No evidence generated/);
+  assert.match(buildReport(fixture()), /Synthetic analytics selected: yes/);
+});
+
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {
   const input = fixture(false, false); input.needs["visual-selection"].outputs = {};
   const report = buildReport(input);

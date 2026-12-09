@@ -42,7 +42,8 @@ selected for its runtime, shared dependencies and CI changes. Main retains both.
 Labeled browser runs can make one call to the commit-pinned shared CI selector.
 Luna can narrow the broad fallback for the Storybook group, the public preview
 and image comparison group, or public smoke. Mapped surfaces, direct browser
-inputs, sensitive paths, and `ci:full` retain their path-selected coverage.
+inputs, authority-sensitive changes, Convex and public analytics paths, and
+`ci:full` retain their path-selected coverage.
 Run `ci:full` when complete coverage is required.
 
 The selector uses the base branch's `.github/ci-context.md`. Configure a
@@ -52,8 +53,10 @@ using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
 
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require
-success and current artifacts. Unselected jobs must skip and appear as
-NOT SELECTED. Missing, malformed or inconsistent selection fails verification.
+success and current artifacts. Checks waived by the selector appear as
+SKIPPED BY LUNA. Coverage outside the path plan appears as NOT SELECTED.
+Synthetic analytics runs with public smoke when the path plan enables it.
+Missing, malformed or inconsistent selection fails verification.
 Label removal preserves historical failures; it does not reclassify an old run.
 
 ## Validation and limits

@@ -148,6 +148,9 @@ function buildReport({
     const optional = COMPARISON_JOBS.has(row.job) || BROWSER_JOBS.includes(row.job) || row.job === "build-storybook";
     const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
     if (expected === false && job.result === "skipped") {
+      if (evaluation.waived.includes(row.job)) {
+        return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
+      }
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
     const label = evaluation.visuals === false && evaluation.browsers === true
@@ -163,6 +166,8 @@ function buildReport({
   });
 
   const needsAttention = evaluation.errors.length > 0;
+  const analyticsSelected = evaluation.jobs?.includes("playwright-public-smoke") &&
+    needs["visual-selection"]?.outputs?.analytics === "true";
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });
   const baselineSection =
     baselines.length === 0
@@ -190,6 +195,7 @@ function buildReport({
     `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
     `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
+    `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
     ...(selectionChanged ? ["Test selection changed since this run. Run results below describe the original selection; request a new normal PR run for current selected coverage.", ""] : []),
     ...(needsAttention ? evaluation.errors.map(error => `- ${error}`) : []),

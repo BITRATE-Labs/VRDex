@@ -172,9 +172,13 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
     ["apps/web/src/app/layout.tsx", ["ci:visuals"]],
     ["apps/web/src/app/globals.css", ["ci:visuals"]],
     ["tsconfig.base.json", ["ci:visuals"]],
+    ["convex/profileClaims.ts", ["ci:visuals"]],
+    ["apps/web/src/lib/analytics-capture.ts", ["ci:visuals"]],
+    ["infra/terraform/posthog/main.tf", ["ci:visuals"]],
     ["apps/web/e2e/public-routes.visual.spec.ts", ["ci:visuals"]],
   ]) {
     const coverage = select([file], labels);
+    assert.deepEqual(coverage.narrowable, [], file);
     assert.deepEqual(selectBrowserJobs(coverage, skips), coverage.jobs, file);
   }
 
