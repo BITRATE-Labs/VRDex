@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 
 import { parse as parseYaml } from "yaml";
@@ -390,10 +391,8 @@ describe("optional browser and visual evidence contract", () => {
   it("applies area waivers only to the selected mutation-backed Playwright invocation", () => {
     const selector = workflow.jobs["ci-selector"];
     const areas = Object.keys(JSON.parse(selector.with.checks)).filter(key => key.startsWith("flow-"));
-    assert.deepEqual(areas, [
-      "flow-home-discovery", "flow-search", "flow-profiles-contributions",
-      "flow-events-clubs", "flow-broadcast-playback",
-    ]);
+    const { FLOW_AREA_SPECS } = createRequire(import.meta.url)("../../.github/scripts/ci-scopes.cjs");
+    assert.deepEqual(areas.sort(), Object.keys(FLOW_AREA_SPECS).sort());
     const dataFlow = workflow.jobs["playwright-data-flow"];
     assert.ok(dataFlow.needs.includes("ci-selector"));
     assert.ok(dataFlow.if.includes("!cancelled()"));
