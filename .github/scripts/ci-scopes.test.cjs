@@ -221,6 +221,12 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
     assert.ok(new RegExp(allSkipped.pattern).test(`/runner/vrdex/apps/web/e2e/${spec}`), spec);
   }
+  const retainedPattern = new RegExp(allSkipped.pattern);
+  const specDirectory = "apps/web/e2e";
+  assert.ok(readdirSync(specDirectory).some(spec =>
+    spec.endsWith(".spec.ts") && retainedPattern.test(`${specDirectory}/${spec}`) &&
+    readFileSync(join(specDirectory, spec), "utf8").includes("@flow")
+  ), "An all-area skip must leave at least one real mutation spec for Playwright to run");
   for (const skipList of ["", "flow-home-discovery", ",unknown,", ",flow-home-discovery,\n"]) {
     assert.deepEqual(selectFlowSpecs(coverage, skipList), { pattern: ".*", skipped: [] });
   }

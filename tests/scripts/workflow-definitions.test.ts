@@ -402,6 +402,8 @@ describe("optional browser and visual evidence contract", () => {
     }
     const planner = dataFlow.steps.find((step: { id?: string }) => step.id === "flow-plan");
     assert.ok(planner.env.LUNA_SKIPS.includes("needs.ci-selector.result == 'success'"));
+    const browserPlanner = workflow.jobs["browser-job-plan"].steps.find((step: { id?: string }) => step.id === "plan");
+    assert.equal(planner.env.LUNA_SKIPS, browserPlanner.env.LUNA_SKIPS, "Execution and reporting must use the same Luna waivers");
     assert.equal(dataFlow.steps.find((step: { id?: string }) => step.id === "flow").env.CI_FLOW_PATTERN, "${{ steps.flow-plan.outputs.pattern }}");
   });
   it("keeps existing functional diagnostic captures independent of review selection", () => {
