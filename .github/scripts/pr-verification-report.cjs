@@ -181,6 +181,7 @@ function buildReport({
     jobs: evaluation.jobs,
     full: needs["visual-selection"]?.outputs?.full === "true",
     waivedFlowSpecs: evaluation.waivedFlowSpecs,
+    restreamWaived: evaluation.waived.includes("restream-local-checks"),
     scriptsWaived: evaluation.scriptsWaived,
   };
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });

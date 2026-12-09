@@ -124,6 +124,7 @@ test("the report names a whole Restream job waiver even without browser coverage
   const report = buildReport(input);
   assert.match(report, /Restream checks \| SKIPPED BY LUNA/);
   assert.match(report, /Native restream acceptance selected: no/);
+  assert.match(report, /"restreamWaived":true/);
   assert.match(report, /Web build \| PASSED/);
 });
 

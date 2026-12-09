@@ -444,6 +444,8 @@ describe("optional browser and visual evidence contract", () => {
   it("keeps every web-source script contract in the cheap baseline subset", async () => {
     const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
     const subset = scripts["test:scripts:web"];
+    const { focusedScriptWaiverInputs } = await import("../../.github/scripts/ci-scopes.cjs");
+    for (const file of focusedScriptWaiverInputs) assert.ok(subset.split(" ").includes(file), file);
     const files = (await readdir("tests/scripts", { recursive: true })).map(file => file.replaceAll("\\", "/")).filter(file => /\.test\.(?:ts|mjs)$/.test(file));
     for (const file of files) {
       if ((await readFile(`tests/scripts/${file}`, "utf8")).includes("apps/web")) assert.ok(subset.includes(`tests/scripts/${file}`), file);

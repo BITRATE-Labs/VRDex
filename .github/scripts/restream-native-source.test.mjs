@@ -21,6 +21,12 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
   const owner = await read('workers/restream/tests/owner_proof.mjs');
   const files = [...owner.matchAll(/"(tests\/[^\"]+)"/g)].map(match => match[1]);
   assert.deepEqual(files, ['tests/backend/event-twitch-input.test.ts', 'tests/backend/event-broadcast-renderer.test.ts', native, 'tests/scripts/event-capacity-output-contracts.test.mjs']);
+  const { selectCoverage } = await import('./ci-scopes.cjs');
+  for (const file of files) {
+    const coverage = selectCoverage({ files: [file], labels: [] });
+    assert.equal(coverage.restream, true, file);
+    assert.equal(coverage.restreamWaivable, false, file);
+  }
   assert.match(owner, /timeout: 90000/); assert.match(owner, /concurrency: 1/);
   assert.match(owner, /outcomes.length === 90/); assert.match(owner, /--experimental-strip-types/);
   const gate = await read('scripts/event-twitch-input-proof.mjs');
