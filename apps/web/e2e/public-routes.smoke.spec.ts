@@ -379,26 +379,51 @@ test("sign-in describes recognized contribution return paths without echoing the
 });
 
 test("the public suggestion keeps the profile and task through account entry", async ({ page }) => {
-  test.skip(isHostedRun, "The unclaimed suggestion profile is a local fixture.");
-  const path = "/playwright-sparse-community";
-  const returnTo = `${path}/edit?intent=suggest`;
+  const candidates = isHostedRun ? ["/lost-in-a-vortex", "/sanctum", "/plur-fam"] : ["/playwright-sparse-community"];
   const main = page.getByRole("main");
-  expect((await page.goto(path))?.status()).toBe(200);
-  await main.getByRole("link", { name: "Suggest an edit", exact: true }).click();
+  const suggestion = main.getByRole("link", { name: "Suggest an edit", exact: true });
+  let profile: { path: string; name: string } | undefined;
+
+  // A public club can become claimed. Use another candidate if the action is gone.
+  for (const path of candidates) {
+    const response = await page.goto(path);
+    if (isHostedRun && response?.status() === 404) continue;
+    expect(response?.status()).toBe(200);
+
+    const clubOptions = main.getByRole("button", { name: "Club options" });
+    if (await clubOptions.isVisible()) await clubOptions.click();
+    if (await suggestion.isVisible()) {
+      const name = (await main.getByRole("heading", { level: 1 }).innerText()).trim();
+      expect(name).not.toBe("");
+      profile = { path, name };
+      break;
+    }
+  }
+
+  if (!profile) {
+    test.skip(isHostedRun, "No public suggestion candidate currently exposes the action.");
+    throw new Error("The local suggestion profile is missing its edit action.");
+  }
+
+  const { path, name } = profile;
+  const returnTo = `${path}/edit?intent=suggest`;
+  await expect(suggestion).toHaveAttribute("href", returnTo);
+  await suggestion.click();
   await expect(page).toHaveURL((url) => url.pathname === `${path}/edit` || url.pathname === "/sign-in");
 
   if (new URL(page.url()).pathname === `${path}/edit`) {
     await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-    await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
-    await main.getByRole("link", { name: "Sign in", exact: true }).click();
+    await expect(main.getByText(name, { exact: true })).toBeVisible();
+    const signIn = main.getByRole("link", { name: "Sign in", exact: true });
+    if (await signIn.isVisible()) await signIn.click();
   }
   await expect(page).toHaveURL((url) => url.pathname === "/sign-in" && url.searchParams.get("returnTo") === returnTo);
   await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-  await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
+  await expect(main.getByText(name, { exact: true })).toBeVisible();
 
   await page.goto("/sign-up?" + new URLSearchParams({ returnTo }));
   await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-  await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
+  await expect(main.getByText(name, { exact: true })).toBeVisible();
 });
 
 test("direct and ineligible profile edits keep the ordinary editor entry", async ({ page }) => {

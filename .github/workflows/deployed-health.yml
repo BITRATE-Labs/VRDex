@@ -286,6 +286,8 @@ jobs:
 
           if [ -z "$PRODUCTION_CANONICAL_BASE_URL" ]; then
             echo "::warning::Set VRDEX_PRODUCTION_SMOKE_BASE_URL to enable Clerk account-switch checks. Public route smoke will still run."
+          elif [ -n "$PRODUCTION_BASE_URL_OVERRIDE" ] && [ "$PRODUCTION_BASE_URL_OVERRIDE" != "$PRODUCTION_CANONICAL_BASE_URL" ]; then
+            echo "::warning::The base_url override applies to public routes. Clerk account-switch and optional authenticated smoke use VRDEX_PRODUCTION_SMOKE_BASE_URL."
           fi
 
           echo "enabled=true" >> "$GITHUB_OUTPUT"
