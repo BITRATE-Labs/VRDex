@@ -10,7 +10,18 @@ test("club visitors see the banner above identity, next event, and only permitte
   expect(artwork!.y + artwork!.height).toBeLessThan(title!.y);
   await expect(hero.getByRole("link", { name: /Next event.*Afterglow Harbor Sessions/ })).toBeVisible();
   await expect(hero.getByText("Unclaimed", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Claim profile" })).toBeVisible();
+  const options = hero.getByRole("button", { name: "Club options" });
+  const optionsBox = await options.boundingBox();
+  expect(optionsBox!.y).toBeGreaterThan(artwork!.y);
+  expect(optionsBox!.x + optionsBox!.width).toBeGreaterThan(artwork!.x + artwork!.width - 16);
+  const claim = hero.getByRole("link", { name: "Claim profile" });
+  await expect(claim).toBeHidden();
+  await options.press("Enter");
+  await expect(claim).toBeVisible();
+  await expect(hero.getByRole("link", { name: "Suggest an edit" })).toBeVisible();
+  await claim.press("Escape");
+  await expect(claim).toBeHidden();
+  await expect(options).toBeFocused();
 
   const activity = page.getByRole("region", { name: "Group activity" });
   await expect(activity.getByText("48 people in group instances")).toBeVisible();
@@ -18,7 +29,16 @@ test("club visitors see the banner above identity, next event, and only permitte
   await expect(activity.getByText("+5 in the past 2 days")).toBeVisible();
   await expect(page.getByRole("img", { name: "Population history" })).toHaveCount(0);
   const recent = page.getByRole("region", { name: "Recent events" });
-  await expect(recent.getByRole("link")).toHaveText(["Afterglow night", "Open Decks", "Late Night"]);
+  await expect(recent.getByRole("link").locator("div > strong")).toHaveText(["Afterglow night", "Open Decks", "Late Night"]);
+  const recentLink = recent.getByRole("link", { name: /Afterglow night/ });
+  const row = recent.getByRole("listitem").first();
+  expect((await recentLink.boundingBox())?.width).toBe((await row.boundingBox())?.width);
+  await expect(recentLink.locator("time")).toBeVisible();
+  if (!testInfo.project.use.isMobile) {
+    const unhoveredBackground = await recentLink.evaluate(link => getComputedStyle(link).backgroundColor);
+    await recentLink.hover({ position: { x: 4, y: 4 } });
+    await expect.poll(() => recentLink.evaluate(link => getComputedStyle(link).backgroundColor)).not.toBe(unhoveredBackground);
+  }
   await expect(recent.getByRole("listitem").first()).toContainText("45 peak online");
   await expect(recent.getByText("peak online")).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));

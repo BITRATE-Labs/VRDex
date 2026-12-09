@@ -30,16 +30,6 @@ export function DiscoveryClubCard({
   return (
     <article className={`${styles.card} ${styles.clubCard}`} data-testid="discovery-club-card">
       <span className={styles.clubArtwork}>
-        {club.bannerImageUrl && (
-          <EntityImage
-            label={club.displayName}
-            alt=""
-            src={club.bannerImageUrl}
-            className={styles.clubBackdrop}
-            fallback={<></>}
-            sizes={clubImageSizes}
-          />
-        )}
         <EntityImage
           label={club.displayName}
           alt=""

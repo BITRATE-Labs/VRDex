@@ -536,25 +536,23 @@ test("a sparse community highlights its group and confirms empty hosted events @
   await expect(group).toHaveAttribute("href", groupUrl);
   await expect(group).toBeInViewport({ ratio: 1 });
   await expect(identity.getByRole("link", { name: "Hosted events", exact: true, includeHidden: true })).toHaveCount(0);
-  const ownership = page.getByRole("complementary", { name: "Profile ownership" });
-  const claim = ownership.getByRole("link", { name: "Claim profile", exact: true });
+  const options = identity.getByRole("button", { name: "Club options" });
+  const groupBounds = await group.boundingBox();
+  if (!groupBounds) throw new Error("Missing community group link bounds");
+  await options.click();
+  const claim = identity.getByRole("link", { name: "Claim profile", exact: true });
   await expect(claim).toHaveAttribute("href", `/claim/${slug}?source=profile`);
-  const suggestion = ownership.getByRole("link", { name: "Suggest an edit", exact: true });
+  const suggestion = identity.getByRole("link", { name: "Suggest an edit", exact: true });
   await expect(suggestion).toHaveAttribute("href", `/${slug}/edit?intent=suggest`);
-  const [groupBounds, claimBounds] = await Promise.all([group.boundingBox(), claim.boundingBox()]);
-  if (!groupBounds || !claimBounds) throw new Error("Missing community group link or claim action bounds");
-  expect(claimBounds.height).toBeGreaterThanOrEqual(44);
+  expect((await options.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect((await claim.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   expect((await suggestion.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  expect(groupBounds.y + groupBounds.height).toBeLessThan(claimBounds.y);
+  await options.click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const events = page.getByRole("heading", { name: "Hosted events", exact: true }).locator("xpath=ancestor::section[1]");
   await expect(events.getByText("No events", { exact: true })).toBeVisible();
   await expect(events.getByRole("link", { name: "Add event", exact: true })).toHaveAttribute("href", `/events/new?community=${slug}`);
-  const eventsBounds = await events.boundingBox();
-  if (!eventsBounds) throw new Error("Missing hosted events bounds");
-  expect(eventsBounds.y + eventsBounds.height).toBeLessThanOrEqual(claimBounds.y);
-
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => document.fonts.ready);
   const [desktopGroupBounds, desktopTitleBounds] = await Promise.all([
@@ -592,8 +590,11 @@ test("a sparse community highlights its group and confirms empty hosted events @
   expect((await page.goto("/playwright-afterglow-social"))?.status()).toBe(200);
   await expect(richGroup).toHaveCount(0);
   await expect(richIdentity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
-  await expect(claim).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
-  await expect(ownership.getByRole("link", { name: "Suggest an edit", exact: true })).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
+  const richOptions = richIdentity.getByRole("button", { name: "Club options" });
+  await richOptions.click();
+  await expect(richIdentity.getByRole("link", { name: "Claim profile", exact: true })).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
+  await expect(richIdentity.getByRole("link", { name: "Suggest an edit", exact: true })).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
+  await richOptions.click();
   const richEventsHeading = page.getByRole("heading", { name: "Hosted events", exact: true });
   const richAddEvent = page.getByRole("link", { name: "Add event", exact: true });
   await expect(richAddEvent).toHaveAttribute("href", "/events/new?community=playwright-afterglow-social");
@@ -608,14 +609,7 @@ test("a sparse community highlights its group and confirms empty hosted events @
     page.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true }),
     page.getByRole("heading", { name: "Worlds", exact: true }),
   ];
-  const richClaims = await claim.boundingBox();
-  if (!richClaims) throw new Error("Missing populated community claim bounds");
-  for (const content of visitorContent) {
-    await expect(content).toBeVisible();
-    const bounds = await content.boundingBox();
-    if (!bounds) throw new Error("Missing populated community content bounds");
-    expect(bounds.y + bounds.height).toBeLessThan(richClaims.y);
-  }
+  for (const content of visitorContent) await expect(content).toBeVisible();
   await expect(page.getByText("No events", { exact: true })).toHaveCount(0);
 
   const entry = richIdentity.getByRole("link", { name: /Afterglow Harbor Sessions/ });

@@ -14,6 +14,7 @@ import { EventScheduleRefresh } from "./discovery-schedule-refresh";
 import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-event-times";
 import { PublicMediaAssetCard } from "./public-media-asset-card";
 import { EntityImage } from "@/components/ui/entity-image";
+import { CommunityProfileActions } from "./community-profile-actions";
 import { ProfileAvatarImage } from "./profile-avatar-image";
 import { HomeLiveNow } from "./home-live-now";
 import { ProfileVrcdnStreams } from "./profile-vrcdn-streams";
@@ -315,18 +316,28 @@ function CommunityActivity({ profile, yearReferenceAt }: { profile: PublicCommun
     {profile.recentEvents?.length ? (
       <section className="border-t border-border py-5" aria-labelledby="recent-club-events">
         <SectionTitle id="recent-club-events">Recent events</SectionTitle>
-        <ul className="mt-2 divide-y divide-border">
+        <ul className="-mx-2 mt-2 divide-y divide-border">
           {profile.recentEvents.map(event => {
             const path = publicEventPath(event);
             const peak = event.slug ? recaps.get(event.slug) : undefined;
-            return (
-              <li key={event.slug ?? event.title} className="flex flex-wrap items-center justify-between gap-x-4 py-2">
+            const rowClassName = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 px-2 py-2";
+            const content = (
+              <>
                 <div className="min-w-0">
-                  {path ? <Link className="inline-flex min-h-8 items-center wrap-anywhere font-semibold hover:underline" href={path}>{event.title}</Link> : <strong>{event.title}</strong>}
+                  <strong className="wrap-anywhere font-semibold">{event.title}</strong>
                   <ViewerLocalEventDateTime className="block text-sm text-muted" eventDate={event.eventDate}
                     scheduleKind={event.scheduleKind} timestamp={event.startAt} yearReferenceAt={yearReferenceAt} />
                 </div>
                 {peak === undefined ? null : <span className="text-sm text-muted"><strong className="text-foreground">{peak.toLocaleString("en-US")}</strong> peak online</span>}
+              </>
+            );
+            return (
+              <li key={event.slug ?? event.title}>
+                {path ? (
+                  <Link className={cn(rowClassName, "hover:bg-surface-elevated focus-visible:bg-surface-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent")} href={path}>
+                    {content}
+                  </Link>
+                ) : <div className={rowClassName}>{content}</div>}
               </li>
             );
           })}
@@ -376,6 +387,7 @@ export function ProfilePublicPage({
   const isPerson = profile.profileType === "person";
   const bannerStyle = safeImageBackground(profile.bannerImageUrl);
   const avatarImageUrl = safeImageUrl(profile.avatarImageUrl);
+  const showUnframedClubImage = !isPerson && !embedded && !!avatarImageUrl;
   const mediaKit = profile.mediaKit ?? {
     additionalLogos: [],
     logos: [],
@@ -384,7 +396,12 @@ export function ProfilePublicPage({
     compactDisplay: "profile_image" as const,
   };
   const avatarAppearance = mediaKit.avatarAppearance ?? defaultAvatarAppearance;
-  const avatarStyle: CSSProperties = avatarFrameStyle(undefined, avatarAppearance);
+  const hasDefaultAvatarFrame = Object.entries(defaultAvatarAppearance).every(
+    ([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value,
+  );
+  const avatarStyle: CSSProperties = avatarFrameStyle(undefined,
+    showUnframedClubImage && hasDefaultAvatarFrame ? { ...avatarAppearance, borderEnabled: false } : avatarAppearance,
+  );
   const eventPreviews = isPerson ? profile.upcomingEvents : profile.hostedEvents;
   const scheduleNow = embedded ? undefined : yearReferenceAt;
   const eventSchedules = new Map(eventPreviews.map((event) => {
@@ -480,7 +497,7 @@ export function ProfilePublicPage({
   const sectionOrder = normalizeProfileSectionOrder(profile.appearance?.sectionOrder);
   const secondaryOrder = sectionOrder.filter((section) => section === "events" || section === "media_kit" || section === "worlds");
   const hasDefaultAppearance = mediaKit.compactDisplay === "profile_image"
-    && Object.entries(defaultAvatarAppearance).every(([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value)
+    && hasDefaultAvatarFrame
     && sectionOrder.every((section, index) => section === defaultProfileSectionOrder[index]);
   const hasSparseIdentity = !embedded && canClaim && hasDefaultAppearance
     && !avatarImageUrl && !bannerStyle && !mediaKit.profileImage && !mediaKit.banner
@@ -782,7 +799,8 @@ export function ProfilePublicPage({
     </div>
   ) : null;
   const stackOwnershipPrompt = !embedded && isPerson && !useCompactIdentity;
-  const profileOwnership = canClaim ? (
+  const showCommunityActions = canClaim && !isPerson && !embedded;
+  const profileOwnership = canClaim && !showCommunityActions ? (
     <aside
       aria-label="Profile ownership"
       className={useCompactIdentity
@@ -830,19 +848,30 @@ export function ProfilePublicPage({
           <section
             aria-labelledby={`profile-title-${profile.slug}`}
             className={useCompactIdentity
-              ? cn(useCompactCommunity && creatorLinks.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center")
+              ? cn(
+                  showCommunityActions && "relative",
+                  useCompactCommunity && creatorLinks.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center lg:pe-14",
+                )
               : cn(
-                "overflow-hidden rounded-card border border-border bg-media shadow-panel",
+                "rounded-card border border-border bg-media shadow-panel",
+                showCommunityActions ? "relative" : "overflow-hidden",
                 isRichPublicPerson && "max-sm:[html[data-theme=light]_&]:shadow-sm",
               )}
           >
             {!isPerson && bannerStyle ? (
-              <div aria-hidden="true" className="aspect-[5.5] border-b border-border bg-cover bg-center" style={bannerStyle} />
+              <div aria-hidden="true" className={cn("aspect-[5.5] border-b border-border bg-cover bg-center", showCommunityActions && "rounded-t-[inherit]")} style={bannerStyle} />
             ) : null}
+            {showCommunityActions ? <CommunityProfileActions slug={profile.slug} /> : null}
             <div
-              className={useCompactIdentity
-                ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
-                : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6"}
+              className={cn(
+                useCompactIdentity
+                  ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
+                  : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6",
+                showCommunityActions && !bannerStyle && (useCompactCommunity && creatorLinks.length > 0
+                  ? "max-lg:pe-16" : "pe-16"),
+                showCommunityActions && !useCompactIdentity && "rounded-b-[inherit]",
+                showCommunityActions && !useCompactIdentity && !bannerStyle && "rounded-t-[inherit]",
+              )}
               style={isPerson ? bannerStyle : undefined}
             >
               {isPerson && bannerStyle ? <span aria-hidden="true" className="absolute inset-0 bg-black/60" /> : null}
@@ -868,7 +897,8 @@ export function ProfilePublicPage({
                         "relative flex items-center justify-center overflow-hidden font-semibold",
                         useCompactIdentity
                           ? "size-14 rounded-control border border-border-strong bg-surface-elevated text-xl text-foreground sm:size-16"
-                          : "size-24 bg-white/20 text-3xl shadow-panel",
+                          : "size-24 text-3xl",
+                        !useCompactIdentity && !showUnframedClubImage && "bg-white/20 shadow-panel",
                         useCompactCommunity && "max-sm:size-[56px] max-sm:text-[min(1.25rem,24px)]",
                         useSideBySideMobileIdentity && "max-sm:size-14 max-sm:text-xl",
                       )}
