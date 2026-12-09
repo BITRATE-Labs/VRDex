@@ -147,8 +147,8 @@ function validSkipList(skipList) {
   return /^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) && skipList.trim() === skipList;
 }
 
-function waiveRestream({ restream, full }, skipList = "") {
-  return restream && !full && validSkipList(skipList) && skipList.includes(",restream-local,");
+function waiveCoreCheck(id, { selected, full }, skipList = "") {
+  return selected && !full && validSkipList(skipList) && skipList.includes(`,${id},`);
 }
 
 function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
@@ -166,4 +166,4 @@ function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
   return { pattern, skipped };
 }
 
-module.exports = { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveRestream };
+module.exports = { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };

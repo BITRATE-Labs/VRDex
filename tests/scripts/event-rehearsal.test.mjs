@@ -247,7 +247,7 @@ test('API and MCP verification installs FFmpeg before full script coverage', asy
  const scripts = steps.findIndex(step => step.name === 'Verify affected script contracts');
  assert.ok(scripts > verify);
  assert.equal(steps[scripts].run, 'pnpm test:scripts');
- assert.equal(steps[scripts].if, "needs.visual-selection.outputs.scripts == 'true'");
+ assert.equal(steps[scripts].if, "env.RUN_BROAD_SCRIPTS == 'true'");
 });
 test('media CI configures HTTPS mirrors without weakening package verification', async () => {
  const { parse } = await import('yaml');

@@ -7,7 +7,7 @@ const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadca
 function fixture(browsers = true, visuals = true) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false" } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of ["playwright-image-diff", "storybook-image-diff"]) needs[job] = { result: visuals ? "success" : "skipped" };
@@ -83,6 +83,7 @@ test("the report distinguishes Luna skips and reflects effective analytics selec
     jobs: JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job))),
     skips: JSON.stringify(",storybook,public-preview,public-smoke,"),
     "restream-waived": "false",
+    "scripts-waived": "false",
   };
   for (const job of waived) input.needs[job].result = "skipped";
   input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
@@ -124,6 +125,24 @@ test("the report names a whole Restream job waiver even without browser coverage
   assert.match(report, /Restream checks \| SKIPPED BY LUNA/);
   assert.match(report, /Native restream acceptance selected: no/);
   assert.match(report, /Web build \| PASSED/);
+});
+
+test("an explicit script waiver selects the focused lane and still requires Verify API and MCP", () => {
+  const input = fixture(false, false);
+  const plan = input.needs["browser-job-plan"];
+  plan.outputs.skips = JSON.stringify(",broad-script-contracts,");
+  plan.outputs["scripts-waived"] = "true";
+  const report = buildReport(input);
+  assert.match(report, /Broad script contracts: SKIPPED BY LUNA\. Focused web source contracts selected/);
+  assert.match(report, /API and MCP \(focused script suite\) \| PASSED/);
+  assert.match(report, /"scriptsWaived":true/);
+  input.needs["verify-api-mcp"].result = "skipped";
+  assert.match(buildReport(input), /verify-api-mcp must succeed/);
+  input.needs["verify-api-mcp"].result = "success";
+  plan.outputs.skips = JSON.stringify("");
+  assert.match(buildReport(input), /broad script waiver is missing, invalid or inconsistent/);
+  plan.result = "failure";
+  assert.match(buildReport(input), /Broad script contracts selected: yes/);
 });
 
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {

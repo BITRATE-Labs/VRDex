@@ -302,7 +302,7 @@ describe("optional browser and visual evidence contract", () => {
     for (const name of ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web", "build-storybook"]) {
       assert.ok(workflow.jobs["pr-verification-report"].needs.includes(name), name);
       if (name !== "build-storybook") {
-        if (name !== "restream-local-checks" && name !== "build-web") {
+        if (name !== "restream-local-checks" && name !== "verify-api-mcp" && name !== "build-web") {
           assert.equal(workflow.jobs[name].if, undefined, name);
         }
         assert.equal((workflow.jobs[name].needs ?? []).includes("visual-selection"), ["verify-api-mcp", "restream-local-checks"].includes(name), name);
@@ -447,11 +447,18 @@ describe("optional browser and visual evidence contract", () => {
       if ((await readFile(`tests/scripts/${file}`, "utf8")).includes("apps/web")) assert.ok(subset.includes(`tests/scripts/${file}`), file);
     }
     const steps = workflow.jobs["verify-api-mcp"].steps;
+    const scriptsJob = workflow.jobs["verify-api-mcp"];
+    const selector = workflow.jobs["ci-selector"];
+    assert.ok(selector.if.includes("needs.visual-selection.outputs.scripts == 'true'"));
+    assert.ok(JSON.parse(selector.with.checks)["broad-script-contracts"]);
+    assert.ok(scriptsJob.needs.includes("browser-job-plan"));
+    assert.equal(scriptsJob.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+    assert.equal(scriptsJob.env.RUN_BROAD_SCRIPTS, "${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}");
     const cheap = steps.find((step: { name?: string }) => step.name === "Verify web source contracts");
     const full = steps.find((step: { name?: string }) => step.name === "Verify affected script contracts");
-    assert.equal(cheap.if, "needs.visual-selection.outputs.scripts != 'true'");
+    assert.equal(cheap.if, "env.RUN_BROAD_SCRIPTS != 'true'");
     assert.equal(cheap.run, "pnpm test:scripts:web");
-    assert.equal(full.if, "needs.visual-selection.outputs.scripts == 'true'");
+    assert.equal(full.if, "env.RUN_BROAD_SCRIPTS == 'true'");
     assert.equal(full.run, "pnpm test:scripts");
     assert.equal(workflow.env.CONVEX_LOCAL_BACKEND_VERSION, workflow.jobs["verify-backend-local"].env.CONVEX_LOCAL_BACKEND_VERSION);
   });

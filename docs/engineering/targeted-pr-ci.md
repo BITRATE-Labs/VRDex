@@ -67,6 +67,12 @@ the path plan. Build Web accepts an explicit waiver and still requires
 Restream Local Checks to succeed when it runs. `ci:full` and main pushes keep
 their existing Restream coverage.
 
+When the path plan selects the broad script suite, Luna can instead select
+the focused web source contracts in Verify API and MCP. The job still runs
+the CI selection tests, API and MCP checks, and media relay package and
+Terraform checks. An uncertain or unavailable decision keeps the path plan.
+`ci:full` and main pushes retain the full script suite.
+
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
 and Broadcasting & Playback. A spec skips only when Luna explicitly skips

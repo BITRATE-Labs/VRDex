@@ -59,6 +59,7 @@ jobs:
       github.event.pull_request.head.repo.fork == false &&
       needs.visual-selection.outputs.full == 'false' &&
       (needs.visual-selection.outputs.restream == 'true' ||
+        needs.visual-selection.outputs.scripts == 'true' ||
         (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
     uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@acb380fab3fa9a0fadb3024a1d8fc7840060519c
     permissions:
@@ -75,7 +76,8 @@ jobs:
           "flow-profiles-contributions": "Tests profile submission, public media and contributions. Run for changes to profile or contribution state, identity, permissions, public media and readback.",
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
           "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
-          "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks."
+          "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
+          "broad-script-contracts": "Runs the full scripts suite beyond the focused web-source contracts. Keep it for changes to script behavior, release or deployment tooling, MCP client tooling, media or native transport, backend compatibility, fixtures, or shared dependencies those tests exercise. The focused suite still verifies workflow definitions, browser selection and capture guards, local migration and deployment boundaries, and API/MCP rollout readiness. Verify API and MCP still runs the separate selection and report tests, API and MCP checks, and media relay checks. Read baseline workflow hunks when present. Choose skip if the focused suite covers the only script contracts that the PR can affect, such as edits limited to Playwright selection and reporting."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
@@ -83,7 +85,7 @@ jobs:
   browser-job-plan:
     name: Plan CI waivers
     needs: [visual-selection, ci-selector]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' && (needs.visual-selection.outputs.browsers == 'true' || needs.visual-selection.outputs.restream == 'true') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' && (needs.visual-selection.outputs.browsers == 'true' || needs.visual-selection.outputs.restream == 'true' || needs.visual-selection.outputs.scripts == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -92,6 +94,7 @@ jobs:
       jobs: ${{ steps.plan.outputs.jobs }}
       skips: ${{ steps.plan.outputs.skips }}
       restream-waived: ${{ steps.plan.outputs.restream-waived }}
+      scripts-waived: ${{ steps.plan.outputs.scripts-waived }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -102,20 +105,24 @@ jobs:
           JOBS: ${{ needs.visual-selection.outputs.jobs }}
           NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
           RESTREAM: ${{ needs.visual-selection.outputs.restream }}
+          SCRIPTS: ${{ needs.visual-selection.outputs.scripts }}
           FULL: ${{ needs.visual-selection.outputs.full }}
           LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
-          const { selectBrowserJobs, waiveRestream } = require("./.github/scripts/ci-scopes.cjs");
+          const { selectBrowserJobs, waiveCoreCheck } = require("./.github/scripts/ci-scopes.cjs");
           const jobs = JSON.parse(process.env.JOBS);
           const narrowable = JSON.parse(process.env.NARROWABLE);
           const skips = process.env.LUNA_SKIPS;
           const selected = selectBrowserJobs({ jobs, narrowable }, skips);
           appendFileSync(process.env.GITHUB_OUTPUT, "jobs=" + JSON.stringify(selected) + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
-          const restreamWaived = waiveRestream({ restream: process.env.RESTREAM === "true", full: process.env.FULL !== "false" }, skips);
+          const full = process.env.FULL !== "false";
+          const restreamWaived = waiveCoreCheck("restream-local", { selected: process.env.RESTREAM === "true", full }, skips);
+          const scriptsWaived = waiveCoreCheck("broad-script-contracts", { selected: process.env.SCRIPTS === "true", full }, skips);
           appendFileSync(process.env.GITHUB_OUTPUT, "restream-waived=" + restreamWaived + "\n");
+          appendFileSync(process.env.GITHUB_OUTPUT, "scripts-waived=" + scriptsWaived + "\n");
           NODE
 
   lint-web:
@@ -168,7 +175,10 @@ jobs:
 
   verify-api-mcp:
     name: Verify API and MCP
-    needs: [visual-selection]
+    needs: [visual-selection, browser-job-plan]
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
+    env:
+      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
     # Match the supported Ubuntu release used in the browser/media jobs.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -217,11 +227,11 @@ jobs:
       - name: Run MCP package verification
         run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix
       - name: Verify web source contracts
-        if: needs.visual-selection.outputs.scripts != 'true'
+        if: env.RUN_BROAD_SCRIPTS != 'true'
         run: pnpm test:scripts:web
 
       - name: Verify affected script contracts
-        if: needs.visual-selection.outputs.scripts == 'true'
+        if: env.RUN_BROAD_SCRIPTS == 'true'
         run: pnpm test:scripts
 
       - name: Verify media relay package

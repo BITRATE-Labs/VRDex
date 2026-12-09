@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveRestream } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -22,16 +22,21 @@ function evaluateVerification({ needs, artifacts }) {
   const plan = needs["browser-job-plan"];
   const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
   let restreamWaived = false;
+  let scriptsWaived = false;
   if (plan?.result === "success") {
     try {
       const skips = JSON.parse(plan.outputs.skips);
-      const waived = waiveRestream({ restream: outputs?.restream === "true", full: outputs?.full !== "false" }, skips);
-      if (typeof skips !== "string" || String(waived) !== plan.outputs["restream-waived"]) {
-        throw new Error("Inconsistent restream waiver");
+      if (typeof skips !== "string") throw new Error("Invalid core waivers");
+      const full = outputs?.full !== "false";
+      const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full }, skips);
+      const scripts = waiveCoreCheck("broad-script-contracts", { selected: outputs?.scripts === "true", full }, skips);
+      if (String(restream) !== plan.outputs["restream-waived"] || String(scripts) !== plan.outputs["scripts-waived"]) {
+        throw new Error("Inconsistent core waivers");
       }
-      restreamWaived = waived;
+      restreamWaived = restream;
+      scriptsWaived = scripts;
     } catch {
-      errors.push("Restream waiver is missing, invalid or inconsistent.");
+      errors.push("Restream or broad script waiver is missing, invalid or inconsistent.");
     }
   }
   let plannedJobs = jobs;
@@ -91,6 +96,7 @@ function evaluateVerification({ needs, artifacts }) {
       ...(restreamWaived ? ["restream-local-checks"] : []),
     ],
     waivedFlowSpecs: validSelection ? waivedFlowSpecs : [],
+    scriptsWaived,
   };
 }
 

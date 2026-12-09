@@ -22,7 +22,7 @@ const comparisons = ["playwright-image-diff", "storybook-image-diff"];
 function fixture({ browsers = false, visuals = false } = {}) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false" } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of comparisons) needs[job] = { result: visuals ? "success" : "skipped" };
@@ -46,7 +46,7 @@ test("PR labels select three modes, with visuals implying browsers", () => {
 });
 
 test("default runs require core checks and expect all browsers and Storybook build to skip", () => {
-  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [] });
+  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [], scriptsWaived: false });
   for (const job of [...coreJobs, "visual-selection"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const input = fixture(); input.needs[job].result = result;
@@ -70,7 +70,7 @@ test("Restream can only skip on a verified matching plan", () => {
   assert.deepEqual(evaluateVerification(input).errors, []);
   assert.deepEqual(evaluateVerification(input).waived, ["restream-local-checks"]);
   plan.outputs.skips = '""';
-  assert.match(evaluateVerification(input).errors.join(" "), /Restream waiver is missing, invalid or inconsistent/);
+  assert.match(evaluateVerification(input).errors.join(" "), /Restream or broad script waiver is missing, invalid or inconsistent/);
   plan.result = "failure";
   assert.match(evaluateVerification(input).errors.join(" "), /restream-local-checks must succeed/);
   input.needs["restream-local-checks"].result = "success";
