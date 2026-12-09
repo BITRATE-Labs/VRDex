@@ -86,7 +86,7 @@ test("the report distinguishes Luna skips and reflects effective analytics selec
   input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
 
   const report = buildReport(input);
-  assert.match(report, /All required checks and selected coverage passed/);
+  assert.match(report, /All required checks and retained coverage passed\. Luna skipped some coverage\./);
   assert.match(report, /Synthetic analytics selected: no/);
   assert.match(report, /Public route smoke \| SKIPPED BY LUNA \| No evidence generated/);
   assert.match(report, /Public route image diff \| SKIPPED BY LUNA \| No evidence generated/);

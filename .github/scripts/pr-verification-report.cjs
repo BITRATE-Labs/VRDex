@@ -188,7 +188,9 @@ function buildReport({
     "",
     needsAttention
       ? "One or more reported checks need attention."
-      : "All required checks and selected coverage passed.",
+      : evaluation.waived.length
+        ? "All required checks and retained coverage passed. Luna skipped some coverage."
+        : "All required checks and selected coverage passed.",
     "",
     `Browsers selected for this run: ${evaluation.browsers === null ? "UNKNOWN" : evaluation.browsers ? "yes" : "no"}.`,
     `Visuals selected for this run: ${evaluation.visuals === null ? "UNKNOWN" : evaluation.visuals ? "yes" : "no"}.`,

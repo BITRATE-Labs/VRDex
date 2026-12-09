@@ -268,6 +268,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(workflow.jobs["visual-selection"].outputs.browsers, "${{ steps.selection.outputs.browsers }}");
     assert.equal(workflow.jobs["visual-selection"].outputs.visuals, "${{ steps.selection.outputs.visuals }}");
     const selectable = new Set(["playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
+    assert.ok(workflow.jobs["ci-selector"].if.includes("github.run_attempt == '1'"));
     for (const name of selectable) {
       const job = workflow.jobs[name];
       assert.ok(job.if.includes("!cancelled()"), name);

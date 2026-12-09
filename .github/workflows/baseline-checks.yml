@@ -55,6 +55,7 @@ jobs:
     needs: visual-selection
     if: ${{
       github.event_name == 'pull_request' &&
+      github.run_attempt == '1' &&
       github.event.pull_request.head.repo.fork == false &&
       needs.visual-selection.outputs.browsers == 'true' &&
       needs.visual-selection.outputs.narrowable != '[]' }}

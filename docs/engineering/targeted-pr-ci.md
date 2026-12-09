@@ -51,6 +51,9 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
+The shared workflow limits the selector job to two minutes and sends changed
+paths, the base-branch context file, and check descriptions to the Decisions API.
+Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require
 success and current artifacts. Checks waived by the selector appear as
