@@ -67,7 +67,12 @@ jobs:
         {
           "storybook": "Builds and runs VRDex's Storybook component assertions and screenshots. Run for changes to components, shared presentation logic, fixtures, assets, Storybook or build configuration and screenshot baselines.",
           "public-preview": "Runs selected Playwright assertions and screenshot comparisons of VRDex public routes, timelines, profiles, events, media and links. Run if a change could affect rendering, public route data, navigation, accessibility, or the test inputs.",
-          "public-smoke": "Runs broad public route assertions and synthetic analytics checks. Run if a change could affect public browsing, routing, authentication or authorization, public API data, media, or analytics behavior."
+          "public-smoke": "Runs broad public route assertions and synthetic analytics checks. Run if a change could affect public browsing, routing, authentication or authorization, public API data, media, or analytics behavior.",
+          "flow-home-discovery": "Tests the VRDex home timeline, discovery feeds, filters and browsing. Run for changes to timeline or discovery data, presentation, ranking and shared inputs.",
+          "flow-search": "Tests search queries, filters, result order and newly contributed profiles appearing in search. Run for changes to searchable data, indexing, search UX and shared inputs.",
+          "flow-profiles-contributions": "Tests profile submission, public media and contributions. Run for changes to profile or contribution state, identity, permissions, public media and readback.",
+          "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
+          "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
@@ -672,8 +677,14 @@ jobs:
 
   playwright-data-flow:
     name: Playwright Data Flow
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-data-flow')
-    needs: [build-web, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.build-web.result == 'success' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-data-flow') }}
+    needs: [build-web, visual-selection, ci-selector]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -743,12 +754,32 @@ jobs:
           console.log("Current-branch signed-in claim and host coverage:", stats);
           NODE
 
+      - name: Select mutation-backed flow specs
+        id: flow-plan
+        if: needs.visual-selection.outputs.flows == 'true'
+        env:
+          FLOW_PATTERN: ${{ needs.visual-selection.outputs.flowPattern }}
+          NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
+          LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
+        run: |
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const { selectFlowSpecs } = require("./.github/scripts/ci-scopes.cjs");
+          const { pattern, skipped } = selectFlowSpecs({
+            flowPattern: process.env.FLOW_PATTERN,
+            narrowable: JSON.parse(process.env.NARROWABLE),
+          }, process.env.LUNA_SKIPS);
+          appendFileSync(process.env.GITHUB_OUTPUT, "pattern=" + pattern + "\n");
+          appendFileSync(process.env.GITHUB_OUTPUT, "skipped=" + skipped.join(", ") + "\n");
+          console.log("Luna skipped flow specs:", skipped.join(", ") || "none");
+          NODE
+
       - name: Run selected mutation-backed flows
         id: flow
         if: needs.visual-selection.outputs.flows == 'true'
         env:
           PLAYWRIGHT_RECORD_VIDEO: "true"
-          CI_FLOW_PATTERN: ${{ needs.visual-selection.outputs.flowPattern }}
+          CI_FLOW_PATTERN: ${{ steps.flow-plan.outputs.pattern }}
           VRDEX_ENABLE_E2E_HELPERS: "true"
           VRDEX_E2E_BROWSER_TOKEN: local-playwright-token
           VRDEX_E2E_CONVEX_SECRET: local-convex-e2e-secret
@@ -787,6 +818,8 @@ jobs:
         if: always()
         env:
           FLOW_OUTCOME: ${{ steps.flow.outcome }}
+          FLOW_PATTERN: ${{ steps.flow-plan.outputs.pattern }}
+          SKIPPED_FLOW_SPECS: ${{ steps.flow-plan.outputs.skipped }}
           CLAIM_AUTH_OUTCOME: ${{ steps.claim-auth.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -799,7 +832,8 @@ jobs:
           Current-branch signed-in claim and host regressions: ${CLAIM_AUTH_OUTCOME:-not run}
           Forks do not receive development keys. A skipped regression is not acceptance.
 
-          Selected flows: ${{ needs.visual-selection.outputs.flowPattern }}
+          Selected flows: ${FLOW_PATTERN:-not selected}
+          Luna skipped flow specs: ${SKIPPED_FLOW_SPECS:-none}
           Media acceptance selected: ${{ needs.visual-selection.outputs.media }}
 
           Run: ${RUN_URL}

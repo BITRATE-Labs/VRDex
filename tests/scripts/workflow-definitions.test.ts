@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 
 import { parse as parseYaml } from "yaml";
@@ -386,6 +387,23 @@ describe("optional browser and visual evidence contract", () => {
     const upload = steps.find((step: { id?: string }) => step.id === "upload");
     assert.ok(upload.with.path.includes(claim.env.PLAYWRIGHT_OUTPUT_DIR));
     assert.ok(upload.with.path.includes(claim.env.PLAYWRIGHT_HTML_REPORT_DIR));
+  });
+  it("applies area waivers only to the selected mutation-backed Playwright invocation", () => {
+    const selector = workflow.jobs["ci-selector"];
+    const areas = Object.keys(JSON.parse(selector.with.checks)).filter(key => key.startsWith("flow-"));
+    const { FLOW_AREA_SPECS } = createRequire(import.meta.url)("../../.github/scripts/ci-scopes.cjs");
+    assert.deepEqual(areas.sort(), Object.keys(FLOW_AREA_SPECS).sort());
+    const dataFlow = workflow.jobs["playwright-data-flow"];
+    assert.ok(dataFlow.needs.includes("ci-selector"));
+    assert.ok(dataFlow.if.includes("!cancelled()"));
+    for (const job of ["build-web", "visual-selection"]) {
+      assert.ok(dataFlow.if.includes(`needs.${job}.result == 'success'`), job);
+    }
+    const planner = dataFlow.steps.find((step: { id?: string }) => step.id === "flow-plan");
+    assert.ok(planner.env.LUNA_SKIPS.includes("needs.ci-selector.result == 'success'"));
+    const browserPlanner = workflow.jobs["browser-job-plan"].steps.find((step: { id?: string }) => step.id === "plan");
+    assert.equal(planner.env.LUNA_SKIPS, browserPlanner.env.LUNA_SKIPS, "Execution and reporting must use the same Luna waivers");
+    assert.equal(dataFlow.steps.find((step: { id?: string }) => step.id === "flow").env.CI_FLOW_PATTERN, "${{ steps.flow-plan.outputs.pattern }}");
   });
   it("keeps existing functional diagnostic captures independent of review selection", () => {
     for (const name of ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow"]) {

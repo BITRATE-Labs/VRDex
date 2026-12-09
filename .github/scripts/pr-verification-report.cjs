@@ -153,8 +153,12 @@ function buildReport({
       }
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
-    const label = evaluation.visuals === false && evaluation.browsers === true
+    let label = evaluation.visuals === false && evaluation.browsers === true
       ? row.label.replace("screenshots", "assertions only") : row.label;
+    if (row.job === "playwright-data-flow" && evaluation.waivedFlowSpecs.length) {
+      const count = evaluation.waivedFlowSpecs.length;
+      label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
+    }
     let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
     if (artifact) {
       evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
@@ -169,6 +173,14 @@ function buildReport({
   const analyticsSelected = evaluation.jobs?.includes("playwright-public-smoke") &&
     needs["visual-selection"]?.outputs?.analytics === "true";
   const comparisonsSelected = evaluation.jobs?.some(job => COMPARISON_JOBS.has(job));
+  const recordedSelection = {
+    head: headSha,
+    browsers: evaluation.browsers,
+    visuals: evaluation.visuals,
+    jobs: evaluation.jobs,
+    full: needs["visual-selection"]?.outputs?.full === "true",
+    waivedFlowSpecs: evaluation.waivedFlowSpecs,
+  };
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });
   const baselineSection =
     baselines.length === 0
@@ -184,12 +196,12 @@ function buildReport({
 
   return [
     REPORT_MARKER,
-    `<!-- vrdex-test-selection:${JSON.stringify({ head: headSha, browsers: evaluation.browsers, visuals: evaluation.visuals, jobs: evaluation.jobs, full: needs["visual-selection"]?.outputs?.full === "true" })} -->`,
+    `<!-- vrdex-test-selection:${JSON.stringify(recordedSelection)} -->`,
     "## PR verification report",
     "",
     needsAttention
       ? "One or more reported checks need attention."
-      : evaluation.waived.length
+      : evaluation.waived.length || evaluation.waivedFlowSpecs.length
         ? "All required checks and retained coverage passed. Luna skipped some coverage."
         : "All required checks and selected coverage passed.",
     "",
@@ -201,6 +213,14 @@ function buildReport({
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
     `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
+    ...(evaluation.waivedFlowSpecs.length ? [
+      "",
+      `<details><summary>Luna skipped ${evaluation.waivedFlowSpecs.length} mutation-backed flow specs</summary>`,
+      "",
+      ...evaluation.waivedFlowSpecs.map(spec => `- \`${spec}\``),
+      "",
+      "</details>",
+    ] : []),
     ...(selectionChanged ? ["Test selection changed since this run. Run results below describe the original selection; request a new normal PR run for current selected coverage.", ""] : []),
     ...(needsAttention ? evaluation.errors.map(error => `- ${error}`) : []),
     "",
