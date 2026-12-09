@@ -110,6 +110,9 @@ production origin so Clerk account switches exercise the domain registered with
 Clerk. Without this variable, the account-switch check uses
 `PLAYWRIGHT_BASE_URL` and fails if the Clerk switch links are unavailable.
 Direct return-path checks and other smoke routes use `PLAYWRIGHT_BASE_URL`.
+The deployed health workflow requires `VRDEX_PRODUCTION_SMOKE_BASE_URL` for
+deployment-triggered runs so it can report a missing canonical origin before
+starting the browser.
 
 The local Playwright suite starts a local Convex backend and Next dev server by default.
 

@@ -85,6 +85,21 @@ test("the mobile first offer leaves Home controls tappable and can become focuse
   expect(await page.evaluate(() => localStorage.getItem("vrdex-analytics-choice"))).toBeNull();
 });
 
+test("the first analytics offer leaves the first API endpoint in the phone viewport", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The desktop first offer continues to float.");
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto("/developers/api");
+
+  const offer = page.getByRole("region", { name: "Usage & privacy", exact: true });
+  await expect(offer).toBeInViewport({ ratio: 1 });
+  await expect(offer).toHaveCSS("position", "static");
+
+  const endpoints = page.getByRole("region", { name: "Endpoints", exact: true });
+  await expect(endpoints.getByRole("searchbox", { name: "Filter endpoints" })).toBeInViewport({ ratio: 1 });
+  const firstEndpoint = endpoints.getByRole("list", { name: "Operations" }).locator(":scope > li").first();
+  await expect(firstEndpoint).toBeInViewport({ ratio: 1 });
+});
+
 test("Limited envelopes are independent and Off sends no optional requests", async ({ page }) => {
   const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
   let off = false;

@@ -284,6 +284,15 @@ jobs:
             exit 0
           fi
 
+          if [ -z "$PRODUCTION_CANONICAL_BASE_URL" ]; then
+            echo "::error::Set VRDEX_PRODUCTION_SMOKE_BASE_URL to the canonical Clerk origin for deployment health checks."
+            {
+              echo "## Production smoke health"
+              echo "Configuration missing: VRDEX_PRODUCTION_SMOKE_BASE_URL is required for Clerk account-switch checks."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "base_url=$PRODUCTION_BASE_URL" >> "$GITHUB_OUTPUT"
           echo "canonical_base_url=$PRODUCTION_CANONICAL_BASE_URL" >> "$GITHUB_OUTPUT"
