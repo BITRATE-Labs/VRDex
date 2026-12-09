@@ -19,13 +19,16 @@ function evaluateVerification({ needs, artifacts }) {
     const parsed = JSON.parse(outputs?.jobs);
     if (Array.isArray(parsed) && parsed.every(job => OPTIONAL_JOBS.includes(job)) && new Set(parsed).size === parsed.length) jobs = parsed;
   } catch { /* Missing or malformed job selection fails verification below. */ }
+  const plan = needs["browser-job-plan"];
+  const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
   let plannedJobs = jobs;
-  if (outputs?.browsers === "true") {
-    const plan = needs["browser-job-plan"];
+  if (planUnavailable) {
+    plannedJobs = null;
+  } else if (outputs?.browsers === "true") {
     try {
       const narrowable = JSON.parse(outputs.narrowable);
       const skips = JSON.parse(plan.outputs.skips);
-      if (plan.result !== "success" || !Array.isArray(narrowable) ||
+      if (!Array.isArray(narrowable) ||
           !narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group)) ||
           (outputs.full === "true" && narrowable.length > 0) ||
           typeof skips !== "string") throw new Error("Invalid browser plan");
@@ -44,7 +47,9 @@ function evaluateVerification({ needs, artifacts }) {
       && ["scripts", "restream", "flows", "media", "claimAuth", "analytics"].every(flag => outputs[flag] === "true")));
   const browsers = validSelection ? outputs.browsers === "true" : null;
   const visuals = validSelection ? outputs.visuals === "true" : null;
-  if (!validSelection) errors.push("Browser/visual selection is missing, invalid or inconsistent.");
+  if (!validSelection) errors.push(planUnavailable
+    ? `Browser job plan did not complete successfully (${plan?.result || "missing"}).`
+    : "Browser/visual selection is missing, invalid or inconsistent.");
   const available = new Set(artifacts.filter(artifact => !artifact.expired).map(artifact => artifact.name));
   function requireSuccess(job, artifactRequired = false) {
     if (needs[job]?.result !== "success") errors.push(`${job} must succeed; received ${needs[job]?.result || "unknown"}.`);

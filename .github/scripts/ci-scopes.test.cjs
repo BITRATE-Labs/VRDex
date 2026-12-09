@@ -168,6 +168,8 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
   for (const [file, labels] of [
     ["docs/readme.md", ["ci:full"]],
     ["apps/web/src/app/auth/callback.ts", ["ci:visuals"]],
+    ["apps/web/src/app/_components/new-route-card.tsx", ["ci:visuals"]],
+    ["apps/web/src/lib/format-public-card.ts", ["ci:visuals"]],
     ["apps/web/src/middleware.ts", ["ci:visuals"]],
     ["apps/web/src/lib/protected-route-redirect.ts", ["ci:visuals"]],
     ["apps/web/src/app/events/loading.tsx", ["ci:visuals"]],

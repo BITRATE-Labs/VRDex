@@ -41,9 +41,10 @@ selected for its runtime, shared dependencies and CI changes. Main retains both.
 
 Labeled browser runs can make one call to the commit-pinned shared CI selector.
 Luna can narrow the broad fallback for the Storybook group, the public preview
-and image comparison group, or public smoke. Mapped surfaces, direct browser
-inputs, authority-sensitive changes, Convex and public analytics paths, and
-`ci:full` retain their path-selected coverage.
+and image comparison group, or public smoke. Changes under `apps/web/`,
+`convex/`, and direct CI or analytics inputs retain their path-selected
+coverage, as does `ci:full`. Luna is only considered for the broad path
+fallback outside those protected paths.
 Run `ci:full` when complete coverage is required.
 
 The selector uses the base branch's `.github/ci-context.md`. Configure a
@@ -51,8 +52,9 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The shared workflow limits the selector job to two minutes and sends changed
-paths, the base-branch context file, and check descriptions to the Decisions API.
+The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/42be59e9012f505663511cb786174ebc22e8090d/.github/workflows/select-ci.yml)
+limits the selector job to two minutes and sends changed paths, the base-branch
+context file, and check descriptions to the Decisions API.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require

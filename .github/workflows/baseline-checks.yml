@@ -186,17 +186,19 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          install_ffmpeg() {
+          fetch_ffmpeg() {
             sudo timeout -k 5s 125s bash -ec '
               apt-get -o Acquire::Languages=none update
-              apt-get install --no-install-recommends --yes ffmpeg
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
             '
           }
-          if ! install_ffmpeg; then
-            # The preferred MIT mirror can stall on hosted runners. Retry through Ubuntu's signed archive.
-            printf '%s\n' 'https://security.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
-            install_ffmpeg
+          if ! fetch_ffmpeg; then
+            # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
           fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
 
       - name: Run MCP package verification

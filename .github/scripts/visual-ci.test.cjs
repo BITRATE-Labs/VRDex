@@ -149,5 +149,5 @@ test("the report accepts grouped skips and rejects a missing or altered plan", (
   plan.outputs.jobs = JSON.stringify(JSON.parse(plan.outputs.jobs).filter(job => job !== "playwright-data-flow"));
   assert.match(evaluateVerification(input).errors.join(" "), /selection/i);
   delete input.needs["browser-job-plan"];
-  assert.match(evaluateVerification(input).errors.join(" "), /selection/i);
+  assert.match(evaluateVerification(input).errors.join(" "), /Browser job plan did not complete successfully \(missing\)/);
 });

@@ -8,12 +8,7 @@ const SELECTOR_GROUPS = {
   "public-smoke": ["playwright-public-smoke"],
 };
 
-const DIRECT_BROWSER_INPUTS = [
-  /^(?:\.github\/|convex\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/,
-  /^apps\/web\/(?:\.storybook\/|e2e\/|public\/|[^/]*(?:config\.|package\.json$))/,
-  /^apps\/web\/src\/(?:components\/|(?:middleware|proxy)\.|lib\/protected-route-|.*(?:analytics|posthog)[^/]*$|.*\.css$)/,
-  /^apps\/web\/src\/app\/(?:.*\/)?(?:layout|page|route|error|global-error|not-found|template|loading|default|sitemap|robots|manifest|icon|apple-icon|opengraph-image|twitter-image)\./,
-];
+const DIRECT_BROWSER_INPUT = /^(?:apps\/web\/|\.github\/|convex\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/;
 
 // Unknown application changes retain broad coverage unless the selector can narrow it.
 const SURFACES = [
@@ -46,14 +41,14 @@ function selectCoverage({ eventName, labels, files }) {
   const flows = new Set();
   const previews = new Set();
   let broad = full;
-  let forceBroad = full || files.length === 0 || files.some(file => DIRECT_BROWSER_INPUTS.some(pattern => pattern.test(file)));
+  const keepPathPlan = full || files.length === 0 || files.some(file => DIRECT_BROWSER_INPUT.test(file));
   let media = false;
   let storybook = false;
   let claimAuth = false;
   const narrowable = [];
   if (browsers) {
     for (const file of files) {
-      if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) { broad = true; forceBroad = true; continue; }
+      if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) { broad = true; continue; }
       const surfaces = SURFACES.filter(area => area.path.test(file));
       for (const surface of surfaces) {
         if (surface.flows) flows.add(surface.flows);
@@ -67,7 +62,7 @@ function selectCoverage({ eventName, labels, files }) {
       }
     }
     if (files.length === 0) broad = true;
-    if (broad && !forceBroad) {
+    if (broad && !keepPathPlan) {
       if (!storybook) narrowable.push("storybook");
       if (!previews.size) narrowable.push("public-preview", "public-smoke");
     }

@@ -168,6 +168,7 @@ function buildReport({
   const needsAttention = evaluation.errors.length > 0;
   const analyticsSelected = evaluation.jobs?.includes("playwright-public-smoke") &&
     needs["visual-selection"]?.outputs?.analytics === "true";
+  const comparisonsSelected = evaluation.jobs?.some(job => COMPARISON_JOBS.has(job));
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });
   const baselineSection =
     baselines.length === 0
@@ -194,6 +195,7 @@ function buildReport({
     "",
     `Browsers selected for this run: ${evaluation.browsers === null ? "UNKNOWN" : evaluation.browsers ? "yes" : "no"}.`,
     `Visuals selected for this run: ${evaluation.visuals === null ? "UNKNOWN" : evaluation.visuals ? "yes" : "no"}.`,
+    `Visual comparisons selected: ${evaluation.jobs === null ? "UNKNOWN" : comparisonsSelected ? "yes" : "no"}.`,
     `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
     `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
