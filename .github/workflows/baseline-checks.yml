@@ -183,7 +183,7 @@ jobs:
         run: pnpm verify:api-contracts
 
       - name: Install script media test prerequisites
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
           fetch_ffmpeg() {

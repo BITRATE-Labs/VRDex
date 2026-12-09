@@ -42,9 +42,10 @@ selected for its runtime, shared dependencies and CI changes. Main retains both.
 Labeled browser runs can make one call to the commit-pinned shared CI selector.
 Luna can narrow the broad fallback for the Storybook group, the public preview
 and image comparison group, or public smoke. Changes under `apps/web/`,
-`convex/`, and direct CI or analytics inputs retain their path-selected
-coverage, as does `ci:full`. Luna is only considered for the broad path
-fallback outside those protected paths.
+`convex/`, shared `packages/`, CI `scripts/`, and direct CI or analytics
+inputs retain their path-selected coverage, as does `ci:full`. Luna is only
+considered for the broad path fallback outside those paths, such as changes
+confined to Terraform outside the PostHog module.
 Run `ci:full` when complete coverage is required.
 
 The selector uses the base branch's `.github/ci-context.md`. Configure a

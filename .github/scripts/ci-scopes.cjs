@@ -8,7 +8,7 @@ const SELECTOR_GROUPS = {
   "public-smoke": ["playwright-public-smoke"],
 };
 
-const DIRECT_BROWSER_INPUT = /^(?:apps\/web\/|\.github\/|convex\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/;
+const DIRECT_BROWSER_INPUT = /^(?:apps\/web\/|\.github\/|convex\/|packages\/|scripts\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/;
 
 // Unknown application changes retain broad coverage unless the selector can narrow it.
 const SURFACES = [
