@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { errors, expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
@@ -385,24 +385,29 @@ test("the public suggestion keeps the profile and task through account entry", a
   let profile: { path: string; name: string } | undefined;
 
   // A public club can become claimed. Use another candidate if the action is gone.
-  for (const path of candidates) {
-    const response = await page.goto(path);
+  for (const candidate of candidates) {
+    const response = await page.goto(candidate);
     if (isHostedRun && response?.status() === 404) continue;
     expect(response?.status()).toBe(200);
 
     const clubOptions = main.getByRole("button", { name: "Club options" });
-    if (await clubOptions.isVisible()) await clubOptions.click();
-    if (await suggestion.isVisible()) {
-      const name = (await main.getByRole("heading", { level: 1 }).innerText()).trim();
-      expect(name).not.toBe("");
-      profile = { path, name };
-      break;
+    try {
+      await suggestion.or(clubOptions).first().waitFor({ state: "visible", timeout: 3000 });
+    } catch (error) {
+      if (isHostedRun && error instanceof errors.TimeoutError) continue;
+      throw error;
     }
+    if (await clubOptions.isVisible()) await clubOptions.click();
+    await expect(suggestion).toBeVisible();
+
+    const name = (await main.getByRole("heading", { level: 1 }).innerText()).trim();
+    expect(name).not.toBe("");
+    profile = { path: new URL(page.url()).pathname, name };
+    break;
   }
 
   if (!profile) {
-    test.skip(isHostedRun, "No public suggestion candidate currently exposes the action.");
-    throw new Error("The local suggestion profile is missing its edit action.");
+    throw new Error(`None of these public profiles offered a suggestion link: ${candidates.join(", ")}.`);
   }
 
   const { path, name } = profile;

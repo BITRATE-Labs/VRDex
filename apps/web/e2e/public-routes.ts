@@ -354,22 +354,23 @@ export async function expectPrivacyPage(page: Page) {
 }
 
 export async function expectSupportPage(page: Page) {
-  await expect(page.getByRole("heading", { name: "Contact VRDex" })).toBeVisible();
-  await expect(page.getByLabel("Request type")).toBeVisible();
-  if (await page.getByLabel("Request type").inputValue()) await expect(page.getByLabel("Profile type", { exact: true })).toBeVisible();
+  const formRegion = page.getByRole("main");
+  await expect(formRegion.getByRole("heading", { name: "Contact VRDex" })).toBeVisible();
+  await expect(formRegion.getByLabel("Request type")).toBeVisible();
+  if (await formRegion.getByLabel("Request type").inputValue()) await expect(formRegion.getByLabel("Profile type", { exact: true })).toBeVisible();
   // A name-only opt-out with no type makes the acceptance resolver scan people
   // *and* communities, so this field is what stops one accepted request from
   // retracting every namesake of both kinds.
-  await expect(page.getByLabel("Message")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send request" })).toBeVisible();
+  await expect(formRegion.getByLabel("Message")).toBeVisible();
+  await expect(formRegion.getByRole("button", { name: "Send request" })).toBeVisible();
   // The two suppression topics live in the same selector as the rest. They are
   // the reason this route replaced `/privacy/suppression` rather than sitting
   // beside it, so their absence would mean the fold silently came undone.
   await expect(
-    page.getByRole("option", { name: "Remove my listing" }),
+    formRegion.getByRole("option", { name: "Remove my listing" }),
   ).toHaveCount(1);
   await expect(
-    page.getByRole("option", { name: "Listing safety concern" }),
+    formRegion.getByRole("option", { name: "Listing safety concern" }),
   ).toHaveCount(1);
 }
 
@@ -382,7 +383,7 @@ export async function expectSuppressionPage(page: Page) {
   await expect(page).toHaveURL((url) =>
     url.pathname === "/support" && url.searchParams.get("topic") === "owner_opt_out",
   );
-  await expect(page.getByLabel("Request type")).toHaveValue("owner_opt_out");
+  await expect(page.getByRole("main").getByLabel("Request type")).toHaveValue("owner_opt_out");
   await expectSupportPage(page);
 }
 
@@ -394,8 +395,9 @@ export async function expectSuppressionPage(page: Page) {
  * under the wrong heading. This is what stops that from coming back.
  */
 export async function expectSupportPageWithNoTopicChosen(page: Page) {
-  await expect(page.getByLabel("Request type")).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Send request" })).toBeDisabled();
+  const formRegion = page.getByRole("main");
+  await expect(formRegion.getByLabel("Request type")).toHaveValue("");
+  await expect(formRegion.getByRole("button", { name: "Send request" })).toBeDisabled();
   await expectSupportPage(page);
 }
 
