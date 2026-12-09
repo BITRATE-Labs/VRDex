@@ -267,11 +267,23 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(workflow.on.workflow_dispatch, undefined);
     assert.equal(workflow.jobs["visual-selection"].outputs.browsers, "${{ steps.selection.outputs.browsers }}");
     assert.equal(workflow.jobs["visual-selection"].outputs.visuals, "${{ steps.selection.outputs.visuals }}");
+    const selectable = new Set(["playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
+    assert.ok(workflow.jobs["ci-selector"].if.includes("github.run_attempt == '1'"));
+    for (const name of selectable) {
+      const job = workflow.jobs[name];
+      assert.ok(job.if.includes("!cancelled()"), name);
+      for (const prerequisite of job.needs) {
+        assert.ok(job.if.includes(`needs.${prerequisite}.result == 'success'`), `${name} requires ${prerequisite}`);
+      }
+    }
+    assert.ok(workflow.jobs["pr-verification-report"].needs.includes("browser-job-plan"));
     for (const name of ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview", "build-storybook"]) {
       const job = workflow.jobs[name];
+      const plan = selectable.has(name) ? "browser-job-plan" : "visual-selection";
       assert.ok(job.needs.includes("visual-selection"), name);
+      assert.equal(job.needs.includes("browser-job-plan"), selectable.has(name), name);
       assert.ok(job.if.includes("needs.visual-selection.outputs.browsers == 'true'"), name);
-      assert.ok(job.if.includes(`contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), '${name}')`), name);
+      assert.ok(job.if.includes(`contains(fromJSON(needs.${plan}.outputs.jobs || '[]'), '${name}')`), name);
       assert.ok(job.if.includes("github.event_name == 'pull_request'"), name);
       assert.equal(job["continue-on-error"], undefined);
     }
@@ -280,7 +292,10 @@ describe("optional browser and visual evidence contract", () => {
     }
     for (const name of ["playwright-image-diff", "storybook-image-diff"]) {
       const job = workflow.jobs[name];
-      assert.equal(job.if, `github.event_name == 'pull_request' && needs.visual-selection.outputs.visuals == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), '${name}')`);
+      assert.ok(job.needs.includes("browser-job-plan"), name);
+      assert.ok(job.if.includes("github.event_name == 'pull_request'"), name);
+      assert.ok(job.if.includes("needs.visual-selection.outputs.visuals == 'true'"), name);
+      assert.ok(job.if.includes(`contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), '${name}')`), name);
       assert.equal(job["continue-on-error"], undefined);
     }
     for (const name of ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web", "build-storybook"]) {

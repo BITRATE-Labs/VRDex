@@ -39,9 +39,30 @@ The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
 selected for its runtime, shared dependencies and CI changes. Main retains both.
 
-The report validates the immutable selected-job list. Selected jobs require
-success and current artifacts. Unselected jobs must skip and appear as
-NOT SELECTED. Missing, malformed or inconsistent selection fails verification.
+Labeled browser runs can make one call to the commit-pinned shared CI selector.
+Luna can narrow the broad fallback for the Storybook group, the public preview
+and image comparison group, or public smoke. Changes under `apps/web/`,
+`convex/`, shared `packages/`, CI `scripts/`, and direct CI or analytics
+inputs retain their path-selected coverage, as does `ci:full`. Luna is only
+considered for the broad path fallback outside those paths, such as changes
+confined to Terraform outside the PostHog module.
+Run `ci:full` when complete coverage is required.
+
+The selector uses the base branch's `.github/ci-context.md`. Configure a
+repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
+Actions secret. Recreate or rotate it in the repository's Actions settings
+using a dedicated OpenAI project key. A missing key, an uncertain decision, or
+a failed call retains the path-selected jobs.
+The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/42be59e9012f505663511cb786174ebc22e8090d/.github/workflows/select-ci.yml)
+limits the selector job to two minutes and sends changed paths, the base-branch
+context file, and check descriptions to the Decisions API.
+Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
+
+The report validates the immutable selected-job list and records Luna skips. Selected jobs require
+success and current artifacts. Checks waived by the selector appear as
+SKIPPED BY LUNA. Coverage outside the path plan appears as NOT SELECTED.
+Synthetic analytics runs with public smoke when the path plan enables it.
+Missing, malformed or inconsistent selection fails verification.
 Label removal preserves historical failures; it does not reclassify an old run.
 
 ## Validation and limits

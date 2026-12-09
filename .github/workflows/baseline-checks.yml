@@ -28,6 +28,7 @@ jobs:
       visuals: ${{ steps.selection.outputs.visuals }}
       full: ${{ steps.selection.outputs.full }}
       jobs: ${{ steps.selection.outputs.jobs }}
+      narrowable: ${{ steps.selection.outputs.narrowable }}
       flows: ${{ steps.selection.outputs.flows }}
       flowPattern: ${{ steps.selection.outputs.flowPattern }}
       publicPattern: ${{ steps.selection.outputs.publicPattern }}
@@ -48,6 +49,61 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: node .github/scripts/visual-ci.cjs
+
+  ci-selector:
+    name: Evaluate optional browser coverage
+    needs: visual-selection
+    if: ${{
+      github.event_name == 'pull_request' &&
+      github.run_attempt == '1' &&
+      github.event.pull_request.head.repo.fork == false &&
+      needs.visual-selection.outputs.browsers == 'true' &&
+      needs.visual-selection.outputs.narrowable != '[]' }}
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@42be59e9012f505663511cb786174ebc22e8090d
+    permissions:
+      contents: read
+    with:
+      checks: |
+        {
+          "storybook": "Builds and runs VRDex's Storybook component assertions and screenshots. Run for changes to components, shared presentation logic, fixtures, assets, Storybook or build configuration and screenshot baselines.",
+          "public-preview": "Runs selected Playwright assertions and screenshot comparisons of VRDex public routes, timelines, profiles, events, media and links. Run if a change could affect rendering, public route data, navigation, accessibility, or the test inputs.",
+          "public-smoke": "Runs broad public route assertions and synthetic analytics checks. Run if a change could affect public browsing, routing, authentication or authorization, public API data, media, or analytics behavior."
+        }
+    secrets:
+      decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
+
+  browser-job-plan:
+    name: Plan selected browser jobs
+    needs: [visual-selection, ci-selector]
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' && needs.visual-selection.outputs.browsers == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      skips: ${{ steps.plan.outputs.skips }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Apply optional skips to the path plan
+        id: plan
+        env:
+          JOBS: ${{ needs.visual-selection.outputs.jobs }}
+          NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
+          LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
+        run: |
+          node <<'NODE'
+          const { appendFileSync } = require("node:fs");
+          const { selectBrowserJobs } = require("./.github/scripts/ci-scopes.cjs");
+          const jobs = JSON.parse(process.env.JOBS);
+          const narrowable = JSON.parse(process.env.NARROWABLE);
+          const skips = process.env.LUNA_SKIPS;
+          const selected = selectBrowserJobs({ jobs, narrowable }, skips);
+          appendFileSync(process.env.GITHUB_OUTPUT, "jobs=" + JSON.stringify(selected) + "\n");
+          appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
+          NODE
 
   lint-web:
     name: Lint Web
@@ -127,11 +183,22 @@ jobs:
         run: pnpm verify:api-contracts
 
       - name: Install script media test prerequisites
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes ffmpeg
+          fetch_ffmpeg() {
+            sudo timeout -k 5s 125s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! fetch_ffmpeg; then
+            # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
+          fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
 
       - name: Run MCP package verification
@@ -424,8 +491,17 @@ jobs:
 
   build-storybook:
     name: Build Storybook
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'build-storybook')
-    needs: [lint-web, verify-docs, typecheck-web, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.lint-web.result == 'success' &&
+          needs.verify-docs.result == 'success' &&
+          needs.typecheck-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'build-storybook') }}
+    needs: [lint-web, verify-docs, typecheck-web, visual-selection, browser-job-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -522,8 +598,15 @@ jobs:
 
   playwright-public-smoke:
     name: Playwright Public Smoke
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-public-smoke')
-    needs: [build-web, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-smoke') }}
+    needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -765,8 +848,15 @@ jobs:
 
   playwright-public-preview:
     name: Playwright Public Preview
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-public-preview')
-    needs: [build-web, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-preview') }}
+    needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -894,8 +984,15 @@ jobs:
 
   playwright-image-diff:
     name: Playwright Image Diff
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.visuals == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-image-diff')
-    needs: [build-web, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.visuals == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-web.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-image-diff') }}
+    needs: [build-web, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -977,8 +1074,15 @@ jobs:
 
   storybook-component-preview:
     name: Storybook Component Preview
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'storybook-component-preview')
-    needs: [build-storybook, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.browsers == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-storybook.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-component-preview') }}
+    needs: [build-storybook, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -1052,8 +1156,15 @@ jobs:
 
   storybook-image-diff:
     name: Storybook Image Diff
-    if: github.event_name == 'pull_request' && needs.visual-selection.outputs.visuals == 'true' && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'storybook-image-diff')
-    needs: [build-storybook, visual-selection]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'pull_request' &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.visuals == 'true' &&
+          needs.browser-job-plan.result == 'success' &&
+          needs.build-storybook.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'storybook-image-diff') }}
+    needs: [build-storybook, visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -1208,6 +1319,7 @@ jobs:
       - build-web
       - build-storybook
       - visual-selection
+      - browser-job-plan
       - playwright-public-smoke
       - playwright-data-flow
       - broadcast-native-acceptance

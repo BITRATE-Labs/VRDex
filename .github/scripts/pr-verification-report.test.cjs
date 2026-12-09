@@ -6,7 +6,8 @@ const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", 
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 function fixture(browsers = true, visuals = true) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
-  needs["visual-selection"] = { result: "success", outputs: { full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
+  needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
+  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify("") } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of ["playwright-image-diff", "storybook-image-diff"]) needs[job] = { result: visuals ? "success" : "skipped" };
@@ -18,6 +19,7 @@ test("unrelated broadcast changes report NOT SELECTED without claiming native ac
   const input = fixture(true, false);
   input.needs["broadcast-native-acceptance"].result = "skipped";
   input.needs["visual-selection"].outputs.jobs = JSON.stringify(JSON.parse(input.needs["visual-selection"].outputs.jobs).filter(job => job !== "broadcast-native-acceptance"));
+  input.needs["browser-job-plan"].outputs.jobs = input.needs["visual-selection"].outputs.jobs;
   input.artifacts = input.artifacts.filter(a => a.name !== "broadcast-native-acceptance");
   const report = buildReport(input);
   assert.match(report, /Candidate broadcast acceptance \| NOT SELECTED/);
@@ -69,6 +71,28 @@ test("default core failures and selected unexpected skips remain failures", () =
   assert.match(buildReport(selected), /Public route image diff \| SKIPPED \| Not generated \(unexpected skip\)/);
   const failedDefault = fixture(false, false); failedDefault.needs["playwright-data-flow"].result = "failure";
   assert.match(buildReport(failedDefault), /Mutation data flow \| FAILED/);
+});
+
+test("the report distinguishes Luna skips and reflects effective analytics selection", () => {
+  const input = fixture();
+  const waived = ["build-storybook", "playwright-public-smoke", "playwright-public-preview",
+    "playwright-image-diff", "storybook-component-preview", "storybook-image-diff"];
+  const selection = input.needs["visual-selection"].outputs;
+  selection.narrowable = '["storybook","public-preview","public-smoke"]';
+  input.needs["browser-job-plan"].outputs = {
+    jobs: JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job))),
+    skips: JSON.stringify(",storybook,public-preview,public-smoke,"),
+  };
+  for (const job of waived) input.needs[job].result = "skipped";
+  input.artifacts = input.artifacts.filter(artifact => !waived.includes(artifact.name));
+
+  const report = buildReport(input);
+  assert.match(report, /All required checks and retained coverage passed\. Luna skipped some coverage\./);
+  assert.match(report, /Synthetic analytics selected: no/);
+  assert.match(report, /Visual comparisons selected: no/);
+  assert.match(report, /Public route smoke \| SKIPPED BY LUNA \| No evidence generated/);
+  assert.match(report, /Public route image diff \| SKIPPED BY LUNA \| No evidence generated/);
+  assert.match(buildReport(fixture()), /Synthetic analytics selected: yes/);
 });
 
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {

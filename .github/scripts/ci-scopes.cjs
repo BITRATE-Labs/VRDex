@@ -2,7 +2,15 @@
 
 const OPTIONAL_JOBS = ["build-storybook", "playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview", "playwright-image-diff", "storybook-image-diff"];
 
-// Unknown application changes retain broad coverage; narrow only known surfaces.
+const SELECTOR_GROUPS = {
+  storybook: ["build-storybook", "storybook-component-preview", "storybook-image-diff"],
+  "public-preview": ["playwright-public-preview", "playwright-image-diff"],
+  "public-smoke": ["playwright-public-smoke"],
+};
+
+const DIRECT_BROWSER_INPUT = /^(?:apps\/web\/|\.github\/|convex\/|packages\/|scripts\/|infra\/terraform\/posthog\/|tests\/web\/|pnpm-(?:lock|workspace)\.yaml$|package\.json$|tsconfig[^/]*\.json$|\.nvmrc$)/;
+
+// Unknown application changes retain broad coverage unless the selector can narrow it.
 const SURFACES = [
   { name: "timeline", path: /^(apps\/web\/(src\/(app\/(?:page\.tsx|_components\/(timeline\/|home-browse-provider\.))|lib\/timeline\/)|e2e\/(home-timeline|home-discovery|homepage-search))|tests\/web\/timeline-)/,
     flows: "(?:home-timeline|home-discovery|homepage-search).*\\.flow\\.spec\\.ts", public: "home-timeline\\.visual\\.spec\\.ts|public-routes\\.(?:visual|snapshots)\\.spec\\.ts" },
@@ -33,9 +41,11 @@ function selectCoverage({ eventName, labels, files }) {
   const flows = new Set();
   const previews = new Set();
   let broad = full;
+  const keepPathPlan = full || files.length === 0 || files.some(file => DIRECT_BROWSER_INPUT.test(file));
   let media = false;
   let storybook = false;
   let claimAuth = false;
+  const narrowable = [];
   if (browsers) {
     for (const file of files) {
       if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) { broad = true; continue; }
@@ -52,6 +62,10 @@ function selectCoverage({ eventName, labels, files }) {
       }
     }
     if (files.length === 0) broad = true;
+    if (broad && !keepPathPlan) {
+      if (!storybook) narrowable.push("storybook");
+      if (!previews.size) narrowable.push("public-preview", "public-smoke");
+    }
     if (broad) {
       flows.clear(); flows.add(".*");
       previews.clear(); previews.add(".*");
@@ -66,9 +80,20 @@ function selectCoverage({ eventName, labels, files }) {
     if (visuals && previews.size) selected.add("playwright-image-diff");
     if (visuals && storybook) selected.add("storybook-image-diff");
   }
-  return { browsers, visuals, full, jobs: OPTIONAL_JOBS.filter(job => selected.has(job)),
+  return { browsers, visuals, full, jobs: OPTIONAL_JOBS.filter(job => selected.has(job)), narrowable,
     flows: flows.size > 0, flowPattern: [...flows].join("|"), publicPattern: [...previews].join("|"),
     media, claimAuth: browsers && (broad || claimAuth), analytics: browsers && broad, ...core };
 }
 
-module.exports = { OPTIONAL_JOBS, selectCoverage };
+function selectBrowserJobs({ jobs, narrowable }, skipList = "") {
+  if (!/^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) || skipList.trim() !== skipList) return jobs;
+  const waived = new Set();
+  for (const [group, groupJobs] of Object.entries(SELECTOR_GROUPS)) {
+    if (narrowable.includes(group) && skipList.includes(`,${group},`)) {
+      for (const job of groupJobs) waived.add(job);
+    }
+  }
+  return jobs.filter(job => !waived.has(job));
+}
+
+module.exports = { OPTIONAL_JOBS, SELECTOR_GROUPS, selectBrowserJobs, selectCoverage };
