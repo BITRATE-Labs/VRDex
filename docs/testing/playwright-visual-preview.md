@@ -105,6 +105,10 @@ POSIX shell hosted production smoke run:
 PLAYWRIGHT_BASE_URL=https://vrdex.net PLAYWRIGHT_SKIP_WEBSERVERS=true pnpm test:e2e:hosted:smoke
 ```
 
+For a deployment URL smoke run, set `PLAYWRIGHT_CLERK_BASE_URL` to the canonical
+production origin so Clerk account switches exercise the domain registered with
+Clerk. Other smoke routes use `PLAYWRIGHT_BASE_URL`.
+
 The local Playwright suite starts a local Convex backend and Next dev server by default.
 
 The focused authentication contract is:

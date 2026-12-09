@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
 import type { PublicEventShareCard } from "../../../convex/_eventShareCard";
+import { ANALYTICS_OFFER_KEY } from "../src/lib/analytics-preference";
 import { AUTH_UNAVAILABLE_COPY } from "../src/lib/auth-copy";
 import { eventShareRevision } from "../src/lib/event-share-card";
 import { toggleSiteTheme } from "./flow-navigation";
@@ -378,10 +379,11 @@ test("sign-in describes recognized contribution return paths without echoing the
 });
 
 test("the public suggestion keeps the profile and task through account entry", async ({ page }) => {
+  test.skip(isHostedRun, "The unclaimed suggestion profile is a local fixture.");
   const path = "/playwright-sparse-community";
   const returnTo = `${path}/edit?intent=suggest`;
   const main = page.getByRole("main");
-  await page.goto(path);
+  expect((await page.goto(path))?.status()).toBe(200);
   await main.getByRole("link", { name: "Suggest an edit", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === `${path}/edit` || url.pathname === "/sign-in");
 
@@ -423,7 +425,13 @@ test("direct and ineligible profile edits keep the ordinary editor entry", async
 
 test("Clerk account switches retain the contribution return target", async ({ page }) => {
   const returnTo = "/submit";
-  await page.goto("/sign-in?" + new URLSearchParams({ returnTo }));
+  const clerkBaseUrl = process.env.PLAYWRIGHT_CLERK_BASE_URL?.trim();
+
+  function openAccountPage(path: string) {
+    return page.goto(clerkBaseUrl ? new URL(path, clerkBaseUrl).href : path);
+  }
+
+  await openAccountPage("/sign-in?" + new URLSearchParams({ returnTo }));
   await expectSignInPage(page, "Add profile");
   const providerUnavailable = await page.getByText(AUTH_UNAVAILABLE_COPY, { exact: true }).count() > 0;
 
@@ -431,6 +439,7 @@ test("Clerk account switches retain the contribution return target", async ({ pa
     const link = page.getByRole("main").getByRole("link", { name: label, exact: true });
     await expect(link).toBeVisible();
     const url = new URL((await link.getAttribute("href"))!, page.url());
+    expect(url.origin).toBe(new URL(page.url()).origin);
     expect(url.pathname).toBe(pathname);
     expect(url.searchParams.get("returnTo")).toBe(returnTo);
     await link.focus();
@@ -439,7 +448,7 @@ test("Clerk account switches retain the contribution return target", async ({ pa
   }
 
   if (providerUnavailable) {
-    await page.goto("/sign-up?" + new URLSearchParams({ return_to: returnTo }));
+    await openAccountPage("/sign-up?" + new URLSearchParams({ return_to: returnTo }));
   } else {
     await switchTo("Sign up", "/sign-up");
   }
@@ -451,12 +460,12 @@ test("Clerk account switches retain the contribution return target", async ({ pa
     await expectSignInPage(page, "Add profile");
   }
 
-  await page.goto("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
+  await openAccountPage("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
   await expectSignInPage(page, "Add profile");
-  await page.goto("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
+  await openAccountPage("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
   await expectSignInPage(page, "Add event");
 
-  await page.goto("/sign-up?" + new URLSearchParams({ return_to: "https://example.invalid/submit" }));
+  await openAccountPage("/sign-up?" + new URLSearchParams({ return_to: "https://example.invalid/submit" }));
   await expect(page.locator("h1#sign-up-heading")).toHaveText("Create account");
   await expect(page.getByRole("main").getByText("Add profile", { exact: true })).toHaveCount(0);
 });
@@ -1499,6 +1508,8 @@ test("VRDex Time sign-in keeps the visitor's return path", async ({ page }) => {
 });
 
 test("public API reference puts endpoints in the first phone viewport", async ({ page }) => {
+  // The fresh analytics offer has its own mobile layout coverage.
+  await page.addInitScript(key => localStorage.setItem(key, "1"), ANALYTICS_OFFER_KEY);
   await page.setViewportSize({ width: 320, height: 760 });
   expect((await page.goto("/developers/api"))?.status()).toBe(200);
   const main = page.getByRole("main");

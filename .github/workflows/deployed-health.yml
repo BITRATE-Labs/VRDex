@@ -316,6 +316,7 @@ jobs:
         id: smoke
         env:
           PLAYWRIGHT_BASE_URL: ${{ steps.gate.outputs.base_url }}
+          PLAYWRIGHT_CLERK_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
           PLAYWRIGHT_RECORD_VIDEO: "true"
           PLAYWRIGHT_SKIP_WEBSERVERS: "true"
         run: pnpm test:e2e:hosted:smoke
