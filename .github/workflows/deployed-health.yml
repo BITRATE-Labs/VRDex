@@ -370,7 +370,7 @@ jobs:
         if: always() && steps.gate.outputs.enabled == 'true'
         env:
           AUTH_SMOKE_OUTCOME: ${{ steps.auth_smoke.outcome }}
-          PRODUCTION_AUTH_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
+          CANONICAL_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           PRODUCTION_BASE_URL: ${{ steps.gate.outputs.base_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -383,9 +383,11 @@ jobs:
 
           Target: ${PRODUCTION_BASE_URL}
 
+          Clerk account-switch target: ${CANONICAL_BASE_URL:-${PRODUCTION_BASE_URL}}
+
           Authenticated account smoke: ${AUTH_SMOKE_OUTCOME:-skipped}
 
-          Authenticated account target: ${PRODUCTION_AUTH_BASE_URL:-not configured}
+          Authenticated account target: ${CANONICAL_BASE_URL:-not configured}
 
           Captured flow:
           - hosted public route smoke checks

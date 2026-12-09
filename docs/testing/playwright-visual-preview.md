@@ -107,7 +107,9 @@ PLAYWRIGHT_BASE_URL=https://vrdex.net PLAYWRIGHT_SKIP_WEBSERVERS=true pnpm test:
 
 For a deployment URL smoke run, set `PLAYWRIGHT_CLERK_BASE_URL` to the canonical
 production origin so Clerk account switches exercise the domain registered with
-Clerk. Other smoke routes use `PLAYWRIGHT_BASE_URL`.
+Clerk. Without this variable, the account-switch check uses
+`PLAYWRIGHT_BASE_URL` and fails if the Clerk switch links are unavailable.
+Direct return-path checks and other smoke routes use `PLAYWRIGHT_BASE_URL`.
 
 The local Playwright suite starts a local Convex backend and Next dev server by default.
 

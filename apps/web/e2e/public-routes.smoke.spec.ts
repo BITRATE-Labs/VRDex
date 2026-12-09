@@ -433,11 +433,12 @@ test("Clerk account switches retain the contribution return target", async ({ pa
 
   await openAccountPage("/sign-in?" + new URLSearchParams({ returnTo }));
   await expectSignInPage(page, "Add profile");
-  const providerUnavailable = await page.getByText(AUTH_UNAVAILABLE_COPY, { exact: true }).count() > 0;
+  const localProviderUnavailable = !isHostedRun
+    && await page.getByText(AUTH_UNAVAILABLE_COPY, { exact: true }).count() > 0;
 
   async function switchTo(label: string, pathname: string) {
     const link = page.getByRole("main").getByRole("link", { name: label, exact: true });
-    await expect(link).toBeVisible();
+    await expect(link, `Expected Clerk's ${label} link on ${new URL(page.url()).origin}. Set PLAYWRIGHT_CLERK_BASE_URL if this deployment is on a different host.`).toBeVisible();
     const url = new URL((await link.getAttribute("href"))!, page.url());
     expect(url.origin).toBe(new URL(page.url()).origin);
     expect(url.pathname).toBe(pathname);
@@ -447,7 +448,7 @@ test("Clerk account switches retain the contribution return target", async ({ pa
     await expect(page).toHaveURL((next) => next.pathname === pathname);
   }
 
-  if (providerUnavailable) {
+  if (localProviderUnavailable) {
     await openAccountPage("/sign-up?" + new URLSearchParams({ return_to: returnTo }));
   } else {
     await switchTo("Sign up", "/sign-up");
@@ -455,17 +456,17 @@ test("Clerk account switches retain the contribution return target", async ({ pa
   const signUpShell = page.locator('section[aria-labelledby="sign-up-heading"]');
   await expect(signUpShell.getByText("Add profile", { exact: true })).toBeVisible();
 
-  if (!providerUnavailable) {
+  if (!localProviderUnavailable) {
     await switchTo("Sign in", "/sign-in");
     await expectSignInPage(page, "Add profile");
   }
 
-  await openAccountPage("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
+  await page.goto("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
   await expectSignInPage(page, "Add profile");
-  await openAccountPage("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
+  await page.goto("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
   await expectSignInPage(page, "Add event");
 
-  await openAccountPage("/sign-up?" + new URLSearchParams({ return_to: "https://example.invalid/submit" }));
+  await page.goto("/sign-up?" + new URLSearchParams({ return_to: "https://example.invalid/submit" }));
   await expect(page.locator("h1#sign-up-heading")).toHaveText("Create account");
   await expect(page.getByRole("main").getByText("Add profile", { exact: true })).toHaveCount(0);
 });
