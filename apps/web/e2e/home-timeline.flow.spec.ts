@@ -423,18 +423,20 @@ test.describe("continuous schedule @flow @fixture", () => {
       }
     }
   });
-  test("settled quiet date shows a single public row", async ({ page }, info) => {
+  test("schedule chart keeps its height when changing from a busy date to a quiet date", async ({ page }, info) => {
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    const chartHeight = () => chart.evaluate((viewport) => viewport.getBoundingClientRect().height);
+    const busyHeight = await chartHeight();
     await page.getByLabel("Schedule date", { exact: true }).fill("2026-11-05");
     await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready");
     const lanes = page.getByTestId("public-timeline-lanes");
-    await expect(lanes).toHaveCSS("height", "94px");
+    expect(await chartHeight()).toBe(busyHeight);
     await info.attach("quiet-lanes.json", { body: JSON.stringify(await lanes.boundingBox()), contentType: "application/json" });
-    await page.screenshot({ path: info.outputPath("quiet-one-row.png"), fullPage: true });
-    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    await page.screenshot({ path: info.outputPath("quiet-schedule.png"), fullPage: true });
     const scrollLeft = await chart.evaluate((element) => element.scrollLeft);
     await chart.press("ArrowRight");
     await expect.poll(() => chart.evaluate((element) => element.scrollLeft)).toBe(scrollLeft + 100);
-    await expect(lanes).toHaveCSS("height", "94px");
+    expect(await chartHeight()).toBe(busyHeight);
   });
   test("favorites synchronize across tabs and saves survive reload without public snapshots", async ({
     page,

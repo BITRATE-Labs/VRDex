@@ -158,7 +158,7 @@ function HomeScheduleContent({
             <div className={styles.canvas} style={{ width: 14400 }}>
               <div className={styles.dayAxis} data-loading-axis aria-hidden="true" />
               <div className={styles.hourAxis} data-loading-axis aria-hidden="true" />
-              <div className={styles.lanes} data-loading-placeholder style={{ height: 376 }}>
+              <div className={styles.lanes} data-loading-placeholder>
                 <ScheduleChartLoading />
               </div>
             </div>
@@ -341,8 +341,8 @@ function ScheduleContent({
     navigation.favoritesOnly && data.isCurrentViewport &&
     data.kind === "ready" && !data.revalidating && empty;
   const retainedRefresh = data.revalidating && data.isCurrentViewport;
-  const loadingWithoutContent = data.kind === "loading" && !retainedRefresh &&
-    data.records.length === 0 && actions.plan.length === 0;
+  const showChartLoading = !retainedRefresh &&
+    (data.kind === "loading" || data.savedState === "loading");
   const showFavoritesEmptyState = navigation.favoritesOnly && compactEmpty;
   const showInlineFavoritesRecovery =
     noFavorites && data.savedState === "ready" && actions.plan.length > 0;
@@ -421,9 +421,6 @@ function ScheduleContent({
           data-state={data.kind}
           data-favorites-recovery={showInlineFavoritesRecovery || undefined}
         >
-          {data.kind === "loading" && !retainedRefresh && !loadingWithoutContent && (
-            <ScheduleLoadingMessage />
-          )}
           {data.kind === "error" && (
             <>
               Events unavailable{" "}
@@ -453,7 +450,6 @@ function ScheduleContent({
               Clear past selections
             </Button>
           )}
-          {data.savedState === "loading" && !retainedRefresh && <span>Loading events</span>}
           {data.savedState === "error" && (
             <>
               <span>Events unavailable</span>
@@ -484,7 +480,7 @@ function ScheduleContent({
         compactEmpty={compactEmpty || showInlineFavoritesRecovery}
         hour12={runtime.hour12}
         viewportLoading={!data.isCurrentViewport || data.kind === "loading"}
-        loadingStatus={loadingWithoutContent ? <ScheduleChartLoading /> : undefined}
+        loadingStatus={showChartLoading ? <ScheduleChartLoading /> : undefined}
         emptyState={showFavoritesEmptyState ? (
           <div className={styles.emptyState}>
             <p role="status">No events from favorite communities or performers</p>

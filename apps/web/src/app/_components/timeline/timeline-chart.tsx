@@ -130,14 +130,13 @@ export function TimelineChart({
     ? (Math.max(...nightLanes.map((l) => l.lane)) + 1) * 50
     : 0;
   const publicLanes = compactEmpty ? [] : lanes;
-  const viewportHeight = Math.max(compactEmpty ? 1 : 4, ...publicLanes.map((l) => l.lane + 1)) * 94;
+  const viewportHeight = Math.max(1, ...publicLanes.map((l) => l.lane + 1)) * 94;
   const [settledHeight, setSettledHeight] = useState(viewportHeight);
   if (!viewportLoading && viewportHeight !== settledHeight) {
     setSettledHeight(viewportHeight);
   }
   const height = viewportLoading ? settledHeight : viewportHeight;
   const showEmptyState = Boolean(emptyState);
-  const compactQuietPlot = compactEmpty && !viewportLoading && actions.plan.length === 0;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || showEmptyState) return;
@@ -303,7 +302,7 @@ export function TimelineChart({
             data-testid="public-timeline-lanes"
             data-loading-placeholder={loadingStatus ? true : undefined}
             data-viewport-loading={viewportLoading || undefined}
-            className={compactQuietPlot ? `${styles.lanes} max-[360px]:max-h-10` : styles.lanes}
+            className={styles.lanes}
             style={{ height }}
           >
             {loadingStatus}
