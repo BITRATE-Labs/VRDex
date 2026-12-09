@@ -379,35 +379,47 @@ test("sign-in describes recognized contribution return paths without echoing the
 });
 
 test("the public suggestion keeps the profile and task through account entry", async ({ page }) => {
-  const candidates = isHostedRun ? ["/lost-in-a-vortex", "/sanctum", "/plur-fam"] : ["/playwright-sparse-community"];
+  const hostedSlug = process.env.PLAYWRIGHT_SUGGESTION_PROFILE?.trim();
+  if (isHostedRun && hostedSlug) expect(hostedSlug, "Expected a public club slug").toMatch(/^[a-z0-9-]+$/i);
+  const hostedCandidates = hostedSlug ? [`/${hostedSlug}`] : ["/lost-in-a-vortex", "/sanctum", "/plur-fam"];
+  const candidates = isHostedRun ? hostedCandidates : ["/playwright-sparse-community"];
+  const unavailable: string[] = [];
   const main = page.getByRole("main");
-  const suggestion = main.getByRole("link", { name: "Suggest an edit", exact: true });
+  const suggestion = page.getByRole("link", { name: "Suggest an edit", exact: true });
   let profile: { path: string; name: string } | undefined;
 
   // A public club can become claimed. Use another candidate if the action is gone.
   for (const candidate of candidates) {
     const response = await page.goto(candidate);
-    if (isHostedRun && response?.status() === 404) continue;
+    if (isHostedRun && response?.status() === 404) {
+      unavailable.push(`${candidate} returned 404`);
+      continue;
+    }
     expect(response?.status()).toBe(200);
+    const heading = main.getByRole("heading", { level: 1 });
+    await expect(heading).toBeVisible();
 
     const clubOptions = main.getByRole("button", { name: "Club options" });
     try {
-      await suggestion.or(clubOptions).first().waitFor({ state: "visible", timeout: 3000 });
+      await suggestion.or(clubOptions).first().waitFor({ state: "visible", timeout: 5000 });
     } catch (error) {
-      if (isHostedRun && error instanceof errors.TimeoutError) continue;
+      if (isHostedRun && error instanceof errors.TimeoutError) {
+        unavailable.push(`${candidate} rendered without a visible suggestion action`);
+        continue;
+      }
       throw error;
     }
     if (await clubOptions.isVisible()) await clubOptions.click();
     await expect(suggestion).toBeVisible();
 
-    const name = (await main.getByRole("heading", { level: 1 }).innerText()).trim();
+    const name = (await heading.textContent())?.trim() ?? "";
     expect(name).not.toBe("");
     profile = { path: new URL(page.url()).pathname, name };
     break;
   }
 
   if (!profile) {
-    throw new Error(`None of these public profiles offered a suggestion link: ${candidates.join(", ")}.`);
+    throw new Error(`No eligible club for the hosted suggestion smoke. ${unavailable.join("; ")}. Set VRDEX_PRODUCTION_SMOKE_SUGGESTION_PROFILE to an unclaimed club slug.`);
   }
 
   const { path, name } = profile;

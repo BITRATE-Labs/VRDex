@@ -119,6 +119,11 @@ return-path checks still run. The optional authenticated production smoke also
 uses the canonical origin when configured, since its signed-in session is bound
 to that domain.
 
+Set the optional `VRDEX_PRODUCTION_SMOKE_SUGGESTION_PROFILE` repository variable
+to a public unclaimed club slug to override the hosted suggestion test's default
+candidates. For a local run against a deployed host, use
+`PLAYWRIGHT_SUGGESTION_PROFILE`.
+
 The local Playwright suite starts a local Convex backend and Next dev server by default.
 
 The focused authentication contract is:
