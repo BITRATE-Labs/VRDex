@@ -1,8 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { errors, expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
 import type { PublicEventShareCard } from "../../../convex/_eventShareCard";
+import { ANALYTICS_OFFER_KEY } from "../src/lib/analytics-preference";
 import { AUTH_UNAVAILABLE_COPY } from "../src/lib/auth-copy";
 import { eventShareRevision } from "../src/lib/event-share-card";
 import { toggleSiteTheme } from "./flow-navigation";
@@ -378,25 +379,68 @@ test("sign-in describes recognized contribution return paths without echoing the
 });
 
 test("the public suggestion keeps the profile and task through account entry", async ({ page }) => {
-  const path = "/playwright-sparse-community";
-  const returnTo = `${path}/edit?intent=suggest`;
+  const hostedSlug = process.env.PLAYWRIGHT_SUGGESTION_PROFILE?.trim();
+  if (isHostedRun && hostedSlug) expect(hostedSlug, "Expected a public club slug").toMatch(/^[a-z0-9-]+$/i);
+  const hostedCandidates = hostedSlug ? [`/${hostedSlug}`] : ["/lost-in-a-vortex", "/sanctum", "/plur-fam"];
+  const candidates = isHostedRun ? hostedCandidates : ["/playwright-sparse-community"];
+  const unavailable: string[] = [];
   const main = page.getByRole("main");
-  await page.goto(path);
-  await main.getByRole("link", { name: "Suggest an edit", exact: true }).click();
+  const suggestion = page.getByRole("link", { name: "Suggest an edit", exact: true });
+  let profile: { path: string; name: string } | undefined;
+
+  // A public club can become claimed. Use another candidate if the action is gone.
+  for (const candidate of candidates) {
+    const response = await page.goto(candidate);
+    if (isHostedRun && response?.status() === 404) {
+      unavailable.push(`${candidate} returned 404`);
+      continue;
+    }
+    expect(response?.status()).toBe(200);
+    const heading = main.getByRole("heading", { level: 1 });
+    await expect(heading).toBeVisible();
+
+    const clubOptions = main.getByRole("button", { name: "Club options" });
+    try {
+      await suggestion.or(clubOptions).first().waitFor({ state: "visible", timeout: 5000 });
+    } catch (error) {
+      if (isHostedRun && error instanceof errors.TimeoutError) {
+        unavailable.push(`${candidate} rendered without a visible suggestion action`);
+        continue;
+      }
+      throw error;
+    }
+    if (await clubOptions.isVisible()) await clubOptions.click();
+    await expect(suggestion).toBeVisible();
+
+    const name = (await heading.textContent())?.trim() ?? "";
+    expect(name).not.toBe("");
+    profile = { path: new URL(page.url()).pathname, name };
+    break;
+  }
+
+  if (!profile) {
+    throw new Error(`No eligible club for the hosted suggestion smoke. ${unavailable.join("; ")}. Set VRDEX_PRODUCTION_SMOKE_SUGGESTION_PROFILE to an unclaimed club slug.`);
+  }
+
+  const { path, name } = profile;
+  const returnTo = `${path}/edit?intent=suggest`;
+  await expect(suggestion).toHaveAttribute("href", returnTo);
+  await suggestion.click();
   await expect(page).toHaveURL((url) => url.pathname === `${path}/edit` || url.pathname === "/sign-in");
 
   if (new URL(page.url()).pathname === `${path}/edit`) {
     await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-    await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
-    await main.getByRole("link", { name: "Sign in", exact: true }).click();
+    await expect(main.getByText(name, { exact: true })).toBeVisible();
+    const signIn = main.getByRole("link", { name: "Sign in", exact: true });
+    if (await signIn.isVisible()) await signIn.click();
   }
   await expect(page).toHaveURL((url) => url.pathname === "/sign-in" && url.searchParams.get("returnTo") === returnTo);
   await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-  await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
+  await expect(main.getByText(name, { exact: true })).toBeVisible();
 
   await page.goto("/sign-up?" + new URLSearchParams({ returnTo }));
   await expect(main.getByRole("heading", { name: "Suggest an edit", exact: true })).toBeVisible();
-  await expect(main.getByText("Sparse Community", { exact: true })).toBeVisible();
+  await expect(main.getByText(name, { exact: true })).toBeVisible();
 });
 
 test("direct and ineligible profile edits keep the ordinary editor entry", async ({ page }) => {
@@ -422,15 +466,24 @@ test("direct and ineligible profile edits keep the ordinary editor entry", async
 });
 
 test("Clerk account switches retain the contribution return target", async ({ page }) => {
+  test.skip(process.env.PLAYWRIGHT_SKIP_CLERK_SWITCH === "true", "The deployed health workflow has no canonical Clerk origin.");
   const returnTo = "/submit";
-  await page.goto("/sign-in?" + new URLSearchParams({ returnTo }));
+  const clerkBaseUrl = process.env.PLAYWRIGHT_CLERK_BASE_URL?.trim();
+
+  function openAccountPage(path: string) {
+    return page.goto(clerkBaseUrl ? new URL(path, clerkBaseUrl).href : path);
+  }
+
+  await openAccountPage("/sign-in?" + new URLSearchParams({ returnTo }));
   await expectSignInPage(page, "Add profile");
-  const providerUnavailable = await page.getByText(AUTH_UNAVAILABLE_COPY, { exact: true }).count() > 0;
+  const localProviderUnavailable = !isHostedRun
+    && await page.getByText(AUTH_UNAVAILABLE_COPY, { exact: true }).count() > 0;
 
   async function switchTo(label: string, pathname: string) {
     const link = page.getByRole("main").getByRole("link", { name: label, exact: true });
-    await expect(link).toBeVisible();
+    await expect(link, `Expected Clerk's ${label} link on ${new URL(page.url()).origin}. Set PLAYWRIGHT_CLERK_BASE_URL if this deployment is on a different host.`).toBeVisible();
     const url = new URL((await link.getAttribute("href"))!, page.url());
+    expect(url.origin).toBe(new URL(page.url()).origin);
     expect(url.pathname).toBe(pathname);
     expect(url.searchParams.get("returnTo")).toBe(returnTo);
     await link.focus();
@@ -438,19 +491,22 @@ test("Clerk account switches retain the contribution return target", async ({ pa
     await expect(page).toHaveURL((next) => next.pathname === pathname);
   }
 
-  if (providerUnavailable) {
-    await page.goto("/sign-up?" + new URLSearchParams({ return_to: returnTo }));
+  if (localProviderUnavailable) {
+    await openAccountPage("/sign-up?" + new URLSearchParams({ return_to: returnTo }));
   } else {
     await switchTo("Sign up", "/sign-up");
   }
   const signUpShell = page.locator('section[aria-labelledby="sign-up-heading"]');
   await expect(signUpShell.getByText("Add profile", { exact: true })).toBeVisible();
 
-  if (!providerUnavailable) {
+  if (!localProviderUnavailable) {
     await switchTo("Sign in", "/sign-in");
     await expectSignInPage(page, "Add profile");
   }
+});
 
+test("direct account routes preserve or reject return targets on the smoke host", async ({ page }) => {
+  const returnTo = "/submit";
   await page.goto("/sign-in?" + new URLSearchParams({ return_to: returnTo }));
   await expectSignInPage(page, "Add profile");
   await page.goto("/sign-in?" + new URLSearchParams({ returnTo: "/events/new", return_to: returnTo }));
@@ -1499,6 +1555,8 @@ test("VRDex Time sign-in keeps the visitor's return path", async ({ page }) => {
 });
 
 test("public API reference puts endpoints in the first phone viewport", async ({ page }) => {
+  // The fresh analytics offer has its own mobile layout coverage.
+  await page.addInitScript(key => localStorage.setItem(key, "1"), ANALYTICS_OFFER_KEY);
   await page.setViewportSize({ width: 320, height: 760 });
   expect((await page.goto("/developers/api"))?.status()).toBe(200);
   const main = page.getByRole("main");

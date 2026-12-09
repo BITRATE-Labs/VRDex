@@ -105,6 +105,25 @@ POSIX shell hosted production smoke run:
 PLAYWRIGHT_BASE_URL=https://vrdex.net PLAYWRIGHT_SKIP_WEBSERVERS=true pnpm test:e2e:hosted:smoke
 ```
 
+For a deployment URL smoke run, set `PLAYWRIGHT_CLERK_BASE_URL` to the canonical
+production origin so Clerk account switches exercise the domain registered with
+Clerk. Without this variable, the account-switch check uses
+`PLAYWRIGHT_BASE_URL` and fails if the Clerk switch links are unavailable.
+Direct return-path checks and other smoke routes use `PLAYWRIGHT_BASE_URL`.
+The deployed health workflow uses `VRDEX_PRODUCTION_SMOKE_BASE_URL` for Clerk,
+even if a manual dispatch points public route checks at a deployment URL. If
+the repository variable is unset, a manual dispatch can supply the canonical
+Clerk origin via `base_url`. A deployment-triggered run without the repository
+variable warns and skips the Clerk account-switch test. Public route and direct
+return-path checks still run. The optional authenticated production smoke also
+uses the canonical origin when configured, since its signed-in session is bound
+to that domain.
+
+Set the optional `VRDEX_PRODUCTION_SMOKE_SUGGESTION_PROFILE` repository variable
+to a public unclaimed club slug to override the hosted suggestion test's default
+candidates. For a local run against a deployed host, use
+`PLAYWRIGHT_SUGGESTION_PROFILE`.
+
 The local Playwright suite starts a local Convex backend and Next dev server by default.
 
 The focused authentication contract is:
