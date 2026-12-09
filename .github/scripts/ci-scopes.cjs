@@ -71,9 +71,15 @@ const SURFACES = [
 
 function coreCoverage(files, full) {
   const tooling = file => (!file.includes("/") && !file.endsWith(".md")) || file.startsWith("scripts/");
+  const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror))/;
+  const broadScriptInputs = /^(?:scripts\/|workers\/|packages\/|convex\/|tests\/backend\/|tests\/scripts\/)/;
+  const hasNativeInputs = files.some(file => tooling(file) || nativeInputs.test(file));
   return {
     scripts: full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file)),
-    restream: full || files.some(file => tooling(file) || /^(workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/)/.test(file)),
+    restream: full || hasNativeInputs || files.some(file => file.startsWith(".github/")),
+    restreamWaivable: !full && !hasNativeInputs,
+    scriptsWaivable: !full && !files.some(file => tooling(file) ||
+      (broadScriptInputs.test(file) && file !== "tests/scripts/workflow-definitions.test.ts")),
   };
 }
 
@@ -147,8 +153,8 @@ function validSkipList(skipList) {
   return /^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) && skipList.trim() === skipList;
 }
 
-function waiveCoreCheck(id, { selected, full }, skipList = "") {
-  return selected && !full && validSkipList(skipList) && skipList.includes(`,${id},`);
+function waiveCoreCheck(id, { selected, full, eligible }, skipList = "") {
+  return selected && !full && eligible && validSkipList(skipList) && skipList.includes(`,${id},`);
 }
 
 function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {

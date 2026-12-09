@@ -37,7 +37,7 @@ Lint, types, unit tests, docs, API/MCP verification, backend bootstrap and the w
 build remain baseline checks, including the cheap web-source script contracts.
 The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
-  selected for its runtime, shared dependencies and CI changes. Main retains both.
+selected for its runtime, shared dependencies and CI changes. Main retains both.
 
 Labeled browser runs can make one call to the commit-pinned shared CI selector.
 Luna can narrow the broad fallback for the Storybook group, the public preview
@@ -55,7 +55,9 @@ using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
 The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/acb380fab3fa9a0fadb3024a1d8fc7840060519c/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
-context file, and check descriptions to the Decisions API.
+context file, check descriptions, and bounded diff hunks for the opted-in CI
+files to the Decisions API. Eligible runs wait for the selector and waiver
+planner before starting Restream and Verify API and MCP.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
 When the path plan selects native restream work on a same-repository PR, Luna
@@ -65,7 +67,9 @@ bounded diff hunks so Luna can distinguish Restream changes from other jobs.
 An uncertain decision, a selector failure, or missing patch evidence keeps
 the path plan. Build Web accepts an explicit waiver and still requires
 Restream Local Checks to succeed when it runs. `ci:full` and main pushes keep
-their existing Restream coverage.
+their existing Restream coverage. Direct worker, gateway, transport, native
+test, and shared dependency changes cannot waive Restream. The native CI
+contract tests run in Select Visual Evidence on every run.
 
 When the path plan selects the broad script suite, Luna can instead select
 the focused web source contracts in Verify API and MCP. The selector can read
@@ -73,7 +77,8 @@ bounded hunks from the baseline workflow, scope planner, and workflow
 definition tests. The job still runs
 the CI selection tests, API and MCP checks, and media relay package and
 Terraform checks. An uncertain or unavailable decision keeps the path plan.
-`ci:full` and main pushes retain the full script suite.
+`ci:full`, main pushes, and direct changes to scripts, workers, shared
+packages, backend code or broad-suite tests retain the full script suite.
 
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,

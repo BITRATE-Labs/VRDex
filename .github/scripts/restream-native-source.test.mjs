@@ -33,11 +33,13 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
 
 test('selected restream changes retain the full native gate and required job dependency', async () => {
   const workflow = (await read('.github/workflows/baseline-checks.yml')).replace(/\r\n/g, '\n');
+  const selection = workflow.split('  visual-selection:\n')[1].split('\n  ci-selector:')[0];
+  assert.match(selection, /name: Test selection and verification contracts\s+run: node --test [^\n]*\.github\/scripts\/restream-native\*\.test\.mjs/);
   const job = workflow.split('  restream-local-checks:\n')[1].split('\n  build-web:')[0];
   assert.match(job, /timeout-minutes: 20/);
   const steps = job.split('      - name: ').slice(1);
   const named = name => steps.find(step => step.startsWith(name + '\n'));
-  for (const name of ['Setup pnpm', 'Setup Node.js', 'Check native CI contracts', 'Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) {
+  for (const name of ['Setup pnpm', 'Setup Node.js', 'Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) {
     const step = named(name); assert.ok(step, name);
     assert.doesNotMatch(step, /continue-on-error/);
   }

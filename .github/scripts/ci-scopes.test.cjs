@@ -9,13 +9,22 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
   const plan = select(files, []);
   assert.equal(plan.restream, true);
   assert.equal(plan.browsers, false);
-  const waiveRestream = (coverage, skips) => waiveCoreCheck("restream-local", { selected: coverage.restream, full: coverage.full }, skips);
+  const waiveRestream = (coverage, skips) => waiveCoreCheck("restream-local", { selected: coverage.restream, full: coverage.full, eligible: coverage.restreamWaivable }, skips);
   assert.equal(waiveRestream(plan, ",storybook,restream-local,"), true);
   for (const skips of ["", ",storybook,", ",restream-local-extra,", "restream-local"]) {
     assert.equal(waiveRestream(plan, skips), false, skips);
   }
   assert.equal(waiveRestream(select(files, ["ci:full"]), ",restream-local,"), false);
   assert.equal(waiveRestream(select(["docs/readme.md"], []), ",restream-local,"), false);
+  for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
+    assert.equal(waiveRestream(select([path], []), ",restream-local,"), false, path);
+  }
+  for (const path of ["convex/schema.ts", "tests/scripts/event-rehearsal.test.mjs", "packages/media-relay/package.json", "workers/restream/Dockerfile"]) {
+    const coverage = select([path], []);
+    assert.equal(waiveCoreCheck("broad-script-contracts", { selected: coverage.scripts, full: coverage.full, eligible: coverage.scriptsWaivable }, ",broad-script-contracts,"), false, path);
+  }
+  const ciOnly = select([...files, "tests/scripts/workflow-definitions.test.ts"], []);
+  assert.equal(waiveCoreCheck("broad-script-contracts", { selected: ciOnly.scripts, full: ciOnly.full, eligible: ciOnly.scriptsWaivable }, ",broad-script-contracts,"), true);
 });
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {

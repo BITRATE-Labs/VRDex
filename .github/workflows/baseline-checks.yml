@@ -37,13 +37,15 @@ jobs:
       analytics: ${{ steps.selection.outputs.analytics }}
       scripts: ${{ steps.selection.outputs.scripts }}
       restream: ${{ steps.selection.outputs.restream }}
+      scriptsWaivable: ${{ steps.selection.outputs.scriptsWaivable }}
+      restreamWaivable: ${{ steps.selection.outputs.restreamWaivable }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Test selection and verification contracts
-        run: node --test scripts/candidate-preview-acceptance.test.mjs .github/scripts/ci-scopes.test.cjs .github/scripts/visual-ci.test.cjs
+        run: node --test scripts/candidate-preview-acceptance.test.mjs .github/scripts/ci-scopes.test.cjs .github/scripts/visual-ci.test.cjs .github/scripts/restream-native*.test.mjs
       - name: Select visual evidence
         id: selection
         env:
@@ -58,8 +60,8 @@ jobs:
       github.run_attempt == '1' &&
       github.event.pull_request.head.repo.fork == false &&
       needs.visual-selection.outputs.full == 'false' &&
-      (needs.visual-selection.outputs.restream == 'true' ||
-        needs.visual-selection.outputs.scripts == 'true' ||
+      ((needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
+        (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true') ||
         (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
     uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@acb380fab3fa9a0fadb3024a1d8fc7840060519c
     permissions:
@@ -85,7 +87,11 @@ jobs:
   browser-job-plan:
     name: Plan CI waivers
     needs: [visual-selection, ci-selector]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' && (needs.visual-selection.outputs.browsers == 'true' || needs.visual-selection.outputs.restream == 'true' || needs.visual-selection.outputs.scripts == 'true') }}
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' &&
+          (needs.visual-selection.outputs.browsers == 'true' ||
+           (needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
+           (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -106,6 +112,8 @@ jobs:
           NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
           RESTREAM: ${{ needs.visual-selection.outputs.restream }}
           SCRIPTS: ${{ needs.visual-selection.outputs.scripts }}
+          RESTREAM_WAIVABLE: ${{ needs.visual-selection.outputs.restreamWaivable }}
+          SCRIPTS_WAIVABLE: ${{ needs.visual-selection.outputs.scriptsWaivable }}
           FULL: ${{ needs.visual-selection.outputs.full }}
           LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
         run: |
@@ -119,8 +127,8 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, "jobs=" + JSON.stringify(selected) + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
           const full = process.env.FULL !== "false";
-          const restreamWaived = waiveCoreCheck("restream-local", { selected: process.env.RESTREAM === "true", full }, skips);
-          const scriptsWaived = waiveCoreCheck("broad-script-contracts", { selected: process.env.SCRIPTS === "true", full }, skips);
+          const restreamWaived = waiveCoreCheck("restream-local", { selected: process.env.RESTREAM === "true", full, eligible: process.env.RESTREAM_WAIVABLE === "true" }, skips);
+          const scriptsWaived = waiveCoreCheck("broad-script-contracts", { selected: process.env.SCRIPTS === "true", full, eligible: process.env.SCRIPTS_WAIVABLE === "true" }, skips);
           appendFileSync(process.env.GITHUB_OUTPUT, "restream-waived=" + restreamWaived + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "scripts-waived=" + scriptsWaived + "\n");
           NODE
@@ -415,9 +423,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-
-      - name: Check native CI contracts
-        run: node --test .github/scripts/restream-native*.test.mjs
 
       - name: Build hosted restream worker image
         if: steps.changes.outputs.enabled == 'true'

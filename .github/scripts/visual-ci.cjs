@@ -28,8 +28,8 @@ function evaluateVerification({ needs, artifacts }) {
       const skips = JSON.parse(plan.outputs.skips);
       if (typeof skips !== "string") throw new Error("Invalid core waivers");
       const full = outputs?.full !== "false";
-      const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full }, skips);
-      const scripts = waiveCoreCheck("broad-script-contracts", { selected: outputs?.scripts === "true", full }, skips);
+      const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full, eligible: outputs?.restreamWaivable === "true" }, skips);
+      const scripts = waiveCoreCheck("broad-script-contracts", { selected: outputs?.scripts === "true", full, eligible: outputs?.scriptsWaivable === "true" }, skips);
       if (String(restream) !== plan.outputs["restream-waived"] || String(scripts) !== plan.outputs["scripts-waived"]) {
         throw new Error("Inconsistent core waivers");
       }
