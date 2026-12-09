@@ -365,7 +365,9 @@ describe("optional browser and visual evidence contract", () => {
     const selector = workflow.jobs["ci-selector"];
     assert.ok(selector.if.includes("needs.visual-selection.outputs.restream == 'true'"));
     assert.ok(selector.if.includes("needs.visual-selection.outputs.full == 'false'"));
-    assert.deepEqual(JSON.parse(selector.with["patch-paths"]), [".github/workflows/baseline-checks.yml"]);
+    assert.deepEqual(JSON.parse(selector.with["patch-paths"]), [
+      ".github/workflows/baseline-checks.yml", ".github/scripts/ci-scopes.cjs", "tests/scripts/workflow-definitions.test.ts",
+    ]);
     assert.ok(JSON.parse(selector.with.checks)["restream-local"]);
     const restream = workflow.jobs["restream-local-checks"];
     assert.ok(restream.needs.includes("browser-job-plan"));

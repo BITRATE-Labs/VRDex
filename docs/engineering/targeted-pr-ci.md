@@ -68,7 +68,9 @@ Restream Local Checks to succeed when it runs. `ci:full` and main pushes keep
 their existing Restream coverage.
 
 When the path plan selects the broad script suite, Luna can instead select
-the focused web source contracts in Verify API and MCP. The job still runs
+the focused web source contracts in Verify API and MCP. The selector can read
+bounded hunks from the baseline workflow, scope planner, and workflow
+definition tests. The job still runs
 the CI selection tests, API and MCP checks, and media relay package and
 Terraform checks. An uncertain or unavailable decision keeps the path plan.
 `ci:full` and main pushes retain the full script suite.

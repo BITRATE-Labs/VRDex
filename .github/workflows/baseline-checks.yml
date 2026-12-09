@@ -65,7 +65,7 @@ jobs:
     permissions:
       contents: read
     with:
-      patch-paths: '[".github/workflows/baseline-checks.yml"]'
+      patch-paths: '[".github/workflows/baseline-checks.yml",".github/scripts/ci-scopes.cjs","tests/scripts/workflow-definitions.test.ts"]'
       checks: |
         {
           "storybook": "Builds and runs VRDex's Storybook component assertions and screenshots. Run for changes to components, shared presentation logic, fixtures, assets, Storybook or build configuration and screenshot baselines.",
@@ -77,7 +77,7 @@ jobs:
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
           "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
           "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
-          "broad-script-contracts": "Runs the full scripts suite beyond the focused web-source contracts. Keep it for changes to script behavior, release or deployment tooling, MCP client tooling, media or native transport, backend compatibility, fixtures, or shared dependencies those tests exercise. The focused suite still verifies workflow definitions, browser selection and capture guards, local migration and deployment boundaries, and API/MCP rollout readiness. Verify API and MCP still runs the separate selection and report tests, API and MCP checks, and media relay checks. Read baseline workflow hunks when present. Choose skip if the focused suite covers the only script contracts that the PR can affect, such as edits limited to Playwright selection and reporting."
+          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. Both sets cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
