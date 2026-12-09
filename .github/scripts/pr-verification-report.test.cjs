@@ -102,10 +102,16 @@ test("the report lists skipped flow specs while retaining the mutation data-flow
 
   const report = buildReport(input);
   assert.match(report, /All required checks and retained coverage passed/);
-  assert.match(report, /Mutation data flow \| PASSED/);
+  assert.match(report, /Mutation data flow \(Luna skipped 3 specs\) \| PASSED/);
   assert.match(report, /Luna skipped 3 mutation-backed flow specs/);
   assert.match(report, /home-timeline\.flow\.spec\.ts/);
   assert.doesNotMatch(report, /homepage-search\.flow\.spec\.ts/);
+  const selection = JSON.parse(report.match(/<!-- vrdex-test-selection:(\{.*?\}) -->/)[1]);
+  assert.deepEqual(selection.waivedFlowSpecs, [
+    "home-timeline-review.flow.spec.ts",
+    "home-timeline-time-regressions.flow.spec.ts",
+    "home-timeline.flow.spec.ts",
+  ]);
 });
 
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {

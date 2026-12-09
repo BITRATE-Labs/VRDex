@@ -153,8 +153,12 @@ function buildReport({
       }
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
-    const label = evaluation.visuals === false && evaluation.browsers === true
+    let label = evaluation.visuals === false && evaluation.browsers === true
       ? row.label.replace("screenshots", "assertions only") : row.label;
+    if (row.job === "playwright-data-flow" && evaluation.waivedFlowSpecs.length) {
+      const count = evaluation.waivedFlowSpecs.length;
+      label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
+    }
     let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
     if (artifact) {
       evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
@@ -169,6 +173,14 @@ function buildReport({
   const analyticsSelected = evaluation.jobs?.includes("playwright-public-smoke") &&
     needs["visual-selection"]?.outputs?.analytics === "true";
   const comparisonsSelected = evaluation.jobs?.some(job => COMPARISON_JOBS.has(job));
+  const recordedSelection = {
+    head: headSha,
+    browsers: evaluation.browsers,
+    visuals: evaluation.visuals,
+    jobs: evaluation.jobs,
+    full: needs["visual-selection"]?.outputs?.full === "true",
+    waivedFlowSpecs: evaluation.waivedFlowSpecs,
+  };
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });
   const baselineSection =
     baselines.length === 0
@@ -184,7 +196,7 @@ function buildReport({
 
   return [
     REPORT_MARKER,
-    `<!-- vrdex-test-selection:${JSON.stringify({ head: headSha, browsers: evaluation.browsers, visuals: evaluation.visuals, jobs: evaluation.jobs, full: needs["visual-selection"]?.outputs?.full === "true" })} -->`,
+    `<!-- vrdex-test-selection:${JSON.stringify(recordedSelection)} -->`,
     "## PR verification report",
     "",
     needsAttention
