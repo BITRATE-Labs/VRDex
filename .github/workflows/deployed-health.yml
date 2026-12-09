@@ -18,7 +18,7 @@ on:
           - production-smoke
           - hosted-mcp-smoke
       base_url:
-        description: Optional URL override for the selected target
+        description: Optional target URL override. Production Clerk and authenticated checks prefer VRDEX_PRODUCTION_SMOKE_BASE_URL.
         required: false
         type: string
       mcp_dcr:
@@ -265,7 +265,7 @@ jobs:
           set -euo pipefail
 
           PRODUCTION_BASE_URL="${DEPLOYMENT_STATUS_BASE_URL:-${PRODUCTION_BASE_URL_OVERRIDE:-${PRODUCTION_BASE_URL_VAR:-}}}"
-          PRODUCTION_CANONICAL_BASE_URL="${PRODUCTION_BASE_URL_OVERRIDE:-${PRODUCTION_BASE_URL_VAR:-}}"
+          PRODUCTION_CANONICAL_BASE_URL="${PRODUCTION_BASE_URL_VAR:-${PRODUCTION_BASE_URL_OVERRIDE:-}}"
 
           if [ -z "$PRODUCTION_BASE_URL" ]; then
             if [ "$PRODUCTION_AUTH_REQUESTED" = "true" ]; then
@@ -282,6 +282,12 @@ jobs:
               echo "Skipped because VRDEX_PRODUCTION_SMOKE_BASE_URL is not configured."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+
+          if [ -z "$PRODUCTION_CANONICAL_BASE_URL" ]; then
+            echo "::warning::Set VRDEX_PRODUCTION_SMOKE_BASE_URL to enable Clerk account-switch checks. Public route smoke will still run."
+          elif [ -n "$PRODUCTION_BASE_URL_OVERRIDE" ] && [ "$PRODUCTION_BASE_URL_OVERRIDE" != "$PRODUCTION_CANONICAL_BASE_URL" ]; then
+            echo "::warning::The base_url override applies to public routes. Clerk account-switch and optional authenticated smoke use VRDEX_PRODUCTION_SMOKE_BASE_URL."
           fi
 
           echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -316,6 +322,9 @@ jobs:
         id: smoke
         env:
           PLAYWRIGHT_BASE_URL: ${{ steps.gate.outputs.base_url }}
+          PLAYWRIGHT_CLERK_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
+          PLAYWRIGHT_SKIP_CLERK_SWITCH: ${{ steps.gate.outputs.canonical_base_url == '' }}
+          PLAYWRIGHT_SUGGESTION_PROFILE: ${{ vars.VRDEX_PRODUCTION_SMOKE_SUGGESTION_PROFILE }}
           PLAYWRIGHT_RECORD_VIDEO: "true"
           PLAYWRIGHT_SKIP_WEBSERVERS: "true"
         run: pnpm test:e2e:hosted:smoke
@@ -369,7 +378,7 @@ jobs:
         if: always() && steps.gate.outputs.enabled == 'true'
         env:
           AUTH_SMOKE_OUTCOME: ${{ steps.auth_smoke.outcome }}
-          PRODUCTION_AUTH_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
+          CANONICAL_BASE_URL: ${{ steps.gate.outputs.canonical_base_url }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           PRODUCTION_BASE_URL: ${{ steps.gate.outputs.base_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -382,9 +391,11 @@ jobs:
 
           Target: ${PRODUCTION_BASE_URL}
 
+          Clerk account-switch target: ${CANONICAL_BASE_URL:-not configured (check skipped)}
+
           Authenticated account smoke: ${AUTH_SMOKE_OUTCOME:-skipped}
 
-          Authenticated account target: ${PRODUCTION_AUTH_BASE_URL:-not configured}
+          Authenticated account target: ${CANONICAL_BASE_URL:-not configured}
 
           Captured flow:
           - hosted public route smoke checks
