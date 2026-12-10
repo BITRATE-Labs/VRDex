@@ -38,6 +38,7 @@ jobs:
       scripts: ${{ steps.selection.outputs.scripts }}
       restream: ${{ steps.selection.outputs.restream }}
       scriptsWaivable: ${{ steps.selection.outputs.scriptsWaivable }}
+      scriptNarrowable: ${{ steps.selection.outputs.scriptNarrowable }}
       restreamWaivable: ${{ steps.selection.outputs.restreamWaivable }}
     steps:
       - name: Checkout
@@ -61,9 +62,9 @@ jobs:
       github.event.pull_request.head.repo.fork == false &&
       needs.visual-selection.outputs.full == 'false' &&
       ((needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
-        (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true') ||
+        (needs.visual-selection.outputs.scripts == 'true' && (needs.visual-selection.outputs.scriptsWaivable == 'true' || needs.visual-selection.outputs.scriptNarrowable != '[]')) ||
         (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
-    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@acb380fab3fa9a0fadb3024a1d8fc7840060519c
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
     permissions:
       contents: read
     with:
@@ -79,7 +80,11 @@ jobs:
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
           "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
           "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
-          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. Both sets cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
+          "scripts-broadcasting": "Script tests for VRDex event broadcasting, source switching, stream timing, audio and video markers, encoder behavior, and Restream transport. Run if a change could affect these inputs or their fixtures and proof tooling.",
+          "scripts-playback-media": "Script tests for playback, relay media delivery, buffering, encoded media fixtures, and recovery. Run if a change could affect playback, relay processes, watcher media, or their shared fixtures.",
+          "scripts-mcp-integrations": "Script tests for the VRDex MCP integration, client setup and compatibility, OAuth, smoke helpers, and connection diagnostics. Run if a change could affect MCP clients, shared contracts, configuration, or credentials.",
+          "scripts-build-deploy": "Script tests for staging and preview setup, Convex tooling and environment targeting. Run if a change could affect deployment tooling, environment settings, build inputs, or runtime bootstrap.",
+          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. The focused suite and CI selection tests still cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
@@ -91,7 +96,7 @@ jobs:
       ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' &&
           (needs.visual-selection.outputs.browsers == 'true' ||
            (needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
-           (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true')) }}
+           (needs.visual-selection.outputs.scripts == 'true' && (needs.visual-selection.outputs.scriptsWaivable == 'true' || needs.visual-selection.outputs.scriptNarrowable != '[]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -183,11 +188,7 @@ jobs:
 
   verify-api-mcp:
     name: Verify API and MCP
-    needs: [visual-selection, browser-job-plan]
-    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
-    env:
-      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
-    # Match the supported Ubuntu release used in the browser/media jobs.
+    needs: visual-selection
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -213,6 +214,55 @@ jobs:
       - name: Run API contract verification
         run: pnpm verify:api-contracts
 
+      - name: Run MCP package verification
+        run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix
+      - name: Verify web source contracts
+        run: pnpm test:scripts:web
+
+      - name: Setup Terraform for relay mocks
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Validate media relay with mock providers
+        env:
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "false"
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          terraform -chdir=infra/terraform/media-relay init -backend=false
+          terraform -chdir=infra/terraform/media-relay validate
+          terraform -chdir=infra/terraform/media-relay test
+
+  verify-script-contracts:
+    name: Verify Media and Script Contracts
+    needs: [visual-selection, browser-job-plan]
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
+    outputs:
+      broad-scripts-result: ${{ steps.broad-contracts.outcome }}
+      skipped-script-tests: ${{ steps.broad-contracts.outputs.skipped }}
+    env:
+      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Install script media test prerequisites
         timeout-minutes: 6
         run: |
@@ -231,37 +281,22 @@ jobs:
           fi
           sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
-
-      - name: Run MCP package verification
-        run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix
-      - name: Verify web source contracts
-        if: env.RUN_BROAD_SCRIPTS != 'true'
-        run: pnpm test:scripts:web
-
-      - name: Verify affected script contracts
-        if: env.RUN_BROAD_SCRIPTS == 'true'
-        run: pnpm test:scripts
+          ffprobe -version
 
       - name: Verify media relay package
         run: |
           pnpm --filter @vrdex/media-relay typecheck
           pnpm --filter @vrdex/media-relay test
 
-      - name: Setup Terraform for relay mocks
-        uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: 1.10.5
-          terraform_wrapper: false
-
-      - name: Validate media relay with mock providers
+      - name: Verify affected script contracts
+        id: broad-contracts
+        if: env.RUN_BROAD_SCRIPTS == 'true'
         env:
-          TF_IN_AUTOMATION: "true"
-          TF_INPUT: "false"
-          AWS_EC2_METADATA_DISABLED: "true"
+          SCRIPT_AREAS: ${{ needs.visual-selection.outputs.scriptNarrowable }}
+          LUNA_SKIPS: ${{ needs.browser-job-plan.result == 'success' && needs.browser-job-plan.outputs.skips || '""' }}
         run: |
-          terraform -chdir=infra/terraform/media-relay init -backend=false
-          terraform -chdir=infra/terraform/media-relay validate
-          terraform -chdir=infra/terraform/media-relay test
+          node scripts/guard-main-worktree.mjs
+          node .github/scripts/run-script-contracts.cjs
 
   typecheck-web:
     name: Typecheck Web
@@ -590,7 +625,7 @@ jobs:
   deploy-convex-production:
     name: Deploy Convex Production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build-web]
+    needs: [build-web, verify-script-contracts]
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -917,7 +952,7 @@ jobs:
     # Upper bound for the reusable manual-report jobs; its PR build/test jobs
     # explicitly restrict their own tokens to read-only.
     if: github.event_name == 'pull_request' && needs.visual-selection.outputs.browsers == 'true' && github.event.pull_request.head.repo.fork == false && contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-hosted-data-flow')
-    needs: [build-web, visual-selection]
+    needs: [build-web, visual-selection, verify-script-contracts]
     permissions:
       contents: read
       issues: write
@@ -1404,6 +1439,7 @@ jobs:
       - lint-web
       - verify-docs
       - verify-api-mcp
+      - verify-script-contracts
       - typecheck-web
       - typecheck-backend
       - verify-backend-local

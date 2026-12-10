@@ -309,9 +309,10 @@ describe("optional browser and visual evidence contract", () => {
       }
     }
     assert.equal(workflow.jobs["deploy-convex-production"].if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    assert.deepEqual(workflow.jobs["deploy-convex-production"].needs, ["build-web"]);
+    assert.deepEqual(workflow.jobs["deploy-convex-production"].needs, ["build-web", "verify-script-contracts"]);
     assert.ok(workflow.jobs["playwright-hosted-data-flow"].if.includes("head.repo.fork == false"));
     const candidate = workflow.jobs["playwright-hosted-data-flow"];
+    assert.ok(candidate.needs.includes("verify-script-contracts"));
     assert.equal(candidate.uses, "./.github/workflows/vercel-preview-deploy.yml");
     assert.equal(candidate.with.head_sha, "${{ github.event.pull_request.head.sha }}");
     assert.equal(candidate.with.browser_acceptance, true);
@@ -453,20 +454,21 @@ describe("optional browser and visual evidence contract", () => {
         assert.ok(subset.split(" ").includes(`tests/scripts/${file}`), file);
       }
     }
-    const steps = workflow.jobs["verify-api-mcp"].steps;
-    const scriptsJob = workflow.jobs["verify-api-mcp"];
-    const selector = workflow.jobs["ci-selector"];
-    assert.ok(selector.if.includes("needs.visual-selection.outputs.scripts == 'true'"));
-    assert.ok(JSON.parse(selector.with.checks)["broad-script-contracts"]);
-    assert.ok(scriptsJob.needs.includes("browser-job-plan"));
-    assert.equal(scriptsJob.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
-    assert.equal(scriptsJob.env.RUN_BROAD_SCRIPTS, "${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}");
-    const cheap = steps.find((step: { name?: string }) => step.name === "Verify web source contracts");
-    const full = steps.find((step: { name?: string }) => step.name === "Verify affected script contracts");
-    assert.equal(cheap.if, "env.RUN_BROAD_SCRIPTS != 'true'");
-    assert.equal(cheap.run, "pnpm test:scripts:web");
-    assert.equal(full.if, "env.RUN_BROAD_SCRIPTS == 'true'");
-    assert.equal(full.run, "pnpm test:scripts");
+    const api = workflow.jobs["verify-api-mcp"];
+    const broad = workflow.jobs["verify-script-contracts"];
+    const checks = JSON.parse(workflow.jobs["ci-selector"].with.checks);
+    const { SCRIPT_TEST_AREAS } = createRequire(import.meta.url)("../../.github/scripts/ci-scopes.cjs");
+    assert.ok(checks["broad-script-contracts"]);
+    assert.deepEqual(Object.keys(checks).filter(id => id.startsWith("scripts-")).sort(), Object.keys(SCRIPT_TEST_AREAS).sort());
+    assert.equal(api.needs, "visual-selection");
+    assert.equal(api.steps.find((step: { name?: string }) => step.name === "Verify web source contracts").run, "pnpm test:scripts:web");
+    assert.deepEqual(broad.needs, ["visual-selection", "browser-job-plan"]);
+    assert.equal(broad.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+    assert.equal(broad.env.RUN_BROAD_SCRIPTS, "${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}");
+    assert.equal(broad.outputs["broad-scripts-result"], "${{ steps.broad-contracts.outcome }}");
+    assert.equal(broad.steps.find((step: { id?: string }) => step.id === "broad-contracts").if, "env.RUN_BROAD_SCRIPTS == 'true'");
+    assert.ok(workflow.jobs["pr-verification-report"].needs.includes("verify-script-contracts"));
+    assert.ok(!workflow.jobs["build-web"].needs.includes("verify-script-contracts"));
     assert.equal(workflow.env.CONVEX_LOCAL_BACKEND_VERSION, workflow.jobs["verify-backend-local"].env.CONVEX_LOCAL_BACKEND_VERSION);
   });
 
@@ -493,13 +495,15 @@ describe("optional browser and visual evidence contract", () => {
 it("baseline runs credential-free relay package and Terraform mock verification", () => {
   const workflow = parseYaml(readFileSync(".github/workflows/baseline-checks.yml","utf8"));
   const steps = workflow.jobs["verify-api-mcp"].steps;
+  const mediaSteps = workflow.jobs["verify-script-contracts"].steps;
+  const mediaCommands = mediaSteps.map((step: {run?: string}) => step.run ?? "").join("\n");
   const commands = steps.map((step: {run?: string}) => step.run ?? "").join("\n");
-  assert.match(commands,/pnpm --filter @vrdex\/media-relay typecheck/);
-  assert.match(commands,/pnpm --filter @vrdex\/media-relay test/);
+  assert.match(mediaCommands,/pnpm --filter @vrdex\/media-relay typecheck/);
+  assert.match(mediaCommands,/pnpm --filter @vrdex\/media-relay test/);
   assert.match(commands,/terraform -chdir=infra\/terraform\/media-relay init -backend=false/);
   assert.match(commands,/terraform -chdir=infra\/terraform\/media-relay validate/);
   assert.match(commands,/terraform -chdir=infra\/terraform\/media-relay test/);
-  assert.doesNotMatch(JSON.stringify(steps),/configure-aws-credentials|secrets\.|terraform[^\n]*(?: apply| plan )/);
+  assert.doesNotMatch(JSON.stringify([...steps, ...mediaSteps]),/configure-aws-credentials|secrets\.|terraform[^\n]*(?: apply| plan )/);
   assert.equal(workflow.permissions.contents,"read");
   assert.match(readFileSync("infra/terraform/media-relay/tests/relay.tftest.hcl","utf8"),/mock_provider "aws"/);
 });

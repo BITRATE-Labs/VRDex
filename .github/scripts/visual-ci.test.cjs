@@ -16,11 +16,12 @@ test("an unselected broadcast rehearsal needs a successful selector but no nativ
   input.needs["browser-job-plan"].outputs.jobs = input.needs["visual-selection"].outputs.jobs;
   assert.match(evaluateVerification(input).errors.join(" "), /broadcast-native-acceptance.*artifact/);
 });
-const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
+const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 const comparisons = ["playwright-image-diff", "storybook-image-diff"];
 function fixture({ browsers = false, visuals = false } = {}) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
+  needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success" };
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", scriptsWaivable: "true", restreamWaivable: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
@@ -46,7 +47,7 @@ test("PR labels select three modes, with visuals implying browsers", () => {
 });
 
 test("default runs require core checks and expect all browsers and Storybook build to skip", () => {
-  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [], scriptsWaived: false });
+  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [], waivedScriptTests: [], scriptsWaived: false });
   for (const job of [...coreJobs, "visual-selection"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const input = fixture(); input.needs[job].result = result;

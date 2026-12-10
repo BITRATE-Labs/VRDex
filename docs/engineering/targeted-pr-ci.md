@@ -2,8 +2,8 @@
 
 Small changes should run the checks that cover the affected behavior. This reduces
 runner work and merge time together. The complete suite remains available through
-`ci:full`. This implementation keeps the existing build and production-release
-dependencies; it does not start builds earlier or add runner parallelism.
+`ci:full`. Verify Media and Script Contracts can run alongside Build Web. The
+PR verification report and the production Convex deploy still wait for it.
 
 The repository CI-label owner creates `ci:full` once. To recreate it, use
 `gh label create ci:full --color 5319e7 --description "Complete PR acceptance suite"`.
@@ -39,7 +39,8 @@ The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
 selected for its runtime, shared dependencies and CI changes. Main retains both.
 
-Labeled browser runs can make one call to the commit-pinned shared CI selector.
+Labeled browser runs can make one call to the shared CI selector at `v1`. The selector maintainers can advance that tag
+to newer compatible releases. GitHub logs the resolved commit in each run.
 Luna can narrow the broad fallback for the Storybook group, the public preview
 and image comparison group, or public smoke. Changes under `apps/web/`,
 `convex/`, shared `packages/`, CI `scripts/`, and direct CI or analytics
@@ -53,11 +54,12 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/acb380fab3fa9a0fadb3024a1d8fc7840060519c/.github/workflows/select-ci.yml)
+The [versioned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/v1/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
 context file, check descriptions, and bounded diff hunks for the opted-in CI
 files to the Decisions API. Eligible runs wait for the selector and waiver
-planner before starting Restream and Verify API and MCP.
+planner before starting Restream Local Checks and Verify Media and Script
+Contracts.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
 When the path plan selects native restream work on a same-repository PR, Luna
@@ -71,17 +73,31 @@ their existing Restream coverage. Direct worker, gateway, transport, native
 test, and shared dependency changes cannot waive Restream. The native CI
 contract tests run in Select Visual Evidence on every run.
 
-When the path plan selects the broad script suite, Luna can instead select
-the focused web source contracts in Verify API and MCP. The selector can read
-bounded hunks from the baseline workflow, scope planner, and workflow
-definition tests. The job still runs
-the CI selection tests, API and MCP checks, and media relay package and
-Terraform checks. An uncertain or unavailable decision keeps the path plan.
+Verify API and MCP runs the focused web source contracts, API and MCP checks,
+and Terraform relay mocks. Verify Media and Script Contracts installs FFmpeg
+and runs the media relay package tests on every baseline run. It also runs the
+broad script suite when selected. Build Web can run in parallel with this job.
+The PR verification report, hosted candidate preview, and production Convex
+deploy still require it.
+
+Luna can waive the broad script suite on eligible PRs. It can read bounded hunks from
+the baseline workflow, scope planner, and workflow definition tests. An
+uncertain or unavailable decision keeps the path plan.
 The broad suite remains required for `ci:full`, main pushes, and direct
 changes to scripts, workers, shared packages, backend code, infrastructure,
 or broad-suite tests and fixtures. Under `.github/`, only baseline selection
 and reporting files can use
 the focused suite. Other workflow and automation changes keep full coverage.
+
+The same call can narrow the broad script suite across Broadcasting, Playback &
+Media Delivery, MCP & Integrations, and Build & Deploy. The script area mapping in
+`.github/scripts/script-test-areas.json` lists eligible test files. A file skips only when Luna explicitly skips every assigned area and
+the changed paths allow those skips. New or unmapped tests run. Direct test
+changes keep all areas assigned to that test, and shared or unmapped inputs
+retain full coverage. Native Restream, image promotion, the focused CI
+contracts, and the separate media relay package tests keep their existing
+rules. Main pushes, full runs, forks, retries, and unavailable decisions keep
+the path plan. The PR report lists the script test files actually omitted.
 
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
