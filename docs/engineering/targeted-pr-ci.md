@@ -77,7 +77,8 @@ Verify API and MCP runs the focused web source contracts, API and MCP checks,
 and Terraform relay mocks. Verify Media and Script Contracts installs FFmpeg
 and runs the media relay package tests on every baseline run. It also runs the
 broad script suite when selected. Build Web can run in parallel with this job.
-The PR verification report and production Convex deploy still require it.
+The PR verification report, hosted candidate preview, and production Convex
+deploy still require it.
 
 Luna can waive the broad script suite on eligible PRs. It can read bounded hunks from
 the baseline workflow, scope planner, and workflow definition tests. An

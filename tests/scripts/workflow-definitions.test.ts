@@ -312,6 +312,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.deepEqual(workflow.jobs["deploy-convex-production"].needs, ["build-web", "verify-script-contracts"]);
     assert.ok(workflow.jobs["playwright-hosted-data-flow"].if.includes("head.repo.fork == false"));
     const candidate = workflow.jobs["playwright-hosted-data-flow"];
+    assert.ok(candidate.needs.includes("verify-script-contracts"));
     assert.equal(candidate.uses, "./.github/workflows/vercel-preview-deploy.yml");
     assert.equal(candidate.with.head_sha, "${{ github.event.pull_request.head.sha }}");
     assert.equal(candidate.with.browser_acceptance, true);
