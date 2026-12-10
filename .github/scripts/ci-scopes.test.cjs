@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
@@ -31,10 +31,21 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
     "tests/native/event-media-timing.test.mjs",
   ]) {
     const coverage = select([...files, path], []);
-    assert.equal(waiveCoreCheck("broad-script-contracts", { selected: coverage.scripts, full: coverage.full, eligible: coverage.scriptsWaivable }, ",broad-script-contracts,"), false, path);
+    assert.equal(waiveScriptContracts({ selected: coverage.scripts, full: coverage.full, eligible: coverage.scriptsWaivable },
+      coverage.scriptNarrowable, ",broad-script-contracts,scripts-broadcasting,scripts-playback-media,scripts-mcp-integrations,scripts-build-deploy,"), false, path);
   }
   const ciOnly = select([...files, "tests/scripts/workflow-definitions.test.ts"], []);
-  assert.equal(waiveCoreCheck("broad-script-contracts", { selected: ciOnly.scripts, full: ciOnly.full, eligible: ciOnly.scriptsWaivable }, ",broad-script-contracts,"), true);
+  const scriptCoverage = { selected: ciOnly.scripts, full: ciOnly.full, eligible: ciOnly.scriptsWaivable };
+  const skipsWithoutDeploy = ",broad-script-contracts,scripts-broadcasting,scripts-playback-media,scripts-mcp-integrations,";
+  assert.equal(waiveScriptContracts(scriptCoverage, ciOnly.scriptNarrowable, skipsWithoutDeploy), false);
+  const allSkips = skipsWithoutDeploy + "scripts-build-deploy,";
+  assert.equal(waiveScriptContracts(scriptCoverage, ciOnly.scriptNarrowable, allSkips), true);
+  assert.equal(waiveScriptContracts(scriptCoverage, ciOnly.scriptNarrowable.filter(area => area !== "scripts-build-deploy"), allSkips), false);
+  const mixed = select(["apps/web/src/components/example.tsx", ...files], []);
+  const mixedScriptCoverage = { selected: mixed.scripts, full: mixed.full, eligible: mixed.scriptsWaivable };
+  assert.deepEqual(mixed.scriptNarrowable, []);
+  assert.equal(waiveScriptContracts(mixedScriptCoverage, mixed.scriptNarrowable, skipsWithoutDeploy), false);
+  assert.equal(waiveScriptContracts(mixedScriptCoverage, mixed.scriptNarrowable, allSkips), true);
 });
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {

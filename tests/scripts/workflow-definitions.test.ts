@@ -308,8 +308,16 @@ describe("optional browser and visual evidence contract", () => {
         assert.equal((workflow.jobs[name].needs ?? []).includes("visual-selection"), ["verify-api-mcp", "restream-local-checks"].includes(name), name);
       }
     }
-    assert.equal(workflow.jobs["deploy-convex-production"].if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    assert.deepEqual(workflow.jobs["deploy-convex-production"].needs, ["build-web", "verify-script-contracts"]);
+    const productionDeploy = workflow.jobs["deploy-convex-production"];
+    assert.deepEqual(productionDeploy.needs, ["build-web", "verify-script-contracts"]);
+    assert.equal(
+      productionDeploy.if.replace(/\s+/g, " ").trim(),
+      [
+        "${{ !cancelled() && !failure()",
+        "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        ...productionDeploy.needs.map((job: string) => `needs.${job}.result == 'success'`),
+      ].join(" && ") + " }}",
+    );
     assert.ok(workflow.jobs["playwright-hosted-data-flow"].if.includes("head.repo.fork == false"));
     const candidate = workflow.jobs["playwright-hosted-data-flow"];
     assert.ok(candidate.needs.includes("verify-script-contracts"));

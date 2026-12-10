@@ -119,12 +119,13 @@ jobs:
           SCRIPTS: ${{ needs.visual-selection.outputs.scripts }}
           RESTREAM_WAIVABLE: ${{ needs.visual-selection.outputs.restreamWaivable }}
           SCRIPTS_WAIVABLE: ${{ needs.visual-selection.outputs.scriptsWaivable }}
+          SCRIPT_NARROWABLE: ${{ needs.visual-selection.outputs.scriptNarrowable }}
           FULL: ${{ needs.visual-selection.outputs.full }}
           LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
-          const { selectBrowserJobs, waiveCoreCheck } = require("./.github/scripts/ci-scopes.cjs");
+          const { selectBrowserJobs, waiveCoreCheck, waiveScriptContracts } = require("./.github/scripts/ci-scopes.cjs");
           const jobs = JSON.parse(process.env.JOBS);
           const narrowable = JSON.parse(process.env.NARROWABLE);
           const skips = process.env.LUNA_SKIPS;
@@ -133,7 +134,8 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
           const full = process.env.FULL !== "false";
           const restreamWaived = waiveCoreCheck("restream-local", { selected: process.env.RESTREAM === "true", full, eligible: process.env.RESTREAM_WAIVABLE === "true" }, skips);
-          const scriptsWaived = waiveCoreCheck("broad-script-contracts", { selected: process.env.SCRIPTS === "true", full, eligible: process.env.SCRIPTS_WAIVABLE === "true" }, skips);
+          const scriptCoverage = { selected: process.env.SCRIPTS === "true", full, eligible: process.env.SCRIPTS_WAIVABLE === "true" };
+          const scriptsWaived = waiveScriptContracts(scriptCoverage, JSON.parse(process.env.SCRIPT_NARROWABLE || "[]"), skips);
           appendFileSync(process.env.GITHUB_OUTPUT, "restream-waived=" + restreamWaived + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "scripts-waived=" + scriptsWaived + "\n");
           NODE
@@ -624,7 +626,12 @@ jobs:
 
   deploy-convex-production:
     name: Deploy Convex Production
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # PR-only waiver jobs skip on main. Require the deployment prerequisites explicitly.
+    if: >-
+      ${{ !cancelled() && !failure() &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.build-web.result == 'success' &&
+          needs.verify-script-contracts.result == 'success' }}
     needs: [build-web, verify-script-contracts]
     runs-on: ubuntu-latest
     timeout-minutes: 20

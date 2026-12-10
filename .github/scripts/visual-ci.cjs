@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, selectScriptTests, waiveCoreCheck } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, selectScriptTests, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -31,7 +31,8 @@ function evaluateVerification({ needs, artifacts }) {
       if (typeof skips !== "string") throw new Error("Invalid core waivers");
       const full = outputs?.full !== "false";
       const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full, eligible: outputs?.restreamWaivable === "true" }, skips);
-      const scripts = waiveCoreCheck("broad-script-contracts", { selected: outputs?.scripts === "true", full, eligible: outputs?.scriptsWaivable === "true" }, skips);
+      const scriptCoverage = { selected: outputs?.scripts === "true", full, eligible: outputs?.scriptsWaivable === "true" };
+      const scripts = waiveScriptContracts(scriptCoverage, JSON.parse(outputs?.scriptNarrowable || "[]"), skips);
       if (String(restream) !== plan.outputs["restream-waived"] || String(scripts) !== plan.outputs["scripts-waived"]) {
         throw new Error("Inconsistent core waivers");
       }

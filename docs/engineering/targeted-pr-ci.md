@@ -80,7 +80,9 @@ broad script suite when selected. Build Web can run in parallel with this job.
 The PR verification report, hosted candidate preview, and production Convex
 deploy still require it.
 
-Luna can waive the broad script suite on eligible PRs. It can read bounded hunks from
+Luna can waive the broad script suite on eligible PRs. The waiver requires an
+explicit skip for every script area. Whole-suite eligibility still uses the
+existing path rules. Luna can read bounded hunks from
 the baseline workflow, scope planner, and workflow definition tests. An
 uncertain or unavailable decision keeps the path plan.
 The broad suite remains required for `ci:full`, main pushes, and direct
