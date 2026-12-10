@@ -624,7 +624,12 @@ jobs:
 
   deploy-convex-production:
     name: Deploy Convex Production
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # PR-only waiver jobs skip on main. Require the deployment prerequisites explicitly.
+    if: >-
+      ${{ !cancelled() && !failure() &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.build-web.result == 'success' &&
+          needs.verify-script-contracts.result == 'success' }}
     needs: [build-web, verify-script-contracts]
     runs-on: ubuntu-latest
     timeout-minutes: 20
