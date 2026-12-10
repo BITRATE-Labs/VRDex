@@ -84,6 +84,10 @@ function evaluateVerification({ needs, artifacts }) {
       if (needs[job]?.result !== "skipped") errors.push(`${job} must skip when waived by Luna.`);
     } else requireSuccess(job);
   }
+  if (validSelection) {
+    if (outputs.scripts === "true" && !scriptsWaived) requireSuccess("verify-script-contracts");
+    else requireSkip("verify-script-contracts", "broad script contracts");
+  }
   if (validSelection) for (const job of OPTIONAL_JOBS) {
     if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");
     else requireSkip(job, "relevant changes");

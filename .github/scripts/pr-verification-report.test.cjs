@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { LEGACY_MARKERS, REPORT_MARKER, buildReport, updatePrVerificationReport } = require("./pr-verification-report.cjs");
-const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
+const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 function fixture(browsers = true, visuals = true) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
@@ -133,9 +133,11 @@ test("an explicit script waiver selects the focused lane and still requires Veri
   const plan = input.needs["browser-job-plan"];
   plan.outputs.skips = JSON.stringify(",broad-script-contracts,");
   plan.outputs["scripts-waived"] = "true";
+  input.needs["verify-script-contracts"].result = "skipped";
   const report = buildReport(input);
   assert.match(report, /Broad script contracts: SKIPPED BY LUNA\. Focused web source contracts selected/);
-  assert.match(report, /API and MCP \(focused script suite\) \| PASSED/);
+  assert.match(report, /API and MCP \| PASSED/);
+  assert.match(report, /Media and broad script contracts \| SKIPPED BY LUNA/);
   assert.match(report, /"scriptsWaived":true/);
   input.needs["verify-api-mcp"].result = "skipped";
   assert.match(buildReport(input), /verify-api-mcp must succeed/);

@@ -79,7 +79,7 @@ jobs:
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
           "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
           "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
-          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. Both sets cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
+          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. The focused suite and CI selection tests still cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
@@ -183,11 +183,7 @@ jobs:
 
   verify-api-mcp:
     name: Verify API and MCP
-    needs: [visual-selection, browser-job-plan]
-    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
-    env:
-      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
-    # Match the supported Ubuntu release used in the browser/media jobs.
+    needs: visual-selection
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -213,34 +209,10 @@ jobs:
       - name: Run API contract verification
         run: pnpm verify:api-contracts
 
-      - name: Install script media test prerequisites
-        timeout-minutes: 6
-        run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          fetch_ffmpeg() {
-            sudo timeout -k 5s 125s bash -ec '
-              apt-get -o Acquire::Languages=none update
-              apt-get install --download-only --no-install-recommends --yes ffmpeg
-            '
-          }
-          if ! fetch_ffmpeg; then
-            # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
-            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
-              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
-          fi
-          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
-          ffmpeg -version
-
       - name: Run MCP package verification
         run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix
       - name: Verify web source contracts
-        if: env.RUN_BROAD_SCRIPTS != 'true'
         run: pnpm test:scripts:web
-
-      - name: Verify affected script contracts
-        if: env.RUN_BROAD_SCRIPTS == 'true'
-        run: pnpm test:scripts
 
       - name: Verify media relay package
         run: |
@@ -262,6 +234,56 @@ jobs:
           terraform -chdir=infra/terraform/media-relay init -backend=false
           terraform -chdir=infra/terraform/media-relay validate
           terraform -chdir=infra/terraform/media-relay test
+
+  verify-script-contracts:
+    name: Verify Media and Script Contracts
+    needs: [visual-selection, browser-job-plan]
+    if: >-
+      ${{ !cancelled() &&
+          needs.visual-selection.result == 'success' &&
+          needs.visual-selection.outputs.scripts == 'true' &&
+          (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install script media test prerequisites
+        timeout-minutes: 6
+        run: |
+          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+          fetch_ffmpeg() {
+            sudo timeout -k 5s 125s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! fetch_ffmpeg; then
+            # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
+          fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Verify affected script contracts
+        run: pnpm test:scripts
 
   typecheck-web:
     name: Typecheck Web
@@ -590,7 +612,7 @@ jobs:
   deploy-convex-production:
     name: Deploy Convex Production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build-web]
+    needs: [build-web, verify-script-contracts]
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -1404,6 +1426,7 @@ jobs:
       - lint-web
       - verify-docs
       - verify-api-mcp
+      - verify-script-contracts
       - typecheck-web
       - typecheck-backend
       - verify-backend-local

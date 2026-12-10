@@ -16,7 +16,7 @@ test("an unselected broadcast rehearsal needs a successful selector but no nativ
   input.needs["browser-job-plan"].outputs.jobs = input.needs["visual-selection"].outputs.jobs;
   assert.match(evaluateVerification(input).errors.join(" "), /broadcast-native-acceptance.*artifact/);
 });
-const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
+const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 const comparisons = ["playwright-image-diff", "storybook-image-diff"];
 function fixture({ browsers = false, visuals = false } = {}) {

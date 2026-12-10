@@ -3,25 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
 
-test('API and MCP verification installs FFmpeg before full script coverage', async () => {
+test('FFmpeg setup and the broad script suite run in the same separate job', async () => {
  const workflow = parse(await readFile('.github/workflows/baseline-checks.yml', 'utf8'));
- const steps = workflow.jobs['verify-api-mcp'].steps;
+ const steps = workflow.jobs['verify-script-contracts'].steps;
  const install = steps.findIndex(step => step.name === 'Install script media test prerequisites');
- const verify = steps.findIndex(step => step.name === 'Run MCP package verification');
- assert.ok(install >= 0 && install < verify, 'FFmpeg must be installed before MCP verification');
- const mediaSetup = steps[install];
- assert.equal(mediaSetup['timeout-minutes'], 6);
- assert.match(mediaSetup.run, /sudo "\$\(command -v node\)" \.github\/scripts\/configure-ubuntu-mirror\.mjs/);
- assert.match(mediaSetup.run, /sudo timeout -k 5s 125s bash -ec/);
- assert.match(mediaSetup.run, /apt-get[^\n]* update/);
- assert.match(mediaSetup.run, /apt-get install --download-only --no-install-recommends --yes ffmpeg/);
- assert.match(mediaSetup.run, /if ! fetch_ffmpeg; then[\s\S]*https:\/\/security\.ubuntu\.com\/ubuntu\/[\s\S]*\n\s+fetch_ffmpeg\nfi/);
- assert.match(mediaSetup.run, /sudo apt-get install --no-download --no-install-recommends --yes ffmpeg\nffmpeg -version/);
- assert.equal(steps[verify].run, 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
  const scripts = steps.findIndex(step => step.name === 'Verify affected script contracts');
- assert.ok(scripts > verify);
+ assert.ok(install >= 0 && install < scripts);
+ const mediaSetup = steps[install];
+ assert.match(mediaSetup.run, /apt-get install --download-only --no-install-recommends --yes ffmpeg/);
+ assert.match(mediaSetup.run, /sudo apt-get install --no-download --no-install-recommends --yes ffmpeg\nffmpeg -version\nffprobe -version/);
  assert.equal(steps[scripts].run, 'pnpm test:scripts');
- assert.equal(steps[scripts].if, "env.RUN_BROAD_SCRIPTS == 'true'");
+ const apiSteps = workflow.jobs['verify-api-mcp'].steps;
+ assert.ok(apiSteps.every(step => !step.run?.includes('ffmpeg')));
+ const verify = apiSteps.find(step => step.name === 'Run MCP package verification');
+ assert.equal(verify.run, 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
 });
 test('media CI configures HTTPS mirrors without weakening package verification', async () => {
  const workflow = parse(await readFile('.github/workflows/baseline-checks.yml', 'utf8'));

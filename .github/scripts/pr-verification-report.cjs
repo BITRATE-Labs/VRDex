@@ -17,6 +17,7 @@ const REPORT_ROWS = [
   { job: "lint-web", label: "Web lint" },
   { job: "verify-docs", label: "Docs" },
   { job: "verify-api-mcp", label: "API and MCP" },
+  { job: "verify-script-contracts", label: "Media and broad script contracts" },
   { job: "typecheck-web", label: "Web types and unit tests" },
   { job: "typecheck-backend", label: "Backend types and unit tests" },
   { job: "verify-backend-local", label: "Backend bootstrap" },
@@ -150,6 +151,10 @@ function buildReport({
     if (evaluation.waived.includes(row.job) && result === "skipped") {
       return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
     }
+    if (row.job === "verify-script-contracts" && result === "skipped") {
+      if (evaluation.scriptsWaived) return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
+      if (needs["visual-selection"]?.outputs?.scripts === "false") return `| ${row.label} | NOT SELECTED | Not requested |`;
+    }
     if (expected === false && job.result === "skipped") {
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
@@ -159,7 +164,6 @@ function buildReport({
       const count = evaluation.waivedFlowSpecs.length;
       label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
     }
-    if (row.job === "verify-api-mcp" && evaluation.scriptsWaived) label += " (focused script suite)";
     let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
     if (artifact) {
       evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;

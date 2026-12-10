@@ -80,6 +80,7 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   assert.equal(full.flowPattern, ".*");
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
+  needs["verify-script-contracts"] = { result: "success" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   const artifacts = full.jobs.map(name => ({ name, expired: false }));
@@ -111,6 +112,7 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const coverage = select(["apps/web/src/lib/timeline/plan-actions.ts"], ["ci:visuals"]);
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
+  needs["verify-script-contracts"] = { result: coverage.scripts ? "success" : "skipped" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   const artifacts = coverage.jobs.map(name => ({ name, expired: false }));

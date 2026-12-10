@@ -39,7 +39,8 @@ The broad script-test invocation is selected for
 script, workflow, backend, package or worker changes. Native restream work is
 selected for its runtime, shared dependencies and CI changes. Main retains both.
 
-Labeled browser runs can make one call to the commit-pinned shared CI selector.
+Labeled browser runs can make one call to the shared CI selector at `v1`. The selector maintainers can advance that tag
+to newer compatible releases. GitHub logs the resolved commit in each run.
 Luna can narrow the broad fallback for the Storybook group, the public preview
 and image comparison group, or public smoke. Changes under `apps/web/`,
 `convex/`, shared `packages/`, CI `scripts/`, and direct CI or analytics
@@ -57,7 +58,8 @@ The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/v1/.
 limits the selector job to two minutes and sends changed paths, the base-branch
 context file, check descriptions, and bounded diff hunks for the opted-in CI
 files to the Decisions API. Eligible runs wait for the selector and waiver
-planner before starting Restream and Verify API and MCP.
+planner before starting Restream Local Checks and Verify Media and Script
+Contracts.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
 
 When the path plan selects native restream work on a same-repository PR, Luna
@@ -71,12 +73,15 @@ their existing Restream coverage. Direct worker, gateway, transport, native
 test, and shared dependency changes cannot waive Restream. The native CI
 contract tests run in Select Visual Evidence on every run.
 
-When the path plan selects the broad script suite, Luna can instead select
-the focused web source contracts in Verify API and MCP. The selector can read
-bounded hunks from the baseline workflow, scope planner, and workflow
-definition tests. The job still runs
-the CI selection tests, API and MCP checks, and media relay package and
-Terraform checks. An uncertain or unavailable decision keeps the path plan.
+Verify API and MCP runs the focused web source contracts, API and MCP checks,
+and media relay package and Terraform checks. The separate Verify Media and
+Script Contracts job installs FFmpeg and runs the broad script suite in
+parallel with Build Web. Its result still gates the PR verification report
+whenever selected and the production Convex deploy on main.
+
+Luna can waive the broad job on eligible PRs. It can read bounded hunks from
+the baseline workflow, scope planner, and workflow definition tests. An
+uncertain or unavailable decision keeps the path plan.
 The broad suite remains required for `ci:full`, main pushes, and direct
 changes to scripts, workers, shared packages, backend code, infrastructure,
 or broad-suite tests and fixtures. Under `.github/`, only baseline selection
