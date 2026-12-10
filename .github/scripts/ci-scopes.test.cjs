@@ -41,6 +41,11 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
   const allSkips = skipsWithoutDeploy + "scripts-build-deploy,";
   assert.equal(waiveScriptContracts(scriptCoverage, ciOnly.scriptNarrowable, allSkips), true);
   assert.equal(waiveScriptContracts(scriptCoverage, ciOnly.scriptNarrowable.filter(area => area !== "scripts-build-deploy"), allSkips), false);
+  const mixed = select(["apps/web/src/components/example.tsx", ...files], []);
+  const mixedScriptCoverage = { selected: mixed.scripts, full: mixed.full, eligible: mixed.scriptsWaivable };
+  assert.deepEqual(mixed.scriptNarrowable, []);
+  assert.equal(waiveScriptContracts(mixedScriptCoverage, mixed.scriptNarrowable, skipsWithoutDeploy), false);
+  assert.equal(waiveScriptContracts(mixedScriptCoverage, mixed.scriptNarrowable, allSkips), true);
 });
 
 test("a small timeline fix selects its flows and requested images without unrelated suites", () => {

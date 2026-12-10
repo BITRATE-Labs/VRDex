@@ -197,7 +197,8 @@ function waiveCoreCheck(id, { selected, full, eligible }, skipList = "") {
 function waiveScriptContracts(coverage, narrowable, skipList) {
   return waiveCoreCheck("broad-script-contracts", coverage, skipList) &&
     Array.isArray(narrowable) &&
-    Object.keys(SCRIPT_TEST_AREAS).every(area => narrowable.includes(area) && skipList.includes(`,${area},`));
+    Object.keys(SCRIPT_TEST_AREAS).every(area => (!narrowable.length || narrowable.includes(area)) &&
+      skipList.includes(`,${area},`));
 }
 
 function selectSkippedFiles(areas, narrowable, skipList) {
