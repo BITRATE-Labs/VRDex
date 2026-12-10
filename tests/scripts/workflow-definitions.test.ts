@@ -456,7 +456,10 @@ describe("optional browser and visual evidence contract", () => {
     }
     const api = workflow.jobs["verify-api-mcp"];
     const broad = workflow.jobs["verify-script-contracts"];
-    assert.ok(JSON.parse(workflow.jobs["ci-selector"].with.checks)["broad-script-contracts"]);
+    const checks = JSON.parse(workflow.jobs["ci-selector"].with.checks);
+    const { SCRIPT_TEST_AREAS } = createRequire(import.meta.url)("../../.github/scripts/ci-scopes.cjs");
+    assert.ok(checks["broad-script-contracts"]);
+    assert.deepEqual(Object.keys(checks).filter(id => id.startsWith("scripts-")).sort(), Object.keys(SCRIPT_TEST_AREAS).sort());
     assert.equal(api.needs, "visual-selection");
     assert.equal(api.steps.find((step: { name?: string }) => step.name === "Verify web source contracts").run, "pnpm test:scripts:web");
     assert.deepEqual(broad.needs, ["visual-selection", "browser-job-plan"]);

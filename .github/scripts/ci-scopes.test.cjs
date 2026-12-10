@@ -303,3 +303,46 @@ test("all four script areas run unless every assigned area is eligible and expli
   assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-playback-media"));
   assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-broadcasting"));
 });
+
+test("the narrowed script runner rejects incomplete discovery and reports only its actual omissions", () => {
+  const directory = mkdtempSync(join(tmpdir(), "vrdex-script-runner-"));
+  const preload = join(directory, "probe.cjs");
+  const output = join(directory, "output");
+  try {
+    writeFileSync(preload, String.raw`
+const fs = require("node:fs");
+const glob = fs.globSync;
+if (process.env.PROBE_MISSING) {
+  fs.globSync = (...args) => glob(...args).filter(file =>
+    file.replaceAll("\\", "/") !== "tests/scripts/restream-image.test.mjs");
+}
+require("node:child_process").spawnSync = (_command, args) => {
+  console.log(JSON.stringify(args.slice(3)));
+  return { status: 7 };
+};
+`);
+    const run = extra => spawnSync(process.execPath, ["--require", preload, ".github/scripts/run-script-contracts.cjs"], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
+        LUNA_SKIPS: '",scripts-playback-media,"', ...extra },
+    });
+    const incomplete = run({ PROBE_MISSING: "1" });
+    assert.equal(incomplete.status, 1);
+    assert.match(incomplete.stderr, /Script test discovery missed tracked or area-mapped files/);
+    assert.ok(!existsSync(output));
+
+    const complete = run({ PROBE_MISSING: "" });
+    assert.equal(complete.status, 7);
+    const selected = JSON.parse(complete.stdout.trim().split(/\r?\n/).at(-1));
+    assert.ok(selected.includes("tests/scripts/restream-image.test.mjs"));
+    assert.ok(selected.includes("tests/scripts/media-relay-proof.test.ts"));
+    const omitted = JSON.parse(readFileSync(output, "utf8").trim().slice("skipped=".length));
+    assert.deepEqual(omitted, [
+      "tests/scripts/mobile-media-spike-client.test.ts",
+      "tests/scripts/playwright-audio-backend.test.ts",
+    ]);
+    assert.ok(omitted.every(file => !selected.includes(file)));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

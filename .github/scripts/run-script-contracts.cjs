@@ -1,8 +1,8 @@
 "use strict";
 
-const { spawnSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const { appendFileSync, globSync } = require("node:fs");
-const { selectScriptTests } = require("./ci-scopes.cjs");
+const { SCRIPT_TEST_AREAS, selectScriptTests } = require("./ci-scopes.cjs");
 
 let skipped = [];
 try {
@@ -16,6 +16,14 @@ const skippedFiles = new Set(skipped);
 const files = globSync(patterns).map(file => file.replaceAll("\\", "/")).sort();
 const selected = files.filter(file => !skippedFiles.has(file));
 const omitted = files.filter(file => skippedFiles.has(file));
+if (omitted.length) {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "tests/scripts"], { encoding: "utf8" })
+    .split("\0").filter(file => /^tests\/scripts\/(?:.+\.test\.ts|[^/]+\.test\.mjs)$/.test(file));
+  const discovered = new Set(files);
+  if (!tracked.length || [...tracked, ...Object.values(SCRIPT_TEST_AREAS).flat()].some(file => !discovered.has(file))) {
+    throw new Error("Script test discovery missed tracked or area-mapped files.");
+  }
+}
 if (process.env.GITHUB_OUTPUT) {
   appendFileSync(process.env.GITHUB_OUTPUT, `skipped=${JSON.stringify(omitted)}\n`);
 }
