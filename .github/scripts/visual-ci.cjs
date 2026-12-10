@@ -85,9 +85,12 @@ function evaluateVerification({ needs, artifacts }) {
     } else requireSuccess(job);
   }
   if (validSelection && needs["verify-script-contracts"]?.result === "success") {
-    const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
-    if (needs["verify-script-contracts"].outputs?.["broad-scripts-result"] !== expected) {
-      errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
+    const result = needs["verify-script-contracts"].outputs?.["broad-scripts-result"];
+    if (result === "success") {
+      scriptsWaived = false;
+    } else {
+      const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
+      if (result !== expected) errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
     }
   }
   if (validSelection) for (const job of OPTIONAL_JOBS) {

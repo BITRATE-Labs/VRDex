@@ -2,8 +2,8 @@
 
 Small changes should run the checks that cover the affected behavior. This reduces
 runner work and merge time together. The complete suite remains available through
-`ci:full`. This implementation keeps the existing build and production-release
-dependencies; it does not start builds earlier or add runner parallelism.
+`ci:full`. Verify Media and Script Contracts can run alongside Build Web. The
+PR verification report and the production Convex deploy still wait for it.
 
 The repository CI-label owner creates `ci:full` once. To recreate it, use
 `gh label create ci:full --color 5319e7 --description "Complete PR acceptance suite"`.
@@ -54,7 +54,7 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/v1/.github/workflows/select-ci.yml)
+The [versioned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/v1/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
 context file, check descriptions, and bounded diff hunks for the opted-in CI
 files to the Decisions API. Eligible runs wait for the selector and waiver

@@ -140,6 +140,11 @@ test("an explicit script waiver selects the focused lane and still requires Veri
   assert.match(report, /API and MCP \| PASSED/);
   assert.match(report, /Media and script contracts \| PASSED/);
   assert.match(report, /"scriptsWaived":true/);
+  input.needs["verify-script-contracts"].outputs["broad-scripts-result"] = "success";
+  const retained = buildReport(input);
+  assert.match(retained, /All required checks and selected coverage passed/);
+  assert.match(retained, /"scriptsWaived":false/);
+  input.needs["verify-script-contracts"].outputs["broad-scripts-result"] = "skipped";
   input.needs["verify-api-mcp"].result = "skipped";
   assert.match(buildReport(input), /verify-api-mcp must succeed/);
   input.needs["verify-api-mcp"].result = "success";

@@ -460,7 +460,7 @@ remain in use.
 Linux tests execute the helper against disposable missing, empty, unterminated and
 repeated mirror lists, including preservation of existing fallbacks.
 
-Default PR CI runs lint, types, unit tests, docs, API/MCP checks, backend bootstrap and the web build. Broad script contracts and native restream work run for relevant changes or `ci:full`; main retains both. Build and production-release dependencies are unchanged.
+Default PR CI runs lint, types, unit tests, docs, API/MCP checks, media relay tests, backend bootstrap, and the web build. Verify Media and Script Contracts runs alongside Build Web and adds the broad script suite when selected. Native Restream and broad script coverage remain required for relevant changes, `ci:full`, and main pushes.
 
 | Labels when a normal PR run starts | Browser assertions | Review screenshots and image comparisons |
 | --- | --- | --- |
@@ -475,7 +475,7 @@ The selector snapshots changed paths and labels. Timeline changes select home/ti
 
 Selected candidate preview acceptance requires a same-repository PR and nonempty passing browser/backend evidence, including full commit and both Convex URLs. It never uses shared staging as PR evidence. Forks do not receive private browser credentials and cannot claim this acceptance. See [candidate preview acceptance](../deployment/vercel-preview.md).
 
-Only selected jobs run. Storybook is not built for an unrelated timeline fix. Auth and media steps inside the data-flow job are selected independently; its ordinary flow invocation receives a quoted filename pattern. Main pushes skip PR-only browser jobs; production deployment controls remain unchanged.
+Only selected jobs run. Storybook is not built for an unrelated timeline fix. Auth and media steps inside the data-flow job are selected independently; its ordinary flow invocation receives a quoted filename pattern. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
 
 The local data-flow job allows 70 minutes when it runs the full serial flow suite and composed-media acceptance together. Other selections have 45 minutes. A run of the combined suite reached the 45-minute limit after the serial flows and the first four playback tests passed.
 
