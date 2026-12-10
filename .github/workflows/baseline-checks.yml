@@ -63,7 +63,7 @@ jobs:
       ((needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
         (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true') ||
         (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
-    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@acb380fab3fa9a0fadb3024a1d8fc7840060519c
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
     permissions:
       contents: read
     with:

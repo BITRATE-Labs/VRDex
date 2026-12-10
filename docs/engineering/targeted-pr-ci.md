@@ -53,7 +53,7 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/acb380fab3fa9a0fadb3024a1d8fc7840060519c/.github/workflows/select-ci.yml)
+The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/v1/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
 context file, check descriptions, and bounded diff hunks for the opted-in CI
 files to the Decisions API. Eligible runs wait for the selector and waiver
