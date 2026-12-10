@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, selectScriptTests, waiveCoreCheck } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -23,6 +23,8 @@ function evaluateVerification({ needs, artifacts }) {
   const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
   let restreamWaived = false;
   let scriptsWaived = false;
+  let scriptSkips = "";
+  let waivedScriptTests = [];
   if (plan?.result === "success") {
     try {
       const skips = JSON.parse(plan.outputs.skips);
@@ -35,6 +37,7 @@ function evaluateVerification({ needs, artifacts }) {
       }
       restreamWaived = restream;
       scriptsWaived = scripts;
+      scriptSkips = skips;
     } catch {
       errors.push("Restream or broad script waiver is missing, invalid or inconsistent.");
     }
@@ -88,6 +91,17 @@ function evaluateVerification({ needs, artifacts }) {
     const result = needs["verify-script-contracts"].outputs?.["broad-scripts-result"];
     if (result === "success") {
       scriptsWaived = false;
+      try {
+        const actual = JSON.parse(needs["verify-script-contracts"].outputs["skipped-script-tests"] ?? (outputs.scriptNarrowable === undefined ? "[]" : ""));
+        const eligible = outputs.full === "false" && outputs.scripts === "true" ? JSON.parse(outputs.scriptNarrowable || "[]") : [];
+        const allowed = selectScriptTests(eligible, scriptSkips);
+        if (!Array.isArray(actual) || !actual.every(file => allowed.includes(file)) || new Set(actual).size !== actual.length) {
+          throw new Error("Invalid script coverage");
+        }
+        waivedScriptTests = actual;
+      } catch {
+        errors.push("Script test exclusions do not match the authorized area skips.");
+      }
     } else {
       const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
       if (result !== expected) errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
@@ -105,6 +119,7 @@ function evaluateVerification({ needs, artifacts }) {
       ...(restreamWaived ? ["restream-local-checks"] : []),
     ],
     waivedFlowSpecs: validSelection ? waivedFlowSpecs : [],
+    waivedScriptTests,
     scriptsWaived,
   };
 }

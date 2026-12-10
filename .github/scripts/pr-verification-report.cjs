@@ -181,6 +181,7 @@ function buildReport({
     jobs: evaluation.jobs,
     full: needs["visual-selection"]?.outputs?.full === "true",
     waivedFlowSpecs: evaluation.waivedFlowSpecs,
+    waivedScriptTests: evaluation.waivedScriptTests,
     restreamWaived: evaluation.waived.includes("restream-local-checks"),
     scriptsWaived: evaluation.scriptsWaived,
   };
@@ -204,7 +205,7 @@ function buildReport({
     "",
     needsAttention
       ? "One or more reported checks need attention."
-      : evaluation.waived.length || evaluation.waivedFlowSpecs.length || evaluation.scriptsWaived
+      : evaluation.waived.length || evaluation.waivedFlowSpecs.length || evaluation.waivedScriptTests.length || evaluation.scriptsWaived
         ? "All required checks and retained coverage passed. Luna skipped some coverage."
         : "All required checks and selected coverage passed.",
     "",
@@ -218,6 +219,14 @@ function buildReport({
     `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" && !evaluation.waived.includes("restream-local-checks") ? "yes" : "no"}.`,
     `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
+    ...(evaluation.waivedScriptTests.length ? [
+      "",
+      `<details><summary>Luna skipped ${evaluation.waivedScriptTests.length} script test ${evaluation.waivedScriptTests.length === 1 ? "file" : "files"}</summary>`,
+      "",
+      ...evaluation.waivedScriptTests.map(file => `- \`${file}\``),
+      "",
+      "</details>",
+    ] : []),
     ...(evaluation.waivedFlowSpecs.length ? [
       "",
       `<details><summary>Luna skipped ${evaluation.waivedFlowSpecs.length} mutation-backed flow specs</summary>`,

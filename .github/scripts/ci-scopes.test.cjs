@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
@@ -80,7 +80,7 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   assert.equal(full.flowPattern, ".*");
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
-  needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success" };
+  needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   const artifacts = full.jobs.map(name => ({ name, expired: false }));
@@ -112,7 +112,7 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const { CORE_JOBS, evaluateVerification } = require("./visual-ci.cjs");
   const coverage = select(["apps/web/src/lib/timeline/plan-actions.ts"], ["ci:visuals"]);
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
-  needs["verify-script-contracts"].outputs = { "broad-scripts-result": coverage.scripts ? "success" : "skipped" };
+  needs["verify-script-contracts"].outputs = { "broad-scripts-result": coverage.scripts ? "success" : "skipped", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   const artifacts = coverage.jobs.map(name => ({ name, expired: false }));
@@ -273,4 +273,33 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   ]) {
     assert.deepEqual(selectFlowSpecs(protectedPlan, all), { pattern: protectedPlan.flowPattern, skipped: [] });
   }
+});
+
+test("all four script areas run unless every assigned area is eligible and explicitly skipped", () => {
+  const areas = Object.keys(SCRIPT_TEST_AREAS);
+  assert.equal(areas.length, 4);
+  const allSkips = `,${areas.join(",")},`;
+  const combined = "tests/scripts/media-relay-proof.test.ts";
+  const marker = "tests/scripts/event-marker-clock.test.mjs";
+  const mcp = "tests/scripts/mcp-client-matrix.test.ts";
+  const deploy = "tests/scripts/convex-target.test.ts";
+  const allWaived = selectScriptTests(areas, allSkips);
+  for (const file of [combined, marker, mcp, deploy]) assert.ok(allWaived.includes(file), file);
+  for (const file of allWaived) assert.ok(existsSync(file), file);
+  assert.ok(!allWaived.includes("tests/scripts/restream-image.test.mjs"));
+  assert.ok(!allWaived.includes("tests/scripts/workflow-definitions.test.ts"));
+  assert.ok(!selectScriptTests(areas, ",scripts-broadcasting,").includes(combined));
+  assert.deepEqual(selectScriptTests(areas, ["scripts-broadcasting"]), []);
+  assert.deepEqual(selectScriptTests(null, allSkips), []);
+
+  const mcpPR = ["packages/vrdex-mcp/src/stdio.ts"];
+  const eligible = select(mcpPR, []).scriptNarrowable;
+  assert.ok(!eligible.includes("scripts-mcp-integrations"));
+  assert.ok(!selectScriptTests(eligible, allSkips).includes(mcp));
+  assert.ok(selectScriptTests(eligible, allSkips).includes(combined));
+  assert.deepEqual(select(mcpPR, ["ci:full"]).scriptNarrowable, []);
+  assert.deepEqual(select([...mcpPR, "pnpm-lock.yaml"], []).scriptNarrowable, []);
+  assert.deepEqual(select([...mcpPR, ".github/scripts/script-test-areas.json"], []).scriptNarrowable, []);
+  assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-playback-media"));
+  assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-broadcasting"));
 });

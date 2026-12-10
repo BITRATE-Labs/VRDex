@@ -1,5 +1,6 @@
 "use strict";
 
+const SCRIPT_TEST_AREAS = require("./script-test-areas.json");
 const restreamPackageFiles = new Set(require("../../workers/restream/packaging-manifest.json"));
 const focusedCiWiring = new Set([
   ".github/workflows/baseline-checks.yml",
@@ -81,13 +82,37 @@ const SURFACES = [
     storybook: true },
 ];
 
+function narrowableScriptAreas(files) {
+  if (!files.length) return [];
+  const retained = new Set();
+  for (const file of files) {
+    if (/(?:^|\/)(?:package\.json|pnpm-(?:lock|workspace)\.yaml)$/.test(file)) return [];
+    const directTestAreas = Object.keys(SCRIPT_TEST_AREAS).filter(area => SCRIPT_TEST_AREAS[area].includes(file));
+    if (directTestAreas.length) {
+      directTestAreas.forEach(area => retained.add(area));
+    } else if (/^packages\/vrdex-mcp\//.test(file)) {
+      retained.add("scripts-mcp-integrations");
+    } else if (/^(?:workers\/restream\/|packages\/media-relay\/)/.test(file)) {
+      retained.add("scripts-broadcasting");
+      retained.add("scripts-playback-media");
+      retained.add("scripts-build-deploy");
+    } else if (!focusedCiWiring.has(file) && !focusedScriptWaiverInputs.includes(file) && !file.endsWith(".md")) {
+      // Shared or unmapped inputs can affect any script area.
+      return [];
+    }
+  }
+  return Object.keys(SCRIPT_TEST_AREAS).filter(area => !retained.has(area));
+}
+
 function coreCoverage(files, full) {
   const tooling = file => (!file.includes("/") && !file.endsWith(".md")) || file.startsWith("scripts/");
   const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror))/;
   const broadScriptInputs = /^(?:\.github\/|scripts\/|workers\/|packages\/|convex\/|infra\/|tests\/(?:backend|fixtures|native|scripts)\/)/;
   const hasNativeInputs = files.some(file => tooling(file) || nativeInputs.test(file) || restreamPackageFiles.has(file));
+  const scripts = full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file));
   return {
-    scripts: full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file)),
+    scripts,
+    scriptNarrowable: scripts && !full ? narrowableScriptAreas(files) : [],
     restream: full || hasNativeInputs || files.some(file => file.startsWith(".github/")),
     restreamWaivable: !full && !hasNativeInputs,
     scriptsWaivable: !full && !files.some(file => tooling(file) ||
@@ -162,26 +187,35 @@ function selectBrowserJobs({ jobs, narrowable }, skipList = "") {
 }
 
 function validSkipList(skipList) {
-  return /^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) && skipList.trim() === skipList;
+  return typeof skipList === "string" && /^,(?:[a-z][a-z0-9_-]*,)+$/.test(skipList) && skipList.trim() === skipList;
 }
 
 function waiveCoreCheck(id, { selected, full, eligible }, skipList = "") {
   return selected && !full && eligible && validSkipList(skipList) && skipList.includes(`,${id},`);
 }
 
-function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
-  if (flowPattern !== ".*" || !validSkipList(skipList)) return { pattern: flowPattern, skipped: [] };
+function selectSkippedFiles(areas, narrowable, skipList) {
+  if (!Array.isArray(narrowable) || !narrowable.every(area => Object.hasOwn(areas, area)) || !validSkipList(skipList)) return [];
   const retained = new Set();
   const candidates = new Set();
-  for (const [area, specs] of Object.entries(FLOW_AREA_SPECS)) {
-    const files = narrowable.includes(area) && skipList.includes(`,${area},`) ? candidates : retained;
-    for (const spec of specs) files.add(spec);
+  for (const [area, files] of Object.entries(areas)) {
+    const selected = narrowable.includes(area) && skipList.includes(`,${area},`) ? candidates : retained;
+    for (const file of files) selected.add(file);
   }
-  const skipped = [...candidates].filter(spec => !retained.has(spec)).sort();
+  return [...candidates].filter(file => !retained.has(file)).sort();
+}
+
+function selectScriptTests(narrowable, skipList) {
+  return selectSkippedFiles(SCRIPT_TEST_AREAS, narrowable, skipList);
+}
+
+function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
+  const flowAreas = narrowable.filter(area => Object.hasOwn(FLOW_AREA_SPECS, area));
+  const skipped = flowPattern === ".*" ? selectSkippedFiles(FLOW_AREA_SPECS, flowAreas, skipList) : [];
   // Playwright matches file filters against absolute paths. Exclude exact basenames only.
   const names = skipped.map(spec => spec.replaceAll(".", "\\.")).join("|");
   const pattern = skipped.length ? `^(?!(?:.*[/\\\\])?(?:${names})$).*` : flowPattern;
   return { pattern, skipped };
 }
 
-module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };
+module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };

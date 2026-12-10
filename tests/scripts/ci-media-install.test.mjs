@@ -15,7 +15,7 @@ test('FFmpeg setup and the broad script suite run in the same separate job', asy
  const mediaSetup = steps[install];
  assert.match(mediaSetup.run, /apt-get install --download-only --no-install-recommends --yes ffmpeg/);
  assert.match(mediaSetup.run, /sudo apt-get install --no-download --no-install-recommends --yes ffmpeg\nffmpeg -version\nffprobe -version/);
- assert.equal(steps[scripts].run, 'pnpm test:scripts');
+ assert.match(steps[scripts].run, /node scripts\/guard-main-worktree\.mjs\nnode \.github\/scripts\/run-script-contracts\.cjs/);
  const apiSteps = workflow.jobs['verify-api-mcp'].steps;
  assert.ok(apiSteps.every(step => !step.run?.includes('ffmpeg')));
  const verify = apiSteps.find(step => step.name === 'Run MCP package verification');

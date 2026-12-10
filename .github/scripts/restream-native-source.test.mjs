@@ -67,7 +67,7 @@ test('selected restream changes retain the full native gate and required job dep
   assert.match(named('Build hosted restream worker image'), /docker build -f workers\/restream\/Dockerfile -t vrdex-restream-worker:ci \./);
   assert.match(workflow.split('  build-web:')[1].split('    steps:')[0], /- restream-local-checks/);
   assert.match(workflow, /run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix/);
-  assert.match(workflow.split('  verify-script-contracts:')[1].split('  typecheck-web:')[0], /name: Verify affected script contracts\s+id: broad-contracts\s+if: env.RUN_BROAD_SCRIPTS == 'true'\s+run: pnpm test:scripts/);
+  assert.match(workflow.split('  verify-script-contracts:')[1].split('  typecheck-web:')[0], /name: Verify affected script contracts\s+id: broad-contracts\s+if: env.RUN_BROAD_SCRIPTS == 'true'[\s\S]*?node \.github\/scripts\/run-script-contracts\.cjs/);
   for (const name of ['Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) assert.match(named(name), /if: steps.changes.outputs.enabled == 'true'/);
 });
 

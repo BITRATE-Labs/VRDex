@@ -210,3 +210,17 @@ test("publisher preserves run snapshots when browser or visual selection changes
     assert.deepEqual(result.failures, []);
   }
 });
+
+test("the PR report records actual script exclusions and rejects extra ones", () => {
+  const input = fixture(false, false);
+  input.needs["visual-selection"].outputs.scriptNarrowable = '["scripts-broadcasting"]';
+  input.needs["browser-job-plan"].outputs.skips = '",scripts-broadcasting,"';
+  const outputs = input.needs["verify-script-contracts"].outputs;
+  assert.match(buildReport(input), /Script test exclusions do not match the authorized area skips/);
+  outputs["skipped-script-tests"] = '["tests/scripts/event-marker-clock.test.mjs"]';
+  assert.match(buildReport(input), /Luna skipped 1 script test file/);
+  outputs["skipped-script-tests"] = '["tests/scripts/media-relay-proof.test.ts"]';
+  assert.match(buildReport(input), /Script test exclusions do not match the authorized area skips/);
+  outputs["skipped-script-tests"] = "[]";
+  assert.match(buildReport(input), /All required checks and selected coverage passed/);
+});

@@ -89,6 +89,16 @@ or broad-suite tests and fixtures. Under `.github/`, only baseline selection
 and reporting files can use
 the focused suite. Other workflow and automation changes keep full coverage.
 
+The same call can narrow the broad script suite across Broadcasting, Playback &
+Media Delivery, MCP & Integrations, and Build & Deploy. The script area mapping in
+`.github/scripts/script-test-areas.json` lists eligible test files. A file skips only when Luna explicitly skips every assigned area and
+the changed paths allow those skips. New or unmapped tests run. Direct test
+changes keep all areas assigned to that test, and shared or unmapped inputs
+retain full coverage. Native Restream, image promotion, the focused CI
+contracts, and the separate media relay package tests keep their existing
+rules. Main pushes, full runs, forks, retries, and unavailable decisions keep
+the path plan. The PR report lists the script test files actually omitted.
+
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
 and Broadcasting & Playback. A spec skips only when Luna explicitly skips

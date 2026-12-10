@@ -38,6 +38,7 @@ jobs:
       scripts: ${{ steps.selection.outputs.scripts }}
       restream: ${{ steps.selection.outputs.restream }}
       scriptsWaivable: ${{ steps.selection.outputs.scriptsWaivable }}
+      scriptNarrowable: ${{ steps.selection.outputs.scriptNarrowable }}
       restreamWaivable: ${{ steps.selection.outputs.restreamWaivable }}
     steps:
       - name: Checkout
@@ -61,7 +62,7 @@ jobs:
       github.event.pull_request.head.repo.fork == false &&
       needs.visual-selection.outputs.full == 'false' &&
       ((needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
-        (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true') ||
+        (needs.visual-selection.outputs.scripts == 'true' && (needs.visual-selection.outputs.scriptsWaivable == 'true' || needs.visual-selection.outputs.scriptNarrowable != '[]')) ||
         (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
     uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
     permissions:
@@ -79,6 +80,10 @@ jobs:
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
           "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
           "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
+          "scripts-broadcasting": "Script tests for VRDex event broadcasting, source switching, stream timing, audio and video markers, encoder behavior, and Restream transport. Run if a change could affect these inputs or their fixtures and proof tooling.",
+          "scripts-playback-media": "Script tests for playback, relay media delivery, buffering, encoded media fixtures, and recovery. Run if a change could affect playback, relay processes, watcher media, or their shared fixtures.",
+          "scripts-mcp-integrations": "Script tests for the VRDex MCP integration, client setup and compatibility, OAuth, smoke helpers, and connection diagnostics. Run if a change could affect MCP clients, shared contracts, configuration, or credentials.",
+          "scripts-build-deploy": "Script tests for staging and preview setup, Convex tooling and environment targeting. Run if a change could affect deployment tooling, environment settings, build inputs, or runtime bootstrap.",
           "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. The focused suite and CI selection tests still cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
         }
     secrets:
@@ -91,7 +96,7 @@ jobs:
       ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' &&
           (needs.visual-selection.outputs.browsers == 'true' ||
            (needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
-           (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true')) }}
+           (needs.visual-selection.outputs.scripts == 'true' && (needs.visual-selection.outputs.scriptsWaivable == 'true' || needs.visual-selection.outputs.scriptNarrowable != '[]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -236,6 +241,7 @@ jobs:
     if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
     outputs:
       broad-scripts-result: ${{ steps.broad-contracts.outcome }}
+      skipped-script-tests: ${{ steps.broad-contracts.outputs.skipped }}
     env:
       RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
     runs-on: ubuntu-24.04
@@ -285,7 +291,12 @@ jobs:
       - name: Verify affected script contracts
         id: broad-contracts
         if: env.RUN_BROAD_SCRIPTS == 'true'
-        run: pnpm test:scripts
+        env:
+          SCRIPT_AREAS: ${{ needs.visual-selection.outputs.scriptNarrowable }}
+          LUNA_SKIPS: ${{ needs.browser-job-plan.result == 'success' && needs.browser-job-plan.outputs.skips || '""' }}
+        run: |
+          node scripts/guard-main-worktree.mjs
+          node .github/scripts/run-script-contracts.cjs
 
   typecheck-web:
     name: Typecheck Web
