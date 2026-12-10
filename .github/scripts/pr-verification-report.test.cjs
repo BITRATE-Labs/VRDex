@@ -132,8 +132,13 @@ test("the report names a whole Restream job waiver even without browser coverage
 test("an explicit script waiver selects the focused lane and still requires Verify API and MCP", () => {
   const input = fixture(false, false);
   const plan = input.needs["browser-job-plan"];
-  plan.outputs.skips = JSON.stringify(",broad-script-contracts,");
+  const areas = Object.keys(require("./ci-scopes.cjs").SCRIPT_TEST_AREAS);
+  input.needs["visual-selection"].outputs.scriptNarrowable = JSON.stringify(areas);
+  input.needs["verify-script-contracts"].outputs["skipped-script-tests"] = "[]";
   plan.outputs["scripts-waived"] = "true";
+  plan.outputs.skips = JSON.stringify(",broad-script-contracts,scripts-broadcasting,scripts-playback-media,scripts-mcp-integrations,");
+  assert.match(buildReport(input), /broad script waiver is missing, invalid or inconsistent/);
+  plan.outputs.skips = JSON.stringify(`,broad-script-contracts,${areas.join(",")},`);
   input.needs["verify-script-contracts"].outputs["broad-scripts-result"] = "skipped";
   const report = buildReport(input);
   assert.match(report, /Broad script contracts: SKIPPED BY LUNA\. Focused web source contracts selected/);

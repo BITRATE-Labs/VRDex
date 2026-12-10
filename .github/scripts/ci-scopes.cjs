@@ -194,6 +194,12 @@ function waiveCoreCheck(id, { selected, full, eligible }, skipList = "") {
   return selected && !full && eligible && validSkipList(skipList) && skipList.includes(`,${id},`);
 }
 
+function waiveScriptContracts(coverage, narrowable, skipList) {
+  return waiveCoreCheck("broad-script-contracts", coverage, skipList) &&
+    Array.isArray(narrowable) &&
+    Object.keys(SCRIPT_TEST_AREAS).every(area => narrowable.includes(area) && skipList.includes(`,${area},`));
+}
+
 function selectSkippedFiles(areas, narrowable, skipList) {
   if (!Array.isArray(narrowable) || !narrowable.every(area => Object.hasOwn(areas, area)) || !validSkipList(skipList)) return [];
   const retained = new Set();
@@ -218,4 +224,4 @@ function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
   return { pattern, skipped };
 }
 
-module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };
+module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts };
