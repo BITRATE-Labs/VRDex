@@ -184,4 +184,4 @@ function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
   return { pattern, skipped };
 }
 
-module.exports = { focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };
+module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck };

@@ -464,8 +464,19 @@ jobs:
         run: |
           if command -v ffmpeg && command -v ffprobe; then exit 0; fi
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          fetch_ffmpeg() {
+            sudo timeout -k 5s 125s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! fetch_ffmpeg; then
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
+          fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
+          ffmpeg -version
 
       - name: Typecheck Discord Gateway
         if: steps.changes.outputs.enabled == 'true'

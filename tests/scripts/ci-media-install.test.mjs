@@ -34,8 +34,10 @@ test('media CI configures HTTPS mirrors without weakening package verification',
   assert.equal(step['timeout-minutes'], restreamInstall ? 8 : scriptInstall ? 6 : 5);
   if (restreamInstall) {
    assert.ok(step.run.startsWith('if command -v ffmpeg && command -v ffprobe; then exit 0; fi'));
-   assert.match(step.run, /apt-get install -y --no-install-recommends ffmpeg/);
+   assert.match(step.run, /apt-get install --no-download --no-install-recommends --yes ffmpeg/);
   }
+  assert.match(step.run, /sudo timeout -k 5s (?:105|125)s bash -ec/);
+  assert.match(step.run, /if ! fetch_ffmpeg; then[\s\S]*https:\/\/security\.ubuntu\.com\/ubuntu\/[\s\S]*\n\s+fetch_ffmpeg\nfi/);
   const mirror = step.run.indexOf('sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs');
   assert.ok(mirror >= 0 && mirror < step.run.search(/apt-get[^\n]* update/));
   assert.doesNotMatch(step.run, /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);

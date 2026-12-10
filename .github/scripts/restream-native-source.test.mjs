@@ -22,8 +22,10 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
   const files = [...owner.matchAll(/"(tests\/[^\"]+)"/g)].map(match => match[1]);
   assert.deepEqual(files, ['tests/backend/event-twitch-input.test.ts', 'tests/backend/event-broadcast-renderer.test.ts', native, 'tests/scripts/event-capacity-output-contracts.test.mjs']);
   const { selectCoverage } = await import('./ci-scopes.cjs');
+  const prCoverage = file => selectCoverage({ eventName: "pull_request", files: [file], labels: [] });
+  assert.equal(prCoverage(".github/workflows/baseline-checks.yml").restreamWaivable, true);
   for (const file of files) {
-    const coverage = selectCoverage({ files: [file], labels: [] });
+    const coverage = prCoverage(file);
     assert.equal(coverage.restream, true, file);
     assert.equal(coverage.restreamWaivable, false, file);
   }
