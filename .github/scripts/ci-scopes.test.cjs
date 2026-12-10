@@ -19,7 +19,14 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
   for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
     assert.equal(waiveRestream(select([path], []), ",restream-local,"), false, path);
   }
-  for (const path of ["convex/schema.ts", "tests/scripts/event-rehearsal.test.mjs", "packages/media-relay/package.json", "workers/restream/Dockerfile"]) {
+  for (const path of [
+    "convex/schema.ts",
+    "tests/scripts/event-rehearsal.test.mjs",
+    "packages/media-relay/package.json",
+    "workers/restream/Dockerfile",
+    ".github/workflows/restream-image.yml",
+    ".github/scripts/configure-ubuntu-mirror.mjs",
+  ]) {
     const coverage = select([path], []);
     assert.equal(waiveCoreCheck("broad-script-contracts", { selected: coverage.scripts, full: coverage.full, eligible: coverage.scriptsWaivable }, ",broad-script-contracts,"), false, path);
   }

@@ -1,6 +1,15 @@
 "use strict";
 
 const restreamPackageFiles = new Set(require("../../workers/restream/packaging-manifest.json"));
+const focusedCiWiring = new Set([
+  ".github/workflows/baseline-checks.yml",
+  ".github/scripts/ci-scopes.cjs",
+  ".github/scripts/ci-scopes.test.cjs",
+  ".github/scripts/pr-verification-report.cjs",
+  ".github/scripts/pr-verification-report.test.cjs",
+  ".github/scripts/visual-ci.cjs",
+  ".github/scripts/visual-ci.test.cjs",
+]);
 const focusedScriptWaiverInputs = ["tests/scripts/workflow-definitions.test.ts", "tests/scripts/ci-media-install.test.mjs"];
 
 const OPTIONAL_JOBS = ["build-storybook", "playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview", "playwright-image-diff", "storybook-image-diff"];
@@ -75,14 +84,14 @@ const SURFACES = [
 function coreCoverage(files, full) {
   const tooling = file => (!file.includes("/") && !file.endsWith(".md")) || file.startsWith("scripts/");
   const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror))/;
-  const broadScriptInputs = /^(?:scripts\/|workers\/|packages\/|convex\/|tests\/backend\/|tests\/scripts\/)/;
+  const broadScriptInputs = /^(?:\.github\/|scripts\/|workers\/|packages\/|convex\/|tests\/backend\/|tests\/scripts\/)/;
   const hasNativeInputs = files.some(file => tooling(file) || nativeInputs.test(file) || restreamPackageFiles.has(file));
   return {
     scripts: full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file)),
     restream: full || hasNativeInputs || files.some(file => file.startsWith(".github/")),
     restreamWaivable: !full && !hasNativeInputs,
     scriptsWaivable: !full && !files.some(file => tooling(file) ||
-      (broadScriptInputs.test(file) && !focusedScriptWaiverInputs.includes(file))),
+      (broadScriptInputs.test(file) && !focusedCiWiring.has(file) && !focusedScriptWaiverInputs.includes(file))),
   };
 }
 

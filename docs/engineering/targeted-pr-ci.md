@@ -77,8 +77,10 @@ bounded hunks from the baseline workflow, scope planner, and workflow
 definition tests. The job still runs
 the CI selection tests, API and MCP checks, and media relay package and
 Terraform checks. An uncertain or unavailable decision keeps the path plan.
-`ci:full`, main pushes, and direct changes to scripts, workers, shared
-packages, backend code or broad-suite tests retain the full script suite.
+The broad suite remains required for `ci:full`, main pushes, and direct
+changes to scripts, workers, shared packages, backend code or broad-suite
+tests. Under `.github/`, only baseline selection and reporting files can use
+the focused suite. Other workflow and automation changes keep full coverage.
 
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
