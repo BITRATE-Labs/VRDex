@@ -147,10 +147,10 @@ function buildReport({
 
     const optional = COMPARISON_JOBS.has(row.job) || BROWSER_JOBS.includes(row.job) || row.job === "build-storybook";
     const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
+    if (evaluation.waived.includes(row.job) && result === "skipped") {
+      return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
+    }
     if (expected === false && job.result === "skipped") {
-      if (evaluation.waived.includes(row.job)) {
-        return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
-      }
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
     }
     let label = evaluation.visuals === false && evaluation.browsers === true
@@ -159,6 +159,7 @@ function buildReport({
       const count = evaluation.waivedFlowSpecs.length;
       label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
     }
+    if (row.job === "verify-api-mcp" && evaluation.scriptsWaived) label += " (focused script suite)";
     let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
     if (artifact) {
       evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
@@ -180,6 +181,8 @@ function buildReport({
     jobs: evaluation.jobs,
     full: needs["visual-selection"]?.outputs?.full === "true",
     waivedFlowSpecs: evaluation.waivedFlowSpecs,
+    restreamWaived: evaluation.waived.includes("restream-local-checks"),
+    scriptsWaived: evaluation.scriptsWaived,
   };
   const baselines = visualBaselineLinks({ files, headSha, owner, repo });
   const baselineSection =
@@ -201,7 +204,7 @@ function buildReport({
     "",
     needsAttention
       ? "One or more reported checks need attention."
-      : evaluation.waived.length || evaluation.waivedFlowSpecs.length
+      : evaluation.waived.length || evaluation.waivedFlowSpecs.length || evaluation.scriptsWaived
         ? "All required checks and retained coverage passed. Luna skipped some coverage."
         : "All required checks and selected coverage passed.",
     "",
@@ -209,8 +212,10 @@ function buildReport({
     `Visuals selected for this run: ${evaluation.visuals === null ? "UNKNOWN" : evaluation.visuals ? "yes" : "no"}.`,
     `Visual comparisons selected: ${evaluation.jobs === null ? "UNKNOWN" : comparisonsSelected ? "yes" : "no"}.`,
     `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
-    `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
-    `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" ? "yes" : "no"}.`,
+    evaluation.scriptsWaived
+      ? "Broad script contracts: SKIPPED BY LUNA. Focused web source contracts selected."
+      : `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
+    `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" && !evaluation.waived.includes("restream-local-checks") ? "yes" : "no"}.`,
     `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
     ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
     ...(evaluation.waivedFlowSpecs.length ? [

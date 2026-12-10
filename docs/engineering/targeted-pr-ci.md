@@ -53,10 +53,35 @@ repository-scoped OpenAI Decisions API key as the `CI_DECISIONS_API_KEY`
 Actions secret. Recreate or rotate it in the repository's Actions settings
 using a dedicated OpenAI project key. A missing key, an uncertain decision, or
 a failed call retains the path-selected jobs.
-The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/42be59e9012f505663511cb786174ebc22e8090d/.github/workflows/select-ci.yml)
+The [pinned shared workflow](https://github.com/BITRATE-Labs/ci-select/blob/acb380fab3fa9a0fadb3024a1d8fc7840060519c/.github/workflows/select-ci.yml)
 limits the selector job to two minutes and sends changed paths, the base-branch
-context file, and check descriptions to the Decisions API.
+context file, check descriptions, and bounded diff hunks for the opted-in CI
+files to the Decisions API. Eligible runs wait for the selector and waiver
+planner before starting Restream and Verify API and MCP.
 Reruns do not ask Luna for a new decision, so a failed check cannot be waived by a retry.
+
+When the path plan selects native restream work on a same-repository PR, Luna
+can waive the whole Restream Local Checks job. This also applies to unlabeled
+CI changes. Changes to `.github/workflows/baseline-checks.yml` include their
+bounded diff hunks so Luna can distinguish Restream changes from other jobs.
+An uncertain decision, a selector failure, or missing patch evidence keeps
+the path plan. Build Web accepts an explicit waiver and still requires
+Restream Local Checks to succeed when it runs. `ci:full` and main pushes keep
+their existing Restream coverage. Direct worker, gateway, transport, native
+test, and shared dependency changes cannot waive Restream. The native CI
+contract tests run in Select Visual Evidence on every run.
+
+When the path plan selects the broad script suite, Luna can instead select
+the focused web source contracts in Verify API and MCP. The selector can read
+bounded hunks from the baseline workflow, scope planner, and workflow
+definition tests. The job still runs
+the CI selection tests, API and MCP checks, and media relay package and
+Terraform checks. An uncertain or unavailable decision keeps the path plan.
+The broad suite remains required for `ci:full`, main pushes, and direct
+changes to scripts, workers, shared packages, backend code, infrastructure,
+or broad-suite tests and fixtures. Under `.github/`, only baseline selection
+and reporting files can use
+the focused suite. Other workflow and automation changes keep full coverage.
 
 The same call can narrow mutation-backed Playwright Data Flow specs by area:
 Home & Discovery, Search, Profiles & Contributions, Events & Club Management,

@@ -37,13 +37,15 @@ jobs:
       analytics: ${{ steps.selection.outputs.analytics }}
       scripts: ${{ steps.selection.outputs.scripts }}
       restream: ${{ steps.selection.outputs.restream }}
+      scriptsWaivable: ${{ steps.selection.outputs.scriptsWaivable }}
+      restreamWaivable: ${{ steps.selection.outputs.restreamWaivable }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Test selection and verification contracts
-        run: node --test scripts/candidate-preview-acceptance.test.mjs .github/scripts/ci-scopes.test.cjs .github/scripts/visual-ci.test.cjs
+        run: node --test scripts/candidate-preview-acceptance.test.mjs .github/scripts/ci-scopes.test.cjs .github/scripts/visual-ci.test.cjs .github/scripts/restream-native*.test.mjs
       - name: Select visual evidence
         id: selection
         env:
@@ -51,18 +53,21 @@ jobs:
         run: node .github/scripts/visual-ci.cjs
 
   ci-selector:
-    name: Evaluate optional browser coverage
+    name: Evaluate CI coverage
     needs: visual-selection
     if: ${{
       github.event_name == 'pull_request' &&
       github.run_attempt == '1' &&
       github.event.pull_request.head.repo.fork == false &&
-      needs.visual-selection.outputs.browsers == 'true' &&
-      needs.visual-selection.outputs.narrowable != '[]' }}
-    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@42be59e9012f505663511cb786174ebc22e8090d
+      needs.visual-selection.outputs.full == 'false' &&
+      ((needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
+        (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true') ||
+        (needs.visual-selection.outputs.browsers == 'true' && needs.visual-selection.outputs.narrowable != '[]')) }}
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@acb380fab3fa9a0fadb3024a1d8fc7840060519c
     permissions:
       contents: read
     with:
+      patch-paths: '[".github/workflows/baseline-checks.yml",".github/scripts/ci-scopes.cjs","tests/scripts/workflow-definitions.test.ts"]'
       checks: |
         {
           "storybook": "Builds and runs VRDex's Storybook component assertions and screenshots. Run for changes to components, shared presentation logic, fixtures, assets, Storybook or build configuration and screenshot baselines.",
@@ -72,15 +77,21 @@ jobs:
           "flow-search": "Tests search queries, filters, result order and newly contributed profiles appearing in search. Run for changes to searchable data, indexing, search UX and shared inputs.",
           "flow-profiles-contributions": "Tests profile submission, public media and contributions. Run for changes to profile or contribution state, identity, permissions, public media and readback.",
           "flow-events-clubs": "Tests event intake, editing, lineup and publication, plus club analytics. Run for changes to club or event workflows, schedules, permissions and their shared data.",
-          "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs."
+          "flow-broadcast-playback": "Tests broadcast setup and event or profile media presentation and playback. Run for changes to stream setup, lineups, watch surfaces, media and shared inputs.",
+          "restream-local": "Builds the hosted restream worker image, verifies native transport and captured media against the packaged runtime, and checks Discord gateway and local restream validation. Run for changes to those runtimes, tests, infrastructure, dependencies, or CI that could affect this job. Read baseline-checks.yml hunks when present. Changes confined to Playwright, Storybook, visual selection, PR reporting, or their tests can skip this job if the hunks and paths show no impact on Restream Local Checks.",
+          "broad-script-contracts": "Decide whether the additional tests in pnpm test:scripts can catch a regression beyond the focused web-source suite and the CI selection/report tests. Both sets cover workflow definitions, the CI scope planner, Playwright selection, and PR verification reports. Skip for changes confined to which browser specs or jobs run, how CI records those choices, or tests of those choices. This includes changes in .github/scripts and tests/scripts that only affect those behaviors. Read the supplied workflow, scope planner and workflow-test hunks to distinguish them. Run for changes to the broad script lane itself or to release and deployment tooling, MCP client tooling, media and native transport, backend compatibility, fixtures or shared dependencies covered by the additional tests."
         }
     secrets:
       decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
 
   browser-job-plan:
-    name: Plan selected browser jobs
+    name: Plan CI waivers
     needs: [visual-selection, ci-selector]
-    if: ${{ !cancelled() && needs.visual-selection.result == 'success' && needs.visual-selection.outputs.browsers == 'true' }}
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.visual-selection.result == 'success' &&
+          (needs.visual-selection.outputs.browsers == 'true' ||
+           (needs.visual-selection.outputs.restream == 'true' && needs.visual-selection.outputs.restreamWaivable == 'true') ||
+           (needs.visual-selection.outputs.scripts == 'true' && needs.visual-selection.outputs.scriptsWaivable == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -88,6 +99,8 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       skips: ${{ steps.plan.outputs.skips }}
+      restream-waived: ${{ steps.plan.outputs.restream-waived }}
+      scripts-waived: ${{ steps.plan.outputs.scripts-waived }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -97,17 +110,27 @@ jobs:
         env:
           JOBS: ${{ needs.visual-selection.outputs.jobs }}
           NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
+          RESTREAM: ${{ needs.visual-selection.outputs.restream }}
+          SCRIPTS: ${{ needs.visual-selection.outputs.scripts }}
+          RESTREAM_WAIVABLE: ${{ needs.visual-selection.outputs.restreamWaivable }}
+          SCRIPTS_WAIVABLE: ${{ needs.visual-selection.outputs.scriptsWaivable }}
+          FULL: ${{ needs.visual-selection.outputs.full }}
           LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
-          const { selectBrowserJobs } = require("./.github/scripts/ci-scopes.cjs");
+          const { selectBrowserJobs, waiveCoreCheck } = require("./.github/scripts/ci-scopes.cjs");
           const jobs = JSON.parse(process.env.JOBS);
           const narrowable = JSON.parse(process.env.NARROWABLE);
           const skips = process.env.LUNA_SKIPS;
           const selected = selectBrowserJobs({ jobs, narrowable }, skips);
           appendFileSync(process.env.GITHUB_OUTPUT, "jobs=" + JSON.stringify(selected) + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
+          const full = process.env.FULL !== "false";
+          const restreamWaived = waiveCoreCheck("restream-local", { selected: process.env.RESTREAM === "true", full, eligible: process.env.RESTREAM_WAIVABLE === "true" }, skips);
+          const scriptsWaived = waiveCoreCheck("broad-script-contracts", { selected: process.env.SCRIPTS === "true", full, eligible: process.env.SCRIPTS_WAIVABLE === "true" }, skips);
+          appendFileSync(process.env.GITHUB_OUTPUT, "restream-waived=" + restreamWaived + "\n");
+          appendFileSync(process.env.GITHUB_OUTPUT, "scripts-waived=" + scriptsWaived + "\n");
           NODE
 
   lint-web:
@@ -160,7 +183,10 @@ jobs:
 
   verify-api-mcp:
     name: Verify API and MCP
-    needs: [visual-selection]
+    needs: [visual-selection, browser-job-plan]
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
+    env:
+      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
     # Match the supported Ubuntu release used in the browser/media jobs.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -209,11 +235,11 @@ jobs:
       - name: Run MCP package verification
         run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix
       - name: Verify web source contracts
-        if: needs.visual-selection.outputs.scripts != 'true'
+        if: env.RUN_BROAD_SCRIPTS != 'true'
         run: pnpm test:scripts:web
 
       - name: Verify affected script contracts
-        if: needs.visual-selection.outputs.scripts == 'true'
+        if: env.RUN_BROAD_SCRIPTS == 'true'
         run: pnpm test:scripts
 
       - name: Verify media relay package
@@ -295,8 +321,18 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes ffmpeg
+          fetch_ffmpeg() {
+            sudo timeout -k 5s 105s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! fetch_ffmpeg; then
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
+          fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
 
       - name: Run backend typecheck
@@ -369,7 +405,8 @@ jobs:
 
   restream-local-checks:
     name: Restream Local Checks
-    needs: [visual-selection]
+    needs: [visual-selection, browser-job-plan]
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.restream-waived != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -396,9 +433,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-
-      - name: Check native CI contracts
-        run: node --test .github/scripts/restream-native*.test.mjs
 
       - name: Build hosted restream worker image
         if: steps.changes.outputs.enabled == 'true'
@@ -430,8 +464,19 @@ jobs:
         run: |
           if command -v ffmpeg && command -v ffprobe; then exit 0; fi
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          fetch_ffmpeg() {
+            sudo timeout -k 5s 125s bash -ec '
+              apt-get -o Acquire::Languages=none update
+              apt-get install --download-only --no-install-recommends --yes ffmpeg
+            '
+          }
+          if ! fetch_ffmpeg; then
+            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
+              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+            fetch_ffmpeg
+          fi
+          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
+          ffmpeg -version
 
       - name: Typecheck Discord Gateway
         if: steps.changes.outputs.enabled == 'true'
@@ -464,6 +509,18 @@ jobs:
 
   build-web:
     name: Build Web
+    if: >-
+      ${{ !cancelled() &&
+          needs.lint-web.result == 'success' &&
+          needs.verify-docs.result == 'success' &&
+          needs.verify-api-mcp.result == 'success' &&
+          needs.typecheck-web.result == 'success' &&
+          needs.typecheck-backend.result == 'success' &&
+          needs.verify-backend-local.result == 'success' &&
+          (needs.restream-local-checks.result == 'success' ||
+            (needs.restream-local-checks.result == 'skipped' &&
+              needs.browser-job-plan.result == 'success' &&
+              needs.browser-job-plan.outputs.restream-waived == 'true')) }}
     needs:
       - lint-web
       - verify-docs
@@ -472,6 +529,7 @@ jobs:
       - typecheck-backend
       - verify-backend-local
       - restream-local-checks
+      - browser-job-plan
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

@@ -21,6 +21,14 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
   const owner = await read('workers/restream/tests/owner_proof.mjs');
   const files = [...owner.matchAll(/"(tests\/[^\"]+)"/g)].map(match => match[1]);
   assert.deepEqual(files, ['tests/backend/event-twitch-input.test.ts', 'tests/backend/event-broadcast-renderer.test.ts', native, 'tests/scripts/event-capacity-output-contracts.test.mjs']);
+  const { selectCoverage } = await import('./ci-scopes.cjs');
+  const prCoverage = file => selectCoverage({ eventName: "pull_request", files: [file], labels: [] });
+  assert.equal(prCoverage(".github/workflows/baseline-checks.yml").restreamWaivable, true);
+  for (const file of files) {
+    const coverage = prCoverage(file);
+    assert.equal(coverage.restream, true, file);
+    assert.equal(coverage.restreamWaivable, false, file);
+  }
   assert.match(owner, /timeout: 90000/); assert.match(owner, /concurrency: 1/);
   assert.match(owner, /outcomes.length === 90/); assert.match(owner, /--experimental-strip-types/);
   const gate = await read('scripts/event-twitch-input-proof.mjs');
@@ -33,11 +41,13 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
 
 test('selected restream changes retain the full native gate and required job dependency', async () => {
   const workflow = (await read('.github/workflows/baseline-checks.yml')).replace(/\r\n/g, '\n');
+  const selection = workflow.split('  visual-selection:\n')[1].split('\n  ci-selector:')[0];
+  assert.match(selection, /name: Test selection and verification contracts\s+run: node --test [^\n]*\.github\/scripts\/restream-native\*\.test\.mjs/);
   const job = workflow.split('  restream-local-checks:\n')[1].split('\n  build-web:')[0];
   assert.match(job, /timeout-minutes: 20/);
   const steps = job.split('      - name: ').slice(1);
   const named = name => steps.find(step => step.startsWith(name + '\n'));
-  for (const name of ['Setup pnpm', 'Setup Node.js', 'Check native CI contracts', 'Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) {
+  for (const name of ['Setup pnpm', 'Setup Node.js', 'Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) {
     const step = named(name); assert.ok(step, name);
     assert.doesNotMatch(step, /continue-on-error/);
   }
@@ -57,7 +67,7 @@ test('selected restream changes retain the full native gate and required job dep
   assert.match(named('Build hosted restream worker image'), /docker build -f workers\/restream\/Dockerfile -t vrdex-restream-worker:ci \./);
   assert.match(workflow.split('  build-web:')[1].split('    steps:')[0], /- restream-local-checks/);
   assert.match(workflow, /run: pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix/);
-  assert.match(workflow, /name: Verify affected script contracts\s+if: needs.visual-selection.outputs.scripts == 'true'\s+run: pnpm test:scripts/);
+  assert.match(workflow, /name: Verify affected script contracts\s+if: env.RUN_BROAD_SCRIPTS == 'true'\s+run: pnpm test:scripts/);
   for (const name of ['Build hosted restream worker image', 'Run required native transport gate', 'Verify captured transport with packaged runtime']) assert.match(named(name), /if: steps.changes.outputs.enabled == 'true'/);
 });
 
