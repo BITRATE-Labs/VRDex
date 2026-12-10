@@ -26,8 +26,11 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
     "workers/restream/Dockerfile",
     ".github/workflows/restream-image.yml",
     ".github/scripts/configure-ubuntu-mirror.mjs",
+    "infra/terraform/restream-worker/rehearsal.tf",
+    "tests/fixtures/event-encoded-continuing-train.json",
+    "tests/native/event-media-timing.test.mjs",
   ]) {
-    const coverage = select([path], []);
+    const coverage = select([...files, path], []);
     assert.equal(waiveCoreCheck("broad-script-contracts", { selected: coverage.scripts, full: coverage.full, eligible: coverage.scriptsWaivable }, ",broad-script-contracts,"), false, path);
   }
   const ciOnly = select([...files, "tests/scripts/workflow-definitions.test.ts"], []);

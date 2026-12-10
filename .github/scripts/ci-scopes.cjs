@@ -84,7 +84,7 @@ const SURFACES = [
 function coreCoverage(files, full) {
   const tooling = file => (!file.includes("/") && !file.endsWith(".md")) || file.startsWith("scripts/");
   const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror))/;
-  const broadScriptInputs = /^(?:\.github\/|scripts\/|workers\/|packages\/|convex\/|tests\/backend\/|tests\/scripts\/)/;
+  const broadScriptInputs = /^(?:\.github\/|scripts\/|workers\/|packages\/|convex\/|infra\/|tests\/(?:backend|fixtures|native|scripts)\/)/;
   const hasNativeInputs = files.some(file => tooling(file) || nativeInputs.test(file) || restreamPackageFiles.has(file));
   return {
     scripts: full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file)),
