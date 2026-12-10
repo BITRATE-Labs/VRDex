@@ -6,6 +6,7 @@ const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-co
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 function fixture(browsers = true, visuals = true) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
+  needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success" };
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", scriptsWaivable: "true", restreamWaivable: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
@@ -133,11 +134,11 @@ test("an explicit script waiver selects the focused lane and still requires Veri
   const plan = input.needs["browser-job-plan"];
   plan.outputs.skips = JSON.stringify(",broad-script-contracts,");
   plan.outputs["scripts-waived"] = "true";
-  input.needs["verify-script-contracts"].result = "skipped";
+  input.needs["verify-script-contracts"].outputs["broad-scripts-result"] = "skipped";
   const report = buildReport(input);
   assert.match(report, /Broad script contracts: SKIPPED BY LUNA\. Focused web source contracts selected/);
   assert.match(report, /API and MCP \| PASSED/);
-  assert.match(report, /Media and broad script contracts \| SKIPPED BY LUNA/);
+  assert.match(report, /Media and script contracts \| PASSED/);
   assert.match(report, /"scriptsWaived":true/);
   input.needs["verify-api-mcp"].result = "skipped";
   assert.match(buildReport(input), /verify-api-mcp must succeed/);
@@ -146,6 +147,9 @@ test("an explicit script waiver selects the focused lane and still requires Veri
   assert.match(buildReport(input), /broad script waiver is missing, invalid or inconsistent/);
   plan.result = "failure";
   assert.match(buildReport(input), /Broad script contracts selected: yes/);
+  assert.match(buildReport(input), /Broad script contracts must report success/);
+  input.needs["verify-script-contracts"].outputs["broad-scripts-result"] = "success";
+  assert.doesNotMatch(buildReport(input), /Broad script contracts must report/);
 });
 
 test("invalid selection stays UNKNOWN and never relabels skipped jobs NOT SELECTED", () => {

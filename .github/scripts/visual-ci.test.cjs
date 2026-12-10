@@ -21,6 +21,7 @@ const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadca
 const comparisons = ["playwright-image-diff", "storybook-image-diff"];
 function fixture({ browsers = false, visuals = false } = {}) {
   const needs = Object.fromEntries(coreJobs.map(job => [job, { result: "success" }]));
+  needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success" };
   needs["visual-selection"] = { result: "success", outputs: { narrowable: "[]", full: "false", flows: String(browsers), media: String(browsers), claimAuth: String(browsers), analytics: String(browsers), scripts: "true", restream: "true", scriptsWaivable: "true", restreamWaivable: "true", flowPattern: ".*", publicPattern: ".*", browsers: String(browsers), visuals: String(visuals), jobs: JSON.stringify([...(browsers ? [...browserJobs, "build-storybook"] : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])]) } };
   needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };

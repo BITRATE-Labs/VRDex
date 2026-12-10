@@ -1,7 +1,7 @@
 "use strict";
 const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck } = require("./ci-scopes.cjs");
 
-const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
+const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 const COMPARISON_JOBS = new Set(["playwright-image-diff", "storybook-image-diff"]);
 
@@ -84,9 +84,11 @@ function evaluateVerification({ needs, artifacts }) {
       if (needs[job]?.result !== "skipped") errors.push(`${job} must skip when waived by Luna.`);
     } else requireSuccess(job);
   }
-  if (validSelection) {
-    if (outputs.scripts === "true" && !scriptsWaived) requireSuccess("verify-script-contracts");
-    else requireSkip("verify-script-contracts", "broad script contracts");
+  if (validSelection && needs["verify-script-contracts"]?.result === "success") {
+    const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
+    if (needs["verify-script-contracts"].outputs?.["broad-scripts-result"] !== expected) {
+      errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
+    }
   }
   if (validSelection) for (const job of OPTIONAL_JOBS) {
     if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");

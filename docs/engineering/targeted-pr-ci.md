@@ -74,12 +74,12 @@ test, and shared dependency changes cannot waive Restream. The native CI
 contract tests run in Select Visual Evidence on every run.
 
 Verify API and MCP runs the focused web source contracts, API and MCP checks,
-and media relay package and Terraform checks. The separate Verify Media and
-Script Contracts job installs FFmpeg and runs the broad script suite in
-parallel with Build Web. Its result still gates the PR verification report
-whenever selected and the production Convex deploy on main.
+and Terraform relay mocks. Verify Media and Script Contracts installs FFmpeg
+and runs the media relay package tests on every baseline run. It also runs the
+broad script suite when selected. Build Web can run in parallel with this job.
+The PR verification report and production Convex deploy still require it.
 
-Luna can waive the broad job on eligible PRs. It can read bounded hunks from
+Luna can waive the broad script suite on eligible PRs. It can read bounded hunks from
 the baseline workflow, scope planner, and workflow definition tests. An
 uncertain or unavailable decision keeps the path plan.
 The broad suite remains required for `ci:full`, main pushes, and direct

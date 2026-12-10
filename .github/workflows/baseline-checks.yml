@@ -214,11 +214,6 @@ jobs:
       - name: Verify web source contracts
         run: pnpm test:scripts:web
 
-      - name: Verify media relay package
-        run: |
-          pnpm --filter @vrdex/media-relay typecheck
-          pnpm --filter @vrdex/media-relay test
-
       - name: Setup Terraform for relay mocks
         uses: hashicorp/setup-terraform@v4
         with:
@@ -238,11 +233,11 @@ jobs:
   verify-script-contracts:
     name: Verify Media and Script Contracts
     needs: [visual-selection, browser-job-plan]
-    if: >-
-      ${{ !cancelled() &&
-          needs.visual-selection.result == 'success' &&
-          needs.visual-selection.outputs.scripts == 'true' &&
-          (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
+    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
+    outputs:
+      broad-scripts-result: ${{ steps.broad-contracts.outcome }}
+    env:
+      RUN_BROAD_SCRIPTS: ${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -282,7 +277,14 @@ jobs:
           ffmpeg -version
           ffprobe -version
 
+      - name: Verify media relay package
+        run: |
+          pnpm --filter @vrdex/media-relay typecheck
+          pnpm --filter @vrdex/media-relay test
+
       - name: Verify affected script contracts
+        id: broad-contracts
+        if: env.RUN_BROAD_SCRIPTS == 'true'
         run: pnpm test:scripts
 
   typecheck-web:

@@ -8,7 +8,10 @@ test('FFmpeg setup and the broad script suite run in the same separate job', asy
  const steps = workflow.jobs['verify-script-contracts'].steps;
  const install = steps.findIndex(step => step.name === 'Install script media test prerequisites');
  const scripts = steps.findIndex(step => step.name === 'Verify affected script contracts');
- assert.ok(install >= 0 && install < scripts);
+ const relay = steps.findIndex(step => step.name === 'Verify media relay package');
+ assert.ok(install >= 0 && install < relay && relay < scripts);
+ assert.match(steps[relay].run, /pnpm --filter @vrdex\/media-relay test/);
+ assert.equal(steps[relay].if, undefined);
  const mediaSetup = steps[install];
  assert.match(mediaSetup.run, /apt-get install --download-only --no-install-recommends --yes ffmpeg/);
  assert.match(mediaSetup.run, /sudo apt-get install --no-download --no-install-recommends --yes ffmpeg\nffmpeg -version\nffprobe -version/);

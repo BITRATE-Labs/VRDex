@@ -17,7 +17,7 @@ const REPORT_ROWS = [
   { job: "lint-web", label: "Web lint" },
   { job: "verify-docs", label: "Docs" },
   { job: "verify-api-mcp", label: "API and MCP" },
-  { job: "verify-script-contracts", label: "Media and broad script contracts" },
+  { job: "verify-script-contracts", label: "Media and script contracts" },
   { job: "typecheck-web", label: "Web types and unit tests" },
   { job: "typecheck-backend", label: "Backend types and unit tests" },
   { job: "verify-backend-local", label: "Backend bootstrap" },
@@ -150,10 +150,6 @@ function buildReport({
     const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
     if (evaluation.waived.includes(row.job) && result === "skipped") {
       return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
-    }
-    if (row.job === "verify-script-contracts" && result === "skipped") {
-      if (evaluation.scriptsWaived) return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
-      if (needs["visual-selection"]?.outputs?.scripts === "false") return `| ${row.label} | NOT SELECTED | Not requested |`;
     }
     if (expected === false && job.result === "skipped") {
       return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
