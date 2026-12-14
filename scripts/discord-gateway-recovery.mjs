@@ -59,8 +59,8 @@ export function selectGatewayReferences(input) {
   // Reject typos, incomplete projections and unexpected fields (including secret values).
   fields(input, ["account", "region", "container", "ecs", "hostGateways"], ["parameters"]);
   const { account, region, container, ecs, hostGateways } = input;
-  check(typeof account === "string" && /^\d{12}$/.test(account));
-  check(typeof region === "string" && /^[a-z]{2}-[a-z]+-\d+$/.test(region));
+  // Pin the production release target independently of the operator's inventory.
+  check(region === "us-east-1" && account === "079358094174");
   const scope = `${region}:${account}`;
 
   check(empty(hostGateways));
@@ -94,7 +94,7 @@ export function selectGatewayReferences(input) {
     fields(param, ["Name", "Type", "ARN", "Version"]);
     check(param.Type === "SecureString" && param.ARN === `arn:aws:ssm:${scope}:parameter${path}`);
     check(Number.isSafeInteger(param.Version) && param.Version > 0);
-    return { name, valueFrom: `${param.ARN}:${param.Version}` };
+    return { name, valueFrom: `${param.Name}:${param.Version}` };
   });
 }
 

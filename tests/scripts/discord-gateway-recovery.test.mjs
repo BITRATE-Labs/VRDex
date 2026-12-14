@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { selectGatewayReferences } from "../../scripts/discord-gateway-recovery.mjs";
 
-const account = "000000000000";
-const region = "us-west-2";
+// The synthetic metadata must match the independently configured release scope.
+const release = readFileSync(new URL("../../.github/workflows/discord-gateway-release.yml", import.meta.url), "utf8");
+const [, region, account] = release.match(/--topic-arn arn:aws:sns:([\w-]+):(\d{12}):vrdex-group-telemetry-alerts/);
 const scope = `${region}:${account}`;
 const gateway = "vrdex-discord-gateway";
 const cluster = `arn:aws:ecs:${scope}:cluster/${gateway}`;
@@ -59,12 +61,23 @@ test("default recovery preserves all three legacy references without mutating th
 
 test("only a complete, explicit encrypted pair replaces the runtime references", () => {
   const input = encrypted();
-  const expected = input.parameters.map(({ ARN, Version }, index) => ({
-    name: keys[index], valueFrom: `${ARN}:${Version}`,
+  const expected = input.parameters.map(({ Name, Version }, index) => ({
+    name: keys[index], valueFrom: `${Name}:${Version}`,
   }));
   input.parameters.reverse();
   assert.deepEqual(selectGatewayReferences(input), expected);
   assert.equal(input.container.secrets.length, 3);
+});
+
+test("consistent inventory from a different release account or region cannot authorize a recovery", () => {
+  for (const create of [fixture, encrypted]) {
+    for (const report of [create(), retired(create)]) {
+      const input = JSON.stringify(report);
+      for (const [from, to] of [[region, "us-west-2"], [account, "111111111111"]]) {
+        assert.throws(() => selectGatewayReferences(JSON.parse(input.replaceAll(from, to))));
+      }
+    }
+  }
 });
 
 test("unknown or competing deployments block either source", () => {
@@ -110,7 +123,7 @@ test("malformed, incomplete or cross-scope parameters never fall back to legacy"
     p => { p.parameters[1].Version = 0; },
     p => { p.parameters[1].Name = "/unknown"; },
     p => { p.parameters[1].ARN = p.parameters[0].ARN; },
-    p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(region, "us-east-1"); },
+    p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(region, "us-west-2"); },
     p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(account, "111111111111"); },
     p => { p.parameters[1].ARN += "\n"; },
     p => { p.parameters[1].Value = "must-never-echo"; },

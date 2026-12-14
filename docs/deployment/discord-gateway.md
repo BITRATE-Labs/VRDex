@@ -135,11 +135,32 @@ definition, change the execution role or edit Terraform as part of recovery.
 ECS releases use the original Secrets Manager definition and do not manage
 standalone containers. Keep the ECS service off while the host is active.
 
-For an approved recovery, hold exclusive control of the rollout and collect
-fresh metadata. Stop if any inventory command fails, returns an incomplete
-page or targets an uncertain account, region or host. Pass a single JSON
-object on stdin containing only the following fields. The synthetic example
-in `tests/scripts/discord-gateway-recovery.test.mjs` shows the projection.
+### Before replacing a gateway
+
+1. Record whether the gateway currently runs on a standalone host, an enabled
+   ECS service or neither. Record the current release setting, image digest,
+   site and reference versions in the private handoff. Never record values.
+2. Under the approved maintenance window, require
+   `DISCORD_GATEWAY_RELEASE_ENABLED` to be disabled. If enabled, obtain
+   approval to pause it first. Verify the effective variable and wait for
+   any queued and running releases to finish. Block manual gateway applies
+   and operator launches for the entire time a standalone gateway owns the
+   session. Name the responsible operator in the handoff. If the hold cannot
+   be confirmed or maintained, stop.
+3. Leave retired ECS services retired. If transferring from an enabled service,
+   use the approved stop procedure to scale its desired count to zero and
+   wait for all tasks to stop. That change is drift. The checked-in production
+   configuration sets the count to one, and a release or manual apply can
+   start a second gateway. Stop any previous host gateway and disable its
+   automatic restart before collecting inventory.
+
+Collect fresh metadata under the hold. Stop if any inventory command fails,
+returns an incomplete page or targets an uncertain account, region or host.
+Use the production release account and `us-east-1`. Verify the operator
+identity independently. The selector pins the target but cannot authenticate
+the caller. Pass a single JSON object on stdin containing only the following
+fields. The synthetic example in `tests/scripts/discord-gateway-recovery.test.mjs`
+shows the projection.
 
 | Field | Source |
 | --- | --- |
@@ -185,7 +206,9 @@ metadata only and cannot grant access or validate a read.
 
 Use the result in memory immediately before the private operator's per-reference
 reader. In encrypted mode it selects only the two [versioned parameters](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html)
-listed below. Keep the approved digest and site checks. Never send plaintext
+listed below as `Name:Version`. The reader must use the verified production
+account and region and reject a mismatched ARN or version. Keep the approved
+digest and site checks. Never send plaintext
 values or the whole task definition to the selector.
 
 ```powershell
@@ -195,11 +218,27 @@ $operatorReferences = @($refs | ConvertFrom-Json -ErrorAction Stop)
 ```
 
 Hold exclusive control through startup. Abort on a failed read or changed
-inventory. Confirm one connected gateway and a successful relay. Record the
-active source and versions in the private recovery handoff. For rollback,
-stop the replacement first and repeat the checks without `parameters` using
-the previous pinned definition and current Secrets Manager values. Do not
-restart the old service alongside the replacement.
+inventory. Confirm one connected gateway, a fresh heartbeat and a successful
+relay. Record the active source and versions in the private recovery handoff.
+For a standalone rollback, stop the replacement first. Repeat all checks
+without `parameters` using the previous pinned definition and current Secrets
+Manager references.
+
+### Close the recovery window
+
+- For a standalone deployment, leave releases disabled and keep the restriction
+  on manual gateway applies in the handoff. Transfer responsibility for that
+  hold to the operator monitoring the heartbeat and relay. The ECS task alarm
+  cannot confirm standalone health. Do not recreate a retired service.
+- For a **temporary transfer from ECS**, stop the host gateway, disable its
+  restart and confirm no other gateway remains. Recheck both inventories.
+  Verify the pinned ECS definition still uses current Secrets Manager
+  references. With separate rollout approval, restore the original service
+  to one desired task and wait for exactly one running task. Check its new
+  connected heartbeat, a successful relay and recovery of the ECS task alarm.
+  Only then restore the recorded release setting and lift the apply hold.
+  If verification fails, keep releases paused. Repeat the stop and inventory
+  checks before attempting another recovery.
 
 ## Environment
 
@@ -248,10 +287,12 @@ Future media enqueue integration should add a scoped service credential. Do not 
 | `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | Secrets Manager | The production Convex `DISCORD_BOT_TOKEN`. Resetting it in the portal revokes every copy | Yes |
 | `vrdex/discord-gateway/DISCORD_APPLICATION_ID` | Secrets Manager | Portal, General Information page | Yes |
 | `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | Secrets Manager | `openssl rand -base64 32` | Yes |
+| `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` | Production Parameter Store | Current approved bot token, using the encrypted pair procedure below | Optional standalone recovery only |
+| `/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | Production Parameter Store | Current approved intake secret, using the same procedure | Optional standalone recovery only |
 | `DISCORD_BOT_TOKEN` | GitHub environment `discord-gateway-commands` secret | Same value as Secrets Manager | Yes, for command registration |
 | `DISCORD_APPLICATION_ID` | GitHub environment `discord-gateway-commands` secret | Same value as Secrets Manager | Yes, for command registration |
 | `AWS_DISCORD_GATEWAY_RELEASE_ROLE_ARN` | GitHub variable | `terraform output -raw discord_gateway_release_role_arn` in `infra/terraform/state-mgmt` | Yes |
-| `DISCORD_GATEWAY_RELEASE_ENABLED` | GitHub variable | `true`. Anything else skips every release | Yes |
+| `DISCORD_GATEWAY_RELEASE_ENABLED` | GitHub variable | `true` for managed releases only. Keep disabled for standalone operation | Yes |
 | `GROUP_TELEMETRY_CONVEX_SITE_URL` | GitHub variable | Production Convex HTTP actions origin. Shared with the collector release | Yes |
 | `DISCORD_INTAKE_SECRET` | Convex production | Same value as Secrets Manager | Yes |
 | `DISCORD_APPLICATION_ID` | Convex production | Same value as Secrets Manager. The Integrations page builds the bot invite from it | Yes |
@@ -277,11 +318,28 @@ With extraction off or `OPENAI_API_KEY` unset, every run fails with `extraction_
 
 A new `TERRAFORM_DISCORD_POSTER_TOKEN` reaches Vercel on the next `vercel` stack apply, and serving deployments only after the next web deploy.
 
+### Provision or recreate the optional encrypted pair
+
+BASIC owns both parameters. Require separate approval for the two names,
+the encryption key and reader access before provisioning. In the verified
+production account in `us-east-1`, use the approved private provisioning
+process to create both as standard `SecureString` parameters using the
+approved KMS key. Use the current values for the corresponding Secrets
+Manager entries. Do not generate independent replacements. Keep values out
+of shell arguments, transcripts and this tool.
+
+For rotation, update the existing pair with the same type and approved key.
+If a parameter was removed, recreate it at the exact path above and discard
+all earlier version selections. Verify the resulting metadata and the private
+reader's access before opting in. Leave the original references in place
+for rollback. Stay on the original source if the pair is incomplete.
+
 ## Alarms
 
 `vrdex-discord-gateway-missing-task` reads ECS `RunningTaskCount` with `Maximum` over five minutes, with missing data breaching.
 
 - It means no running task for a whole five-minute window. Allow up to ten minutes for it to fire.
+- If this alarm is still deployed while ECS is held at zero, expect it to breach. Confirm the recorded hold, the standalone heartbeat and a successful relay. Investigate any unplanned alarm or failed check. Keep alerts enabled.
 - A deploy's gap of a minute or two does not trip it.
 - A crash-looping task that runs at all in each window does not trip it. The heartbeat alert covers that case once the Discord session stops being ready.
 - It may fire once right after the service is first created, before metrics exist.
