@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 export type EventScheduleStatus = "now" | "soon" | "later" | "past";
 
 export type EventScheduleRowProps = Omit<ComponentPropsWithoutRef<"article">, "title"> &
-  VariantProps<typeof scheduleItemVariants> & {
+  VariantProps<typeof eventScheduleRowVariants> & {
   time: ReactNode;
   title: ReactNode;
   href?: string;
@@ -18,7 +18,7 @@ export type EventScheduleRowProps = Omit<ComponentPropsWithoutRef<"article">, "t
   action?: ReactNode;
 };
 
-const scheduleItemVariants = cva(
+export const eventScheduleRowVariants = cva(
   "grid min-h-row-default gap-3 rounded-panel border bg-surface px-card py-card sm:grid-cols-[var(--spacing-schedule-gutter)_minmax(0,1fr)] sm:gap-5",
   {
     variants: {
@@ -60,7 +60,7 @@ export function EventScheduleRow({
   );
 
   return (
-    <article className={cn(scheduleItemVariants({ status }), className)} {...props}>
+    <article className={cn(eventScheduleRowVariants({ status }), className)} {...props}>
       <div className={cn("font-mono text-metadata text-muted sm:pt-0.5", statusLabel && "flex flex-wrap items-baseline gap-x-2 gap-y-0.5")}>
         {statusLabel ? <span className="font-sans text-sm font-semibold text-foreground">{statusLabel}</span> : null}
         {time}

@@ -546,6 +546,14 @@ at October 26, 2026 21:30 UTC; configured browser timezone is UTC. Every case ow
 and exactly cleans its records through the gated helper. The default, prefetch
 and detail scenarios share that ownership boundary.
 
+The Schedule toolbar check uses 200% text at 320px and 601px. It measures the
+space for the date inside the native input, checks that Indianapolis stays
+on one line, and verifies that the day label and Later button fit. For visual
+review, compare the loading and interactive states at 100% and 200%.
+Check that the day, hour scale and current time stay in view when scrolling
+through a busy Schedule. On a day with only an untimed listing in view,
+the listing should be visible immediately even if later sets are cached.
+
 Event pages and roster pages use separate client queries. `eventTimeline.listPublic`
 returns event identities with empty `slots` and `performers` arrays and a non-null
 initial roster cursor bound to the event and range. The controller drains
@@ -627,10 +635,10 @@ captures start at the top so sticky mobile navigation does not cover Discover.
 `home-discovery-states.storybook.spec.ts` covers mixed, cold-start, sparse,
 complete-empty, partial, failed, loading, missing-artwork, missing-public-genre,
 and long-label states. It also checks one or two clubs with no events, and two
-events with no clubs. On desktop the confirmed-empty group gets a narrower
-column, and on mobile the groups still stack. These are visual-only fixtures,
-not evidence of backend admission, privacy or actions. Live privacy and actions
-are covered by the actual Home flows. Both capture suites preserve threshold
+events with no clubs. On both desktop and mobile, the populated group comes
+first when the other group is completely empty. Browse stays with the cards
+and the empty status follows them. Partial results retain both groups.
+The Home flows separately check privacy, navigation and actions. Both capture suites preserve threshold
 0.2 and maximum pixel difference ratio 0.002.
 
 The dense local scenario contains 240 near-term events and a day-120 match.

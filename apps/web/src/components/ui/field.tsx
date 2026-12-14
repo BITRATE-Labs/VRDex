@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 // sizes its track past the container instead of shrinking. On a phone that ran
 // every field off the right edge of its card and under the edge of the screen.
 const fieldControlClassName =
-  "w-full min-w-0 rounded-control border border-border bg-surface-strong pl-3.5 pr-4 py-3 font-normal outline-none transition placeholder:text-muted/65 focus:border-accent focus-visible:ring-2 focus-visible:ring-focus";
+  "w-full min-w-0 rounded-control border border-border-strong bg-surface-strong pl-3.5 pr-4 py-3 font-normal transition-colors motion-reduce:transition-none placeholder:text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export function Field({ children, className }: { children: ReactNode; className?: string }) {
   // Same reason: the label is itself the grid item in most of these layouts, so
@@ -66,7 +66,7 @@ export function CheckboxField({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface-strong px-3 py-2 text-sm font-normal transition hover:border-border-strong has-checked:border-accent",
+        "flex cursor-pointer items-center gap-2 rounded-control border border-border-strong bg-surface-strong px-3 py-2 text-sm font-normal transition-colors hover:border-accent has-checked:border-accent",
         className,
       )}
     >

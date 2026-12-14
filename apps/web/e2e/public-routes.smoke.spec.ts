@@ -91,6 +91,9 @@ test("featured world fits the narrow discovery viewport", async ({ page }) => {
 
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto("/discovery");
+  const compactSearch = page.getByRole("main").getByRole("button", { name: "Search VRDex", exact: true });
+  await expect(compactSearch).toHaveCSS("width", "44px");
+  await expect(compactSearch).toHaveCSS("height", "44px");
 
   const card = page.getByRole("article").filter({
     has: page.getByRole("heading", { name: "Neon Harbor", exact: true }),
@@ -123,7 +126,8 @@ test("featured world fits the narrow discovery viewport", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const search = page.getByRole("main").getByRole("button", { name: "Search VRDex", exact: true });
   await expect(search.locator("svg")).toBeVisible();
-  expect((await search.boundingBox())?.width).toBe(44);
+  await expect(search).toHaveCSS("width", "56px");
+  await expect(search).toHaveCSS("height", "56px");
   await expect(card.locator("time")).toBeVisible();
   await expect(card.getByText(/by Afterglow Social/)).toBeVisible();
 });
@@ -143,7 +147,7 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   await expect(event).toBeVisible();
   const localStart = event.locator("xpath=ancestor::article[1]").locator("time").first();
   await expect(localStart).toHaveAttribute("datetime", "2026-06-15T02:00:00.000Z");
-  await expect(localStart.locator("span").last()).toHaveCSS("white-space", "nowrap");
+  await expect(localStart.locator("span.whitespace-nowrap").first()).toHaveCSS("white-space", "nowrap");
 
   await expect(heading).toBeVisible();
   await expect(addEvent).toBeVisible();
@@ -154,18 +158,45 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   expect(actionBounds.y).toBeLessThan(headingBounds.y + headingBounds.height);
   expect(headingBounds.y).toBeLessThan(actionBounds.y + actionBounds.height);
 
-  const [eventBounds, performerBounds] = await Promise.all([event.boundingBox(), performer.boundingBox()]);
-  if (!eventBounds || !performerBounds) throw new Error("Missing Discovery event link bounds");
+  const host = section.getByRole("link", { name: "Afterglow Social", exact: true });
+  await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
+  await expect(section.getByRole("heading", { name: "Lineup" })).toBeVisible();
+  await expect(section.locator('a[href$="#event-lineup"]')).toHaveCount(0);
+  const [eventBounds, hostBounds, performerBounds] = await Promise.all([event.boundingBox(), host.boundingBox(), performer.boundingBox()]);
+  if (!eventBounds || !hostBounds || !performerBounds) throw new Error("Missing Discovery event link bounds");
   expect(eventBounds.width).toBeGreaterThanOrEqual(44);
   expect(eventBounds.height).toBeGreaterThanOrEqual(44);
+  expect(hostBounds.width).toBeGreaterThanOrEqual(44);
+  expect(hostBounds.height).toBeGreaterThanOrEqual(44);
   expect(performerBounds.width).toBeGreaterThanOrEqual(44);
   expect(performerBounds.height).toBeGreaterThanOrEqual(44);
-  expect(eventBounds.y + eventBounds.height).toBeLessThanOrEqual(performerBounds.y);
+  expect(eventBounds.y + eventBounds.height).toBeLessThanOrEqual(hostBounds.y);
+  expect(hostBounds.y + hostBounds.height).toBeLessThanOrEqual(performerBounds.y);
   await addEvent.focus();
   await page.keyboard.press("Tab");
   await expect(event).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(host).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(performer).toBeFocused();
+});
+
+test.describe("Discovery event date at enlarged text", () => {
+  test.use({ timezoneId: "Australia/Adelaide", viewport: { width: 320, height: 760 } });
+
+  test("a long UTC offset can wrap without splitting the clock time", async ({ page }) => {
+    test.skip(isHostedRun, "The populated event schedule uses a local fixture.");
+    await page.goto("/discovery");
+    await page.addStyleTag({ content: "html { font-size: 200%; }" });
+    const card = page.getByRole("article").filter({
+      has: page.getByRole("heading", { name: "Afterglow Harbor Sessions", exact: true }),
+    });
+    const time = card.locator("time").first();
+    await expect(time).toHaveText(/11:30 AM GMT\+9:30/);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(time.getByText("11:30 AM", { exact: true })).toHaveCSS("white-space", "nowrap");
+    expect(await card.evaluate((article) => article.scrollWidth <= article.clientWidth)).toBe(true);
+  });
 });
 
 test("mobile discovery jumps to the directory without hiding the heading", async ({ page }) => {
@@ -235,6 +266,15 @@ test("discovery puts a single event and featured world beside each other at xl",
   await expect(world).toHaveAttribute("href", "/playwright-neon-harbor");
   await expect(performer).toHaveCSS("text-decoration-line", "underline");
   await expect(world.getByText("Neon Harbor", { exact: true })).toHaveCSS("text-decoration-line", "underline");
+  const main = page.getByRole("main");
+  const heading = main.getByRole("heading", { name: "Discover VR", exact: true });
+  const search = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  const [titleBox, inputBox] = await Promise.all([heading.boundingBox(), search.boundingBox()]);
+  if (!titleBox || !inputBox) throw new Error("Missing Discovery search bounds");
+  expect(inputBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+  expect(inputBox.width).toBeGreaterThan(titleBox.width * 0.8);
+  const eventTitleSize = await event.evaluate((element) => getComputedStyle(element).fontSize);
+  await expect(world.getByText("Neon Harbor", { exact: true })).toHaveCSS("font-size", eventTitleSize);
   await world.focus();
   await page.keyboard.press("Tab");
   await expect(nextEvent).toBeFocused();
@@ -1393,10 +1433,8 @@ test.describe("fixture lookup smoke", () => {
     await expect(sparseProfile).toBeVisible();
     await expect(sparseProfile).toHaveAttribute("href", "/playwright-sparse-import");
     await expect(sparseProfile.locator("img")).toHaveCount(0);
-    await expect(sparseResult.getByRole("link", { name: "Claim this profile" })).toHaveAttribute(
-      "href",
-      "/claim/playwright-sparse-import?source=search",
-    );
+    await expect(sparseResult.getByText("Unverified", { exact: true })).toBeVisible();
+    await expect(sparseResult.locator('a[href^="/claim/"]')).toHaveCount(0);
     await expect(sparseResult.getByText("Imported profile seed", { exact: true })).toHaveCount(0);
 
     await page.goto("/search?q=Sparse%20Import&view=dj");

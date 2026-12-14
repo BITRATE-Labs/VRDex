@@ -8,21 +8,21 @@ export const buttonVariants = cva(
   // `button { cursor: default }`, which v3 did not. Every `Button` in the app
   // lost its pointer on the v4 upgrade without rendering any differently — the
   // affordance simply stopped reading as clickable.
-  "inline-flex cursor-pointer items-center justify-center rounded-control text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+  "inline-flex cursor-pointer items-center justify-center rounded-control text-sm font-semibold transition-colors duration-[160ms] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
   {
     variants: {
       variant: {
         primary: "bg-accent !text-inverse hover:bg-accent-strong forced-colors:[outline:1px_solid_ButtonText]",
         secondary: "border border-border bg-surface-strong !text-foreground hover:border-border-strong hover:bg-surface-elevated",
         surface: "border border-border bg-surface !text-foreground hover:border-border-strong hover:bg-surface-strong",
-        ghost: "!text-foreground hover:bg-surface-strong",
+        ghost: "!text-foreground hover:bg-accent-muted",
         danger: "bg-danger !text-inverse hover:brightness-110",
         dangerGhost: "!text-danger hover:bg-danger/10",
         inverse: "border border-white/25 bg-white/12 !text-white hover:bg-white/20",
-        inversePrimary: "bg-white !text-inverse hover:bg-white/90 forced-colors:[outline:1px_solid_ButtonText]",
+        inversePrimary: "bg-white !text-media hover:bg-white/90 forced-colors:[outline:1px_solid_ButtonText]",
       },
       size: {
-        sm: "px-3 py-2",
+        sm: "px-3 py-2 pointer-coarse:min-h-11",
         md: "px-4 py-2.5",
         lg: "px-5 py-3",
       },

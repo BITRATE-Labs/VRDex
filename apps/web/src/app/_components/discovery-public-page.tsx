@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ChevronRight, MapPin } from "lucide-react";
+import { ItemGroup } from "@bitrate-labs/design-system/ui/item-group";
+import { CalendarDays, ChevronRight, Plus } from "lucide-react";
 import { authoredEventSchedule, publicScheduleStatus } from "../../../../../convex/_eventRuntime";
 
 import { DiscoveryFeatureGate, DiscoverySearchForm, TrackedDiscoveryLink } from "./discovery-analytics";
@@ -10,17 +11,18 @@ import { SearchViewShell } from "./search-view-shell";
 import { PublicSearchResultDetails } from "./public-search-result-details";
 import { DiscoveryResultFocus } from "./discovery-result-focus";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
+import { DiscoveryScheduledEvent } from "./discovery-scheduled-event";
 import { SearchResultsHistory } from "./search-results-history";
 import styles from "./discovery-public-page.module.css";
 import type { PublicEventPreview } from "./event-public-page";
-import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-event-times";
+import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { EntityImage } from "@/components/ui/entity-image";
 import { Notice } from "@/components/ui/notice";
-import { EventSchedule, EventScheduleRow } from "@/components/ui/event-schedule";
+import { EventSchedule } from "@/components/ui/event-schedule";
 import { ProfileAvatarImage } from "@/components/ui/profile-avatar-image";
-import type { PublicSearchResult } from "@/lib/public-search";
+import { searchProfileNote, type PublicSearchResult } from "@/lib/public-search";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
@@ -79,6 +81,25 @@ function ResultImage({ result, quietFallback = false }: { result: PublicSearchRe
   const useQuietFallback = quietFallback && !primaryImageUrl && (
     !appearance || Object.entries(defaultAvatarAppearance).every(([key, value]) => appearance[key as keyof AvatarAppearance] === value)
   );
+
+  if (result.profileType === "community") {
+    const artwork = result.logoImageUrl ?? primaryImageUrl;
+    return (
+      <span className="relative shrink-0">
+        <EntityImage
+          alt=""
+          className={cn(styles.clubArtwork, "rounded-card text-base text-foreground", artwork && "bg-transparent")}
+          imageClassName="object-contain"
+          label={result.title}
+          sizes="(min-width: 640px) 88px, 56px"
+          src={artwork}
+        />
+        {result.trustLabel === "claimed_verified" ? (
+          <VerifiedTrustMark className="verified-trust-mark--avatar" />
+        ) : null}
+      </span>
+    );
+  }
 
   if (result.entityType !== "profile") {
     return (
@@ -158,19 +179,23 @@ function ResultImage({ result, quietFallback = false }: { result: PublicSearchRe
   );
 }
 
+function AddEventLink() {
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-control text-sm font-medium text-accent-strong hover:underline focus-visible:outline-2 focus-visible:outline-accent-strong"
+      href="/events/new"
+    >
+      <Plus aria-hidden="true" className="size-4 shrink-0" />
+      Add event
+    </Link>
+  );
+}
+
 function DiscoveryEventsHeading({ title }: { title: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <SectionTitle className="max-sm:text-xl">{title}</SectionTitle>
-      <Link
-        className={cn(
-          buttonVariants({ size: "sm", variant: "ghost" }),
-          "min-h-11 shrink-0 whitespace-nowrap !text-muted underline decoration-border-strong underline-offset-4 hover:decoration-current",
-        )}
-        href="/events/new"
-      >
-        Add event
-      </Link>
+      <SectionTitle className="wrap-anywhere">{title}</SectionTitle>
+      <AddEventLink />
     </div>
   );
 }
@@ -183,8 +208,12 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
     const { scheduledNow, nextTransition } = authoredEventSchedule(event, now);
     const status = publicScheduleStatus(event, now);
 
+    const eventKey = publicEventPath(event) ?? [
+      event.communitySlug ?? event.communityName, event.slug ?? event.title, event.startAt ?? event.eventDate,
+    ].join(":");
     return {
       event,
+      eventKey,
       scheduledNow,
       status: status === "now" && !scheduledNow ? "later" as const : status,
       hasStarted: hasStart && startAt <= now,
@@ -196,60 +225,14 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
     <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
       {Number.isFinite(nextTransition) ? <EventScheduleRefresh nextTransition={nextTransition} serverNow={now} /> : null}
       <DiscoveryEventsHeading title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"} />
-      <EventSchedule className="mt-2 sm:mt-5" empty="No events">
-        {rows.map(({ event, scheduledNow, status }) => (
-          <EventScheduleRow
-            className="[overflow-wrap:anywhere] max-sm:gap-1 max-sm:p-3 sm:grid-cols-[minmax(var(--spacing-schedule-gutter),max-content)_minmax(0,1fr)]"
-            details={event.communityName || event.worlds[0] ? (
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                {event.communityName ? <span>{event.communityName}</span> : null}
-                {event.worlds[0] ? (
-                  <span className="inline-flex min-w-0 items-baseline gap-1">
-                    <MapPin aria-hidden="true" className="size-3.5 shrink-0 self-center" />
-                    <span><span className="sr-only">World: </span>{event.worlds[0].displayName}</span>
-                  </span>
-                ) : null}
-              </div>
-            ) : undefined}
-            key={event.slug ?? `${event.title}:${event.startAt}`}
-            metadata={event.nextSlots?.length || event.summary ? (
-              <div className="grid gap-1 sm:gap-3">
-                {event.nextSlots?.length ? (
-                  <ul className="grid text-sm text-muted sm:gap-1.5">
-                    {event.nextSlots.map((slot) => (
-                      <li className="flex flex-wrap items-center gap-x-2 sm:items-baseline" key={`${slot.startAt}:${slot.displayLabel}`}>
-                        <ViewerLocalEventTime className="font-mono text-xs text-foreground" timestamp={slot.startAt} />
-                        {slot.performer ? (
-                          <Link className="rounded-control font-medium text-accent-strong underline decoration-accent/65 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent-strong max-sm:inline-flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center" href={`/${slot.performer.slug}`}>
-                            {slot.performer.displayName}
-                          </Link>
-                        ) : (
-                          <span className="font-medium text-foreground">{slot.displayLabel}</span>
-                        )}
-                        <span>{slot.roleLabel}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {event.summary ? (
-                  <p className="line-clamp-3 text-body-sm text-muted sm:line-clamp-2">{event.summary}</p>
-                ) : null}
-              </div>
-            ) : undefined}
+      <EventSchedule className={cn(styles.schedule, "mt-2 sm:mt-5")} empty="No events">
+        {rows.map(({ event, eventKey, scheduledNow, status }) => (
+          <DiscoveryScheduledEvent
+            event={event}
+            key={eventKey}
+            resultKey={`upcoming_events:${eventKey}`}
+            scheduledNow={scheduledNow}
             status={status}
-            statusLabel={scheduledNow ? "Now" : undefined}
-            time={<ViewerLocalEventDateTime className="text-xs font-medium text-foreground" groupTime timestamp={event.startAt} eventDate={event.eventDate} scheduleKind={event.scheduleKind} />}
-            title={publicEventPath(event) ? (
-              <TrackedDiscoveryLink
-                className="rounded-control text-section font-semibold text-accent-strong underline decoration-accent/55 underline-offset-4 transition hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center sm:text-xl"
-                eventName="event_card_clicked"
-                data-discovery-result={`upcoming_events:${publicEventPath(event)}`}
-                href={publicEventPath(event)!}
-                properties={{ entity_type: "event", surface: "upcoming_events" }}
-              >
-                <span>{event.title}</span>
-              </TrackedDiscoveryLink>
-            ) : event.title}
           />
         ))}
       </EventSchedule>
@@ -265,24 +248,12 @@ function DiscoveryCard({
   surface: DiscoveryAnalyticsSurface;
 }) {
   const subtitle = resultSubtitle(result);
-  const spreadSummary = result.profileType === "community" && Boolean(result.summary);
-  const summary = result.summary ? (
-    <span className={cn(
-      styles.directorySummary,
-      "line-clamp-2 text-sm leading-6 text-muted wrap-anywhere",
-      spreadSummary && "col-start-2 row-start-2 max-[360px]:col-span-full max-[360px]:line-clamp-3",
-    )}>
-      {result.summary}
-    </span>
-  ) : null;
 
   return (
     <TrackedDiscoveryLink
       className={cn(
         styles.directoryCard,
-        "group flex min-w-0 items-center gap-3 rounded-panel border border-border bg-surface p-3 transition-colors hover:border-border-strong hover:bg-surface-strong focus-visible:outline-2 focus-visible:outline-accent-strong sm:p-4",
-        result.profileType === "community" && "max-sm:items-start",
-        spreadSummary && "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1 max-[360px]:gap-y-2 [&>*:first-child]:row-span-2 max-[360px]:[&>*:first-child]:row-span-1",
+        "group flex min-w-0 items-center gap-3 transition-colors hover:bg-surface-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong sm:gap-x-4",
       )}
       data-discovery-result={`${surface}:${result.routePath}`}
       eventName={result.entityType === "event" ? "event_card_clicked" : "search_result_clicked"}
@@ -294,26 +265,19 @@ function DiscoveryCard({
       }}
     >
       <ResultImage result={result} quietFallback />
-      <span className={cn(
-        styles.directoryDetails,
-        "flex min-w-0 flex-1 flex-col gap-1",
-        result.profileType === "community" && "max-sm:min-h-10 max-sm:justify-center",
-        spreadSummary && "col-start-2 row-start-1 self-end max-[360px]:self-center",
-      )}>
+      <span className={cn(styles.directoryDetails, "flex min-w-0 flex-1 flex-col gap-1")}>
         {result.startsAt === undefined && result.eventDate === undefined ? null : <ViewerLocalEventDateTime className="text-sm font-medium text-accent-strong" timestamp={result.startsAt} eventDate={result.eventDate} scheduleKind={result.scheduleKind} />}
-        <span className="text-lg font-semibold group-hover:text-accent-strong [overflow-wrap:anywhere]">
+        <span className="text-lg leading-snug font-semibold wrap-anywhere group-hover:text-accent-strong">
           {result.title}
         </span>
         {subtitle ? <span className="text-sm text-muted wrap-anywhere">{subtitle}</span> : null}
-        {!spreadSummary ? summary : null}
+        {result.summary ? (
+          <span className={cn("text-sm leading-relaxed text-muted wrap-anywhere", result.profileType !== "community" && "line-clamp-2")}>
+            {result.summary}
+          </span>
+        ) : null}
       </span>
-      <ChevronRight aria-hidden="true" className={cn(
-        styles.directoryArrow,
-        "size-4 shrink-0 self-center text-muted group-hover:text-accent-strong",
-        result.profileType === "community" && (subtitle || result.summary) && "max-sm:mt-1.5 max-sm:self-start",
-        spreadSummary && "col-start-3 row-span-2 row-start-1 max-[360px]:row-span-1",
-      )} />
-      {spreadSummary ? summary : null}
+      <ChevronRight aria-hidden="true" className="size-4 shrink-0 self-center text-muted group-hover:text-accent-strong" />
     </TrackedDiscoveryLink>
   );
 }
@@ -357,9 +321,7 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
     ? endAt < referenceTime ? "Ended" : startsAt > referenceTime ? "Upcoming" : "In progress"
     : undefined;
   const subtitle = resultSubtitle(result);
-  const trustLabel = result.trustLabel === "community_submitted"
-    ? "Community submitted"
-    : result.trustLabel === "unclaimed" ? "Unclaimed" : undefined;
+  const trustLabel = searchProfileNote(result.trustLabel);
   const shownLabels = [subtitle, result.summary].flatMap((text) =>
     text?.toLowerCase().split(/[|·•\n]/u).map((part) => part.trim()) ?? [],
   );
@@ -378,14 +340,13 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
   ) : null;
 
   return (
-    <div className="rounded-panel border border-border bg-surface transition-colors hover:border-border-strong">
+    <div data-slot="item" role="listitem">
       <TrackedDiscoveryLink
         className={cn(
           styles.standardResultLink,
-          "group flex min-h-11 items-start gap-3 rounded-panel p-3 transition-colors hover:bg-surface-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong sm:p-4",
+          "group flex min-h-11 items-start gap-3 p-3 sm:p-4",
           spreadSummary && "grid grid-cols-[auto_minmax(0,1fr)] gap-y-1 [&>*:first-child]:row-span-2 [@media(max-width:360px)]:[&>*:first-child]:row-span-1 [@media(max-width:360px)]:py-2.5",
           (result.person?.genres.length || result.person?.outboundLinks.length) && "pb-1 sm:pb-2",
-          result.claimEntryPath && "pb-2 sm:pb-2",
         )}
         data-search-result=""
         eventName={result.entityType === "event" ? "event_card_clicked" : "search_result_clicked"}
@@ -398,7 +359,7 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
       >
         <SearchResultImage result={result} />
         <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
-          <span className="text-xl leading-tight font-semibold text-accent-strong underline decoration-accent/55 underline-offset-4 group-hover:decoration-current">
+          <span className="text-xl leading-tight font-semibold text-foreground underline-offset-4 pointer-coarse:underline pointer-coarse:decoration-accent/50 group-hover:underline group-focus-visible:underline">
             {result.title}
           </span>
           <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0 text-xs text-muted sm:text-sm">
@@ -430,16 +391,6 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
         {spreadSummary ? summary : null}
       </TrackedDiscoveryLink>
       {result.person ? <PublicSearchResultDetails person={result.person} slug={result.slug} /> : null}
-      {result.claimEntryPath ? (
-        <div className={cn(styles.standardResultClaim, "ml-16 w-fit pb-3 pr-3 sm:ml-[5.25rem] sm:pr-4")}>
-          <Link
-            className="inline-flex min-h-11 items-center rounded-control pr-3 text-sm font-medium text-muted underline decoration-current/50 underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong"
-            href={result.claimEntryPath}
-          >
-            Claim this profile
-          </Link>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -526,7 +477,7 @@ function DiscoverySection({
   surface: DiscoveryAnalyticsSurface;
 }) {
   return (
-    <section className={cn(styles.directory, "min-w-0 border-t border-border pt-4 sm:pt-6")}>
+    <section className={cn(styles.directory, "min-w-0")}>
       {surface === "upcoming_events" ? (
         <DiscoveryEventsHeading title={title} />
       ) : (
@@ -539,8 +490,8 @@ function DiscoverySection({
         </SectionTitle>
       )}
       <div className={cn(
-        "mt-3 grid grid-cols-1 gap-4 sm:mt-5",
-        columns !== "single" && "lg:grid-cols-2",
+        "mt-3 grid grid-cols-1 gap-x-4",
+        columns === "single" ? "divide-y divide-border" : "lg:grid-cols-2",
         columns === "single-xl" && "xl:grid-cols-1",
       )}>
         {results.length === 0 ? (
@@ -599,20 +550,22 @@ export function DiscoveryLandingPage({
   now: number;
   status: DiscoveryStatus;
 }) {
+  const eventSchedule = data.eventSchedule?.length ? data.eventSchedule : undefined;
+  const upcomingCount = eventSchedule?.length ?? data.upcomingEvents.length;
+  const people = { headingId: "people", title: "People", results: data.people, empty: "No people are discoverable yet." };
+  const communities = { headingId: "communities", title: "Communities", results: data.communities, empty: "No communities are discoverable yet." };
+  const communitiesFirst = upcomingCount === 0 && data.communities.length > 0;
   const directory = [
-    { headingId: "people", title: "People", results: data.people, empty: "No people are discoverable yet." },
-    { headingId: "communities", title: "Communities", results: data.communities, empty: "No communities are discoverable yet." },
+    ...(communitiesFirst ? [communities, people] : [people, communities]),
     { headingId: "worlds", title: "Worlds", results: data.worlds, empty: "No worlds are discoverable yet." },
   ];
   const populatedDirectory = directory.filter(({ results }) => results.length > 0);
   const directorySections = populatedDirectory.length > 0 ? populatedDirectory : directory;
   const showDirectoryShortcuts = populatedDirectory.length > 1;
   const singleDirectory = status === "live" && activeWorldStatus === "live"
-    && !data.eventSchedule?.length && data.upcomingEvents.length === 0
+    && upcomingCount === 0
     && activeWorlds.length === 0 && directorySections.length === 1;
 
-  const eventSchedule = data.eventSchedule?.length ? data.eventSchedule : undefined;
-  const upcomingCount = eventSchedule?.length ?? data.upcomingEvents.length;
   const pairUpcomingAndWorld = status === "live" && activeWorldStatus === "live"
     && upcomingCount === 1 && activeWorlds.length === 1;
   const singleUpcomingEventPath = status === "live" && upcomingCount === 1
@@ -620,27 +573,7 @@ export function DiscoveryLandingPage({
     : undefined;
   const upcoming = eventSchedule ? (
     <DiscoveryEventSchedule events={eventSchedule} now={now} />
-  ) : upcomingCount === 0 ? (
-    <section className={cn(
-      "flex flex-wrap items-center justify-between gap-x-3 sm:justify-start sm:gap-x-5",
-      singleDirectory && "max-sm:rounded-panel max-sm:border max-sm:border-border-strong max-sm:bg-surface max-sm:px-3 max-sm:py-0.5 lg:justify-between lg:rounded-panel lg:border lg:border-border-strong lg:bg-surface lg:px-4 lg:py-1.5",
-    )}>
-      <div className={singleDirectory ? "sm:flex sm:items-baseline sm:gap-3 lg:block" : "sm:flex sm:items-baseline sm:gap-3"}>
-        <SectionTitle className="text-lg leading-6 tracking-tight">Upcoming events</SectionTitle>
-        <p className="text-sm font-medium leading-5 text-foreground">No events</p>
-      </div>
-      <Link
-        className={cn(
-          buttonVariants({ size: "sm", variant: "ghost" }),
-          "min-h-11 whitespace-nowrap !text-muted underline decoration-border-strong underline-offset-4 hover:decoration-current max-sm:self-start max-sm:items-start max-sm:py-0",
-          singleDirectory && "max-sm:self-center max-sm:items-center",
-        )}
-        href="/events/new"
-      >
-        Add event
-      </Link>
-    </section>
-  ) : (
+  ) : upcomingCount > 0 ? (
     <DiscoverySection
       columns={pairUpcomingAndWorld ? "single-xl" : undefined}
       empty="No events"
@@ -648,7 +581,7 @@ export function DiscoveryLandingPage({
       surface="upcoming_events"
       title="Upcoming events"
     />
-  );
+  ) : null;
   const featuredWorlds = activeWorlds.length > 0 || (status === "live" && activeWorldStatus !== "live") ? (
     <HomeActiveWorldsSection
       paired={pairUpcomingAndWorld}
@@ -659,16 +592,14 @@ export function DiscoveryLandingPage({
 
   return (
     <PageShell className="max-sm:pt-[clamp(6px,calc(36px_-_1rem),20px)] max-sm:pb-5">
-      <PageContainer className={cn(styles.discovery, "gap-4 sm:gap-6", singleDirectory && "lg:max-w-[40rem]")} data-discovery-results max={singleDirectory ? "3xl" : "7xl"}>
+      <PageContainer className={cn(styles.discovery, "gap-6 sm:gap-8")} data-discovery-results max={singleDirectory ? "4xl" : "7xl"}>
         <DiscoveryResultFocus />
 
-        <section className={cn(styles.intro, "grid grid-cols-1 gap-4 pb-1 sm:gap-5 lg:items-center", singleDirectory ? "lg:grid-cols-[auto_minmax(0,1fr)] lg:py-3" : "lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:py-6")}>
-          <div>
-            <h1 className={cn(styles.introTitle, "max-w-md text-4xl leading-none font-semibold wrap-anywhere sm:text-5xl")}>
-              Discover VR
-            </h1>
-          </div>
-          <DiscoverySearchForm className={cn(styles.searchForm, "w-full")} compact iconSubmit placeholder="Search VRDex" surface="home" tone="default" />
+        <section className={cn(styles.intro, "grid min-w-0 grid-cols-1 gap-3 sm:gap-4")}>
+          <h1 className={cn(styles.introTitle, "text-3xl leading-tight font-semibold tracking-tight wrap-anywhere sm:text-4xl")}>
+            Discover VR
+          </h1>
+          <DiscoverySearchForm className={cn(styles.searchForm, "w-full")} compact="mobile" iconSubmit placeholder="Search VRDex" surface="home" tone="default" />
         </section>
 
         {showDirectoryShortcuts ? (
@@ -691,7 +622,7 @@ export function DiscoveryLandingPage({
         ) : null}
 
         {pairUpcomingAndWorld ? (
-          <div className="contents xl:grid xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:items-start xl:gap-6">
+          <div className={cn(styles.featurePair, "contents lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start lg:gap-6")}>
             {upcoming}
             {featuredWorlds}
           </div>
@@ -713,7 +644,11 @@ export function DiscoveryLandingPage({
           </DiscoveryFeatureGate>
         ) : null}
 
-        {status === "live" ? <section className={cn("grid gap-4 sm:gap-5", directorySections.length === 3 ? "xl:grid-cols-3" : directorySections.length === 2 ? "xl:grid-cols-2" : undefined)}>
+        {status === "live" ? <section className={cn(
+          "grid gap-6",
+          directorySections.length === 3 ? "xl:grid-cols-3" : directorySections.length === 2 ? "xl:grid-cols-2" : undefined,
+          data.people.length > 0 && data.communities.length > 0 && styles.pairedDirectory,
+        )}>
           {directorySections.map(({ headingId, title, results, empty }) => (
             <DiscoverySection
               key={headingId}
@@ -729,6 +664,19 @@ export function DiscoveryLandingPage({
           <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
             <SectionTitle className="max-sm:text-xl">Directory</SectionTitle>
             <Notice className="mt-3 sm:mt-6" variant="dashed">Unavailable</Notice>
+          </section>
+        ) : null}
+
+        {status === "live" && upcomingCount === 0 ? (
+          <section className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border pt-3">
+            <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
+              <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <h2 className={cn(styles.emptyTitle, "text-base font-semibold wrap-anywhere")}>Upcoming events</h2>
+                <p className="text-sm text-muted">No events</p>
+              </div>
+            </div>
+            <AddEventLink />
           </section>
         ) : null}
       </PageContainer>
@@ -836,9 +784,9 @@ export function SearchResultsPage({
                 )}
               </Card>
             ) : (
-              <div className={cn(styles.standardResults, "grid grid-cols-1 gap-2.5 sm:gap-4")}>
+              <ItemGroup aria-label="Search results" className={styles.standardResults} data-brand="vrdex" data-variant="ruled">
                 {results.map((result) => <SearchResultCard key={`${result.entityType}-${result.slug}`} referenceTime={referenceTime} result={result} />)}
-              </div>
+              </ItemGroup>
             )}
           </SearchResultsHistory>
         ) : null}

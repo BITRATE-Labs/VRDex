@@ -14,6 +14,7 @@
 .recent strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
 .recent span { color: var(--muted); font-size: 0.75rem; }
 .toolbar {
+  container: schedule-tools / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -41,6 +42,9 @@
 }
 .metadata {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 0.75rem;
   margin-left: auto;
   font-size: 0.7rem;
@@ -51,26 +55,34 @@
 }
 .metadata > span {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 0.4rem;
 }
 .navigation,
 .navigation > div {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 0.3rem;
 }
 .dateControl,
 .pendingDate {
-  width: 140px;
-  min-width: 0;
+  width: max(140px, 8.75rem);
+  min-width: min(100%, 8.75rem);
+  max-width: 100%;
 }
 .dateControl {
+  --date-picker-width: min(2rem, 44px);
   position: relative;
 }
 .dateControl input,
 .pendingDate {
-  min-height: 36px;
+  min-height: max(36px, 1.65rem);
   padding-inline: 0.5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -94,7 +106,7 @@
 .dateControl input {
   display: block;
   width: 100%;
-  padding-inline-end: 2rem;
+  padding-inline-end: var(--date-picker-width);
   color-scheme: inherit;
   color: var(--foreground);
   font-size: 0.8rem;
@@ -103,7 +115,7 @@
   position: absolute;
   inset-inline-end: 0;
   inset-block: 0;
-  width: 2rem;
+  width: var(--date-picker-width);
   height: 100%;
   margin: 0;
   padding: 0;
@@ -124,8 +136,15 @@
   }
 }
 .scroller {
+  --timeline-day-axis-height: calc(0.875rem + 10px);
+  --timeline-hour-axis-height: 2.5rem;
+  --timeline-axis-height: calc(var(--timeline-day-axis-height) + var(--timeline-hour-axis-height));
+  --timeline-plot-min-height: 188px;
   width: 100%;
-  overflow-x: auto;
+  block-size: calc(var(--timeline-axis-height) + var(--timeline-plot-min-height) + 1rem);
+  scroll-padding-block-start: var(--timeline-axis-height);
+  overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y;
   border: 1px solid var(--border);
@@ -160,11 +179,16 @@
   min-height: 44px;
 }
 .canvas {
+  min-block-size: 100%;
   --timeline-placeholder-fill: color-mix(in srgb, var(--canvas-muted) 89%, var(--foreground));
-  --timeline-day-axis-height: 24px;
-  --timeline-hour-axis-height: 2.5rem;
   position: relative;
   user-select: none;
+}
+.axes {
+  background: var(--canvas-muted);
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
 }
 .dayAxis {
   height: var(--timeline-day-axis-height);
@@ -224,6 +248,7 @@
 }
 .lanes {
   --timeline-grid-line: var(--border);
+  min-block-size: var(--timeline-plot-min-height);
   position: relative;
   background-image:
     linear-gradient(to right, var(--timeline-grid-line) 1px, transparent 1px),
@@ -231,6 +256,10 @@
   background-size:
     100px 100%,
     100% 94px;
+}
+/* Reserve two rows on quiet days, but never push an untimed listing below empty lanes. */
+.lanes:has(+ .dateMarkerRow) {
+  min-block-size: 0;
 }
 .lanes[data-loading-placeholder] {
   --timeline-grid-line: color-mix(in srgb, var(--border) 55%, transparent);
@@ -398,7 +427,12 @@
 }
 .now {
   position: absolute;
-  top: calc(var(--timeline-day-axis-height) + var(--timeline-hour-axis-height));
+  top: 100%;
+  pointer-events: none;
+}
+.nowLine {
+  position: absolute;
+  top: var(--timeline-axis-height);
   bottom: 0;
   width: 1px;
   background: var(--accent);
@@ -671,6 +705,15 @@
     outline-offset: -3px;
   }
 }
+/* Give the zone its own row when enlarged tablet controls leave no room. */
+@media (width > 600px) {
+  @container schedule-tools (width < 22rem) {
+    .metadata {
+      flex-basis: 100%;
+      justify-content: end;
+    }
+  }
+}
 @media (max-width: 600px) {
   .schedule {
     margin-top: 1.25rem;
@@ -717,11 +760,11 @@
   }
   .dateControl,
   .pendingDate {
-    flex: 0 0 calc(100% - var(--toolbar-side-width) - 0.5rem);
+    flex: 1 0 calc(100% - var(--toolbar-side-width) - 0.5rem);
   }
   .dateControl input,
   .pendingDate {
-    min-height: 44px;
+    min-height: max(44px, calc(2.2rem + 2px));
     padding-block: 0.5rem;
   }
   .status {
@@ -740,20 +783,13 @@
     position: absolute;
   }
   .metadata {
-    flex: 0 0 var(--toolbar-side-width);
+    flex: 1 0 var(--toolbar-side-width);
     order: 1;
     justify-content: end;
-    flex-wrap: wrap;
-    min-width: 0;
     gap: 0.125rem 0.5rem;
     text-align: end;
     font-size: 0.75rem;
     line-height: 1.15;
-  }
-  .metadata > span {
-    max-width: 100%;
-    min-width: 0;
-    overflow-wrap: anywhere;
   }
   .metadata > span:first-child {
     color: var(--foreground);
@@ -763,6 +799,25 @@
   }
   .metadata > span:last-child svg {
     flex-shrink: 0;
+  }
+  /* The date, gap and side column need 8.75rem + 0.5rem + 7.25rem. */
+  @container schedule-tools (width < 16.5rem) {
+    .metadata {
+      display: block;
+      min-height: 2lh;
+      text-align: start;
+      text-wrap: balance;
+      align-content: center;
+    }
+    .metadata > span:first-child {
+      display: inline;
+    }
+    .metadata > span:last-child {
+      display: inline-flex;
+      vertical-align: top;
+      gap: 0.1875rem;
+      margin-inline-start: 0.25rem;
+    }
   }
   .toolbar button {
     min-width: 44px;

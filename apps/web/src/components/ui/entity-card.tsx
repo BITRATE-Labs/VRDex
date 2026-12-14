@@ -4,7 +4,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
-const entityCardVariants = cva("grid rounded-card border border-border bg-surface", {
+const entityCardVariants = cva("grid min-w-0 rounded-panel border border-border bg-surface-strong focus-within:border-border-strong", {
   variants: {
     density: {
       compact: "gap-3 p-3",
@@ -50,7 +50,7 @@ export function EntityCard({
       <div className="min-w-0">
         <h3>
           <Link
-            className="rounded-control text-entity text-foreground underline decoration-transparent underline-offset-4 transition hover:text-accent-strong hover:decoration-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            className="rounded-control text-entity text-foreground underline decoration-accent/40 underline-offset-4 transition-colors hover:text-accent-strong hover:decoration-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
             href={href}
           >
             {title}

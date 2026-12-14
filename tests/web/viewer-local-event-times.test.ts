@@ -56,6 +56,15 @@ it("labels both endpoints when a set crosses the DST rollback", () => {
   );
 });
 
+it("uses the same plain AM separator for grouped server and browser times", () => {
+  const html = render("ViewerLocalEventDateTime", {
+    timestamp: Date.parse("2026-06-15T02:00:00Z"),
+    groupTime: true,
+    timeZone: "UTC",
+  });
+  assert.match(html.replace(/<[^>]*>/g, ""), /2:00 AM UTC$/);
+});
+
 it("uses an explicit schedule timezone for event dates", () => {
   assert.match(
     render("ViewerLocalEventDateTime", {

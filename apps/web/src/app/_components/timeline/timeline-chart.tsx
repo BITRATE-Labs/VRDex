@@ -73,7 +73,6 @@ export function TimelineChart({
   records,
   lanes,
   saved,
-  compactEmpty,
   loadingStatus,
   viewportLoading,
   emptyState,
@@ -89,7 +88,6 @@ export function TimelineChart({
   records: TimelineEvent[];
   lanes: ReadonlyArray<EventLane>;
   saved: SavedResolution[];
-  compactEmpty: boolean;
   loadingStatus?: ReactNode;
   viewportLoading: boolean;
   emptyState?: ReactNode;
@@ -116,6 +114,7 @@ export function TimelineChart({
     timeZone: range.timeZone,
   };
   const markCurrentTime = now >= origin && now < canvasRange.endAt;
+  const nowX = timeToX({ instant: now, origin, pixelsPerHour: 100 });
   const visibleSaved = saved.filter((item) => {
     if (item.kind !== "available" || item.status === "cancelled") return false;
     const schedule = item.slot?.schedule ?? item.event.schedule;
@@ -129,15 +128,13 @@ export function TimelineChart({
   const nightHeight = nightLanes.length
     ? (Math.max(...nightLanes.map((l) => l.lane)) + 1) * 50
     : 0;
-  const publicLanes = compactEmpty ? [] : lanes;
-  const viewportHeight = Math.max(compactEmpty ? 1 : 4, ...publicLanes.map((l) => l.lane + 1)) * 94;
+  const viewportHeight = Math.max(1, ...lanes.map((l) => l.lane + 1)) * 94;
   const [settledHeight, setSettledHeight] = useState(viewportHeight);
   if (!viewportLoading && viewportHeight !== settledHeight) {
     setSettledHeight(viewportHeight);
   }
   const height = viewportLoading ? settledHeight : viewportHeight;
   const showEmptyState = Boolean(emptyState);
-  const compactQuietPlot = compactEmpty && !viewportLoading && actions.plan.length === 0;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || showEmptyState) return;
@@ -260,31 +257,48 @@ export function TimelineChart({
         }}
       >
         <div className={styles.canvas} style={{ width: 14400 }}>
-          <div className={styles.dayAxis} aria-hidden="true">
-            {localDayBands(canvasRange).map((day) => (
+          <div className={styles.axes}>
+            <div className={styles.dayAxis} aria-hidden="true">
+              {localDayBands(canvasRange).map((day) => (
+                <div
+                  key={day.startAt}
+                  style={{
+                    left: timeToX({
+                      instant: day.startAt,
+                      origin,
+                      pixelsPerHour: 100,
+                    }),
+                    width: ((day.endAt - day.startAt) / HOUR) * 100,
+                  }}
+                >
+                  <span data-axis-label>{day.label}</span>
+                </div>
+              ))}
+            </div>
+            <div className={styles.hourAxis} aria-hidden="true">
+              {Array.from({ length: 144 }, (_, i) => (
+                <span key={i} data-axis-label style={{ left: i * 100 }}>
+                  {Number(formatMinute.format(origin + i * HOUR)) === 0
+                    ? formatHour.format(origin + i * HOUR)
+                    : formatHourMinute.format(origin + i * HOUR)}
+                </span>
+              ))}
+            </div>
+            {markCurrentTime && (
               <div
-                key={day.startAt}
-                style={{
-                  left: timeToX({
-                    instant: day.startAt,
-                    origin,
-                    pixelsPerHour: 100,
-                  }),
-                  width: ((day.endAt - day.startAt) / HOUR) * 100,
-                }}
+                className={styles.now}
+                aria-label="Current time"
+                style={{ left: nowX }}
               >
-                <span data-axis-label>{day.label}</span>
+                <span data-current-time-label>
+                  {new Intl.DateTimeFormat(undefined, {
+                    timeZone: range.timeZone,
+                    hour: "numeric",
+                    minute: "2-digit",
+                  }).format(now)}
+                </span>
               </div>
-            ))}
-          </div>
-          <div className={styles.hourAxis} aria-hidden="true">
-            {Array.from({ length: 144 }, (_, i) => (
-              <span key={i} data-axis-label style={{ left: i * 100 }}>
-                {Number(formatMinute.format(origin + i * HOUR)) === 0
-                  ? formatHour.format(origin + i * HOUR)
-                  : formatHourMinute.format(origin + i * HOUR)}
-              </span>
-            ))}
+            )}
           </div>
           {nightHeight > 0 && (
             <TimelineNight
@@ -303,11 +317,11 @@ export function TimelineChart({
             data-testid="public-timeline-lanes"
             data-loading-placeholder={loadingStatus ? true : undefined}
             data-viewport-loading={viewportLoading || undefined}
-            className={compactQuietPlot ? `${styles.lanes} max-[360px]:max-h-10` : styles.lanes}
+            className={styles.lanes}
             style={{ height }}
           >
             {loadingStatus}
-            {publicLanes.map((lane) => {
+            {lanes.map((lane) => {
               const event = records.find((e) => e.id === lane.eventId);
               return event ? (
                 <TimelineEventBar
@@ -322,23 +336,7 @@ export function TimelineChart({
             })}
           </div>
           <TimelineDateMarkers records={records} range={range} origin={origin} {...actions} />
-          {markCurrentTime && (
-            <div
-              className={styles.now}
-              aria-label="Current time"
-              style={{
-                left: timeToX({ instant: now, origin, pixelsPerHour: 100 }),
-              }}
-            >
-              <span data-current-time-label>
-                {new Intl.DateTimeFormat(undefined, {
-                  timeZone: range.timeZone,
-                  hour: "numeric",
-                  minute: "2-digit",
-                }).format(now)}
-              </span>
-            </div>
-          )}
+          {markCurrentTime && <div aria-hidden="true" className={styles.nowLine} style={{ left: nowX }} />}
         </div>
         <span id={rangeDescriptionId} hidden>
           {formatRangeEndpoint.format(range.startAt)} to {formatRangeEndpoint.format(range.endAt)}
