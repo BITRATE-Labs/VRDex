@@ -364,11 +364,12 @@ for rollback. Stay on the original source if the pair is incomplete.
 `vrdex-discord-gateway-missing-task` reads ECS `RunningTaskCount` with `Maximum` over five minutes, with missing data breaching.
 
 - It means no running task for a whole five-minute window. Allow up to ten minutes for it to fire.
-- If this alarm is still deployed while ECS is held at zero, expect it to breach. Confirm the recorded hold, the standalone heartbeat and a successful relay. Investigate any unplanned alarm or failed check. Keep alerts enabled.
+- **Standalone handoff, December 14, 2026.** BASIC owns the review. The retired service had no tasks and the ECS alarm was in `ALARM` with actions off. This observation covers that check only. Investigate later notifications, a change in service state or a missing heartbeat. Check the host signal, Discord heartbeat and an actual relay independently.
+- Record the next review date and operator in the handoff. Recheck before the next gateway change. Reconcile this task alarm with service retirement in the same infrastructure review, preserving host coverage, collector alerts, the shared topic and release failure notifications.
 - A deploy's gap of a minute or two does not trip it.
 - A crash-looping task that runs at all in each window does not trip it. The heartbeat alert covers that case once the Discord session stops being ready.
 - It may fire once right after the service is first created, before metrics exist.
-- It emails alarm and recovery through SNS topic `vrdex-group-telemetry-alerts`, the collector topic subscribed to `basic@basicbit.net`.
+- When its actions are enabled it emails alarm and recovery through SNS topic `vrdex-group-telemetry-alerts`, the collector topic subscribed to `basic@basicbit.net`.
 - That topic exists only while the collector stack is enabled. Disabling the collector stack removes the topic and leaves this alarm with no action. Every plan of this stack, release plans included, then fails at the topic lookup until the topic exists again. The heartbeat email still works.
 
 `internal.discordIntake.checkHeartbeat` runs every five minutes.
@@ -399,7 +400,7 @@ gh workflow run discord-gateway-release.yml --ref main
 Each run:
 
 1. Builds and pushes the image tagged `git-` plus the commit SHA, or reuses it if already published.
-2. Saves a Terraform plan and refuses it unless it changes only `aws_ecs_task_definition.gateway` and `aws_ecs_service.gateway[0]`.
+2. Saves a Terraform plan and refuses it unless it changes only `aws_ecs_task_definition.gateway` and `aws_ecs_service.gateway[0]`. This check tests addresses only. It permits service creation. Unrelated drift can reject one plan without protecting the next.
 3. Applies that saved plan and waits for the rollout. A circuit-breaker rollback fails the job, even though ECS reports the rollout complete, because the job compares the running task definition with the one it applied.
 4. Registers slash commands in its own job after the roll, from the `discord-gateway-commands` environment, including while the service is disabled. A failed roll registers nothing.
 
