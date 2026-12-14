@@ -1,6 +1,7 @@
 .discovery {
   --group-gap: 1.5rem;
   --card-gap: 1rem;
+  --rail-control-size: 44px;
   --club-artwork-ratio: 1;
   position: relative;
   border-top: 1px solid var(--border);
@@ -146,8 +147,8 @@
 .railControls button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--rail-control-size);
+  height: var(--rail-control-size);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -592,6 +593,30 @@
 .skeleton {
   background: var(--surface-strong);
 }
+.eventPlaceholder :is(.hostDetails, .host) {
+  width: 100%;
+}
+.eventPlaceholder .host {
+  text-decoration: none;
+}
+.eventPlaceholder .save {
+  width: 5.75rem;
+  border-radius: var(--radius-control);
+}
+.skeletonLabel {
+  position: relative;
+}
+.skeletonLabel::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  width: 75%;
+  height: 0.6rem;
+  border-radius: 2px;
+  background: var(--surface-strong);
+}
 .skeletonLine {
   display: block;
   height: 0.6rem;
@@ -675,6 +700,11 @@
   }
   /* Before hydration, two 340px cards and the gap determine where a peek fits. */
   @container (width < calc(680px + 0.8rem)) {
+    /* Reserve space for the arrows before the rail measures its scroll range. */
+    .railHeading:has(+ .cards > :nth-child(2)) {
+      min-height: var(--rail-control-size);
+      margin-bottom: 0.45rem;
+    }
     .cards[data-scroll-left] {
       --rail-left: transparent;
     }
