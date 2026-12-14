@@ -224,10 +224,23 @@ test("the operator pipe only emits references on success and never echoes reject
   const success = run(JSON.stringify(encrypted()));
   assert.equal(success.status, 0);
   assert.deepEqual(JSON.parse(success.stdout), selectGatewayReferences(encrypted()));
-  for (const bad of ['{"must-never-echo":', JSON.stringify({ ...fixture(), unexpected: "must-never-echo" })]) {
+  const extra = encrypted();
+  extra.parameters[0].unexpected = "must-never-echo";
+  const busy = fixture();
+  busy.ecs.taskList.taskArns.push("must-never-echo");
+  const image = fixture();
+  image.container.image = "must-never-echo";
+  for (const [bad, reason] of [
+    ['{"must-never-echo":', "input"],
+    [JSON.stringify({ ...fixture(), unexpected: "must-never-echo" }), "inventory.fields"],
+    [JSON.stringify(extra), "parameters.fields"],
+    [JSON.stringify(busy), "ecs.taskList"],
+    [JSON.stringify(image), "container.image"],
+    [JSON.stringify({ ...fixture(), hostGateways: ["must-never-echo"] }), "hostGateways"],
+  ]) {
     const denied = run(bad);
     assert.equal(denied.status, 1);
     assert.equal(denied.stdout, "");
-    assert.doesNotMatch(denied.stderr, /must-never-echo/);
+    assert.equal(denied.stderr.trim(), `Gateway recovery blocked (${reason}).`);
   }
 });

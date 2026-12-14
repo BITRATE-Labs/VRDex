@@ -65,7 +65,9 @@ absent and its cluster had no tasks. Check current inventory before acting.
 **Production hold.** The checked-in `production.tfvars` still declares
 `enable_service = true`. An apply can recreate the retired service. BASIC
 owns the hold on managed releases and manual gateway applies while the
-host owns the session. See [operator recovery references](#operator-recovery-references).
+host owns the session. The release workflow accepts changes to the service
+address, including creation. The hold alone does not disable the workflow.
+Verify the release setting in [operator recovery references](#operator-recovery-references).
 The ECS release and bootstrap steps below apply only to a separately
 approved managed deployment.
 
@@ -202,6 +204,12 @@ list and one `MISSING` failure with the exact full service ARN. Include
 Keep any pagination tokens or errors so the selector rejects incomplete data.
 Never substitute empty arrays for missing evidence. The selector cannot
 verify the caller's inventory or prevent a concurrent start.
+
+A failed check exits with status 1 and writes no references. The diagnostic
+names a fixed group such as `ecs.taskList` or `container.image`. A `.fields`
+suffix means the projection has the wrong shape. Check the original, complete
+inventory before correcting it. Never discard a pagination token or error to
+make a check pass.
 
 The encrypted option is available only after a separately approved provisioning
 step. The operator must confirm both `SecureString` parameters exist in the same
