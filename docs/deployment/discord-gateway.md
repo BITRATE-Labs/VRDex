@@ -58,7 +58,10 @@ controls use short utility labels, including `Add event`, `Link Discord`, `Revie
 
 ## Status
 
-Deployed by `infra/terraform/discord-gateway`, production only. Staging has no gateway.
+The gateway runs in production only. Staging has no gateway. The ECS
+instructions below apply to deployments managed by
+`infra/terraform/discord-gateway`. For a standalone recovery, see
+[operator recovery references](#operator-recovery-references).
 
 The process relays announcement messages, scheduled event changes, and `/vrdex` commands to Convex. Media controls in the checked-in runtime are ACK/routing-only; they do not enqueue Convex commands or mutate live media.
 
@@ -117,6 +120,58 @@ Buttons and selects should immediately use `deferUpdate()` only when the server 
 If a component carries an old panel revision, or the runtime cannot verify freshness, the bot should send an ephemeral warning and avoid enqueueing a media command. Operators must refresh the panel before sending live controls from stale Discord components.
 
 Dangerous live actions such as `stop` and `fallback` are marked confirmation-gated in the routing layer and do not expose an enqueueable command until confirmation succeeds. The first implementation records the routing contract; the confirmation UI and Convex enqueue call are follow-on integration work.
+
+## Operator recovery references
+
+The gateway starts with the bot token, intake secret and Convex site URL.
+Command registration and the Convex invite link still read their own copies
+of `DISCORD_APPLICATION_ID`. Leave both copies in place.
+
+`scripts/discord-gateway-recovery.mjs` selects references for one replacement
+of the gateway. It runs offline. It has no cloud client, launcher or deployment
+hook. Existing readers and the ECS definition keep their Secrets Manager
+settings. With no `parameters` field the selector preserves all three references.
+
+For an approved recovery, hold exclusive control of the rollout and collect
+fresh metadata. Stop if any inventory command fails, returns an incomplete
+page or targets an uncertain account, region or host. Pass a single JSON
+object on stdin containing only the following fields. The synthetic example
+in `tests/scripts/discord-gateway-recovery.test.mjs` shows the projection.
+
+| Field | Source |
+| --- | --- |
+| `account`, `region` | Independently confirmed target account string and region |
+| `container` | Pinned gateway definition projected to `name`, digest-qualified `image`, `environment` (only `CONVEX_SITE_URL`) and `secrets` (name and valueFrom only) |
+| `ecs` | DescribeServices `failures` and exactly one service with `clusterArn`, `serviceName`, `status`, `desiredCount`, `runningCount` and `pendingCount`. Include `taskArns` from the complete gateway ListTasks result. |
+| `hostGateways` | All matching containers on the verified recovery host, including stopped or restarting containers. Check both names and images. |
+| `parameters` (opt in) | Two [DescribeParameters metadata records](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_ParameterMetadata.html), each limited to `Name`, `ARN`, `Type` and `Version` |
+
+The selector requires zero service counts, zero tasks and zero host matches.
+A missing or retired service without a matching record blocks this path.
+Never substitute empty arrays for missing evidence. The selector cannot
+verify the caller's inventory or prevent a concurrent start.
+
+The encrypted option requires `SecureString` parameters at
+`/vrdex/discord-gateway/DISCORD_BOT_TOKEN` and
+`/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` in the same account and region.
+It returns only those two references, each [pinned to its reviewed version](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html).
+Never send decrypted values or the complete task definition to the selector.
+
+For the private recovery operator, use the result immediately before its
+existing per-reference reader. Keep the approved digest and site checks.
+
+```powershell
+$refs = $metadata | ConvertTo-Json -Depth 8 -Compress | node scripts/discord-gateway-recovery.mjs
+if ($LASTEXITCODE -ne 0 -or -not $refs) { throw 'Gateway recovery blocked' }
+$def.secrets = @($refs | ConvertFrom-Json -ErrorAction Stop)
+```
+
+Keep the same single-operator window through startup. Abort on a failed
+read or changed inventory. Confirm one connected gateway and a successful
+relay before retiring any earlier source. For rollback, stop the replacement
+first and repeat the checks with the previous definition and without
+`parameters`. Rotation requires fresh metadata and a replacement. Restarting
+the existing container reuses its original environment.
 
 ## Environment
 

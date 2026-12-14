@@ -1,0 +1,82 @@
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+function check(condition) {
+  if (!condition) throw new Error("Invalid gateway metadata or unconfirmed stop");
+}
+
+function fields(value, required, optional = []) {
+  check(value && typeof value === "object" && !Array.isArray(value));
+  check(required.every(key => Object.hasOwn(value, key)));
+  check(Object.keys(value).every(key => required.includes(key) || optional.includes(key)));
+}
+
+function empty(value) {
+  return Array.isArray(value) && value.length === 0;
+}
+
+// Offline only. The existing operator reads each returned { name, valueFrom }.
+export function selectGatewayReferences(input) {
+  const names = ["DISCORD_BOT_TOKEN", "DISCORD_INTAKE_SECRET"];
+  const family = "vrdex-discord-gateway";
+  const folder = "vrdex/discord-gateway/";
+
+  // Reject typos, incomplete projections and unexpected fields (including secret values).
+  fields(input, ["account", "region", "container", "ecs", "hostGateways"], ["parameters"]);
+  const { account, region, container, ecs, hostGateways } = input;
+  check(typeof account === "string" && /^\d{12}$/.test(account));
+  check(typeof region === "string" && /^[a-z]{2}-[a-z]+-\d+$/.test(region));
+  const scope = `${region}:${account}`;
+
+  // A missing service, a partial task list or an unknown host must never mean idle.
+  fields(ecs, ["services", "failures", "taskArns"]);
+  check([hostGateways, ecs.failures, ecs.taskArns].every(empty));
+  check(Array.isArray(ecs.services) && ecs.services.length === 1);
+  const [service] = ecs.services;
+  fields(service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
+  check(service.clusterArn === `arn:aws:ecs:${scope}:cluster/${family}` && service.serviceName === family);
+  check(["ACTIVE", "INACTIVE"].includes(service.status));
+  check(service.desiredCount === 0 && service.runningCount === 0 && service.pendingCount === 0);
+
+  fields(container, ["name", "image", "environment", "secrets"]);
+  const prefix = `${account}.dkr.ecr.${region}.amazonaws.com/${family}@sha256:`;
+  check(container.name === "gateway" && typeof container.image === "string");
+  check(container.image.startsWith(prefix) && /^[a-f0-9]{64}$/.test(container.image.slice(prefix.length)));
+  check(Array.isArray(container.environment) && container.environment.length === 1);
+  const [site] = container.environment;
+  fields(site, ["name", "value"]);
+  check(site.name === "CONVEX_SITE_URL" && typeof site.value === "string" && /^https:\/\/[a-z0-9-]+\.convex\.site$/.test(site.value));
+
+  const legacy = new Set(["DISCORD_APPLICATION_ID", ...names]);
+  check(Array.isArray(container.secrets) && container.secrets.length === legacy.size);
+  for (const secret of container.secrets) {
+    fields(secret, ["name", "valueFrom"]);
+    check(legacy.delete(secret.name));
+    const base = `arn:aws:secretsmanager:${scope}:secret:${folder}${secret.name}-`;
+    check(typeof secret.valueFrom === "string" && secret.valueFrom.startsWith(base));
+    check(/^[a-zA-Z0-9]{6}$/.test(secret.valueFrom.slice(base.length)));
+  }
+  if (!Object.hasOwn(input, "parameters")) return container.secrets.map(({ name, valueFrom }) => ({ name, valueFrom }));
+
+  const { parameters } = input;
+  check(Array.isArray(parameters) && parameters.length === names.length);
+  return names.map(name => {
+    const path = `/${folder}${name}`;
+    const param = parameters.find(entry => entry?.Name === path);
+    fields(param, ["Name", "Type", "ARN", "Version"]);
+    check(param.Type === "SecureString" && param.ARN === `arn:aws:ssm:${scope}:parameter${path}`);
+    check(Number.isSafeInteger(param.Version) && param.Version > 0);
+    return { name, valueFrom: `${param.ARN}:${param.Version}` };
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const refs = selectGatewayReferences(JSON.parse(readFileSync(0, "utf8")));
+    process.stdout.write(JSON.stringify(refs) + "\n");
+  } catch {
+    // JSON parser messages can include rejected input. Emit no partial plan.
+    console.error("Gateway recovery blocked. Check the metadata and confirm the gateway is stopped.");
+    process.exitCode = 1;
+  }
+}
