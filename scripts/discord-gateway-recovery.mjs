@@ -15,6 +15,42 @@ function empty(value) {
   return Array.isArray(value) && value.length === 0;
 }
 
+function checkEcs(ecs, scope, family) {
+  const cluster = `arn:aws:ecs:${scope}:cluster/${family}`;
+  if (!empty(ecs?.services)) {
+    fields(ecs, ["services", "failures", "taskArns"]);
+    check(empty(ecs.failures) && empty(ecs.taskArns));
+    check(Array.isArray(ecs.services) && ecs.services.length === 1);
+    const [service] = ecs.services;
+    fields(service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
+    check(service.clusterArn === cluster && service.serviceName === family);
+    check(service.status === "ACTIVE");
+    check(service.desiredCount === 0 && service.runningCount === 0 && service.pendingCount === 0);
+    return;
+  }
+
+  // A retired service can return MISSING. Independently check its dedicated
+  // cluster and both whole-cluster lists. Reject pagination tokens and errors.
+  fields(ecs, ["services", "failures", "clusterReport", "serviceList", "taskList"]);
+  check(Array.isArray(ecs.failures) && ecs.failures.length === 1);
+  const [missing] = ecs.failures;
+  fields(missing, ["arn", "reason"]);
+  check(missing.arn === `arn:aws:ecs:${scope}:service/${family}/${family}` && missing.reason === "MISSING");
+
+  const { clusterReport, serviceList, taskList } = ecs;
+  fields(clusterReport, ["clusters", "failures"]);
+  check(empty(clusterReport.failures) && Array.isArray(clusterReport.clusters) && clusterReport.clusters.length === 1);
+  const [record] = clusterReport.clusters;
+  fields(record, ["clusterArn", "status", "activeServicesCount", "runningTasksCount", "pendingTasksCount"]);
+  check(record.clusterArn === cluster && record.status === "ACTIVE");
+  check(record.activeServicesCount === 0 && record.runningTasksCount === 0 && record.pendingTasksCount === 0);
+
+  fields(serviceList, ["clusterArn", "serviceArns"]);
+  fields(taskList, ["clusterArn", "taskArns"]);
+  check(serviceList.clusterArn === cluster && empty(serviceList.serviceArns));
+  check(taskList.clusterArn === cluster && empty(taskList.taskArns));
+}
+
 // Offline only. The existing operator reads each returned { name, valueFrom }.
 export function selectGatewayReferences(input) {
   const names = ["DISCORD_BOT_TOKEN", "DISCORD_INTAKE_SECRET"];
@@ -28,15 +64,8 @@ export function selectGatewayReferences(input) {
   check(typeof region === "string" && /^[a-z]{2}-[a-z]+-\d+$/.test(region));
   const scope = `${region}:${account}`;
 
-  // A missing service, a partial task list or an unknown host must never mean idle.
-  fields(ecs, ["services", "failures", "taskArns"]);
-  check([hostGateways, ecs.failures, ecs.taskArns].every(empty));
-  check(Array.isArray(ecs.services) && ecs.services.length === 1);
-  const [service] = ecs.services;
-  fields(service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
-  check(service.clusterArn === `arn:aws:ecs:${scope}:cluster/${family}` && service.serviceName === family);
-  check(["ACTIVE", "INACTIVE"].includes(service.status));
-  check(service.desiredCount === 0 && service.runningCount === 0 && service.pendingCount === 0);
+  check(empty(hostGateways));
+  checkEcs(ecs, scope, family);
 
   fields(container, ["name", "image", "environment", "secrets"]);
   const prefix = `${account}.dkr.ecr.${region}.amazonaws.com/${family}@sha256:`;

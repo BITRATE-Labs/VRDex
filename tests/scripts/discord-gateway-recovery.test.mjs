@@ -70,6 +70,7 @@ test("unknown or competing deployments block either source", () => {
     p => { p.ecs.services[0].clusterArn += "-other"; },
     p => { p.ecs.services[0].serviceName = "other"; },
     p => { p.ecs.services[0].status = "DRAINING"; },
+    p => { p.ecs.services[0].status = "INACTIVE"; },
     p => { p.ecs.services[0].runningCount = 1; },
     p => { p.ecs.services[0].desiredCount = 1; },
     p => { p.ecs.services[0].pendingCount = 1; },
@@ -109,6 +110,64 @@ test("malformed, incomplete or cross-scope parameters never fall back to legacy"
     p => { p.paramters = p.parameters; delete p.parameters; },
   ]) {
     const input = encrypted();
+    change(input);
+    assert.throws(() => selectGatewayReferences(input), String(change));
+  }
+});
+
+function retired(create = fixture) {
+  const input = create();
+  input.ecs = {
+    services: [],
+    failures: [{ arn: `arn:aws:ecs:${scope}:service/${gateway}/${gateway}`, reason: "MISSING" }],
+    clusterReport: {
+      failures: [],
+      clusters: [{
+        clusterArn: cluster, status: "ACTIVE", activeServicesCount: 0,
+        runningTasksCount: 0, pendingTasksCount: 0,
+      }],
+    },
+    serviceList: { clusterArn: cluster, serviceArns: [] },
+    taskList: { clusterArn: cluster, taskArns: [] },
+  };
+  return input;
+}
+
+test("a retired service needs a corroborated empty cluster for both sources", () => {
+  for (const create of [fixture, encrypted]) {
+    assert.deepEqual(selectGatewayReferences(retired(create)), selectGatewayReferences(create()));
+  }
+});
+
+test("bare MISSING, contradictory, partial, misdirected or busy retirement evidence blocks recovery", () => {
+  for (const change of [
+    p => { p.ecs = { services: [], failures: p.ecs.failures, taskArns: [] }; },
+    p => p.hostGateways.push("running"),
+    p => p.ecs.services.push(fixture().ecs.services[0]),
+    p => p.ecs.failures.push(p.ecs.failures[0]),
+    p => p.ecs.failures.pop(),
+    p => { p.ecs.failures[0].reason = "ACCESS_DENIED"; },
+    p => { p.ecs.failures[0].arn += "-other"; },
+    p => { p.ecs.failures[0].detail = "unknown"; },
+    p => delete p.ecs.clusterReport,
+    p => p.ecs.clusterReport.failures.push({ reason: "MISSING" }),
+    p => p.ecs.clusterReport.clusters.push(p.ecs.clusterReport.clusters[0]),
+    p => { p.ecs.clusterReport.clusters[0].clusterArn += "-other"; },
+    p => { p.ecs.clusterReport.clusters[0].status = "INACTIVE"; },
+    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 1; },
+    p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; },
+    p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; },
+    p => delete p.ecs.clusterReport.clusters[0].runningTasksCount,
+    p => delete p.ecs.serviceList,
+    p => delete p.ecs.taskList,
+    p => { p.ecs.taskList.clusterArn += "-other"; },
+    p => { p.ecs.serviceList.clusterArn += "-other"; },
+    p => { p.ecs.serviceList.nextToken = "more"; },
+    p => { p.ecs.taskList.nextToken = "more"; },
+    p => p.ecs.serviceList.serviceArns.push("running-service"),
+    p => p.ecs.taskList.taskArns.push("running-task"),
+  ]) {
+    const input = retired(encrypted);
     change(input);
     assert.throws(() => selectGatewayReferences(input), String(change));
   }

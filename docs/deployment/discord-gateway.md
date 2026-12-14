@@ -142,12 +142,28 @@ in `tests/scripts/discord-gateway-recovery.test.mjs` shows the projection.
 | --- | --- |
 | `account`, `region` | Independently confirmed target account string and region |
 | `container` | Pinned gateway definition projected to `name`, digest-qualified `image`, `environment` (only `CONVEX_SITE_URL`) and `secrets` (name and valueFrom only) |
-| `ecs` | DescribeServices `failures` and exactly one service with `clusterArn`, `serviceName`, `status`, `desiredCount`, `runningCount` and `pendingCount`. Include `taskArns` from the complete gateway ListTasks result. |
+| `ecs` | The exact gateway service and task evidence described below |
 | `hostGateways` | All matching containers on the verified recovery host, including stopped or restarting containers. Check both names and images. |
 | `parameters` (opt in) | Two [DescribeParameters metadata records](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_ParameterMetadata.html), each limited to `Name`, `ARN`, `Type` and `Version` |
 
-The selector requires zero service counts, zero tasks and zero host matches.
-A missing or retired service without a matching record blocks this path.
+Require zero host matches and collect the complete DescribeServices response
+for the gateway in its dedicated cluster. Project it to `services` and
+`failures`, then use the matching evidence below.
+
+- **Existing service.** Require an empty failures list and one active service.
+  Keep `clusterArn`, `serviceName`, `status`, `desiredCount`, `runningCount` and
+  `pendingCount`. All three counts must be zero. Include the empty `taskArns`
+  from the complete gateway ListTasks result.
+- **Retired service.** Require an empty services list and one `MISSING` failure
+  with the exact full service ARN. Add `clusterReport` from DescribeClusters
+  with no failures and one active cluster. Keep `clusterArn`, `status`,
+  `activeServicesCount`, `runningTasksCount` and `pendingTasksCount`. Require
+  zero for all three counts. Also collect unfiltered ListServices and ListTasks
+  for the entire cluster. For each, record the actual request's `clusterArn`
+  alongside the response as `serviceList` and `taskList`, respectively.
+  Both `serviceArns` and `taskArns` must be empty.
+
+Keep any pagination tokens or errors so the selector rejects incomplete data.
 Never substitute empty arrays for missing evidence. The selector cannot
 verify the caller's inventory or prevent a concurrent start.
 
