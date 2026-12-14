@@ -8,7 +8,9 @@ import { selectGatewayReferences } from "../../scripts/discord-gateway-recovery.
 
 // The synthetic metadata must match the independently configured release scope.
 const release = readFileSync(new URL("../../.github/workflows/discord-gateway-release.yml", import.meta.url), "utf8");
-const [, region, account] = release.match(/--topic-arn arn:aws:sns:([\w-]+):(\d{12}):vrdex-group-telemetry-alerts/);
+const releaseTarget = release.match(/--topic-arn arn:aws:sns:([\w-]+):(\d{12}):vrdex-group-telemetry-alerts/);
+assert.ok(releaseTarget, "Check the gateway recovery pin against the production target in discord-gateway-release.yml");
+const [, region, account] = releaseTarget;
 const scope = `${region}:${account}`;
 const gateway = "vrdex-discord-gateway";
 const cluster = `arn:aws:ecs:${scope}:cluster/${gateway}`;

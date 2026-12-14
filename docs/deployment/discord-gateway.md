@@ -58,10 +58,16 @@ controls use short utility labels, including `Add event`, `Link Discord`, `Revie
 
 ## Status
 
-The gateway runs in production only. Staging has no gateway. The ECS
-instructions below apply to deployments managed by
-`infra/terraform/discord-gateway`. For a standalone recovery, see
-[operator recovery references](#operator-recovery-references).
+The gateway runs in production only. The December 14, 2026 deployment
+handoff records the standalone host as the owner. The ECS service was
+absent and its cluster had no tasks. Check current inventory before acting.
+
+**Production hold.** The checked-in `production.tfvars` still declares
+`enable_service = true`. An apply can recreate the retired service. BASIC
+owns the hold on managed releases and manual gateway applies while the
+host owns the session. See [operator recovery references](#operator-recovery-references).
+The ECS release and bootstrap steps below apply only to a separately
+approved managed deployment.
 
 The process relays announcement messages, scheduled event changes, and `/vrdex` commands to Convex. Media controls in the checked-in runtime are ACK/routing-only; they do not enqueue Convex commands or mutate live media.
 
@@ -230,6 +236,10 @@ Manager references.
   on manual gateway applies in the handoff. Transfer responsibility for that
   hold to the operator monitoring the heartbeat and relay. The ECS task alarm
   cannot confirm standalone health. Do not recreate a retired service.
+  Reconcile a permanent standalone deployment through a separate reviewed
+  infrastructure change that disables the managed service, preserves shared
+  resources and checks alert coverage. Keep the hold until the reviewed plan
+  and deployed inventory agree. A recovery does not authorize that apply.
 - For a **temporary transfer from ECS**, stop the host gateway, disable its
   restart and confirm no other gateway remains. Recheck both inventories.
   Verify the pinned ECS definition still uses current Secrets Manager
@@ -239,6 +249,13 @@ Manager references.
   Only then restore the recorded release setting and lift the apply hold.
   If verification fails, keep releases paused. Repeat the stop and inventory
   checks before attempting another recovery.
+
+For either outcome, record whether the pair was never created, retained or
+removed. If retained, name the owner, consumer, current versions and next
+review date in the private handoff. BASIC remains responsible for rotation.
+When the last consumer and rollback window are gone, obtain removal approval,
+retire the pair and its dedicated access, then verify absence and record
+the result. Until verified, treat both as retained.
 
 ## Environment
 
@@ -361,6 +378,9 @@ for rollback. Stay on the original source if the pair is incomplete.
 All three Convex alerts use the [ops alert path](./convex-environments.md#ops-alerts).
 
 ## Releases
+
+Check the [production hold](#status) before any release, apply or bootstrap.
+Do not run these steps while a standalone gateway owns the session.
 
 `.github/workflows/discord-gateway-release.yml` rolls the image. It runs on a push to `main` that touches `apps/discord-gateway/**` or the workflow file, and on dispatch, and only while `DISCORD_GATEWAY_RELEASE_ENABLED` is `true`. A change outside those paths, such as a lockfile bump, needs a dispatch:
 
