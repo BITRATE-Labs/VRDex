@@ -17,12 +17,15 @@ const cluster = `arn:aws:ecs:${scope}:cluster/${gateway}`;
 const keys = ["DISCORD_BOT_TOKEN", "DISCORD_INTAKE_SECRET"];
 
 function fixture() {
+  const image = `${account}.dkr.ecr.${region}.amazonaws.com/${gateway}@sha256:${"a".repeat(64)}`;
+  const site = "https://sample.convex.site";
   return {
     account, region,
+    handoff: { site, image },
     container: {
       name: "gateway",
-      image: `${account}.dkr.ecr.${region}.amazonaws.com/${gateway}@sha256:${"a".repeat(64)}`,
-      environment: [{ name: "CONVEX_SITE_URL", value: "https://sample.convex.site" }],
+      image,
+      environment: [{ name: "CONVEX_SITE_URL", value: site }],
       secrets: ["DISCORD_APPLICATION_ID", ...keys].map(name => ({
         name, valueFrom: `arn:aws:secretsmanager:${scope}:secret:vrdex/discord-gateway/${name}-abc123`,
       })),
@@ -51,7 +54,9 @@ function encrypted() {
     const Name = `/vrdex/discord-gateway/${key}`;
     return { Name, ARN: `arn:aws:ssm:${scope}:parameter${Name}`, Version: index + 1, Type: "SecureString" };
   });
-  return { ...fixture(), parameters };
+  const input = fixture();
+  input.handoff.parameterVersions = { DISCORD_BOT_TOKEN: 1, DISCORD_INTAKE_SECRET: 2 };
+  return { ...input, parameters };
 }
 
 test("default recovery preserves all three legacy references without mutating the definition", () => {
@@ -69,6 +74,40 @@ test("only a complete, explicit encrypted pair replaces the runtime references",
   input.parameters.reverse();
   assert.deepEqual(selectGatewayReferences(input), expected);
   assert.equal(input.container.secrets.length, 3);
+});
+
+test("observed origins and image digests must match the independent handoff in both modes", () => {
+  for (const create of [fixture, encrypted]) {
+    for (const change of [
+      p => delete p.handoff,
+      p => { p.container.environment[0].value = "https://other.convex.site"; },
+      p => { p.handoff.site = "https://other.convex.site"; },
+      p => { p.container.image = p.container.image.replace(/a{64}$/, "b".repeat(64)); },
+      p => { p.handoff.image = p.container.image = "latest"; },
+      p => { p.handoff.site = p.container.environment[0].value = "https://other.invalid"; },
+    ]) {
+      const input = create();
+      change(input);
+      assert.throws(() => selectGatewayReferences(input), String(change));
+    }
+  }
+});
+
+test("require exactly the approved parameter versions by name, with no silent switch to legacy", () => {
+  for (const change of [
+    p => delete p.parameters,
+    p => delete p.handoff.parameterVersions,
+    p => delete p.handoff.parameterVersions.DISCORD_BOT_TOKEN,
+    p => { p.handoff.parameterVersions.DISCORD_APPLICATION_ID = 1; },
+    p => { p.handoff.parameterVersions.DISCORD_BOT_TOKEN = "1"; },
+    p => { p.parameters[1].Version = 1; },
+    p => { p.parameters[0].Version = 2; },
+    p => { p.parameters[0].Version = 2; p.parameters[1].Version = 1; },
+  ]) {
+    const input = encrypted();
+    change(input);
+    assert.throws(() => selectGatewayReferences(input), String(change));
+  }
 });
 
 test("consistent inventory from a different release account or region cannot authorize a recovery", () => {
@@ -228,6 +267,10 @@ test("the operator pipe only emits references on success and never echoes reject
   extra.parameters[0].unexpected = "must-never-echo";
   const busy = fixture();
   busy.ecs.taskList.taskArns.push("must-never-echo");
+  const stale = encrypted();
+  stale.parameters[1].Version = 1;
+  const wrongSite = fixture();
+  wrongSite.handoff.site = "must-never-echo";
   const image = fixture();
   image.container.image = "must-never-echo";
   for (const [bad, reason] of [
@@ -235,6 +278,8 @@ test("the operator pipe only emits references on success and never echoes reject
     [JSON.stringify({ ...fixture(), unexpected: "must-never-echo" }), "inventory.fields"],
     [JSON.stringify(extra), "parameters.fields"],
     [JSON.stringify(busy), "ecs.taskList"],
+    [JSON.stringify(stale), "parameters.version"],
+    [JSON.stringify(wrongSite), "container.environment"],
     [JSON.stringify(image), "container.image"],
     [JSON.stringify({ ...fixture(), hostGateways: ["must-never-echo"] }), "hostGateways"],
   ]) {

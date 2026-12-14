@@ -173,10 +173,19 @@ shows the projection.
 | Field | Source |
 | --- | --- |
 | `account`, `region` | Independently confirmed target account string and region |
+| `handoff` | Approved production `site` (exact HTTPS origin) and `image` (full digest-qualified URI) from the independent release record. Include `parameterVersions` only when using the encrypted pair. |
 | `container` | Pinned gateway definition projected to `name`, digest-qualified `image`, `environment` (only `CONVEX_SITE_URL`) and `secrets` (name and valueFrom only) |
 | `ecs` | The exact gateway service and task evidence described below |
 | `hostGateways` | All matching containers on the verified recovery host, including stopped or restarting containers. Check both names and images. |
 | `parameters` (opt in) | Two [DescribeParameters metadata records](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_ParameterMetadata.html), each limited to `Name`, `ARN`, `Type` and `Version` |
+
+Keep the release record separate from the observed definition. Do not fill
+the handoff from the inventory under test. For encrypted recovery, take
+`handoff.parameterVersions` from the latest approved post-rotation record.
+It maps `DISCORD_BOT_TOKEN` and `DISCORD_INTAKE_SECRET` to their positive
+integer versions. Reject the pair if either differs from fresh metadata,
+including when the observed version is newer. Stop if the record is stale,
+missing or uncertain. The selector checks equality, not who made the record.
 
 Require zero host matches. Collect the complete DescribeServices response
 for the gateway, projected to `services` and `failures`. In both service states
@@ -235,7 +244,8 @@ Hold exclusive control through startup. Abort on a failed read or changed
 inventory. Confirm one connected gateway, a fresh heartbeat and a successful
 relay. Record the active source and versions in the private recovery handoff.
 For a standalone rollback, stop the replacement first. Repeat all checks
-without `parameters` using the previous pinned definition and current Secrets
+without `parameters` or `handoff.parameterVersions`, using the previously
+approved handoff and pinned definition with current Secrets
 Manager references.
 
 ### Close the recovery window

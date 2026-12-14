@@ -62,8 +62,11 @@ export function selectGatewayReferences(input) {
   const folder = "vrdex/discord-gateway/";
 
   // Reject typos, incomplete projections and unexpected fields (including secret values).
-  fields("inventory", input, ["account", "region", "container", "ecs", "hostGateways"], ["parameters"]);
-  const { account, region, container, ecs, hostGateways } = input;
+  fields("inventory", input, ["account", "region", "handoff", "container", "ecs", "hostGateways"], ["parameters"]);
+  const { account, region, handoff, container, ecs, hostGateways } = input;
+  const encrypted = Object.hasOwn(input, "parameters");
+  // Compare the observed definition to an independent approved record, never to itself.
+  fields("handoff", handoff, ["site", "image", ...(encrypted ? ["parameterVersions"] : [])]);
   // Pin the production release target independently of the operator's inventory.
   check("target", region === "us-east-1" && account === "079358094174");
   const scope = `${region}:${account}`;
@@ -75,10 +78,12 @@ export function selectGatewayReferences(input) {
   const prefix = `${account}.dkr.ecr.${region}.amazonaws.com/${family}@sha256:`;
   check("container.image", container.name === "gateway" && typeof container.image === "string");
   check("container.image", container.image.startsWith(prefix) && /^[a-f0-9]{64}$/.test(container.image.slice(prefix.length)));
+  check("container.image", container.image === handoff.image);
   check("container.environment", Array.isArray(container.environment) && container.environment.length === 1);
   const [site] = container.environment;
   fields("container.environment", site, ["name", "value"]);
   check("container.environment", site.name === "CONVEX_SITE_URL" && typeof site.value === "string" && /^https:\/\/[a-z0-9-]+\.convex\.site$/.test(site.value));
+  check("container.environment", site.value === handoff.site);
 
   const legacy = new Set(["DISCORD_APPLICATION_ID", ...names]);
   check("container.secrets", Array.isArray(container.secrets) && container.secrets.length === legacy.size);
@@ -89,9 +94,10 @@ export function selectGatewayReferences(input) {
     check("container.secrets", typeof secret.valueFrom === "string" && secret.valueFrom.startsWith(base));
     check("container.secrets", /^[a-zA-Z0-9]{6}$/.test(secret.valueFrom.slice(base.length)));
   }
-  if (!Object.hasOwn(input, "parameters")) return container.secrets.map(({ name, valueFrom }) => ({ name, valueFrom }));
+  if (!encrypted) return container.secrets.map(({ name, valueFrom }) => ({ name, valueFrom }));
 
   const { parameters } = input;
+  fields("handoff.parameterVersions", handoff.parameterVersions, names);
   check("parameters", Array.isArray(parameters) && parameters.length === names.length);
   return names.map(name => {
     const path = `/${folder}${name}`;
@@ -99,6 +105,7 @@ export function selectGatewayReferences(input) {
     fields("parameters", param, ["Name", "Type", "ARN", "Version"]);
     check("parameters", param.Type === "SecureString" && param.ARN === `arn:aws:ssm:${scope}:parameter${path}`);
     check("parameters", Number.isSafeInteger(param.Version) && param.Version > 0);
+    check("parameters.version", param.Version === handoff.parameterVersions[name]);
     return { name, valueFrom: `${param.Name}:${param.Version}` };
   });
 }
