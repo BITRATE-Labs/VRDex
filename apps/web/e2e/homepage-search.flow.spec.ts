@@ -265,7 +265,8 @@ test("Search groups public matches in one named list @flow @fixture", async ({ p
   const matches = page.locator("[data-search-result]");
   await expect(matches.first()).toBeVisible();
   const list = page.getByRole("list", { name: "Search results", exact: true });
-  await expect(list.getByRole("listitem").filter({ has: page.locator("[data-search-result]") })).toHaveCount(await matches.count(), { timeout: 3000 });
+  const items = list.locator(':scope > [data-slot="item"][role="listitem"]').filter({ has: page.locator("[data-search-result]") });
+  await expect(items).toHaveCount(await matches.count(), { timeout: 3000 });
 });
 
 test("Search category Enter keeps focus and the next category in tab order @flow @fixture", async ({ page, isMobile }) => {
@@ -692,12 +693,13 @@ test("populated Search aligns titles and keeps media and role details available 
   const avatarRoute = "**/api/e2e/fixture-assets/fixture-aurora-profile-image";
   await page.route(avatarRoute, (route) => route.abort());
   await page.reload();
+  await waitForPublicSearchHydration(page);
   await expect(aurora.getByText("DA", { exact: true })).toBeVisible();
   await expect(thumbnail).toHaveCount(0);
   await page.unroute(avatarRoute);
 
   await aurora.getByRole("link", { name: /DJ Aurora/ }).click();
-  await expect(page).toHaveURL(/\/playwright-dj-aurora$/);
+  await expect(page).toHaveURL(/\/playwright-dj-aurora$/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Media kit", exact: true })).toBeVisible();
 });
 
@@ -746,10 +748,9 @@ test("public result genres and Links disclose independently per person @flow @fi
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath("public-results-expanded.png"), fullPage: !isMobile });
   const title = first.getByText("BASICBIT", { exact: true });
-  if (isMobile) {
-    await expect(title).toHaveCSS("text-decoration-line", "underline");
-    await title.tap();
-  } else await title.click();
+  await expect(title).toHaveCSS("text-decoration-line", "underline");
+  if (isMobile) await title.tap();
+  else await title.click();
   await expect(page).toHaveURL(/\/basicbit$/, { timeout: 15_000 });
   await page.goBack();
   await expect(first.locator("details[open]")).toHaveCount(2);

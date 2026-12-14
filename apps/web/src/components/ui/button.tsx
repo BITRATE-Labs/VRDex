@@ -8,7 +8,8 @@ export const buttonVariants = cva(
   // `button { cursor: default }`, which v3 did not. Every `Button` in the app
   // lost its pointer on the v4 upgrade without rendering any differently — the
   // affordance simply stopped reading as clickable.
-  "inline-flex cursor-pointer items-center justify-center rounded-control text-sm font-semibold transition-colors duration-[160ms] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+  // Keep the keyboard outline at full contrast from the first frame.
+  "inline-flex cursor-pointer items-center justify-center rounded-control text-sm font-semibold transition-[background-color,border-color,color] duration-[160ms] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
   {
     variants: {
       variant: {

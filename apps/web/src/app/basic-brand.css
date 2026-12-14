@@ -6,31 +6,31 @@
   --basic-ring: var(--accent);
   --basic-primary: var(--accent);
   --basic-border: var(--border);
-  --basic-success-soft: #2c423e;
-  --basic-success-soft-foreground: #8ee6ae;
-  --basic-success-line: #4e7a65;
-  --basic-warning-soft: #413e34;
-  --basic-warning-soft-foreground: #ffd47a;
-  --basic-warning-line: #83724c;
-  --basic-info-soft: #2c3f4e;
-  --basic-info-soft-foreground: #8ed8ff;
-  --basic-info-line: #4e748b;
-  --basic-destructive-soft: #413037;
-  --basic-destructive-soft-foreground: #ff8a8a;
-  --basic-destructive-line: #93575b;
 }
 
-:root[data-theme="light"] {
-  --basic-success-soft: #dbe8e4;
-  --basic-success-soft-foreground: #167340;
-  --basic-success-line: #4e956f;
-  --basic-warning-soft: #eae6dc;
-  --basic-warning-soft-foreground: #8a5c0a;
-  --basic-warning-line: #a48140;
-  --basic-info-soft: #d9e9f1;
-  --basic-info-soft-foreground: #0d6c9c;
-  --basic-info-line: #388fb7;
-  --basic-destructive-soft: #efdee1;
-  --basic-destructive-soft-foreground: #b4232f;
-  --basic-destructive-line: #ca6a73;
+/* These roles follow the app's transitioning status colors. The handoff
+   page has a local light palette even when the rest of the site is dark. */
+:root,
+.handoff-shell {
+  --notice-fill: 19%;
+  --notice-line: 47%;
+  --basic-success-soft-foreground: var(--success);
+  --basic-warning-soft-foreground: var(--warning);
+  --basic-info-soft-foreground: var(--info);
+  --basic-destructive-soft-foreground: var(--danger);
+  --basic-success-soft: color-mix(in srgb, var(--success) var(--notice-fill), var(--surface-strong));
+  --basic-success-line: color-mix(in srgb, var(--success) var(--notice-line), var(--surface-strong));
+  --basic-warning-soft: color-mix(in srgb, var(--warning) var(--notice-fill), var(--surface-strong));
+  --basic-warning-line: color-mix(in srgb, var(--warning) var(--notice-line), var(--surface-strong));
+  --basic-info-soft: color-mix(in srgb, var(--info) var(--notice-fill), var(--surface-strong));
+  --basic-info-line: color-mix(in srgb, var(--info) var(--notice-line), var(--surface-strong));
+  --basic-destructive-soft: color-mix(in srgb, var(--danger) var(--notice-fill), var(--surface-strong));
+  --basic-destructive-line: color-mix(in srgb, var(--danger) var(--notice-line), var(--surface-strong));
+}
+
+:root[data-theme="light"],
+.handoff-shell {
+  --notice-fill: 13%;
+  --notice-line: 75%;
+  --basic-info-soft-foreground: color-mix(in srgb, var(--info) 65%, var(--info-strong));
 }

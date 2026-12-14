@@ -62,7 +62,7 @@ it("uses the same plain AM separator for grouped server and browser times", () =
     groupTime: true,
     timeZone: "UTC",
   });
-  assert.match(html.replace(/<[^>]*>/g, ""), /2:00 AM UTC$/);
+  assert.match(html, />2:00 AM<\/span> <span[^>]+>UTC<\/span>/);
 });
 
 it("uses an explicit schedule timezone for event dates", () => {

@@ -322,9 +322,16 @@ function ScheduleContent({
       });
     },
   };
+  const chartScroller = useRef<HTMLDivElement>(null);
+  // Keep the current row while panning. Explicit jumps start at the saved
+  // sets and the first public lane, even when Now keeps the same time.
+  const jumpTo = (instant: number) => {
+    if (chartScroller.current) chartScroller.current.scrollTop = 0;
+    navigate({ anchor: instant });
+  };
   const nextSaved = () => {
     const next = nextSavedStart(data.saved, range.endAt, now);
-    if (next !== undefined) navigate({ anchor: next });
+    if (next !== undefined) jumpTo(next);
   };
   const visible = data.records.filter((event) => inRange(event, range));
   const recent = range.startAt <= now && now < range.endAt
@@ -345,8 +352,9 @@ function ScheduleContent({
     navigation.favoritesOnly && data.isCurrentViewport &&
     data.kind === "ready" && !data.revalidating && empty;
   const retainedRefresh = data.revalidating && data.isCurrentViewport;
-  const showChartLoading = !retainedRefresh &&
-    (data.kind === "loading" || data.savedState === "loading");
+  // A pending save or refresh should leave the published schedule readable.
+  const showChartLoading = data.kind === "loading" && !retainedRefresh && visible.length === 0;
+  const backgroundLoading = !showChartLoading && (data.kind === "loading" || data.savedState === "loading");
   const showFavoritesEmptyState = navigation.favoritesOnly && compactEmpty;
   const showInlineFavoritesRecovery =
     noFavorites && data.savedState === "ready" && actions.plan.length > 0;
@@ -399,15 +407,9 @@ function ScheduleContent({
         onNavigate={navigate}
         onDate={(value) => {
           try {
-            navigate({
-              anchor: parseZonedDateTimeInput(
-                `${value}T12:00`,
-                timeZone,
-                "Date",
-              ),
-            });
+            jumpTo(parseZonedDateTimeInput(`${value}T12:00`, timeZone, "Date"));
           } catch {
-            navigate({ anchor: Date.now() - HOUR });
+            jumpTo(Date.now() - HOUR);
           }
         }}
         onPan={(hours) => {
@@ -416,7 +418,7 @@ function ScheduleContent({
           const step = Math.min(Math.abs(hours), overlappingHours);
           navigate({ anchor: anchor + Math.sign(hours) * step * HOUR });
         }}
-        onNow={() => navigate({ anchor: Date.now() - HOUR })}
+        onNow={() => jumpTo(Date.now() - HOUR)}
       >
         <div
           className={styles.status}
@@ -446,7 +448,7 @@ function ScheduleContent({
           )}
           {showInlineFavoritesRecovery && clearFavoritesFilter}
           {nextEvent !== undefined && (
-            <Button size="sm" onClick={() => navigate({ anchor: nextEvent })}>Next event</Button>
+            <Button size="sm" onClick={() => jumpTo(nextEvent)}>Next event</Button>
           )}
           {preference.persistence === "session" && <span>Not saved</span>}
           {pastSelections.length > 0 && (
@@ -465,7 +467,7 @@ function ScheduleContent({
         </div>
       </TimelineToolbar>
       <div className="sr-only" role="status" aria-label="Schedule refresh">
-        {retainedRefresh && (data.kind === "loading" || data.savedState === "loading") && "Loading events"}
+        {backgroundLoading && "Loading events"}
       </div>
       {preference.preferences.plan.length > 0 && (
         <TimelineNight
@@ -478,6 +480,7 @@ function ScheduleContent({
         />
       )}
       <TimelineChart
+        scroller={chartScroller}
         records={data.records}
         lanes={compactEmpty || showInlineFavoritesRecovery || onlyMarkers ? [] : data.eventLanes}
         saved={data.saved}

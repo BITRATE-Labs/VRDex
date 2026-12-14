@@ -1,5 +1,5 @@
 "use client";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type {
   SavedResolution,
   TimelineEvent,
@@ -70,6 +70,7 @@ function syncChartTabStops(root: HTMLDivElement, clipped: WeakSet<HTMLButtonElem
 }
 
 export function TimelineChart({
+  scroller,
   records,
   lanes,
   saved,
@@ -85,6 +86,7 @@ export function TimelineChart({
   onNext,
   ...actions
 }: TimelineActions & {
+  scroller: RefObject<HTMLDivElement | null>;
   records: TimelineEvent[];
   lanes: ReadonlyArray<EventLane>;
   saved: SavedResolution[];
@@ -99,7 +101,6 @@ export function TimelineChart({
   onWidth: (width: number) => void;
   onNext: () => void;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
   const clippedButtons = useRef(new WeakSet<HTMLButtonElement>());
   const rangeDescriptionId = useId();
   const drag = useRef<{ x: number; scroll: number; moved: boolean } | null>(
@@ -145,9 +146,9 @@ export function TimelineChart({
     });
     if (Math.abs(el.scrollLeft - target) > 1) {
       if (drag.current) drag.current.scroll += target - el.scrollLeft;
-      el.scrollLeft = target;
+      el.scrollTo({ left: target });
     }
-  }, [origin, range.startAt, showEmptyState]);
+  }, [origin, range.startAt, scroller, showEmptyState]);
   useLayoutEffect(() => {
     if (scroller.current && !showEmptyState) {
       syncChartTabStops(scroller.current, clippedButtons.current);
@@ -164,7 +165,7 @@ export function TimelineChart({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [onWidth, showEmptyState]);
+  }, [onWidth, scroller, showEmptyState]);
   useLayoutEffect(() => {
     const root = scroller.current;
     if (!root || showEmptyState) return;
@@ -175,7 +176,7 @@ export function TimelineChart({
     }, { root, threshold: 1 });
     root.querySelectorAll("[data-axis-label], [data-current-time-label]").forEach((label) => observer.observe(label));
     return () => observer.disconnect();
-  }, [origin, range.timeZone, showEmptyState, markCurrentTime]);
+  }, [origin, range.timeZone, scroller, showEmptyState, markCurrentTime]);
   if (showEmptyState) {
     return <div ref={scroller} className={styles.scroller} data-testid="favorites-empty-state">{emptyState}</div>;
   }

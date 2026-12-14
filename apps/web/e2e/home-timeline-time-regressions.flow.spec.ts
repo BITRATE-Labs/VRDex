@@ -60,20 +60,26 @@ test.describe("timeline time regressions @flow @fixture", () => {
     await page.goto(`/?at=${Date.UTC(2026, 9, 27, 12)}&tz=UTC`);
     const status = page.getByLabel("Schedule data state");
     const lanes = page.getByTestId("public-timeline-lanes");
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    const chartHeight = () => chart.evaluate((node) => node.getBoundingClientRect().height);
     await expect(status).toHaveAttribute("data-state", "ready");
-    await expect(lanes).toHaveCSS("height", "94px");
+    await expect(lanes).toHaveCSS("height", "188px");
 
+    const initialHeight = await chartHeight();
     hold = true;
     try {
       await page.getByLabel("Schedule date", { exact: true }).fill("2026-11-02");
       await expect(status).toHaveAttribute("data-state", "loading");
-      await expect(lanes).toHaveCSS("height", "94px");
+      await expect(lanes).toHaveCSS("height", "188px");
+      expect(await chartHeight()).toBe(initialHeight);
+      await expect(lanes.getByRole("status")).toHaveText("Loading events");
       await page.screenshot({ path: info.outputPath("schedule-loading-uncached-date.png") });
     } finally {
       hold = false;
       buffered.splice(0).forEach((send) => send());
     }
     await expect(status).toHaveAttribute("data-state", "ready");
+    expect(await chartHeight()).toBe(initialHeight);
   });
 
   test("fractional zoom pan retains the viewed date and Back anchor", async ({
@@ -211,7 +217,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
       expect(audit.contradictions).toEqual([]);
       await page.screenshot({ path: info.outputPath("empty-status-consistency.png") });
     });
-    test("startupReservesToolbarAxesAndFourRows", async ({ page, isMobile, timelineFixture }, info) => {
+    test("startup reserves the toolbar, axes and two visible event rows", async ({ page, isMobile, timelineFixture }, info) => {
       const sizes = isMobile ? [page.viewportSize()!] : [{ width: 1280, height: 800 }, { width: 1440, height: 900 }];
       for (const size of sizes) {
         await page.setViewportSize(size);
@@ -231,7 +237,9 @@ test.describe("timeline time regressions @flow @fixture", () => {
           await expect(shell.getByLabel("Schedule date", { exact: true })).toHaveCount(0);
           expect(await placeholder.evaluate((element) => getComputedStyle(element, "::before").content)).toBe("none");
           const loading = await shell.boundingBox();
-          expect(loading?.height).toBeGreaterThanOrEqual(376 + 56 + 48);
+          const pendingChart = await shell.locator("[data-pending-scroller]").boundingBox();
+          await expect(placeholder).toHaveCSS("height", "188px");
+          expect(pendingChart?.height).toBe(64 + 188 + 16);
           const discovery = page.getByRole("region", { name: "Discover", exact: true });
           const discoveryHeading = discovery.getByRole("heading", { name: "Discover", exact: true });
           const browse = discovery.locator("header").getByRole("link", { name: "Browse", exact: true });
@@ -257,7 +265,8 @@ test.describe("timeline time regressions @flow @fixture", () => {
           const metrics = { size, loading, ready, loadingDiscovery, readyDiscovery, lanes: await lanes.boundingBox(), chart: await chart.boundingBox(), artwork: artworkBox, bar: await bar.boundingBox() };
           await info.attach(`startup-${size.width}.json`, { body: JSON.stringify(metrics), contentType: "application/json" });
           expect(ready?.height).toBe(loading?.height);
-          expect((await lanes.boundingBox())?.height).toBe(376);
+          expect((await chart.boundingBox())?.height).toBe(pendingChart?.height);
+          expect((await lanes.boundingBox())?.height).toBe(188);
           await expect(page.getByRole("heading", { name: "My night", exact: true })).toHaveCount(0);
           if (!isMobile) {
             await expect(discoveryHeading).toBeInViewport({ ratio: 1 });

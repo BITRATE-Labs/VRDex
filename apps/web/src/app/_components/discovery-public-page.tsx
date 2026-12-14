@@ -359,7 +359,7 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
       >
         <SearchResultImage result={result} />
         <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
-          <span className="text-xl leading-tight font-semibold text-foreground underline-offset-4 pointer-coarse:underline pointer-coarse:decoration-accent/50 group-hover:underline group-focus-visible:underline">
+          <span className="text-xl leading-tight font-semibold text-foreground underline decoration-accent/40 underline-offset-4 group-hover:decoration-accent group-focus-visible:decoration-accent">
             {result.title}
           </span>
           <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0 text-xs text-muted sm:text-sm">
