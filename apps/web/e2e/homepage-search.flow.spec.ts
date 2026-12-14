@@ -257,6 +257,17 @@ test("Search identifies the applied query when the draft differs @flow @fixture"
   await expect(caption).toHaveCSS("position", "absolute");
 });
 
+test("Search groups public matches in one named list @flow @fixture", async ({ page }) => {
+  await page.goto("/search?q=Afterglow");
+  const clear = page.getByRole("button", { name: "Clear search", exact: true });
+  await expect(clear).toHaveCSS("width", "44px");
+  await expect(clear).toHaveCSS("height", "44px");
+  const matches = page.locator("[data-search-result]");
+  await expect(matches.first()).toBeVisible();
+  const list = page.getByRole("list", { name: "Search results", exact: true });
+  await expect(list.getByRole("listitem").filter({ has: page.locator("[data-search-result]") })).toHaveCount(await matches.count(), { timeout: 3000 });
+});
+
 test("Search category Enter keeps focus and the next category in tab order @flow @fixture", async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/search?q=Afterglow");
@@ -678,7 +689,8 @@ test("populated Search aligns titles and keeps media and role details available 
   await expect(page.getByRole("heading", { name: "Media kit", exact: true })).toBeVisible();
 });
 
-test("public result genres and Links disclose independently per person @flow @fixture", async ({ page }, info) => {
+test("public result genres and Links disclose independently per person @flow @fixture", async ({ page, isMobile }, info) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 650 });
   await prepareVisualPage(page);
   await page.addInitScript(() => localStorage.setItem("vrdex-theme", "dark"));
   await page.goto("/search?q=VRDJ");
@@ -697,7 +709,8 @@ test("public result genres and Links disclose independently per person @flow @fi
   await expect(first.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(second.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(first.getByText("Bass · 140 · Trap · Space Bass · Midtempo · UKG · Dancefloor · Neurofunk", { exact: true })).toBeHidden();
-  await page.screenshot({ path: info.outputPath("public-results-collapsed.png"), fullPage: true });
+  // A full-page Chromium capture can reset touch emulation before the taps below.
+  await page.screenshot({ path: info.outputPath("public-results-collapsed.png"), fullPage: !isMobile });
   const overflow = first.getByLabel("8 more genres", { exact: true });
   await expect(overflow.getByText("+8 genres", { exact: true })).toBeVisible();
   const genreChevron = overflow.locator("svg");
@@ -708,16 +721,27 @@ test("public result genres and Links disclose independently per person @flow @fi
   await expect(genreChevron).toHaveCSS("rotate", "180deg");
   await expect(first.getByText("Bass · 140 · Trap · Space Bass · Midtempo · UKG · Dancefloor · Neurofunk", { exact: true })).toBeVisible();
   await expect(first.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
-  await first.getByText("Links", { exact: true }).click();
-  await second.getByText("Links", { exact: true }).click();
+  for (const row of [first, second]) {
+    const links = row.locator("summary", { hasText: "Links" });
+    if (isMobile) await links.tap();
+    else await links.click();
+  }
+  await expect(page).toHaveURL(/\/search\?q=VRDJ$/);
   await expect(first.getByRole("button", { name: "Copy", exact: true }).first()).toBeVisible();
   await expect(second.getByRole("button", { name: "Copy", exact: true }).first()).toBeVisible();
   await expect(first.locator('a[href="/basicbit"] button, a[href="/basicbit"] summary')).toHaveCount(0);
   await expect(first.getByRole("link", { name: "Website: basicbit.net", exact: true })).toHaveAttribute("href", "https://basicbit.net/");
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: info.outputPath("public-results-expanded.png"), fullPage: true });
-  await first.locator('a[href="/basicbit"]').click();
+  await page.screenshot({ path: info.outputPath("public-results-expanded.png"), fullPage: !isMobile });
+  const title = first.getByText("BASICBIT", { exact: true });
+  if (isMobile) {
+    await expect(title).toHaveCSS("text-decoration-line", "underline");
+    await title.tap();
+  } else await title.click();
   await expect(page).toHaveURL(/\/basicbit$/, { timeout: 15_000 });
+  await page.goBack();
+  await expect(first.locator("details[open]")).toHaveCount(2);
+  await expect(second.locator("details[open]")).toHaveCount(1);
 });
 
 test("Search Back restores the keyboard-activated result and tab order @flow @fixture", async ({ page, isMobile }) => {
@@ -1199,6 +1223,14 @@ test("Discovery Back restores the keyboard-activated result @flow @fixture", asy
     await link.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL((url) => url.pathname === path);
+    if (path === community) {
+      // A refresh may rewrite the entry before Discovery remounts.
+      await page.evaluate(() => window.addEventListener("popstate", () => {
+        const state = { ...history.state };
+        delete state.vrdexDiscoveryResultFocus;
+        history.replaceState(state, "");
+      }, { once: true, capture: true }));
+    }
     await page.goBack();
     await expect(link).toBeFocused();
     await page.keyboard.press("Tab");

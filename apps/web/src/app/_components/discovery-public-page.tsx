@@ -17,6 +17,7 @@ import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-e
 import { buttonVariants } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { EntityImage } from "@/components/ui/entity-image";
+import { ItemGroup } from "@/components/ui/item-group";
 import { Notice } from "@/components/ui/notice";
 import { EventSchedule, EventScheduleRow } from "@/components/ui/event-schedule";
 import { ProfileAvatarImage } from "@/components/ui/profile-avatar-image";
@@ -378,11 +379,11 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
   ) : null;
 
   return (
-    <div className="rounded-panel border border-border bg-surface transition-colors hover:border-border-strong">
+    <div data-slot="item" role="listitem">
       <TrackedDiscoveryLink
         className={cn(
           styles.standardResultLink,
-          "group flex min-h-11 items-start gap-3 rounded-panel p-3 transition-colors hover:bg-surface-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong sm:p-4",
+          "group flex min-h-11 items-start gap-3 p-3 sm:p-4",
           spreadSummary && "grid grid-cols-[auto_minmax(0,1fr)] gap-y-1 [&>*:first-child]:row-span-2 [@media(max-width:360px)]:[&>*:first-child]:row-span-1 [@media(max-width:360px)]:py-2.5",
           (result.person?.genres.length || result.person?.outboundLinks.length) && "pb-1 sm:pb-2",
           result.claimEntryPath && "pb-2 sm:pb-2",
@@ -398,7 +399,7 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
       >
         <SearchResultImage result={result} />
         <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
-          <span className="text-xl leading-tight font-semibold text-accent-strong underline decoration-accent/55 underline-offset-4 group-hover:decoration-current">
+          <span className="text-xl leading-tight font-semibold text-foreground underline-offset-4 pointer-coarse:underline pointer-coarse:decoration-accent/50 group-hover:underline group-focus-visible:underline">
             {result.title}
           </span>
           <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0 text-xs text-muted sm:text-sm">
@@ -836,9 +837,9 @@ export function SearchResultsPage({
                 )}
               </Card>
             ) : (
-              <div className={cn(styles.standardResults, "grid grid-cols-1 gap-2.5 sm:gap-4")}>
+              <ItemGroup aria-label="Search results" className={styles.standardResults} data-brand="vrdex" data-variant="ruled">
                 {results.map((result) => <SearchResultCard key={`${result.entityType}-${result.slug}`} referenceTime={referenceTime} result={result} />)}
-              </div>
+              </ItemGroup>
             )}
           </SearchResultsHistory>
         ) : null}

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./basic-brand.css";
 
 @property --background {
   syntax: "<color>";

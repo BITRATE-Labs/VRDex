@@ -9,26 +9,27 @@ const resultSelector = "a[data-discovery-result]";
 const categorySelector = "a[data-discovery-category]";
 const categoryPositions = new Map<number, { href: string; scroll: number }>();
 
-type CategoryReturn = {
+type DiscoveryReturn = {
   href: string;
   position: number;
-  scroll: number;
-  result: unknown;
+  scroll?: number;
+  result?: string;
   input: AbortController;
 };
 
-let pendingCategoryReturn: CategoryReturn | undefined;
-let restoreMountedCategory: (() => void) | undefined;
+let pendingDiscoveryReturn: DiscoveryReturn | undefined;
+let restoreMountedDiscovery: (() => void) | undefined;
 
-function captureCategoryReturn(event: PopStateEvent) {
-  pendingCategoryReturn?.input.abort();
-  pendingCategoryReturn = undefined;
+function captureDiscoveryReturn(event: PopStateEvent) {
+  pendingDiscoveryReturn?.input.abort();
+  pendingDiscoveryReturn = undefined;
   const position = eventEditorHistoryPosition(event.state);
   if (position === undefined) return;
   const saved = categoryPositions.get(position);
   const href = location.href;
   const scroll: unknown = event.state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
-  if (typeof scroll !== "number") return;
+  const result: unknown = event.state?.[historyKey];
+  if (typeof scroll !== "number" && typeof result !== "string") return;
 
   const input = new AbortController();
   const cancelOnInput = (interaction: Event) => {
@@ -37,9 +38,13 @@ function captureCategoryReturn(event: PopStateEvent) {
   for (const type of ["pointerdown", "wheel", "keydown"]) {
     window.addEventListener(type, cancelOnInput, { capture: true, passive: true, signal: input.signal });
   }
-  pendingCategoryReturn = { href, position, scroll, result: event.state?.[historyKey], input };
+  pendingDiscoveryReturn = {
+    href, position, input,
+    scroll: typeof scroll === "number" ? scroll : undefined,
+    result: typeof result === "string" ? result : undefined,
+  };
   // A cached return can mount Discovery before this listener receives popstate.
-  restoreMountedCategory?.();
+  restoreMountedDiscovery?.();
 }
 
 function updateHistoryEntry(state: Record<string, unknown>) {
@@ -85,16 +90,17 @@ export function DiscoveryResultFocus() {
         state[scrollKey] = scroll;
         // A router refresh can replace custom state even after Discovery has remounted.
         if (position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
-        window.addEventListener("popstate", captureCategoryReturn, true);
       }
+      // A route refresh can drop the focus key before the returning results mount.
+      window.addEventListener("popstate", captureDiscoveryReturn, true);
       updateHistoryEntry(state);
     };
 
     let scrollFrame = 0;
     const restore = () => {
       const state = { ...history.state };
-      const captured = pendingCategoryReturn?.href === location.href
-        && pendingCategoryReturn.position === eventEditorHistoryPosition(state) ? pendingCategoryReturn : undefined;
+      const captured = pendingDiscoveryReturn?.href === location.href
+        && pendingDiscoveryReturn.position === eventEditorHistoryPosition(state) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
       const key: unknown = captured?.result ?? state[historyKey];
       const recoverScroll = typeof scroll === "number" && scroll !== state[scrollKey];
@@ -106,9 +112,9 @@ export function DiscoveryResultFocus() {
         // The browser can snap back to the fragment just after this route mounts.
         scrollFrame = requestAnimationFrame(() => {
           scrollFrame = requestAnimationFrame(() => {
-            if (pendingCategoryReturn !== captured) return;
-            pendingCategoryReturn = undefined;
-            if (!captured.input.signal.aborted && captured.href === location.href
+            if (pendingDiscoveryReturn !== captured) return;
+            pendingDiscoveryReturn = undefined;
+            if (captured.scroll !== undefined && !captured.input.signal.aborted && captured.href === location.href
               && captured.position === eventEditorHistoryPosition(history.state)) {
               window.scrollTo({ top: captured.scroll, behavior: "instant" });
             }
@@ -125,12 +131,12 @@ export function DiscoveryResultFocus() {
       link?.focus({ preventScroll: true });
     };
 
-    restoreMountedCategory = restore;
+    restoreMountedDiscovery = restore;
     restore();
     container.addEventListener("click", save, true);
     window.addEventListener("pageshow", restore);
     return () => {
-      if (restoreMountedCategory === restore) restoreMountedCategory = undefined;
+      if (restoreMountedDiscovery === restore) restoreMountedDiscovery = undefined;
       cancelAnimationFrame(scrollFrame);
       container.removeEventListener("click", save, true);
       window.removeEventListener("pageshow", restore);

@@ -100,7 +100,7 @@ export const Buttons: Story = {
           <Button variant="danger">Danger</Button>
           <Button disabled variant="primary">Disabled</Button>
         </div>
-        <div className="rounded-panel bg-canvas p-5">
+        <div className="rounded-panel bg-media p-5">
           <div className="flex flex-wrap gap-3">
             <Button variant="inversePrimary">Inverse primary</Button>
             <Button variant="inverse">Inverse</Button>
@@ -133,7 +133,7 @@ export const Badges: Story = {
         <Badge mono>Mono label</Badge>
         <Badge shape="pill">Pill only when intentional</Badge>
       </Card>
-      <div className="rounded-panel bg-canvas p-5">
+      <div className="rounded-panel bg-media p-5">
         <div className="flex flex-wrap gap-3">
           <Badge variant="inverse">Inverse</Badge>
           <Badge mono variant="inverseMuted">Inverse muted</Badge>
@@ -169,7 +169,7 @@ export const CardsAndNotices: Story = {
           <SectionDescription className="mt-2">Useful for setup, missing data, and placeholders.</SectionDescription>
         </Card>
       </div>
-      <div className="rounded-panel bg-canvas p-5">
+      <div className="rounded-panel bg-media p-5">
         <Card surface="dark">
           <Eyebrow tone="inverse">Dark card</Eyebrow>
           <SectionTitle className="mt-3 text-2xl text-white">Tonight and soon</SectionTitle>

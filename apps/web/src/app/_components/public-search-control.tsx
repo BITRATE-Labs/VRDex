@@ -207,7 +207,7 @@ function SearchControl({
           {query ? (
             <button
               aria-label="Clear search"
-              className={cn("absolute top-1/2 right-1 flex size-10 -translate-y-1/2 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-focus", isInverse ? "text-white/70 hover:text-white" : "text-muted hover:text-foreground")}
+              className={cn("absolute top-1/2 right-0 flex size-11 -translate-y-1/2 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-focus", isInverse ? "text-white/70 hover:text-white" : "text-muted hover:text-foreground")}
               type="button"
               onClick={() => {
                 reset();

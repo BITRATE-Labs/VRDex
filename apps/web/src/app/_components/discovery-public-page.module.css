@@ -93,8 +93,39 @@
   }
 }
 
-.standardResults {
+/* BASIC a5430261: brands/vrdex.tokens.json + tokens/css/ruled-list.css.
+   Keep the title link separate from the actions below it. */
+.standardResults[data-variant="ruled"] {
   container: standard-results / inline-size;
+  gap: 0;
+  background: var(--basic-card);
+  border: 1px solid var(--basic-border);
+  border-radius: var(--radius-panel);
+  overflow: clip;
+}
+
+.standardResults > [data-slot="item"] + [data-slot="item"] {
+  border-block-start: 1px solid var(--basic-border);
+}
+
+.standardResults > [data-slot="item"]:focus-within {
+  background: color-mix(in srgb, var(--basic-primary) 6%, var(--basic-card));
+}
+
+.standardResultLink:focus-visible {
+  outline: 2px solid var(--basic-ring);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .standardResults > [data-slot="item"]:hover {
+    background: color-mix(in srgb, var(--basic-primary) 6%, var(--basic-card));
+  }
+}
+
+.searchFilter[aria-current="page"] {
+  background: var(--accent-muted);
+  font-weight: 600;
 }
 
 @container standard-results (width < 12rem) {
@@ -138,6 +169,10 @@
 }
 
 @media (forced-colors: active) {
+  .standardResultLink:focus-visible {
+    outline-color: Highlight;
+  }
+
   .standardSearch input[role="combobox"]:focus {
     outline-color: Highlight;
   }

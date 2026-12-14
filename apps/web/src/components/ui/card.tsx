@@ -6,8 +6,8 @@ import { cn } from "@/lib/cn";
 export const cardVariants = cva("rounded-panel border", {
   variants: {
     surface: {
-      default: "border-border bg-surface",
-      strong: "border-border bg-surface-strong",
+      default: "border-border bg-surface-strong",
+      strong: "border-border-strong bg-surface-strong",
       white: "border-border bg-surface-strong shadow-sm",
       glass: "border-border bg-surface",
       dashed: "border-dashed border-border bg-surface",
@@ -44,7 +44,7 @@ export function Eyebrow({ className, tone = "muted", ...props }: ComponentPropsW
   return (
     <p
       className={cn(
-        "font-mono text-xs uppercase tracking-[0.24em]",
+        "font-mono text-xs uppercase tracking-[0.12em]",
         tone === "inverse" ? "text-white/70" : "text-muted",
         className,
       )}
@@ -54,7 +54,7 @@ export function Eyebrow({ className, tone = "muted", ...props }: ComponentPropsW
 }
 
 export function SectionTitle({ className, ...props }: ComponentPropsWithoutRef<"h2">) {
-  return <h2 className={cn("text-3xl font-semibold tracking-[-0.04em]", className)} {...props} />;
+  return <h2 className={cn("text-2xl font-semibold tracking-tight text-balance sm:text-3xl", className)} {...props} />;
 }
 
 export function SectionDescription({ className, ...props }: ComponentPropsWithoutRef<"p">) {
