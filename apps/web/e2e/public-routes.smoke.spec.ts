@@ -1307,14 +1307,18 @@ test.describe("fixture lookup smoke", () => {
 
     await page.goto("/search?q=Sparse%20Import");
     const sparseResult = page.getByRole("region", { name: "Search results" });
-    await expect(sparseResult.getByText("Sparse Import", { exact: true })).toBeVisible();
-    await expect(sparseResult.getByRole("img", { name: "Sparse Import" })).toHaveCount(0);
+    const sparseProfile = sparseResult.getByRole("link", { name: /^Sparse Import\b/ });
+    await expect(sparseProfile).toBeVisible();
+    await expect(sparseProfile).toHaveAttribute("href", "/playwright-sparse-import");
+    await expect(sparseProfile.locator("img")).toHaveCount(0);
     await expect(sparseResult.getByText("Unverified", { exact: true })).toBeVisible();
     await expect(sparseResult.locator('a[href^="/claim/"]')).toHaveCount(0);
     await expect(sparseResult.getByText("Imported profile seed", { exact: true })).toHaveCount(0);
 
     await page.goto("/search?q=Sparse%20Import&view=dj");
-    await expect(page.getByRole("link", { name: "Sparse Import", exact: true })).toBeVisible();
+    const djResult = page.getByRole("region", { name: "Lookup results" }).getByRole("link", { name: "Sparse Import", exact: true });
+    await expect(djResult).toBeVisible();
+    await expect(djResult).toHaveAttribute("href", "/playwright-sparse-import");
     await expect(page.getByText(/Imported profile seed|Unclaimed/, { exact: true })).toHaveCount(0);
 
     await page.goto("/search?q=DJ%20Aurora&view=dj");
