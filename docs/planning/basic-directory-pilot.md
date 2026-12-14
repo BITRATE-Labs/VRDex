@@ -4,7 +4,9 @@ The sandbox pilot covers Search, Home and Discovery. It keeps the existing route
 
 ## Boundary and preview
 
-Standard `/search` uses the dependency-free ItemGroup excerpt from BASIC Design System `a5430261db191afd8b31e3c9b79862b546819a56` (`src/components/ui/item.tsx`, MIT, same holder and license as VRDex). The CSS module adapts `tokens/css/ruled-list.css` and scopes the primary, card, border and ring values from `brands/vrdex.tokens.json` to the results. The app owns theme switching, link hit areas, disclosure state, tracking, trust and time. The local adapter maps the shared roles onto VRDex colors. It leaves VRDex muted text and accent actions intact. The batch also covers the header, buttons, fields, cards, notices, metadata and tables. It needs no package release or data migration.
+Standard `/search` imports `ItemGroup` from `@bitrate-labs/design-system/ui/item-group`. The web app follows `0.x` Git tags through the pnpm lockfile. Tailwind scans only `dist/ui/item-group.js` from the package. On each dependency refresh, check the production build for extra client requests and compare the result rows in both themes.
+
+The CSS module adapts `tokens/css/ruled-list.css` and maps the primary, card, border and ring roles from `brands/vrdex.tokens.json` to VRDex colors. VRDex owns the theme switch, link targets, disclosure state, analytics, trust labels and local times. The pilot also covers the header, buttons, fields, cards, notices, metadata and tables.
 
 From `apps/web` after a frozen workspace install, run in Bash:
 
@@ -17,7 +19,7 @@ Use the local fixtures to check the following behavior in light and dark themes.
 - On /search?q=VRDJ, open Genres and Links independently. Activate a title with Enter, then use Back. The title should regain focus and the expanded details should stay open.
 - On /search?q=Afterglow, compare the event and the community in one list. Check that Clear has a 44 by 44 CSS pixel target and returns focus to the input.
 - Search for Sparse Import. Its suggestion and result should say `Unverified`. Only profiles with a community submission should say `Community submitted`. Open a profile to claim it. Clubs keep that link under Club options.
-- For /discovery, check the directory with and without a schedule. Visitors can use Home → Browse → a community → Back, or open /discovery → Search → a result. With no upcoming events, show the communities before the empty schedule and keep Add event available. With a schedule, events and featured worlds lead. Use the public search projection for artwork and descriptions.
+- For /discovery, check the directory with and without a schedule. Visitors can use Home → Browse → a community → Back, or open /discovery → Search → a result. With no upcoming events, show the communities before the empty schedule and keep Add event available. With a schedule, events and featured worlds lead. Use the public search projection for artwork and descriptions. When a preview shows fewer sets than the published slot count, View all shows the published count and opens the full lineup. Check Back from the host link and the club’s directory row separately. Both should return focus to the link that opened the profile.
 - On Home and /discovery, use Clear, submit a search, then open a result below the fold on Discovery with Enter and use Back. The same row should be focused and in view. Check at 320 pixels with enlarged text and at tablet width with touch.
 
 The loopback configuration supports synthetic Search and Discovery data. Run the browser suite with local Convex for populated Home cards. Hosted sandbox results depend on public sandbox records.
@@ -33,6 +35,6 @@ The loopback configuration supports synthetic Search and Discovery data. Run the
 
 ## Decisions before wider adoption
 
-- Select a reviewed registry pin and generated, scoped brand bridge; replace the excerpt rather than adding a second ItemGroup. Coordinate token ownership with #164.
+- Coordinate the scoped brand token mapping with #164.
 - Test a shared mixed-row example with a primary link, independent inline disclosures/actions, late artwork, long names and an inset focus outline. Keep search routing, eligibility and analytics in VRDex.
 - Compare touch discoverability of neutral titles with the previous underlined links. Review both themes and forced colors, then run affected browser and visual lanes before shipping. No new public prose.

@@ -157,13 +157,18 @@ export function ViewerLocalEventDateTime({
     const timeStart = parts.findIndex((part) => part.type === "hour");
     const separator = parts[timeStart - 1];
     if (separator?.type === "literal") {
+      const zoneIndex = parts.findIndex((part) => part.type === "timeZoneName");
       // Node and browser ICU can use different spaces before AM/PM in formatToParts.
-      const time = parts.slice(timeStart).map((part) => part.value).join("").replace(/[\u00a0\u202f]/g, " ");
+      const time = parts.slice(timeStart, zoneIndex < 0 ? undefined : zoneIndex)
+        .map((part) => part.value).join("").trimEnd().replace(/[\u00a0\u202f]/g, " ");
       return (
         <time className={className} dateTime={dateTime}>
           {parts.slice(0, timeStart - 1).map((part) => part.value).join("")}
-          <span className="sm:sr-only">{separator.value}</span>
-          <span className="whitespace-nowrap sm:block">{time}</span>
+          {separator.value}
+          <span className="inline-block max-w-full">
+            <span className="whitespace-nowrap">{time}</span>
+            {zoneIndex >= 0 ? <>{" "}<span className="whitespace-nowrap">{parts[zoneIndex].value}</span></> : null}
+          </span>
         </time>
       );
     }

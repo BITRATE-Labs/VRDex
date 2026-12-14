@@ -1256,13 +1256,16 @@ test("Discovery keeps the enlarged query and first suggestion in view @flow @fix
 test("Discovery Back restores the keyboard-activated result @flow @fixture", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 750 });
   const community = "/playwright-afterglow-social";
-  for (const [path, nextPath] of [
-    [community + "/events/playwright-afterglow-harbor-sessions", "/playwright-dj-aurora"],
-    [community, "/playwright-neon-harbor"],
+  const event = community + "/events/playwright-afterglow-harbor-sessions";
+  for (const [resultKey, path, nextPath] of [
+    [`upcoming_events:${event}`, event, community],
+    [`upcoming_events:${event}:host`, community, "/playwright-dj-aurora"],
+    [`home:${community}`, community, "/playwright-neon-harbor"],
   ]) {
     await page.goto("/discovery");
     await waitForPublicSearchHydration(page);
-    const link = page.locator(`main a[href="${path}"]`).first();
+    const link = page.locator(`main a[data-discovery-result="${resultKey}"]`);
+    await expect(link).toHaveAttribute("href", path);
     await link.scrollIntoViewIfNeeded();
     await link.focus();
     await expect(link).toBeInViewport();
@@ -1322,6 +1325,42 @@ test("Back from a Discovery category result restores the category @flow @fixture
     await page.goBack();
     await expect(discovery).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
+  }
+});
+
+test("Discovery Back waits for the last row to settle and yields to the next key @flow @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 750 });
+  const category = page.getByRole("navigation", { name: "Discovery categories" }).getByRole("link", { name: "Communities", exact: true });
+  const result = page.locator('a[data-discovery-result="home:/playwright-afterglow-social"]');
+  for (const interrupt of [false, true]) {
+    await page.goto("/discovery", { waitUntil: "networkidle" });
+    await waitForPublicSearchHydration(page);
+    await category.press("Enter");
+    await expect(page).toHaveURL(/\/discovery#communities$/);
+    // Simulate a shorter returning page while the final rows are still loading.
+    const position = await page.evaluate(() => {
+      document.body.style.paddingBottom = "120px";
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+      return window.scrollY;
+    });
+    await expect(result).toBeInViewport();
+    await result.press("Enter");
+    await expect(page).toHaveURL(/\/playwright-afterglow-social$/);
+    await page.evaluate(() => { document.body.style.paddingBottom = ""; });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/discovery#communities$/);
+    await expect(result).toBeFocused();
+    await expect(result).toBeInViewport();
+    if (interrupt) await page.keyboard.press("Tab");
+    const offset = await page.evaluate(() => window.scrollY);
+    expect(offset).toBeLessThan(position);
+    await page.evaluate(() => {
+      document.body.style.paddingBottom = "120px";
+      return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(interrupt ? offset : position);
+    if (interrupt) await expect(result).not.toBeFocused();
+    else await expect(result).toBeFocused();
   }
 });
 

@@ -90,6 +90,42 @@ test("static discovery cards preserve attribution, sparse evidence and canonical
     assert.ok(sparse.indexOf('href="/prism"') < sparse.indexOf('href="/dj"'));
     assert.ok(sparse.indexOf('href="/dj"') < sparse.indexOf('No events'));
     assert.equal(sparse.split('href="/events/new"').length - 1, 1);
+    const upcoming = {
+      communityName: 'Prism', communitySlug: 'prism', communityImageUrl: '/club.png', title: 'ORBIT',
+      slug: 'orbit', scheduleKind: 'timed', startAt: 5000, endAt: 9000, slotCount: 2, worlds: [],
+      source: { sourceType: 'manual', label: 'Listing' },
+      nextSlots: [{ startAt: 5000, roleLabel: 'DJ', displayLabel: 'Lumen' }],
+    };
+    const schedule = (...events) => landing('live', { ...directory, eventSchedule: events }).match(/<article[\\s\\S]*?<\\/article>/g);
+    const [preview] = schedule(upcoming);
+    assert.ok(preview.includes('src="/club.png"'));
+    assert.ok(preview.includes('Hosted by</span>') && preview.includes('href="/prism"'));
+    assert.ok(preview.includes('View all 2'));
+    assert.ok(preview.includes('href="/prism/events/orbit#event-lineup"'));
+    assert.ok(preview.includes('>Lumen<') && !preview.includes('>DJ<'));
+    const [fullCard] = schedule({
+      ...upcoming, thumbnailImageUrl: '/thumb.png', posterImageUrl: '/poster.png',
+      nextSlots: [...upcoming.nextSlots, { startAt: 7000, roleLabel: 'VJ', displayLabel: 'Sky', performer: { slug: 'sky', displayName: 'Sky' } }],
+    });
+    assert.ok(fullCard.includes('src="/thumb.png"') && !fullCard.includes('poster.png'));
+    assert.ok(fullCard.includes('>DJ<') && fullCard.includes('>VJ<'));
+    assert.ok(fullCard.includes('href="/sky"') && !fullCard.includes('#event-lineup'));
+    const [poster] = schedule({ ...upcoming, thumbnailImageUrl: 'javascript:void(0)', posterImageUrl: '/poster.png' });
+    assert.ok(poster.includes('src="/poster.png"'));
+    const [undetailed] = schedule({
+      ...upcoming, slug: undefined, startAt: undefined, endAt: undefined, scheduleKind: 'date_only', eventDate: '2026-12-17',
+      communitySlug: undefined, communityImageUrl: undefined, nextSlots: [], slotCount: 0,
+    });
+    assert.ok(undetailed.includes('dateTime="2026-12-17"') && undetailed.includes('Hosted by') && undetailed.includes('Prism'));
+    assert.doesNotMatch(undetailed, /<img|href=|Lineup|>Now</);
+    const noPath = { ...upcoming, slug: undefined, nextSlots: [] };
+    const multiple = schedule(
+      upcoming, { ...upcoming, slug: 'orbit-2' }, noPath, { ...noPath, communitySlug: 'other' },
+    ).join('');
+    const keys = [...multiple.matchAll(/data-discovery-result="([^"]+)"/g)].map(match => match[1]);
+    assert.equal(keys.length, 8);
+    assert.equal(new Set(keys).size, keys.length);
+
     const unavailable = landing('error', { ...directory, communities: [], people: [] });
     assert.match(unavailable, /Retry/);
     assert.doesNotMatch(unavailable, /No events/);

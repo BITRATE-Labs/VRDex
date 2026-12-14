@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { CalendarDays, ChevronRight, MapPin, Plus } from "lucide-react";
+import { ItemGroup } from "@bitrate-labs/design-system/ui/item-group";
+import { CalendarDays, ChevronRight, Plus } from "lucide-react";
 import { authoredEventSchedule, publicScheduleStatus } from "../../../../../convex/_eventRuntime";
 
 import { DiscoveryFeatureGate, DiscoverySearchForm, TrackedDiscoveryLink } from "./discovery-analytics";
@@ -10,16 +11,16 @@ import { SearchViewShell } from "./search-view-shell";
 import { PublicSearchResultDetails } from "./public-search-result-details";
 import { DiscoveryResultFocus } from "./discovery-result-focus";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
+import { DiscoveryScheduledEvent } from "./discovery-scheduled-event";
 import { SearchResultsHistory } from "./search-results-history";
 import styles from "./discovery-public-page.module.css";
 import type { PublicEventPreview } from "./event-public-page";
-import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-event-times";
+import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { EntityImage } from "@/components/ui/entity-image";
-import { ItemGroup } from "@/components/ui/item-group";
 import { Notice } from "@/components/ui/notice";
-import { EventSchedule, EventScheduleRow } from "@/components/ui/event-schedule";
+import { EventSchedule } from "@/components/ui/event-schedule";
 import { ProfileAvatarImage } from "@/components/ui/profile-avatar-image";
 import { searchProfileNote, type PublicSearchResult } from "@/lib/public-search";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
@@ -207,8 +208,12 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
     const { scheduledNow, nextTransition } = authoredEventSchedule(event, now);
     const status = publicScheduleStatus(event, now);
 
+    const eventKey = publicEventPath(event) ?? [
+      event.communitySlug ?? event.communityName, event.slug ?? event.title, event.startAt ?? event.eventDate,
+    ].join(":");
     return {
       event,
+      eventKey,
       scheduledNow,
       status: status === "now" && !scheduledNow ? "later" as const : status,
       hasStarted: hasStart && startAt <= now,
@@ -220,60 +225,14 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
     <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
       {Number.isFinite(nextTransition) ? <EventScheduleRefresh nextTransition={nextTransition} serverNow={now} /> : null}
       <DiscoveryEventsHeading title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"} />
-      <EventSchedule className="mt-2 sm:mt-5" empty="No events">
-        {rows.map(({ event, scheduledNow, status }) => (
-          <EventScheduleRow
-            className="[overflow-wrap:anywhere] max-sm:gap-1 max-sm:p-3 sm:grid-cols-[minmax(var(--spacing-schedule-gutter),max-content)_minmax(0,1fr)]"
-            details={event.communityName || event.worlds[0] ? (
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                {event.communityName ? <span>{event.communityName}</span> : null}
-                {event.worlds[0] ? (
-                  <span className="inline-flex min-w-0 items-baseline gap-1">
-                    <MapPin aria-hidden="true" className="size-3.5 shrink-0 self-center" />
-                    <span><span className="sr-only">World: </span>{event.worlds[0].displayName}</span>
-                  </span>
-                ) : null}
-              </div>
-            ) : undefined}
-            key={event.slug ?? `${event.title}:${event.startAt}`}
-            metadata={event.nextSlots?.length || event.summary ? (
-              <div className="grid gap-1 sm:gap-3">
-                {event.nextSlots?.length ? (
-                  <ul className="grid text-sm text-muted sm:gap-1.5">
-                    {event.nextSlots.map((slot) => (
-                      <li className="flex flex-wrap items-center gap-x-2 sm:items-baseline" key={`${slot.startAt}:${slot.displayLabel}`}>
-                        <ViewerLocalEventTime className="font-mono text-xs text-foreground" timestamp={slot.startAt} />
-                        {slot.performer ? (
-                          <Link className="rounded-control font-medium text-accent-strong underline decoration-accent/65 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent-strong max-sm:inline-flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center" href={`/${slot.performer.slug}`}>
-                            {slot.performer.displayName}
-                          </Link>
-                        ) : (
-                          <span className="font-medium text-foreground">{slot.displayLabel}</span>
-                        )}
-                        <span>{slot.roleLabel}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {event.summary ? (
-                  <p className="line-clamp-3 text-body-sm text-muted sm:line-clamp-2">{event.summary}</p>
-                ) : null}
-              </div>
-            ) : undefined}
+      <EventSchedule className={cn(styles.schedule, "mt-2 sm:mt-5")} empty="No events">
+        {rows.map(({ event, eventKey, scheduledNow, status }) => (
+          <DiscoveryScheduledEvent
+            event={event}
+            key={eventKey}
+            resultKey={`upcoming_events:${eventKey}`}
+            scheduledNow={scheduledNow}
             status={status}
-            statusLabel={scheduledNow ? "Now" : undefined}
-            time={<ViewerLocalEventDateTime className="text-xs font-medium text-foreground" groupTime timestamp={event.startAt} eventDate={event.eventDate} scheduleKind={event.scheduleKind} />}
-            title={publicEventPath(event) ? (
-              <TrackedDiscoveryLink
-                className="rounded-control text-section font-semibold text-accent-strong underline decoration-accent/55 underline-offset-4 transition hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center sm:text-xl"
-                eventName="event_card_clicked"
-                data-discovery-result={`upcoming_events:${publicEventPath(event)}`}
-                href={publicEventPath(event)!}
-                properties={{ entity_type: "event", surface: "upcoming_events" }}
-              >
-                <span>{event.title}</span>
-              </TrackedDiscoveryLink>
-            ) : event.title}
           />
         ))}
       </EventSchedule>
@@ -663,7 +622,7 @@ export function DiscoveryLandingPage({
         ) : null}
 
         {pairUpcomingAndWorld ? (
-          <div className="contents lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start lg:gap-6">
+          <div className={cn(styles.featurePair, "contents lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start lg:gap-6")}>
             {upcoming}
             {featuredWorlds}
           </div>
@@ -685,7 +644,11 @@ export function DiscoveryLandingPage({
           </DiscoveryFeatureGate>
         ) : null}
 
-        {status === "live" ? <section className={cn("grid gap-6", directorySections.length === 3 ? "xl:grid-cols-3" : directorySections.length === 2 ? "xl:grid-cols-2" : undefined)}>
+        {status === "live" ? <section className={cn(
+          "grid gap-6",
+          directorySections.length === 3 ? "xl:grid-cols-3" : directorySections.length === 2 ? "xl:grid-cols-2" : undefined,
+          data.people.length > 0 && data.communities.length > 0 && styles.pairedDirectory,
+        )}>
           {directorySections.map(({ headingId, title, results, empty }) => (
             <DiscoverySection
               key={headingId}

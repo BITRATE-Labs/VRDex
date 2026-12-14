@@ -131,7 +131,7 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   await expect(event).toBeVisible();
   const localStart = event.locator("xpath=ancestor::article[1]").locator("time").first();
   await expect(localStart).toHaveAttribute("datetime", "2026-06-15T02:00:00.000Z");
-  await expect(localStart.locator("span").last()).toHaveCSS("white-space", "nowrap");
+  await expect(localStart.locator("span.whitespace-nowrap").first()).toHaveCSS("white-space", "nowrap");
 
   const [headingBounds, actionBounds] = await Promise.all([heading.boundingBox(), addEvent.boundingBox()]);
   if (!headingBounds || !actionBounds) throw new Error("Missing Discovery event header bounds");
@@ -140,18 +140,45 @@ test("mobile discovery keeps Add event alongside the populated upcoming heading"
   expect(actionBounds.y).toBeLessThan(headingBounds.y + headingBounds.height);
   expect(headingBounds.y).toBeLessThan(actionBounds.y + actionBounds.height);
 
-  const [eventBounds, performerBounds] = await Promise.all([event.boundingBox(), performer.boundingBox()]);
-  if (!eventBounds || !performerBounds) throw new Error("Missing Discovery event link bounds");
+  const host = section.getByRole("link", { name: "Afterglow Social", exact: true });
+  await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
+  await expect(section.getByRole("heading", { name: "Lineup" })).toBeVisible();
+  await expect(section.locator('a[href$="#event-lineup"]')).toHaveCount(0);
+  const [eventBounds, hostBounds, performerBounds] = await Promise.all([event.boundingBox(), host.boundingBox(), performer.boundingBox()]);
+  if (!eventBounds || !hostBounds || !performerBounds) throw new Error("Missing Discovery event link bounds");
   expect(eventBounds.width).toBeGreaterThanOrEqual(44);
   expect(eventBounds.height).toBeGreaterThanOrEqual(44);
+  expect(hostBounds.width).toBeGreaterThanOrEqual(44);
+  expect(hostBounds.height).toBeGreaterThanOrEqual(44);
   expect(performerBounds.width).toBeGreaterThanOrEqual(44);
   expect(performerBounds.height).toBeGreaterThanOrEqual(44);
-  expect(eventBounds.y + eventBounds.height).toBeLessThanOrEqual(performerBounds.y);
+  expect(eventBounds.y + eventBounds.height).toBeLessThanOrEqual(hostBounds.y);
+  expect(hostBounds.y + hostBounds.height).toBeLessThanOrEqual(performerBounds.y);
   await addEvent.focus();
   await page.keyboard.press("Tab");
   await expect(event).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(host).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(performer).toBeFocused();
+});
+
+test.describe("Discovery event date at enlarged text", () => {
+  test.use({ timezoneId: "Australia/Adelaide", viewport: { width: 320, height: 760 } });
+
+  test("a long UTC offset can wrap without splitting the clock time", async ({ page }) => {
+    test.skip(isHostedRun, "The populated event schedule uses a local fixture.");
+    await page.goto("/discovery");
+    await page.addStyleTag({ content: "html { font-size: 200%; }" });
+    const card = page.getByRole("article").filter({
+      has: page.getByRole("heading", { name: "Afterglow Harbor Sessions", exact: true }),
+    });
+    const time = card.locator("time").first();
+    await expect(time).toHaveText(/11:30 AM GMT\+9:30/);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(time.getByText("11:30 AM", { exact: true })).toHaveCSS("white-space", "nowrap");
+    expect(await card.evaluate((article) => article.scrollWidth <= article.clientWidth)).toBe(true);
+  });
 });
 
 test("mobile discovery jumps to the directory without hiding the heading", async ({ page }) => {

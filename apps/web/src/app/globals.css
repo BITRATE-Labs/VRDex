@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./basic-brand.css";
+@source "../../node_modules/@bitrate-labs/design-system/dist/ui/item-group.js";
 
 @property --background {
   syntax: "<color>";

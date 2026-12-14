@@ -55,6 +55,33 @@ function updateHistoryEntry(state: Record<string, unknown>) {
   }
 }
 
+function matchesEntry(entry: DiscoveryReturn) {
+  return entry.href === location.href && entry.position === eventEditorHistoryPosition(history.state);
+}
+
+function restoreOffset(entry: DiscoveryReturn) {
+  const { input, scroll } = entry;
+  const align = () => {
+    if (input.signal.aborted) return;
+    if (scroll !== undefined && matchesEntry(entry)) {
+      window.scrollTo({ top: scroll, behavior: "instant" });
+      if (scroll > window.scrollY + 1) return;
+    }
+    input.abort();
+  };
+  align();
+  if (input.signal.aborted) return;
+
+  // The last row can be visible before the page is tall enough to reach its saved offset.
+  const observer = new ResizeObserver(align);
+  observer.observe(document.body, { box: "border-box" });
+  const timeout = window.setTimeout(() => input.abort(), 1000);
+  input.signal.addEventListener("abort", () => {
+    observer.disconnect();
+    window.clearTimeout(timeout);
+  }, { once: true });
+}
+
 export function DiscoveryResultFocus() {
   useLayoutEffect(() => {
     const container = document.querySelector<HTMLElement>("[data-discovery-results]");
@@ -94,10 +121,10 @@ export function DiscoveryResultFocus() {
     };
 
     let scrollFrame = 0;
+    let settling: AbortController | undefined;
     const restore = () => {
       const state = { ...history.state };
-      const captured = pendingDiscoveryReturn?.href === location.href
-        && pendingDiscoveryReturn.position === eventEditorHistoryPosition(state) ? pendingDiscoveryReturn : undefined;
+      const captured = pendingDiscoveryReturn && matchesEntry(pendingDiscoveryReturn) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
       const key: unknown = captured?.result ?? state[historyKey];
       // Preserve category offsets across repeat visits. Other offsets belong to this return only.
@@ -107,28 +134,34 @@ export function DiscoveryResultFocus() {
       else delete state[scrollKey];
       if (typeof key === "string") delete state[historyKey];
       if (updateScroll || typeof key === "string") updateHistoryEntry(state);
-      if (captured) {
-        cancelAnimationFrame(scrollFrame);
-        // The browser can snap back to the fragment just after this route mounts.
+      const focusResult = () => {
+        if (typeof key !== "string" || captured?.input.signal.aborted) return;
+        const active = document.activeElement;
+        const atCategory = active?.matches("h2[id]") && container.contains(active) && location.hash === `#${active.id}`;
+        if (active !== document.body && !atCategory) return;
+        const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector))
+          .find((candidate) => candidate.dataset.discoveryResult === key);
+        link?.focus({ preventScroll: true });
+      };
+      if (!captured) {
+        if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+        focusResult();
+        return;
+      }
+
+      cancelAnimationFrame(scrollFrame);
+      // The browser can focus the fragment heading and scroll to it just after mount.
+      scrollFrame = requestAnimationFrame(() => {
         scrollFrame = requestAnimationFrame(() => {
-          scrollFrame = requestAnimationFrame(() => {
-            if (pendingDiscoveryReturn !== captured) return;
-            pendingDiscoveryReturn = undefined;
-            if (captured.scroll !== undefined && !captured.input.signal.aborted && captured.href === location.href
-              && captured.position === eventEditorHistoryPosition(history.state)) {
-              window.scrollTo({ top: captured.scroll, behavior: "instant" });
-            }
-            captured.input.abort();
-          });
+          if (pendingDiscoveryReturn !== captured) return;
+          pendingDiscoveryReturn = undefined;
+          if (captured.input.signal.aborted) return;
+          if (matchesEntry(captured)) focusResult();
+          settling?.abort();
+          settling = captured.input;
+          restoreOffset(captured);
         });
-      } else if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
-
-      if (typeof key !== "string" || captured?.input.signal.aborted) return;
-
-      if (document.activeElement !== document.body) return;
-      const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector))
-        .find((candidate) => candidate.dataset.discoveryResult === key);
-      link?.focus({ preventScroll: true });
+      });
     };
 
     restoreMountedDiscovery = restore;
@@ -138,6 +171,7 @@ export function DiscoveryResultFocus() {
     return () => {
       if (restoreMountedDiscovery === restore) restoreMountedDiscovery = undefined;
       cancelAnimationFrame(scrollFrame);
+      settling?.abort();
       container.removeEventListener("click", save, true);
       window.removeEventListener("pageshow", restore);
     };
