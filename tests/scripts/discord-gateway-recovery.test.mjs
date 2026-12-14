@@ -29,7 +29,14 @@ function fixture() {
         desiredCount: 0, runningCount: 0, pendingCount: 0,
       }],
       failures: [],
-      taskArns: [],
+      clusterReport: {
+        failures: [],
+        clusters: [{
+          clusterArn: cluster, status: "ACTIVE", activeServicesCount: 1,
+          runningTasksCount: 0, pendingTasksCount: 0,
+        }],
+      },
+      taskList: { clusterArn: cluster, desiredStatus: "RUNNING", taskArns: [] },
     },
     hostGateways: [],
   };
@@ -75,8 +82,8 @@ test("unknown or competing deployments block either source", () => {
     p => { p.ecs.services[0].desiredCount = 1; },
     p => { p.ecs.services[0].pendingCount = 1; },
     p => delete p.ecs.services[0].desiredCount,
-    p => p.ecs.taskArns.push("other-task"),
-    p => delete p.ecs.taskArns,
+    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 0; },
+    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 2; },
     p => { p.ecs.nextToken = "more"; },
     p => { p.container.image = p.container.image.split("@")[0] + ":latest"; },
     p => { p.container.name = "other"; },
@@ -128,10 +135,32 @@ function retired(create = fixture) {
       }],
     },
     serviceList: { clusterArn: cluster, serviceArns: [] },
-    taskList: { clusterArn: cluster, taskArns: [] },
+    taskList: input.ecs.taskList,
   };
   return input;
 }
+
+test("both service states require a scoped active-task check and independent zero task counts", () => {
+  for (const change of [
+    p => { delete p.ecs.taskList; p.ecs.taskArns = []; },
+    p => { p.ecs.taskList.clusterArn += "-other"; },
+    p => delete p.ecs.taskList.desiredStatus,
+    p => { p.ecs.taskList.desiredStatus = "STOPPED"; },
+    p => { p.ecs.taskList.desiredStatus = "PENDING"; },
+    p => { p.ecs.taskList.serviceName = gateway; },
+    p => { p.ecs.taskList.nextToken = "more"; },
+    p => p.ecs.taskList.taskArns.push("other-task"),
+    p => delete p.ecs.taskList.taskArns,
+    p => delete p.ecs.clusterReport,
+    p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; },
+    p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; },
+  ]) {
+    for (const input of [fixture(), encrypted(), retired(), retired(encrypted)]) {
+      change(input);
+      assert.throws(() => selectGatewayReferences(input), String(change));
+    }
+  }
+});
 
 test("a retired service needs a corroborated empty cluster for both sources", () => {
   for (const create of [fixture, encrypted]) {

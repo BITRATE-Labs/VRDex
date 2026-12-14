@@ -77,7 +77,7 @@ The runtime entrypoint acknowledges interactions quickly and keeps provider muta
 - It does not mutate guild state.
 - It does not register commands at startup; `pnpm --filter @vrdex/discord-gateway register-commands` is the separate step that does.
 
-It runs as one Fargate task (256 CPU, 512 MiB) in cluster and service `vrdex-discord-gateway`:
+The Terraform configuration supports a single Fargate task (256 CPU, 512 MiB) in cluster and service `vrdex-discord-gateway` when enabled. The following describes that configuration only. A standalone host uses the operator recovery procedure below.
 
 - It sits in the collector's NAT-routed subnet `vrdex-group-telemetry-egress` with security group `vrdex-discord-gateway-egress` (outbound 443 only, no ingress, no public IP).
 - Logs go to `/aws/ecs/vrdex-discord-gateway`, kept for 30 days.
@@ -127,10 +127,13 @@ The gateway starts with the bot token, intake secret and Convex site URL.
 Command registration and the Convex invite link still read their own copies
 of `DISCORD_APPLICATION_ID`. Leave both copies in place.
 
-`scripts/discord-gateway-recovery.mjs` selects references for one replacement
-of the gateway. It runs offline. It has no cloud client, launcher or deployment
-hook. Existing readers and the ECS definition keep their Secrets Manager
-settings. With no `parameters` field the selector preserves all three references.
+Use `scripts/discord-gateway-recovery.mjs` only for a standalone host.
+It checks offline metadata and returns references for the private operator's
+reader. It has no cloud client or launch hook. Omit `parameters` to keep all
+three Secrets Manager references. Never register the result as an ECS task
+definition, change the execution role or edit Terraform as part of recovery.
+ECS releases use the original Secrets Manager definition and do not manage
+standalone containers. Keep the ECS service off while the host is active.
 
 For an approved recovery, hold exclusive control of the rollout and collect
 fresh metadata. Stop if any inventory command fails, returns an incomplete
@@ -146,61 +149,77 @@ in `tests/scripts/discord-gateway-recovery.test.mjs` shows the projection.
 | `hostGateways` | All matching containers on the verified recovery host, including stopped or restarting containers. Check both names and images. |
 | `parameters` (opt in) | Two [DescribeParameters metadata records](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_ParameterMetadata.html), each limited to `Name`, `ARN`, `Type` and `Version` |
 
-Require zero host matches and collect the complete DescribeServices response
-for the gateway in its dedicated cluster. Project it to `services` and
-`failures`, then use the matching evidence below.
+Require zero host matches. Collect the complete DescribeServices response
+for the gateway, projected to `services` and `failures`. In both service states
+include these two independent checks for the same dedicated cluster.
 
-- **Existing service.** Require an empty failures list and one active service.
-  Keep `clusterArn`, `serviceName`, `status`, `desiredCount`, `runningCount` and
-  `pendingCount`. All three counts must be zero. Include the empty `taskArns`
-  from the complete gateway ListTasks result.
-- **Retired service.** Require an empty services list and one `MISSING` failure
-  with the exact full service ARN. Add `clusterReport` from DescribeClusters
-  with no failures and one active cluster. Keep `clusterArn`, `status`,
-  `activeServicesCount`, `runningTasksCount` and `pendingTasksCount`. Require
-  zero for all three counts. Also collect unfiltered ListServices and ListTasks
-  for the entire cluster. For each, record the actual request's `clusterArn`
-  alongside the response as `serviceList` and `taskList`, respectively.
-  Both `serviceArns` and `taskArns` must be empty.
+- `taskList` pairs the actual request's full `clusterArn` and explicit
+  `desiredStatus` of `RUNNING` with the empty `taskArns` returned by
+  [ListTasks](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ListTasks.html).
+  Do not limit the request to a service, family or container instance. Preserve
+  any extra filters in the evidence so the selector rejects them.
+- `clusterReport` comes from DescribeClusters. Require no failures and one
+  active cluster with the exact `clusterArn`, `status` and
+  `activeServicesCount`, plus zero `runningTasksCount` and `pendingTasksCount`.
+
+For an **existing service**, require one active service in the cluster and one
+matching service with no failures. Keep `clusterArn`, `serviceName`, `status`,
+`desiredCount`, `runningCount` and `pendingCount`. All three service counts
+must be zero.
+
+For a **retired service**, require zero active services, an empty `services`
+list and one `MISSING` failure with the exact full service ARN. Include
+`serviceList` with the actual request's `clusterArn` and an empty
+`serviceArns` from the complete, unfiltered ListServices response.
 
 Keep any pagination tokens or errors so the selector rejects incomplete data.
 Never substitute empty arrays for missing evidence. The selector cannot
 verify the caller's inventory or prevent a concurrent start.
 
-The encrypted option requires `SecureString` parameters at
-`/vrdex/discord-gateway/DISCORD_BOT_TOKEN` and
-`/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` in the same account and region.
-It returns only those two references, each [pinned to its reviewed version](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html).
-Never send decrypted values or the complete task definition to the selector.
+The encrypted option is available only after a separately approved provisioning
+step. The operator must confirm both `SecureString` parameters exist in the same
+account and region, the approved private reader can resolve both pinned versions,
+and rollback references are current. The ECS stack provisions neither the pair
+nor access to it. Stop if any prerequisite is unconfirmed. The selector checks
+metadata only and cannot grant access or validate a read.
 
-For the private recovery operator, use the result immediately before its
-existing per-reference reader. Keep the approved digest and site checks.
+Use the result in memory immediately before the private operator's per-reference
+reader. In encrypted mode it selects only the two [versioned parameters](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html)
+listed below. Keep the approved digest and site checks. Never send plaintext
+values or the whole task definition to the selector.
 
 ```powershell
 $refs = $metadata | ConvertTo-Json -Depth 8 -Compress | node scripts/discord-gateway-recovery.mjs
 if ($LASTEXITCODE -ne 0 -or -not $refs) { throw 'Gateway recovery blocked' }
-$def.secrets = @($refs | ConvertFrom-Json -ErrorAction Stop)
+$operatorReferences = @($refs | ConvertFrom-Json -ErrorAction Stop)
 ```
 
-Keep the same single-operator window through startup. Abort on a failed
-read or changed inventory. Confirm one connected gateway and a successful
-relay before retiring any earlier source. For rollback, stop the replacement
-first and repeat the checks with the previous definition and without
-`parameters`. Rotation requires fresh metadata and a replacement. Restarting
-the existing container reuses its original environment.
+Hold exclusive control through startup. Abort on a failed read or changed
+inventory. Confirm one connected gateway and a successful relay. Record the
+active source and versions in the private recovery handoff. For rollback,
+stop the replacement first and repeat the checks without `parameters` using
+the previous pinned definition and current Secrets Manager values. Do not
+restart the old service alongside the replacement.
 
 ## Environment
 
 | Name | Source | Owner | Rotation |
 | --- | --- | --- | --- |
-| `DISCORD_BOT_TOKEN` | Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Three places, below |
+| `DISCORD_BOT_TOKEN` | Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Update every active and rollback copy below |
 | `DISCORD_APPLICATION_ID` | Secrets Manager `vrdex/discord-gateway/DISCORD_APPLICATION_ID` | BASIC | Changes only when the gateway moves to another Discord application |
-| `DISCORD_INTAKE_SECRET` | Secrets Manager `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Two places, below |
+| `DISCORD_INTAKE_SECRET` | Secrets Manager `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Update every active and rollback copy below |
+| `DISCORD_BOT_TOKEN` | Optional standalone SecureString `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Rotate with the bot token whenever retained |
+| `DISCORD_INTAKE_SECRET` | Optional standalone SecureString `/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Rotate with the intake secret whenever retained |
 | `CONVEX_SITE_URL` | Terraform variable `convex_site_url`, from GitHub variable `GROUP_TELEMETRY_CONVEX_SITE_URL` in releases | BASIC | Not a secret. Update the GitHub variable and release |
 
 Startup throws when `DISCORD_BOT_TOKEN`, `CONVEX_SITE_URL`, or `DISCORD_INTAKE_SECRET` is missing. ECS also refuses to start a task while any of the three secrets has no value.
 
-ECS injects secrets at task start, so a running task keeps its old values until it is replaced. This is how a task picks up a new secret:
+After rotation, **standalone operators** must collect fresh metadata, select
+the new versions, replace the container under the same exclusive window and
+verify a heartbeat and relay. Restarting reuses its original environment.
+
+**ECS-managed installations only** pick up a rotated secret by replacing the task.
+Use the following command only for an enabled service with no standalone gateway.
 
 ```bash
 aws ecs update-service --region us-east-1 --cluster vrdex-discord-gateway --service vrdex-discord-gateway --force-new-deployment
@@ -208,13 +227,17 @@ aws ecs update-service --region us-east-1 --cluster vrdex-discord-gateway --serv
 
 A release does not replace this step: with no image change it leaves the running task alone.
 
-**Rotate the bot token** by resetting it in the Discord developer portal, which revokes the old value at once, then writing the new value to all three holders and forcing a new deployment:
+**Rotate the bot token** by resetting it in the Discord developer portal, which revokes the old value at once. Update each retained copy before replacing the active runtime.
 
 - Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN`.
 - `DISCORD_BOT_TOKEN` in GitHub environment `discord-gateway-commands`, used by command registration.
 - Convex `DISCORD_BOT_TOKEN`, used by the Integrations page. It must be the same application's token.
+- Parameter Store `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` if retained.
 
-**Rotate `DISCORD_INTAKE_SECRET`** by writing the new value to Secrets Manager and Convex, then forcing a new deployment. The value must equal the Convex env value. Heartbeats and relays return 401 in between, and an outage longer than five minutes raises the heartbeat alert.
+**Rotate `DISCORD_INTAKE_SECRET`** in Secrets Manager, Convex and the optional
+`/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` parameter if retained. Replace
+the active runtime with the matching value. Heartbeats and relays return 401
+while the values differ. An outage longer than five minutes raises the heartbeat alert.
 
 Future media enqueue integration should add a scoped service credential. Do not store stream keys, ingest URLs, or provider credentials in Discord messages, command payloads, logs, or ordinary event records.
 

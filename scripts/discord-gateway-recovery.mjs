@@ -17,10 +17,23 @@ function empty(value) {
 
 function checkEcs(ecs, scope, family) {
   const cluster = `arn:aws:ecs:${scope}:cluster/${family}`;
-  if (!empty(ecs?.services)) {
-    fields(ecs, ["services", "failures", "taskArns"]);
-    check(empty(ecs.failures) && empty(ecs.taskArns));
-    check(Array.isArray(ecs.services) && ecs.services.length === 1);
+  const retired = empty(ecs?.services);
+  fields(ecs, ["services", "failures", "clusterReport", "taskList", ...(retired ? ["serviceList"] : [])]);
+
+  // Require the whole-cluster request and the response, including the desired
+  // status. A bare empty task list could describe a different cluster or STOPPED tasks.
+  const { clusterReport, taskList } = ecs;
+  fields(taskList, ["clusterArn", "desiredStatus", "taskArns"]);
+  check(taskList.clusterArn === cluster && taskList.desiredStatus === "RUNNING" && empty(taskList.taskArns));
+  fields(clusterReport, ["clusters", "failures"]);
+  check(empty(clusterReport.failures) && Array.isArray(clusterReport.clusters) && clusterReport.clusters.length === 1);
+  const [record] = clusterReport.clusters;
+  fields(record, ["clusterArn", "status", "activeServicesCount", "runningTasksCount", "pendingTasksCount"]);
+  check(record.clusterArn === cluster && record.status === "ACTIVE");
+  check(record.activeServicesCount === (retired ? 0 : 1) && record.runningTasksCount === 0 && record.pendingTasksCount === 0);
+
+  if (!retired) {
+    check(empty(ecs.failures) && Array.isArray(ecs.services) && ecs.services.length === 1);
     const [service] = ecs.services;
     fields(service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
     check(service.clusterArn === cluster && service.serviceName === family);
@@ -29,29 +42,15 @@ function checkEcs(ecs, scope, family) {
     return;
   }
 
-  // A retired service can return MISSING. Independently check its dedicated
-  // cluster and both whole-cluster lists. Reject pagination tokens and errors.
-  fields(ecs, ["services", "failures", "clusterReport", "serviceList", "taskList"]);
   check(Array.isArray(ecs.failures) && ecs.failures.length === 1);
   const [missing] = ecs.failures;
   fields(missing, ["arn", "reason"]);
   check(missing.arn === `arn:aws:ecs:${scope}:service/${family}/${family}` && missing.reason === "MISSING");
-
-  const { clusterReport, serviceList, taskList } = ecs;
-  fields(clusterReport, ["clusters", "failures"]);
-  check(empty(clusterReport.failures) && Array.isArray(clusterReport.clusters) && clusterReport.clusters.length === 1);
-  const [record] = clusterReport.clusters;
-  fields(record, ["clusterArn", "status", "activeServicesCount", "runningTasksCount", "pendingTasksCount"]);
-  check(record.clusterArn === cluster && record.status === "ACTIVE");
-  check(record.activeServicesCount === 0 && record.runningTasksCount === 0 && record.pendingTasksCount === 0);
-
-  fields(serviceList, ["clusterArn", "serviceArns"]);
-  fields(taskList, ["clusterArn", "taskArns"]);
-  check(serviceList.clusterArn === cluster && empty(serviceList.serviceArns));
-  check(taskList.clusterArn === cluster && empty(taskList.taskArns));
+  fields(ecs.serviceList, ["clusterArn", "serviceArns"]);
+  check(ecs.serviceList.clusterArn === cluster && empty(ecs.serviceList.serviceArns));
 }
 
-// Offline only. The existing operator reads each returned { name, valueFrom }.
+// Standalone operator input only. Never register these references with ECS.
 export function selectGatewayReferences(input) {
   const names = ["DISCORD_BOT_TOKEN", "DISCORD_INTAKE_SECRET"];
   const family = "vrdex-discord-gateway";
