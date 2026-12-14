@@ -253,7 +253,11 @@ Manager references.
   Verify the pinned ECS definition still uses current Secrets Manager
   references. With separate rollout approval, restore the original service
   to one desired task and wait for exactly one running task. Check its new
-  connected heartbeat, a successful relay and recovery of the ECS task alarm.
+  connected heartbeat and a successful relay. Before restoring releases,
+  verify that the ECS task alarm is healthy and its actions are enabled.
+  If actions are off, keep the hold and obtain approval to reconcile the
+  alarm through the infrastructure change. Confirm a test notification
+  reaches the intended operator and the reviewed plan has no alarm drift.
   Only then restore the recorded release setting and lift the apply hold.
   If verification fails, keep releases paused. Repeat the stop and inventory
   checks before attempting another recovery.
@@ -365,7 +369,7 @@ for rollback. Stay on the original source if the pair is incomplete.
 
 - It means no running task for a whole five-minute window. Allow up to ten minutes for it to fire.
 - **Standalone handoff, December 14, 2026.** BASIC owns the review. The retired service had no tasks and the ECS alarm was in `ALARM` with actions off. This observation covers that check only. Investigate later notifications, a change in service state or a missing heartbeat. Check the host signal, Discord heartbeat and an actual relay independently.
-- Record the next review date and operator in the handoff. Recheck before the next gateway change. Reconcile this task alarm with service retirement in the same infrastructure review, preserving host coverage, collector alerts, the shared topic and release failure notifications.
+- Suggested follow-up for BASIC is December 15, 2026 or before the next gateway change, whichever comes first. Record the decision and operator in the handoff. Reconcile the task alarm with service retirement in the same infrastructure review, preserving host coverage, collector alerts, the shared topic and release failure notifications.
 - A deploy's gap of a minute or two does not trip it.
 - A crash-looping task that runs at all in each window does not trip it. The heartbeat alert covers that case once the Discord session stops being ready.
 - It may fire once right after the service is first created, before metrics exist.
