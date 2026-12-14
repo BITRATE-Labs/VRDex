@@ -67,6 +67,32 @@ test("static discovery cards preserve attribution, sparse evidence and canonical
       assert.ok(!/No events|No clubs|secret/.test(state));
       if (snapshot.kind === 'loading') { assert.match(state, /aria-busy="true"/); assert.equal((state.match(/data-testid="discovery-placeholder"/g) ?? []).length, 4); }
     }
+
+    const { AppRouterContext } = require('next/dist/shared/lib/app-router-context.shared-runtime');
+    const { DiscoveryLandingPage } = require('./src/app/_components/discovery-public-page.tsx');
+    const community = {
+      entityType: 'profile', profileType: 'community', slug: 'prism', routePath: '/prism',
+      title: 'Prism', summary: 'Public headline', imageUrl: 'https://example.org/avatar.png',
+      logoImageUrl: 'https://example.org/club.png',
+    };
+    const directory = {
+      communities: [community], featured: [], worlds: [], upcomingEvents: [], terms: [],
+      people: [{ entityType: 'profile', profileType: 'person', slug: 'dj', routePath: '/dj', title: 'DJ' }],
+    };
+    const landing = (status, data) => renderToStaticMarkup(React.createElement(
+      AppRouterContext.Provider, { value: {} },
+      React.createElement(DiscoveryLandingPage, { activeWorldStatus: 'live', activeWorlds: [], data, now: 0, status }),
+    ));
+    const sparse = landing('live', directory);
+    assert.ok(sparse.includes('href="/prism"'));
+    assert.ok(sparse.includes(community.logoImageUrl) && !sparse.includes(community.imageUrl));
+    assert.match(sparse, /Public headline/);
+    assert.ok(sparse.indexOf('href="/prism"') < sparse.indexOf('href="/dj"'));
+    assert.ok(sparse.indexOf('href="/dj"') < sparse.indexOf('No events'));
+    assert.equal(sparse.split('href="/events/new"').length - 1, 1);
+    const unavailable = landing('error', { ...directory, communities: [], people: [] });
+    assert.match(unavailable, /Retry/);
+    assert.doesNotMatch(unavailable, /No events/);
   `,
     ],
     { cwd: path.resolve("apps/web"), encoding: "utf8" },

@@ -75,6 +75,9 @@ test("featured world fits the narrow discovery viewport", async ({ page }) => {
 
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto("/discovery");
+  const compactSearch = page.getByRole("main").getByRole("button", { name: "Search VRDex", exact: true });
+  await expect(compactSearch).toHaveCSS("width", "44px");
+  await expect(compactSearch).toHaveCSS("height", "44px");
 
   const card = page.getByRole("article").filter({
     has: page.getByRole("heading", { name: "Neon Harbor", exact: true }),
@@ -107,7 +110,8 @@ test("featured world fits the narrow discovery viewport", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const search = page.getByRole("main").getByRole("button", { name: "Search VRDex", exact: true });
   await expect(search.locator("svg")).toBeVisible();
-  expect((await search.boundingBox())?.width).toBe(44);
+  await expect(search).toHaveCSS("width", "56px");
+  await expect(search).toHaveCSS("height", "56px");
   await expect(card.locator("time")).toBeVisible();
   await expect(card.getByText(/by Afterglow Social/)).toBeVisible();
 });
@@ -217,6 +221,15 @@ test("discovery puts a single event and featured world beside each other at xl",
   await expect(world).toHaveAttribute("href", "/playwright-neon-harbor");
   await expect(performer).toHaveCSS("text-decoration-line", "underline");
   await expect(world.getByText("Neon Harbor", { exact: true })).toHaveCSS("text-decoration-line", "underline");
+  const main = page.getByRole("main");
+  const heading = main.getByRole("heading", { name: "Discover VR", exact: true });
+  const search = main.getByRole("combobox", { name: "Search VRDex", exact: true });
+  const [titleBox, inputBox] = await Promise.all([heading.boundingBox(), search.boundingBox()]);
+  if (!titleBox || !inputBox) throw new Error("Missing Discovery search bounds");
+  expect(inputBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+  expect(inputBox.width).toBeGreaterThan(titleBox.width * 0.8);
+  const eventTitleSize = await event.evaluate((element) => getComputedStyle(element).fontSize);
+  await expect(world.getByText("Neon Harbor", { exact: true })).toHaveCSS("font-size", eventTitleSize);
   await world.focus();
   await page.keyboard.press("Tab");
   await expect(nextEvent).toBeFocused();

@@ -81,16 +81,13 @@ export function DiscoveryResultFocus() {
       const fromCategory = heading?.matches("h2") && container.contains(heading);
       if (!keyboard && !fromCategory) return;
 
-      // Keep the category position on this entry so repeat Back/Forward visits can restore it.
-      const state = { ...history.state };
+      // WebKit can restore keyboard focus while leaving the result below the viewport.
+      const scroll = window.scrollY;
+      const state = { ...history.state, [scrollKey]: scroll };
       if (keyboard) state[historyKey] = link.dataset.discoveryResult;
       else delete state[historyKey];
-      if (fromCategory) {
-        const scroll = window.scrollY;
-        state[scrollKey] = scroll;
-        // A router refresh can replace custom state even after Discovery has remounted.
-        if (position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
-      }
+      // A router refresh can replace custom state even after Discovery has remounted.
+      if (fromCategory && position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
       // A route refresh can drop the focus key before the returning results mount.
       window.addEventListener("popstate", captureDiscoveryReturn, true);
       updateHistoryEntry(state);
@@ -103,10 +100,13 @@ export function DiscoveryResultFocus() {
         && pendingDiscoveryReturn.position === eventEditorHistoryPosition(state) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
       const key: unknown = captured?.result ?? state[historyKey];
-      const recoverScroll = typeof scroll === "number" && scroll !== state[scrollKey];
-      if (recoverScroll) state[scrollKey] = scroll;
+      // Preserve category offsets across repeat visits. Other offsets belong to this return only.
+      const savedScroll = location.hash ? scroll : undefined;
+      const updateScroll = savedScroll !== state[scrollKey];
+      if (typeof savedScroll === "number") state[scrollKey] = savedScroll;
+      else delete state[scrollKey];
       if (typeof key === "string") delete state[historyKey];
-      if (recoverScroll || typeof key === "string") updateHistoryEntry(state);
+      if (updateScroll || typeof key === "string") updateHistoryEntry(state);
       if (captured) {
         cancelAnimationFrame(scrollFrame);
         // The browser can snap back to the fragment just after this route mounts.

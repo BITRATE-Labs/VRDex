@@ -17,7 +17,8 @@ Use the local fixtures to check the following behavior in light and dark themes.
 - On /search?q=VRDJ, open Genres and Links independently. Activate a title with Enter, then use Back. The title should regain focus and the expanded details should stay open.
 - On /search?q=Afterglow, compare the event and the community in one list. Check that Clear has a 44 by 44 CSS pixel target and returns focus to the input.
 - Search for Sparse Import. Its suggestion and result should say `Unverified`. Only profiles with a community submission should say `Community submitted`. Open a profile to claim it. Clubs keep that link under Club options.
-- On Home and /discovery, use Clear, submit a search, then open a result from Discovery with Enter and use Back. Check at 320 pixels with enlarged text and at tablet width with touch.
+- For /discovery, check the directory with and without a schedule. Visitors can use Home → Browse → a community → Back, or open /discovery → Search → a result. With no upcoming events, show the communities before the empty schedule and keep Add event available. With a schedule, events and featured worlds lead. Use the public search projection for artwork and descriptions.
+- On Home and /discovery, use Clear, submit a search, then open a result below the fold on Discovery with Enter and use Back. The same row should be focused and in view. Check at 320 pixels with enlarged text and at tablet width with touch.
 
 The loopback configuration supports synthetic Search and Discovery data. Run the browser suite with local Convex for populated Home cards. Hosted sandbox results depend on public sandbox records.
 

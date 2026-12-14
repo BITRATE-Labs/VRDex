@@ -163,9 +163,10 @@ Locked direction from current implementation:
   lookup and explicitly authorized private seed workflows. Nonempty `/?q=...`
   bookmarks redirect there with their trimmed query.
 - `/discovery` retains the richer discovery surface and is linked from Home.
-- On `/discovery`, populated events and featured venues keep their priority.
-  An empty event list uses a compact row with Add event. When directory groups
-  have entries, the grid gives those groups the available room.
+- On `/discovery`, the search field spans the page below the title. Populated
+  events and featured venues lead. With no upcoming events, communities lead
+  the directory and a compact row below it keeps Add event available. A failed
+  query still offers Retry. Club rows use public artwork and descriptions.
 - `/discover` remains a legacy redirect and must not be repurposed.
 
 Current recommendation:

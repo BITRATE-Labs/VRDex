@@ -1254,6 +1254,7 @@ test("Discovery keeps the enlarged query and first suggestion in view @flow @fix
 });
 
 test("Discovery Back restores the keyboard-activated result @flow @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 750 });
   const community = "/playwright-afterglow-social";
   for (const [path, nextPath] of [
     [community + "/events/playwright-afterglow-harbor-sessions", "/playwright-dj-aurora"],
@@ -1262,7 +1263,9 @@ test("Discovery Back restores the keyboard-activated result @flow @fixture", asy
     await page.goto("/discovery");
     await waitForPublicSearchHydration(page);
     const link = page.locator(`main a[href="${path}"]`).first();
+    await link.scrollIntoViewIfNeeded();
     await link.focus();
+    await expect(link).toBeInViewport();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL((url) => url.pathname === path);
     if (path === community) {
@@ -1275,6 +1278,7 @@ test("Discovery Back restores the keyboard-activated result @flow @fixture", asy
     }
     await page.goBack();
     await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
     await page.keyboard.press("Tab");
     await expect(page.locator("main a:focus")).toHaveAttribute("href", nextPath);
   }
