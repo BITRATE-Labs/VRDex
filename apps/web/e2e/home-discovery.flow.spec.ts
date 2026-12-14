@@ -30,6 +30,54 @@ browserTest("Discover Browse is reachable while loading at enlarged phone text s
   await expect(page).toHaveURL(/\/discovery$/);
 });
 
+test.describe("Home with clubs only @flow @fixture", () => {
+  test.use({ timelineScenario: "discovery" });
+  test("a club opens above the fold, restores on Back and keeps focus when events return", async ({ page, timelineFixture, isMobile }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    // Low Tide is the last recommendation. Cross its start inside the same
+    // local day so the controller refreshes without resetting the session.
+    const lastStart = TIMELINE_NOW + 40 * 86_400_000 - 30 * 60_000;
+    await page.clock.setFixedTime(lastStart + 60_000);
+    await initializeDiscovery(page, timelineFixture);
+    await page.goto("/");
+    const discover = page.getByRole("region", { name: "Discover", exact: true });
+    const clubs = discover.getByRole("group", { name: "Clubs", exact: true });
+    const cards = clubs.getByTestId("discovery-club-card");
+    await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready", { timeout: 20000 });
+    await expect(discover.getByText("No events", { exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(cards).toHaveCount(2);
+    await expect(discover.getByRole("group").first()).toHaveAccessibleName("Clubs");
+    const first = cards.first().getByRole("link");
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    await expect(cards.first().getByRole("button")).toBeInViewport({ ratio: 0.99 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await page.screenshot({ path: info.outputPath("home-club-first.png") });
+
+    const next = clubs.getByRole("button", { name: "Next clubs", exact: true });
+    if (isMobile) await next.tap();
+    else await next.press("Enter");
+    await expect(next).toBeDisabled();
+    const second = cards.last().getByRole("link");
+    await expect(second).toBeInViewport({ ratio: 0.99 });
+    const href = await second.getAttribute("href");
+    if (!href) throw new Error("Missing club destination");
+    if (isMobile) await second.tap();
+    else await second.press("Enter");
+    await expect(page).toHaveURL(new URL(href, page.url()).href);
+    await page.goBack();
+    await expect(discover.getByText("No events", { exact: true })).toBeVisible();
+    const restored = clubs.locator(`a[href="${href}"]`);
+    await expect(restored).toBeInViewport({ ratio: 0.99 });
+    await expect(restored).toBeFocused();
+    await page.clock.setFixedTime(lastStart - 60_000);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(discover.getByTestId("discovery-event-card").first()).toBeVisible();
+    await expect(restored).toBeFocused();
+    await expect(restored).toBeInViewport({ ratio: 0.99 });
+    await expect(discover.getByText("No events", { exact: true })).toHaveCount(0);
+  });
+});
+
 test.describe("Home discovery @flow @fixture", () => {
   test.use({ timelineScenario: "discovery" });
   test.beforeEach(async ({ page, timelineFixture }) => {

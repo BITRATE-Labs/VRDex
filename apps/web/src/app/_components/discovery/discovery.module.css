@@ -104,12 +104,6 @@
   }
 }
 @media (width > 880px) {
-  .groups[data-empty-group="events"] {
-    grid-template-columns: clamp(7rem, 16%, 12rem) minmax(0, 40rem);
-  }
-  .groups[data-empty-group="clubs"] {
-    grid-template-columns: minmax(0, 40rem) clamp(7rem, 16%, 12rem);
-  }
   .discovery:has(> .groups[data-single-event-with-clubs]) {
     --rail-width: calc((100% - var(--group-gap)) / 2);
     --single-event-width: calc((var(--rail-width) - var(--card-gap)) / 2);
@@ -312,7 +306,8 @@
     }
   }
 }
-.clubCard {
+.clubCard,
+.clubCover {
   position: relative;
   isolation: isolate;
 }
@@ -327,7 +322,8 @@
   inset: 0;
   content: "";
 }
-.clubCard .favorite {
+.clubCard .favorite,
+.clubCover .favorite {
   position: relative;
   z-index: 3;
 }
@@ -566,18 +562,154 @@
   font-size: 0.85rem;
   padding: 1.5rem 0;
 }
-.groups[data-empty-group] > div:has(> .status) > .cards:empty {
-  display: none;
+/* One recommendation group can use the whole row without displacing its cards. */
+.groups[data-empty-group] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
 }
-.groups[data-empty-group] > div > .status {
-  padding: 0;
+.groups[data-empty-group] .railHeading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.groups[data-empty-group] .railHeading .groupHeading {
+  margin: 0 auto 0 0;
+  font-size: 1.5rem;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.railHeading .browse {
+  min-height: 44px;
+  background: var(--surface-elevated);
+  font-weight: 600;
+}
+.position {
+  align-self: center;
+  padding-inline-end: 0.375rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.emptyGroup {
+  border-top: 1px solid var(--border);
+}
+.emptyGroup .status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem 0 0;
 }
 @media (width > 760px) {
-  .groups[data-empty-group] > div > .status {
-    padding: 0.35rem 0.65rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    background: var(--surface);
+  .groups[data-empty-group="clubs"] {
+    max-width: 40rem;
+  }
+  .groups[data-empty-group="events"] .clubRail {
+    gap: var(--group-gap);
+  }
+  .groups[data-empty-group] .cards:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .groups[data-empty-group]:has(.cards > :only-child) {
+    max-width: 32rem;
+  }
+  .groups[data-empty-group="clubs"]:has(.cards > :only-child) {
+    max-width: 20rem;
+  }
+}
+.clubCover {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 272px;
+  padding: clamp(0.75rem, 1.5vw, 1.125rem) clamp(0.875rem, 1.75vw, 1.5rem);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+}
+.clubCover:has(.clubLink:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.clubCover .clubMetadata {
+  min-height: 0;
+  padding-top: 0;
+}
+.clubCover .clubName {
+  align-items: flex-start;
+}
+.clubCover .name {
+  min-width: 0;
+  padding-block: 0.5rem;
+  font-size: clamp(1.125rem, 3.5cqi, 1.375rem);
+  line-height: 1.25;
+}
+.clubCover .clubArtwork {
+  order: 1;
+  align-self: center;
+  width: min(100%, 224px);
+  min-height: 176px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  aspect-ratio: auto;
+}
+.clubCover .clubLogo {
+  position: absolute;
+  inset: 0;
+  font-size: min(5rem, 38cqi);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--muted);
+}
+@media (width > 760px) {
+  .clubCover {
+    min-height: clamp(272px, 24vw, 300px);
+  }
+}
+@container (width < 20rem) {
+  .groups[data-empty-group] .railHeading {
+    gap: 8px;
+  }
+  .groups[data-empty-group] .railControls {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+  .railHeading .browse {
+    padding-inline: 8px;
+  }
+}
+@container (width < 13rem) {
+  .railHeading .browse svg {
+    display: none;
+  }
+}
+@container (width < 15rem) {
+  .clubCover {
+    padding-inline: 12px;
+  }
+  .clubCover .clubMetadata {
+    display: block;
+  }
+  .clubCover .clubName {
+    display: flex;
+    gap: 8px;
+  }
+  .clubCover .favorite {
+    padding-inline: 0;
+  }
+  .clubCover .preferenceLabel {
+    display: none;
+  }
+  .clubCover .clubFooter {
+    display: flex;
+  }
+}
+@container (width < 8rem) {
+  .railHeading .position {
+    display: none;
   }
 }
 .loading {

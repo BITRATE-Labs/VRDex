@@ -17,18 +17,20 @@ const clubImageSizes =
 type Available = Extract<DiscoverySnapshot, { kind: "available" }>;
 export type DiscoveryClubCardProps = {
   club: Extract<Available["clubs"][number], { profileType: "community" }>;
+  cover?: boolean;
   preferences: TimelinePreferences;
   onFavorite: TimelineActions["onFavorite"];
 };
 
 export function DiscoveryClubCard({
   club,
+  cover = false,
   preferences,
   onFavorite,
 }: DiscoveryClubCardProps) {
   const favorite = preferences.favoriteProfileIds.includes(club.id);
   return (
-    <article className={`${styles.card} ${styles.clubCard}`} data-testid="discovery-club-card">
+    <article className={`${styles.card} ${cover ? styles.clubCover : styles.clubCard}`} data-testid="discovery-club-card">
       <span className={styles.clubArtwork}>
         <EntityImage
           label={club.displayName}
@@ -36,9 +38,9 @@ export function DiscoveryClubCard({
           src={club.logoImageUrl ?? club.imageUrl}
           className={styles.clubLogo}
           padTransparent
-          fallback={<span className={styles.clubArtworkFallback} />}
+          fallback={cover ? undefined : <span className={styles.clubArtworkFallback} />}
           imageClassName={styles.contained}
-          sizes={clubImageSizes}
+          sizes={cover ? "224px" : clubImageSizes}
         />
       </span>
       <div className={styles.clubMetadata}>

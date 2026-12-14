@@ -608,10 +608,10 @@ captures start at the top so sticky mobile navigation does not cover Discover.
 `home-discovery-states.storybook.spec.ts` covers mixed, cold-start, sparse,
 complete-empty, partial, failed, loading, missing-artwork, missing-public-genre,
 and long-label states. It also checks one or two clubs with no events, and two
-events with no clubs. On desktop the confirmed-empty group gets a narrower
-column, and on mobile the groups still stack. These are visual-only fixtures,
-not evidence of backend admission, privacy or actions. Live privacy and actions
-are covered by the actual Home flows. Both capture suites preserve threshold
+events with no clubs. On both desktop and mobile, the populated group comes
+first when the other group is completely empty. Browse stays with the cards
+and the empty status follows them. Partial results retain both groups.
+The Home flows separately check privacy, navigation and actions. Both capture suites preserve threshold
 0.2 and maximum pixel difference ratio 0.002.
 
 The dense local scenario contains 240 near-term events and a day-120 match.

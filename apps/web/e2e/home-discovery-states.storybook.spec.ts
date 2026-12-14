@@ -169,18 +169,18 @@ for (const state of [
       const populated = page.getByRole("group", { name: populatedName, exact: true });
       const status = empty.getByText(`No ${emptyName.toLowerCase()}`, { exact: true });
       await expect(status).toBeVisible();
-      const statusContentTop = await status.evaluate((element) =>
-        element.getBoundingClientRect().top + parseFloat(getComputedStyle(element).paddingTop),
-      );
-      const heading = (await empty.getByRole("heading", { name: emptyName, exact: true }).boundingBox())!;
-      expect(statusContentTop - (heading.y + heading.height)).toBeLessThanOrEqual(20);
+      const groups = page.getByRole("region", { name: "Discover" }).getByRole("group");
+      await expect(groups.first()).toHaveAccessibleName(populatedName);
+      await expect(groups.last()).toHaveAccessibleName(emptyName);
       const emptyBounds = (await empty.boundingBox())!;
       const populatedBounds = (await populated.boundingBox())!;
-      if (isMobile) {
-        expect(emptyBounds.width).toBe(populatedBounds.width);
-      } else {
-        expect(emptyBounds.width).toBeLessThan(populatedBounds.width);
-      }
+      expect(emptyBounds.y).toBeGreaterThanOrEqual(populatedBounds.y + populatedBounds.height);
+      expect(emptyBounds.height).toBeLessThan(60);
+      const browse = populated.getByRole("link", { name: "Browse", exact: true });
+      await expect(browse).toHaveAttribute("href", "/discovery");
+      const bounds = (await browse.boundingBox())!;
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.x + bounds.width).toBeCloseTo(populatedBounds.x + populatedBounds.width, 0);
     }
     await page.locator("img").evaluateAll(async (images) => {
       await Promise.all(

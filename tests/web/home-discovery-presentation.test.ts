@@ -59,6 +59,22 @@ test("static discovery cards preserve attribution, sparse evidence and canonical
     const partial = renderToStaticMarkup(React.createElement(HomeDiscoveryView, base));
     assert.match(partial, /href="\\/discovery"/);
     assert.ok(!/No events|No clubs/.test(partial));
+    const renderGroups = (events, clubs, complete) => renderToStaticMarkup(React.createElement(HomeDiscoveryView, {
+      ...base, snapshot: { ...base.snapshot, events, clubs, coverage: { ...coverage, events: [{ complete }], clubs: [{ complete }] } },
+    }));
+    for (const [events, clubs, empty] of [[[event], [], "clubs"], [[], [club], "events"]]) {
+      const active = empty === "events" ? "clubs" : "events";
+      const single = renderGroups(events, clubs, true);
+      const group = name => 'role="group" aria-labelledby="discovery-' + name + '-heading"';
+      assert.ok(single.includes(group(active)) && single.includes(group(empty)));
+      assert.ok(single.indexOf(group(active)) < single.indexOf(group(empty)), active + " must come first");
+      assert.equal(single.split("No " + empty).length, 2);
+      assert.equal(single.split('href="/discovery"').length, 2);
+      const pending = renderGroups(events, clubs, false);
+      assert.doesNotMatch(pending, /No events|No clubs|data-empty-group/);
+      assert.ok(pending.indexOf(group("events")) < pending.indexOf(group("clubs")));
+      assert.equal(pending.split('href="/discovery"').length, 3);
+    }
     const complete = renderToStaticMarkup(React.createElement(HomeDiscoveryView, { ...base, snapshot: { ...base.snapshot, coverage: { ...coverage, events: [{ complete: true }], clubs: [{ complete: true }] } } }));
     assert.match(complete, /No events/); assert.match(complete, /No clubs/);
     for (const snapshot of [{ kind: 'loading' }, { kind: 'error', error: Error('secret') }]) {
