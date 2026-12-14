@@ -55,9 +55,8 @@ turning a useful DJ workflow into the product's permanent taxonomy.
 - Self-declared or imported roles must not be presented as verified roles.
 - Public surfacing, field visibility, suppression, and private-seed access
   rules remain enforced by the existing backend.
-- The separate claim task owns `/claim/[slug]`, its route helper, and all claim
-  states. Search may only consume that helper for eligible public unclaimed
-  profiles with the bounded source value `search`.
+- Visitors open a profile to claim it. Eligible clubs offer Claim profile under
+  Club options. Existing claim links with the `search` source still work.
 
 ## Architecture Decision
 
@@ -107,9 +106,7 @@ flowchart TD
   DJ --> Links["Genres and operator links first"]
   Standard --> Entity["Person, community, world, or event detail"]
   DJ --> Entity
-  Results --> Claim{"Public unclaimed profile?"}
-  Claim -->|Yes| ClaimRoute["/claim/slug?source=search"]
-  Claim -->|No| Entity
+  Entity -->|Eligible profile| ClaimRoute["/claim/slug?source=profile"]
 ```
 
 ### Default journey
@@ -229,8 +226,8 @@ identifiers merely to measure the search funnel.
 3. Use one public result projection for generic and DJ presentations.
 4. Generalize DJ Lookup look-ahead into an accessible search combobox.
 5. Express DJ Lookup as the built-in DJ view and preserve `/lookup`.
-6. Add the narrow `/claim/<slug>?source=search` affordance only for eligible
-   public unclaimed profiles.
+6. Show verification or submission status in search and suggestions. Keep
+   ownership actions on the public profile.
 7. Cover ranking, filtering, view parsing, deduplication, `BASICBIT`, sparse
    fallbacks, keyboard behavior, URL history, and responsive visuals.
 

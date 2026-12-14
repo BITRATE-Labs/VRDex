@@ -143,10 +143,6 @@
   .standardResultSummary {
     grid-area: auto / 1;
   }
-
-  .standardResultClaim {
-    margin-inline-start: 0.75rem;
-  }
 }
 
 .searchFilter {

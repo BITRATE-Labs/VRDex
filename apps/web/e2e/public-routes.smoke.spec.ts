@@ -1309,10 +1309,8 @@ test.describe("fixture lookup smoke", () => {
     const sparseResult = page.getByRole("region", { name: "Search results" });
     await expect(sparseResult.getByText("Sparse Import", { exact: true })).toBeVisible();
     await expect(sparseResult.getByRole("img", { name: "Sparse Import" })).toHaveCount(0);
-    await expect(sparseResult.getByRole("link", { name: "Claim this profile" })).toHaveAttribute(
-      "href",
-      "/claim/playwright-sparse-import?source=search",
-    );
+    await expect(sparseResult.getByText("Unverified", { exact: true })).toBeVisible();
+    await expect(sparseResult.locator('a[href^="/claim/"]')).toHaveCount(0);
     await expect(sparseResult.getByText("Imported profile seed", { exact: true })).toHaveCount(0);
 
     await page.goto("/search?q=Sparse%20Import&view=dj");

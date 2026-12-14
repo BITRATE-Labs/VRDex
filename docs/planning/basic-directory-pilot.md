@@ -14,8 +14,9 @@ NEXT_PUBLIC_CONVEX_URL=http://127.0.0.1:3210 VRDEX_ENABLE_PLAYWRIGHT_FIXTURES=tr
 
 Use the local fixtures to check the following behavior in light and dark themes.
 
-- On /search?q=VRDJ, open Genres and Links independently. Activate a title with Enter, then use Back. The title should regain focus and the expanded details should stay open. A tap on Claim should open the claim route.
-- On /search?q=Afterglow, compare an event and a community in the same results list. Check that Clear has a 44 by 44 CSS pixel target and returns focus to the input.
+- On /search?q=VRDJ, open Genres and Links independently. Activate a title with Enter, then use Back. The title should regain focus and the expanded details should stay open.
+- On /search?q=Afterglow, compare the event and the community in one list. Check that Clear has a 44 by 44 CSS pixel target and returns focus to the input.
+- Search for Sparse Import. Its suggestion and result should say `Unverified`. Only profiles with a community submission should say `Community submitted`. Open a profile to claim it. Clubs keep that link under Club options.
 - On Home and /discovery, use Clear, submit a search, then open a result from Discovery with Enter and use Back. Check at 320 pixels with enlarged text and at tablet width with touch.
 
 The loopback configuration supports synthetic Search and Discovery data. Run the browser suite with local Convex for populated Home cards. Hosted sandbox results depend on public sandbox records.

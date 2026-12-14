@@ -631,7 +631,7 @@ test("populated Search aligns titles and keeps media and role details available 
   const mothRoles = moth.getByText("DJ · VRDJ · Fixture lineup", { exact: true });
   await expect(mothRoles).toBeVisible();
   await expect(moth.getByText("Techno · Hardgroove · Electro", { exact: true })).toBeVisible();
-  await expect(moth.getByRole("link", { name: "Claim this profile", exact: true })).toBeVisible();
+  await expect(moth.locator('a[href^="/claim/"]')).toHaveCount(0);
   await expect(moth.getByText("Community submitted", { exact: true })).toHaveCSS("border-inline-start-width", "0px");
 
   const genrePreview = basicbit.getByText("DnB · House · Techno", { exact: true });
@@ -758,16 +758,16 @@ test("public result genres and Links disclose independently per person @flow @fi
 
 test("Search Back restores the keyboard-activated result and tab order @flow @fixture", async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 650 });
-  const search = "/search?q=Sparse%20Import";
-  const profile = "/playwright-sparse-import";
+  const search = "/search?q=VRDJ";
+  const profile = "/basicbit";
   const result = publicResultRow(page, profile);
   const name = result.locator(`a[href="${profile}"]`);
-  const claim = result.getByRole("link", { name: "Claim this profile", exact: true });
+  const genres = result.getByLabel("8 more genres", { exact: true });
 
   await page.goto(search);
   await waitForPublicSearchHydration(page);
   await expect(name).toBeVisible();
-  await expect(claim).toBeVisible();
+  await expect(genres).toBeVisible();
   for (let step = 0; step < 30; step++) {
     await page.keyboard.press("Tab");
     if (await name.evaluate(link => link === document.activeElement)) break;
@@ -778,11 +778,11 @@ test("Search Back restores the keyboard-activated result and tab order @flow @fi
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === profile);
   await page.goBack();
-  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Sparse Import");
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "VRDJ");
   await expect(name).toBeFocused();
   expect(Math.abs(await page.evaluate(() => window.scrollY) - scrollY)).toBeLessThanOrEqual(1);
   await page.keyboard.press("Tab");
-  await expect(claim).toBeFocused();
+  await expect(genres).toBeFocused();
 
   if (isMobile) await name.tap();
   else await name.click();
@@ -905,10 +905,9 @@ test("sparse public results omit empty disclosure controls @flow @fixture", asyn
   const row = publicResultRow(page, "/playwright-sparse-import");
   const profile = row.getByRole("link", { name: /Sparse Import/ });
   await expect(profile).toBeVisible();
-  await expect(profile.getByText("Unclaimed", { exact: true })).toBeVisible();
-  const claim = row.getByRole("link", { name: "Claim this profile", exact: true });
-  await expect(claim).toHaveAttribute("href", "/claim/playwright-sparse-import?source=search");
-  await expect(row.getByRole("link")).toHaveCount(2);
+  await expect(profile.getByText("Unverified", { exact: true })).toBeVisible();
+  await expect(row.getByText(/Unclaimed|Community submitted|Claim this profile/)).toHaveCount(0);
+  await expect(row.getByRole("link")).toHaveCount(1);
   await expect(row.getByText("Links", { exact: true })).toHaveCount(0);
   await expect(row.locator("summary")).toHaveCount(0);
   await expect(row.getByText("No public links", { exact: true })).toHaveCount(0);
@@ -921,23 +920,54 @@ test("sparse public results omit empty disclosure controls @flow @fixture", asyn
   expect(resultsBounds.width).toBe(formBounds.width);
   expect(resultsBounds.x * 2 + resultsBounds.width).toBeCloseTo(await page.evaluate(() => document.documentElement.clientWidth), 0);
   expect((await profile.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await claim.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await claim.locator("..").boundingBox())!.width).toBeLessThan((await row.boundingBox())!.width);
-  expect((await claim.boundingBox())!.x).toBe((await row.getByText("Sparse Import", { exact: true }).boundingBox())!.x);
   if (isMobile) {
     const typeBounds = (await profile.getByText("Person", { exact: true }).boundingBox())!;
-    const trustBounds = (await profile.getByText("Unclaimed", { exact: true }).boundingBox())!;
+    const trustBounds = (await profile.getByText("Unverified", { exact: true }).boundingBox())!;
     expect(trustBounds.x).toBeGreaterThan(typeBounds.x + typeBounds.width);
     expect(trustBounds.y).toBe(typeBounds.y);
     await expect(profile.getByText("·", { exact: true })).toHaveCount(0);
     expect((await row.boundingBox())!.y).toBeLessThan(410);
   }
   await page.screenshot({ path: info.outputPath("public-results-sparse.png"), fullPage: true });
-  await profile.focus();
-  await page.keyboard.press("Tab");
-  await expect(claim).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(profile).toBeFocused();
+  if (isMobile) await profile.tap();
+  else await profile.press("Enter");
+  await expect(page.getByRole("link", { name: "Claim profile", exact: true }))
+    .toHaveAttribute("href", "/claim/playwright-sparse-import?source=profile");
+});
+
+test("suggestions distinguish imported people and community submissions without claim prompts @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 800 });
+  for (const route of ["/", "/discovery", "/search"]) {
+    await page.goto(route);
+    await waitForPublicSearchHydration(page);
+    const input = page.locator("main [data-inline-search]");
+    await input.fill("Sparse Import");
+    const imported = page.getByRole("option", { name: /Sparse Import/ });
+    await expect(imported.getByText("Unverified", { exact: true })).toBeVisible();
+    await expect(imported).not.toContainText(/Unclaimed|Community submitted/);
+    const clear = page.getByRole("main").getByRole("button", { name: "Clear search", exact: true });
+    const size = await clear.boundingBox();
+    expect(size).toMatchObject({ width: 44, height: 44 });
+    if (isMobile) await clear.tap();
+    else await clear.click();
+    await expect(input).toBeFocused();
+    await input.fill("Afterglow");
+    const community = page.getByRole("option", { name: /Afterglow Social/ });
+    await expect(community.getByText("Community submitted", { exact: true })).toBeVisible();
+    await expect(community).not.toContainText(/Unclaimed|Claim this profile/);
+  }
+  await page.goto("/search?q=Afterglow");
+  const club = publicResultRow(page, "/playwright-afterglow-social");
+  await expect(club.getByText("Community submitted", { exact: true })).toBeVisible();
+  await expect(club.locator('a[href^="/claim/"]')).toHaveCount(0);
+  const profile = club.getByRole("link", { name: /Afterglow Social/ });
+  if (isMobile) await profile.tap();
+  else await profile.press("Enter");
+  const options = page.getByRole("button", { name: "Club options" });
+  if (isMobile) await options.tap();
+  else await options.press("Enter");
+  await expect(page.getByRole("link", { name: "Claim profile", exact: true }))
+    .toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
 });
 
 test("long public names and link destinations fit narrow results @flow @fixture", async ({ page, isMobile, createSearchProfiles }, info) => {

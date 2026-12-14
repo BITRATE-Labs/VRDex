@@ -21,7 +21,7 @@ import { ItemGroup } from "@/components/ui/item-group";
 import { Notice } from "@/components/ui/notice";
 import { EventSchedule, EventScheduleRow } from "@/components/ui/event-schedule";
 import { ProfileAvatarImage } from "@/components/ui/profile-avatar-image";
-import type { PublicSearchResult } from "@/lib/public-search";
+import { searchProfileNote, type PublicSearchResult } from "@/lib/public-search";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
@@ -358,9 +358,7 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
     ? endAt < referenceTime ? "Ended" : startsAt > referenceTime ? "Upcoming" : "In progress"
     : undefined;
   const subtitle = resultSubtitle(result);
-  const trustLabel = result.trustLabel === "community_submitted"
-    ? "Community submitted"
-    : result.trustLabel === "unclaimed" ? "Unclaimed" : undefined;
+  const trustLabel = searchProfileNote(result.trustLabel);
   const shownLabels = [subtitle, result.summary].flatMap((text) =>
     text?.toLowerCase().split(/[|·•\n]/u).map((part) => part.trim()) ?? [],
   );
@@ -386,7 +384,6 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
           "group flex min-h-11 items-start gap-3 p-3 sm:p-4",
           spreadSummary && "grid grid-cols-[auto_minmax(0,1fr)] gap-y-1 [&>*:first-child]:row-span-2 [@media(max-width:360px)]:[&>*:first-child]:row-span-1 [@media(max-width:360px)]:py-2.5",
           (result.person?.genres.length || result.person?.outboundLinks.length) && "pb-1 sm:pb-2",
-          result.claimEntryPath && "pb-2 sm:pb-2",
         )}
         data-search-result=""
         eventName={result.entityType === "event" ? "event_card_clicked" : "search_result_clicked"}
@@ -431,16 +428,6 @@ function SearchResultCard({ referenceTime, result }: { referenceTime: number; re
         {spreadSummary ? summary : null}
       </TrackedDiscoveryLink>
       {result.person ? <PublicSearchResultDetails person={result.person} slug={result.slug} /> : null}
-      {result.claimEntryPath ? (
-        <div className={cn(styles.standardResultClaim, "ml-16 w-fit pb-3 pr-3 sm:ml-[5.25rem] sm:pr-4")}>
-          <Link
-            className="inline-flex min-h-11 items-center rounded-control pr-3 text-sm font-medium text-muted underline decoration-current/50 underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong"
-            href={result.claimEntryPath}
-          >
-            Claim this profile
-          </Link>
-        </div>
-      ) : null}
     </div>
   );
 }
