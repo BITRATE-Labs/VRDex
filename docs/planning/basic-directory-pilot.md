@@ -8,6 +8,8 @@ Standard `/search` imports `ItemGroup` from `@bitrate-labs/design-system/ui/item
 
 Tailwind scans only `dist/ui/item-group.js` from the package. On dependency refresh, review the resolved commit and lockfile, confirm the list still wraps the result items directly, check for extra client requests in the production build and compare the rows in both themes.
 
+The item group imports `cn` directly. Keep it installed even though the library lists it as an optional peer. The library's ESLint preset depends on `eslint-plugin-better-tailwindcss`. It adds install dependencies but stays out of the Search client bundle.
+
 The CSS module adapts `tokens/css/ruled-list.css` and maps the primary, card, border and ring roles from `brands/vrdex.tokens.json` to VRDex colors. VRDex owns the theme switch, link targets, disclosure state, analytics, trust labels and local times. The pilot also covers the header, buttons, fields, cards, notices, metadata and tables.
 
 From `apps/web` after a frozen workspace install, run in Bash:
@@ -18,6 +20,7 @@ NEXT_PUBLIC_CONVEX_URL=http://127.0.0.1:3210 VRDEX_ENABLE_PLAYWRIGHT_FIXTURES=tr
 
 Use the local fixtures to check the following behavior in light and dark themes.
 
+- Open /handoff/playwright-no-details in a dark theme. The invitation keeps its own light colors, including the message when it has no optional details.
 - On /search?q=VRDJ, open Genres and Links independently. Activate a title with Enter, then use Back. The title should regain focus and the expanded details should stay open.
 - On /search?q=Afterglow, compare the event and the community in one list. Check that Clear has a 44 by 44 CSS pixel target and returns focus to the input.
 - Search for Sparse Import. Its suggestion and result should say `Unverified`. Only profiles with a community submission should say `Community submitted`. Open a profile to claim it.

@@ -1,17 +1,15 @@
 /* BASIC Design System a5430261 · VRDex adapter (MIT).
    Reuse matching app roles, never redefine --muted (text) or --accent (action). */
-:root {
+
+/* Resolve the shared roles against the invitation's light palette even on dark pages. */
+:root,
+.handoff-shell {
   --basic-card: var(--surface-strong);
   --basic-input: var(--border-strong);
   --basic-ring: var(--accent);
   --basic-primary: var(--accent);
   --basic-border: var(--border);
-}
 
-/* These roles follow the app's transitioning status colors. The handoff
-   page has a local light palette even when the rest of the site is dark. */
-:root,
-.handoff-shell {
   --notice-fill: 19%;
   --notice-line: 47%;
   --basic-success-soft-foreground: var(--success);

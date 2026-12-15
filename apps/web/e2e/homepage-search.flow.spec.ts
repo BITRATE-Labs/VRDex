@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { openSiteMenu, toggleSiteTheme } from "./flow-navigation";
 import { expectHomePage, prepareVisualPage, waitForVisualReady } from "./public-routes";
@@ -1738,46 +1738,36 @@ test("suggestion failure still permits explicit search @flow @fixture", async ({
 });
 
 test("clearing an in-flight request invalidates it before the same query is retyped @flow @fixture", async ({ page }) => {
-  let releaseOld = () => {};
-  const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
-  let sawOld = () => {};
-  const oldStarted = new Promise<void>((resolve) => { sawOld = resolve; });
-  let releaseNew = () => {};
-  const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
-  let sawNew = () => {};
-  const newStarted = new Promise<void>((resolve) => { sawNew = resolve; });
-  let finishedOld = () => {};
-  const oldFinished = new Promise<void>((resolve) => { finishedOld = resolve; });
-  let count = 0;
-  await page.route("**/search/suggest?**", async (route) => {
-    const requestNumber = ++count;
-    const response = await route.fetch();
-    if (requestNumber === 1) {
-      sawOld();
-      await oldGate;
-      await route.fulfill({ response });
-      finishedOld();
-    } else {
-      sawNew();
-      await newGate;
-      await route.fulfill({ response });
-    }
-  });
   await page.goto("/discovery");
   await waitForPublicSearchHydration(page);
   const input = page.getByRole("combobox", { name: /Search/i });
+  const first = Promise.withResolvers<Route>();
+  const second = Promise.withResolvers<Route>();
+  const requests = [first, second];
+  await page.route(
+    (url) => url.pathname === "/search/suggest" && url.searchParams.get("q") === "basic",
+    (route) => {
+      const pending = requests.shift();
+      if (!pending) throw new Error("Unexpected third request for the same query");
+      pending.resolve(route);
+    },
+  );
+  const profile = { entityType: "profile", profileType: "person", slug: "basicbit", routePath: "/basicbit" };
+
   await input.fill("basic");
-  await oldStarted;
+  const oldRequest = await first.promise;
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await input.fill("basic");
-  await newStarted;
-  releaseOld();
-  await oldFinished;
+  const newRequest = await second.promise;
+
+  // Different titles expose a stale response even though the query and profile are identical.
+  await oldRequest.fulfill({ json: { results: [{ ...profile, title: "Old profile name" }] } });
   await expect(page.getByRole("option")).toHaveCount(0);
   await input.press("ArrowDown");
   await expect(input).not.toHaveAttribute("aria-activedescendant");
-  releaseNew();
+  await newRequest.fulfill({ json: { results: [{ ...profile, title: "BASICBIT" }] } });
   await expect(page.getByRole("option", { name: /BASICBIT/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Old profile name/ })).toHaveCount(0);
   await expect(input).not.toHaveAttribute("aria-activedescendant");
 });
 

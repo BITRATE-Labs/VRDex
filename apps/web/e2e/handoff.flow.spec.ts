@@ -63,6 +63,16 @@ test("handoff preserves the invitation through sign-in @flow @fixture", async ({
   await expect(page.getByLabel("Include Display name")).toBeDisabled();
 });
 
+test("an invitation without optional details keeps its light notice in dark mode @flow @fixture", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("vrdex-theme", "dark"));
+  await page.goto("/handoff/playwright-no-details");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  const notice = page.getByText("No optional details were included with this invitation.", { exact: true });
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveCSS("background-color", "rgba(248, 250, 252, 0.86)");
+  await expect(notice).toHaveCSS("color", "rgb(90, 107, 112)");
+});
+
 test("handoff blocks acceptance until email is verified @flow @fixture", async ({ page }) => {
   await page.goto("/handoff/playwright-unverified");
   await expect(page.getByRole("heading", { name: "Verify your email first" })).toBeVisible();

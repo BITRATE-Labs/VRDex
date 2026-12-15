@@ -213,7 +213,9 @@
 
 :root[data-theme="light"],
 .handoff-shell {
+  --surface: rgba(248, 250, 252, 0.86);
   --surface-strong: #f8fafc;
+  --border-strong: rgba(15, 23, 42, 0.28);
   --danger: #b4232f;
   --danger-strong: #761822;
   --success: #167340;
@@ -229,7 +231,6 @@
   --foreground: #0c1220;
   --canvas: #e8edf5;
   --canvas-muted: #dde6f2;
-  --surface: rgba(248, 250, 252, 0.86);
   --surface-muted: rgba(241, 245, 249, 0.78);
   --surface-elevated: #e2e8f0;
   --surface-raised: var(--surface-elevated);
@@ -242,7 +243,6 @@
   --interest: #7040aa;
   --interest-border: #8052b8;
   --border: rgba(15, 23, 42, 0.16);
-  --border-strong: rgba(15, 23, 42, 0.28);
   --focus: rgba(37, 99, 235, 0.32);
   --media: #172033;
   --media-raised: #27344a;

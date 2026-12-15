@@ -69,6 +69,16 @@ export function getHandoffPlaywrightFixture(token: string): HandoffFixture | nul
         },
         viewerState: "ready",
       };
+    case "playwright-no-details":
+      return {
+        preview: {
+          state: "ready",
+          displayName: readyPreview.preparedIdentity.displayName,
+          profileType: "person",
+          fields: [],
+        },
+        viewerState: "signed_out",
+      };
     case "playwright-signed-out":
       return { preview: readyPreview, viewerState: "signed_out" };
     case "playwright-unverified":
