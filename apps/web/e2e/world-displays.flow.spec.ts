@@ -177,6 +177,8 @@ test.describe("World displays @flow @fixture", () => {
     const image = await panel.getByRole("button", { name: "Print 2, First Night" }).screenshot();
     await picker.locator("input[type=file]").setInputFiles({ name: "example.png", mimeType: "image/png", buffer: image });
     await expect(print("Print 9, Upload")).toBeVisible();
+    await expect(print("Print 9, Upload").locator("img")).toHaveCount(1);
+    await expect(panel.locator(".ph-no-capture[data-ph-no-capture]").getByRole("button", { name: "Print 9, Upload" })).toBeVisible();
     await sharing.check();
     await expect(panel.getByText("GitHub Pages · All posters off")).toHaveCount(0);
     await panel.getByRole("button", { name: "Save display" }).click();

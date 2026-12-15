@@ -69,14 +69,15 @@ export function displayPosterHandlers(deps = {
       }
       const reservation = await client.reserve(input).catch(() => null);
       if (!reservation) return error(409);
+      const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType }).catch(() => null);
+      if (!stored) return error(fromEvent ? 409 : 422);
       try {
-        const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType });
-        await deps.complete(stored);
+        if (!await deps.complete(stored)) return error(409);
         const current = await client.preview(stored.posterId);
         if (current?.sha256 !== stored.sha256) return error(409);
         return Response.json({ id: stored.posterId, title: reservation.source?.title ?? "Upload",
           url: `/api/account/world-displays/posters/${stored.posterId}` }, { headers });
-      } catch { return error(422); }
+      } catch { return error(503); }
     },
     async preview(id: string) {
       if (!identifier.test(id)) return error(404);

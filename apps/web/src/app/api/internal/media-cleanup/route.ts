@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { internal } from "@convex-generated-api";
-import { posterKey } from "@/lib/server/world-displays/poster-storage";
+import { deleteExpiredPosters } from "@/lib/server/world-displays/poster-storage";
 import { optionalConvexAdminHttpClient } from "@/lib/server/convex-http";
 import {
   deleteProfileAssetObjects,
@@ -63,12 +63,9 @@ export async function POST(request: Request) {
     uploads,
     proposals,
   });
-  const posters = await admin.mutation(internal.worldDisplayPosters.claimExpired, {});
-  if (posters.length) {
-    // The retired IDs can never be selected again. A partial batch is safe to retry.
-    await deleteProfileAssetObjects(posters.map(posterKey));
-    await admin.mutation(internal.worldDisplayPosters.confirmDeletion, { posterIds: posters });
-  }
+  const expired = await admin.mutation(internal.worldDisplayPosters.claimExpired, {});
+  const posters = await deleteExpiredPosters(expired);
+  if (posters.length) await admin.mutation(internal.worldDisplayPosters.confirmDeletion, { posterIds: posters });
   return Response.json(
     { deleted: uploads.length + proposals.length + posters.length },
     { headers: { "cache-control": "no-store" } },

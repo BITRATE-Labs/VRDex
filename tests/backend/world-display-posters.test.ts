@@ -102,7 +102,8 @@ it("checks linked public club artwork before, during and after selection, includ
   await f.t.run(ctx => ctx.db.patch(f.eventId, { publicationState: "published" }));
   const pending = await f.start("owner", event);
   await link("https://media.example.org/replaced.png");
-  await assert.rejects(f.ready(pending.posterId), /Unavailable/);
+  assert.equal(await f.ready(pending.posterId), false);
+  assert.equal(await f.as("owner").query(api.worldDisplayPosters.preview, { posterId: pending.posterId }), null);
   await link(event.url);
   const { posterId, source } = await f.start("owner", event);
   assert.equal(source?.url, event.url);

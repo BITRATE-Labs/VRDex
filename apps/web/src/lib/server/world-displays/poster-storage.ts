@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../../../../../convex/_generated/api";
-import { getProfileAssetObject, putProfileAssetObject } from "../profile-asset-storage";
+import { deleteProfileAssetObjects, getProfileAssetObject, putProfileAssetObject } from "../profile-asset-storage";
 import { detectedRasterMimeType, validatedProfileAssetRaster } from "../profile-asset-validation";
 import { fetchProfileAssetSourceUrl } from "../profile-asset-source-import";
 import { PROFILE_ASSET_MAX_STORED_BYTES } from "../../profile-asset-limits";
@@ -13,6 +13,18 @@ const digest = (body: Uint8Array) => createHash("sha256").update(body).digest("h
 export function posterKey(id: string) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid poster");
   return `profile-assets/world-displays/${id}.webp`;
+}
+
+// Retired IDs are never reused. A failed delete keeps its own retry lease
+// without blocking confirmation for the rest of the cleanup batch.
+export async function deleteExpiredPosters(
+  ids: Reservation["posterId"][], remove = deleteProfileAssetObjects,
+) {
+  const results = await Promise.allSettled(ids.map(async id => {
+    await remove([posterKey(id)]);
+    return id;
+  }));
+  return results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
 }
 
 export async function readStoredPoster(id: string) {

@@ -153,7 +153,7 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     );
   }
   return (
-    <Card className="grid min-w-0 grid-cols-1 gap-5 px-[min(1rem,16px)] sm:px-6">
+    <Card data-ph-no-capture className="ph-no-capture grid min-w-0 grid-cols-1 gap-5 px-[min(1rem,16px)] sm:px-6">
       <fieldset className="@container grid min-w-0 grid-cols-1 gap-4 [&_input]:shrink-0" disabled={saving || Boolean(stale)}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
           <h3 className="flex min-w-0 flex-wrap items-center gap-2 text-xl font-semibold">

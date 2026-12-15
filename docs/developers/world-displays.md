@@ -100,12 +100,15 @@ requires no image downloads or rendering. Direct file reads query only the
 owning club. A directory or Pages release still checks all eligible clubs.
 Overlapping requests for the same directory can share a lookup on one server.
 The next request after it finishes checks again, including after a withdrawal.
-After rendering a Pages image the server rechecks the selection and directory
-digest before returning any bytes or a conditional response.
+Each Pages response identifies the directory snapshot used to select the file.
+After rendering an image, the server rechecks the owning club's sharing choice
+and the exact artwork for that bank before returning bytes or a Pages 304.
+The publisher checks the full directory again before releasing the snapshot.
 
 An existing display with no available material returns 200 with an empty
-group list. An unknown display or a missing file returns 404. Clear withdrawn
-material. Retry a 503, or respect `Retry-After` on a 429.
+group list. An unknown display, a missing file or an image too large to serve
+even after palette conversion returns 404. Clear unavailable material. Retry a
+503, or respect `Retry-After` on a 429.
 
 ## Mirror
 
@@ -144,8 +147,9 @@ events. On selection, the server resolves the native poster or imports the exact
 current HTTPS image through the bounded profile asset importer. A linked print
 is a snapshot. The public reads recheck the event, URL and native digest. Making
 the event private, replacing the source, cancelling the event or hiding the club
-withdraws that linked print. Reselect the poster to refresh changed bytes at an
-unchanged external address.
+withdraws that linked print. Saving while its source is unavailable clears the
+position. Reselect it when the event is public again. To refresh a poster at the
+same external address, select it again.
 
 The authenticated web route accepts up to 4 MiB and the server import keeps the
 existing 12 MiB source limit. The channel can reserve up to 52 images per hour.
@@ -153,8 +157,9 @@ Only the uploader can preview a staged image. Its reservation expires after
 24 hours if unsaved. The existing media cleanup job deletes expired, failed
 and removed derivatives under `profile-assets/world-displays/`. Removing a
 print revokes access immediately. Cleanup keeps the reservation until the
-hourly window ends. A single print
-can occupy several positions until its last reference is removed.
+hourly window ends. A failed deletion stays pending for retry while other
+deletions are confirmed. A print can occupy several positions until its last
+reference is removed.
 
 To end a connection, reconfigure the same binding with `enabled` and
 `mirrorApproved` false and empty `grants`. Its slot stays reserved. Verify the

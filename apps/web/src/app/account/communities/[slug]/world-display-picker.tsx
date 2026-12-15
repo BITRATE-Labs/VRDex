@@ -9,6 +9,7 @@ import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { displayImageTypes, displayUploadBytes } from "@/lib/world-display-upload";
+import { ClubErrorBoundary } from "./club-workspace";
 import { prepareProfileMediaMultipartFallback, prepareProfileMediaUpload } from "@/app/account/media-kit/prepare-profile-media-upload";
 
 export type Channel = FunctionReturnType<typeof api.worldDisplays.forCommunity>[number];
@@ -150,7 +151,9 @@ export function PosterPicker({ channel, title, selected, unavailable, assets, sa
         <div className="grid min-w-0 grid-cols-1 gap-1 border-t border-border pt-4">
           <h4 className="mb-1 font-semibold">Event artwork</h4>
           {sampleEvents ? <EventList events={sampleEvents} choose={choose} />
-            : <EventPicker channelId={channel.id} choose={choose} />}
+            : <ClubErrorBoundary errorMessage="Poster unavailable">
+              <EventPicker channelId={channel.id} choose={choose} />
+            </ClubErrorBoundary>}
         </div>
       </fieldset>
     </dialog>

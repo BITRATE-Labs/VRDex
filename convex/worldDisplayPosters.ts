@@ -115,8 +115,9 @@ export const complete = internalMutation({
       throw new Error("Invalid poster");
     const channel = await db.get(poster.channelId);
     if (!channel?.enabled || !await getPublishedCommunity(db, channel) || !await currentSource(db, channel, poster))
-      throw new Error("Unavailable poster");
+      return false;
     await db.patch(posterId, { state: "ready", image, cleanupAt: Date.now() + draftWindow });
+    return true;
   },
 });
 
