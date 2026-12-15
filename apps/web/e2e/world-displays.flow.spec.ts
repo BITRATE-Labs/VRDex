@@ -172,6 +172,48 @@ test.describe("World displays @flow @fixture", () => {
     await expect(page.getByRole("button", { name: "Featured poster, Luma" })).toBeVisible();
   });
 
+  test("keeps Pages consent for cleared and reused prints, never for a new addition", async ({ page }) => {
+    await page.goto("/playwright/world-displays");
+    const panel = page.getByRole("region", { name: "World displays" });
+    const sharing = panel.getByRole("checkbox", { name: /posters on GitHub Pages/ });
+    const save = panel.getByRole("button", { name: "Save display" });
+    const choose = async (position: string, action: string) => {
+      await panel.getByRole("button", { name: position, exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: action }).click();
+    };
+    await sharing.check();
+    await save.click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await choose("Print 2, Velvet Circuit", "Clear");
+    await choose("Print 12, Empty", "Reuse Velvet Circuit");
+    await expect(sharing).toBeChecked();
+    await expect(panel.getByText("GitHub Pages · All posters off")).toHaveCount(0);
+    await choose("Print 12, Velvet Circuit", "Clear");
+    await choose("Print 1, Solaris", "Clear");
+    await choose("Featured poster, Luma", "Clear");
+    await expect(sharing).toBeDisabled();
+    await expect(sharing).not.toBeChecked();
+    await choose("Print 2, Empty", "Reuse Luma");
+    await expect(sharing).toBeChecked();
+
+    // Reconfirm only Luma. Other prints used to be shared but are outside that choice.
+    await sharing.uncheck();
+    await choose("Print 2, Luma", "Clear");
+    await choose("Print 1, Empty", "Reuse Luma");
+    await expect(sharing).not.toBeChecked();
+    await sharing.check();
+    await choose("Print 2, Empty", "Reuse Solaris");
+    await expect(sharing).not.toBeChecked();
+    await expect(panel.getByRole("status")).toHaveText("GitHub Pages · All posters off");
+    await sharing.check();
+    await choose("Print 1, Luma", "Clear");
+    await choose("Print 2, Solaris", "Clear");
+    await save.click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await expect(sharing).toBeDisabled();
+    await expect(sharing).not.toBeChecked();
+  });
+
   test("moves or swaps prints and shares only the selected art", async ({ page, isMobile }, info) => {
     await page.goto("/playwright/world-displays");
     const panel = page.getByRole("region", { name: "World displays" });

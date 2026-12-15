@@ -9,7 +9,11 @@ alone.
 ## Artwork in Orbit
 
 Choose a position to upload a still image, reuse a print or select artwork from
-a published event the club hosts. The layout follows the view facing each wall.
+a published event the club hosts. The picker checks 12 events at a time, newest
+first. If a page has no eligible artwork, it checks up to two more pages on
+open. **Load more** continues through older events.
+
+The layout follows the view facing each wall.
 Move a print to an empty position or swap two occupied positions with **Move**
 or by dragging. **Save display** publishes the layout on VRDex. **Cancel**
 discards unsaved edits. Event choices in the world do not change the walls.
@@ -32,7 +36,8 @@ on the longer side. Only the resulting featured image and gallery sheet are publ
 
 Under **GitHub Pages**, the lineup and the whole poster layout have separate
 checkboxes. The poster choice starts off and adding new artwork clears it.
-Moving a print or reusing a print already on the wall preserves that choice.
+Moving a print or clearing and reusing it before saving preserves that choice.
+Checking **Posters** again approves only the prints currently on the wall.
 Clearing **Posters** and saving withdraws the image files from the approved
 export while leaving the direct display alone. Clearing the positions and saving
 withdraws them from both. An existing mirror or client cache can take longer to clear.

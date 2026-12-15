@@ -14,7 +14,8 @@ import { PosterPicker, type Asset, type Channel, type EventChoice } from "./worl
 
 type Save = (input: FunctionArgs<typeof api.worldDisplays.save>) =>
   Promise<FunctionReturnType<typeof api.worldDisplays.save>>;
-type Draft = Pick<Channel, "version" | "lineups" | "shareOnPages" | "sharePostersOnPages"> & {
+type Draft = Pick<Channel, "version" | "lineups" | "shareOnPages"> & {
+  pagesPrints: Channel["prints"] | null;
   changes: Map<number, Channel["prints"][number]>;
 };
 type Props = { onSave: Save; sampleEvents?: EventChoice[] };
@@ -44,6 +45,9 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
   const [dragging, setDragging] = useState<{ index: number; version: number; id: Asset["id"] } | null>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "pagesChanged" | "failed" | "unavailable" | "conflict">("idle");
   const current = draft ?? channel;
+  // Keep the last approved set through temporary gaps in the draft. Rechecking
+  // Posters approves only the images visible at that point.
+  const pagesPrints = draft ? draft.pagesPrints : channel.sharePostersOnPages ? channel.prints : null;
   const saving = status === "saving";
   const stale = !saving && ((draft && draft.version !== channel.version) ||
     (picker && picker.version !== channel.version) || (move && move.version !== channel.version) || status === "conflict");
@@ -57,24 +61,22 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     (Boolean(positions[i]) && !assetAt(i));
   const visiblePrints = positions.map((id, i) => assetAt(i) ? id : null);
   const count = visiblePrints.filter(Boolean).length;
+  const sharePostersOnPages = pagesPrints !== null && count > 0 &&
+    visiblePrints.every(id => !id || pagesPrints.includes(id));
 
   function edit(patch: Partial<Draft>) {
     setStatus("idle");
     setDraft({ version: current.version, lineups: current.lineups, changes,
-      shareOnPages: current.shareOnPages, sharePostersOnPages: current.sharePostersOnPages, ...patch });
+      shareOnPages: current.shareOnPages, pagesPrints, ...patch });
   }
 
   function assign(asset: Asset | null) {
     if (!picker || stale) return;
     const id = asset?.id ?? null;
     if (asset && !assets.some(a => a.id === id)) setPending([...pending, asset]);
-    const anyPrints = !!id || visiblePrints.some((p, i) => i !== picker.index && p);
-    // Newly added artwork always needs a deliberate opt-in, even when the
-    // previous layout was mirrored. Moving an existing print keeps its choice.
-    const added = id && !positions.includes(id);
-    if (added && current.sharePostersOnPages) setSharingReset(true);
-    edit({ changes: new Map(changes).set(picker.index, id),
-      sharePostersOnPages: !added && anyPrints && current.sharePostersOnPages });
+    const added = id && pagesPrints && !pagesPrints.includes(id);
+    if (added) setSharingReset(true);
+    edit({ changes: new Map(changes).set(picker.index, id), pagesPrints: added ? null : pagesPrints });
     setPicker(null);
   }
 
@@ -100,7 +102,6 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     setStatus("saving");
     try {
       const { version, lineups, shareOnPages } = draft;
-      const sharePostersOnPages = draft.sharePostersOnPages && count > 0;
       const pagesChanged = channel.shareOnPages !== shareOnPages || channel.sharePostersOnPages !== sharePostersOnPages ||
         (sharePostersOnPages && visiblePrints.some((id, i) => id !== channel.prints[i]));
       const result = await onSave({ channelId: channel.id, expectedVersion: version, lineups, shareOnPages,
@@ -194,9 +195,9 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
             checked={current.shareOnPages} disabled={!current.lineups} aria-label="Share public lineups on GitHub Pages"
             onChange={e => edit({ shareOnPages: e.target.checked })}>Lineups</CheckboxField>
             <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]"
-            checked={current.sharePostersOnPages && count > 0} disabled={!count} aria-label="Share posters on GitHub Pages"
-            onChange={e => { setSharingReset(false); edit({ sharePostersOnPages: e.target.checked }); }}>Posters</CheckboxField>
-            {sharingReset && count > 0 && !stale &&
+            checked={sharePostersOnPages} disabled={!count} aria-label="Share posters on GitHub Pages"
+            onChange={e => { setSharingReset(false); edit({ pagesPrints: e.target.checked ? visiblePrints : null }); }}>Posters</CheckboxField>
+            {(sharingReset || (pagesPrints && !sharePostersOnPages)) && count > 0 && !stale &&
               <Notice className="w-full" variant="warning" role="status">GitHub Pages · All posters off</Notice>}
           </div>
         )}

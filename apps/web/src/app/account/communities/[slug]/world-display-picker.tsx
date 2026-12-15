@@ -31,11 +31,24 @@ function EventList({ events, choose }: { events: EventChoice[]; choose: ChooseEv
 function EventPicker({ channelId, choose }: { channelId: Channel["id"]; choose: ChooseEvent }) {
   const { results, status, loadMore } = usePaginatedQuery(api.worldDisplayPosters.events,
     { channelId }, { initialNumItems: 12 });
+  // Eligibility is checked after pagination. Look past empty recent pages
+  // without subscribing to a club's entire event history on open.
+  const [extraPages, setExtraPages] = useState(0);
+  const searching = status === "CanLoadMore" && !results.length && extraPages < 2;
+  useEffect(() => {
+    if (!searching) return;
+    const frame = requestAnimationFrame(() => {
+      setExtraPages(n => n + 1);
+      loadMore(12);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [searching, loadMore]);
+  const loading = searching || status === "LoadingFirstPage" || status === "LoadingMore";
   return <>
     <EventList events={results} choose={choose} />
-    {status === "LoadingFirstPage" || status === "LoadingMore" ? <p role="status">Loading…</p> : null}
-    {status === "CanLoadMore" ? <Button type="button" className="min-h-11" onClick={() => loadMore(12)}>Load more</Button> : null}
-    {status === "Exhausted" && !results.length ? <p className="text-sm text-muted">No posters</p> : null}
+    {loading ? <p role="status">Loading…</p> : null}
+    {!loading && !results.length ? <p className="text-sm text-muted">No posters</p> : null}
+    {!loading && status === "CanLoadMore" ? <Button type="button" className="min-h-11" onClick={() => loadMore(12)}>Load more</Button> : null}
   </>;
 }
 

@@ -107,6 +107,30 @@ it("keeps an unavailable club's saved layout and uploads intact until the club i
   }
 });
 
+it("continues to older eligible artwork across a full page without posters", async () => {
+  const f = await setup();
+  await f.addPoster(f.eventId, "c".repeat(64), 400, 500);
+  await f.t.run(async ({ db }) => {
+    const now = Date.now();
+    for (let i = 0; i < 12; i++) {
+      const startAt = now + (i + 2) * 86400000;
+      await db.insert("events", {
+        communityProfileId: f.communityProfileId, sourceType: "community", sourceLabel: "Local schedule",
+        publicationState: "published", eventStatus: "scheduled", timezone: "UTC", createdAt: now, updatedAt: now,
+        slug: "night" + i, title: "Night " + i, sortTitle: "night " + i, startAt, sortAt: startAt, endAt: startAt + 3600000,
+      });
+    }
+  });
+  const first = await f.list();
+  assert.deepEqual(first.page, []);
+  assert.equal(first.isDone, false);
+  const next = await f.as("owner").query(api.worldDisplayPosters.events, {
+    channelId: f.channel.id, paginationOpts: { cursor: first.continueCursor, numItems: 12 },
+  });
+  assert.deepEqual(next.page.map(p => p.id), [f.eventId]);
+  assert.equal(next.isDone, true);
+});
+
 it("checks linked public club artwork before, during and after selection, including remote images", async () => {
   const f = await setup();
   const event = { id: f.eventId, url: "https://media.example.org/poster.png" };
