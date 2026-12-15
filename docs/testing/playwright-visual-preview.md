@@ -445,7 +445,10 @@ Typecheck Backend runs all backend tests except the three broadcast files
 that execute FFmpeg.
 Verify Media and Script Contracts runs those tests (output, poster and renderer)
 even when the broad script suite is waived. Local `pnpm test:backend` still runs
-every file. New backend test files run in Typecheck Backend by default.
+every file. New backend test files run in Typecheck Backend by default. If a
+test uses FFmpeg or ffprobe, add it to the media group in
+`.github/scripts/run-backend-tests.cjs`. The workflow contract checks unit
+files for executable names and skip messages.
 
 The broadcast script tests share `tests/fixtures/marker-positive-program-helpers.mjs`.
 Importing another test file registers all its tests in the importing process, so
@@ -480,7 +483,10 @@ synthetic media needs FFmpeg and PulseAudio. Only a clear success message with
 no missing packages allows Chromium to skip setup. If a CLI just prints a
 command, Playwright installs the dependencies on the existing mirror. A failed
 probe with an unreadable list or a stalled transfer triggers the standard
-installer on the MIT mirror. A failed installation blocks the job.
+installer on the Ubuntu archive. Firefox downloads the audio packages with
+their recommended dependencies in a separate timed transfer. A failed transfer
+retries after an index refresh. Package installation uses the downloaded files.
+A failed installation blocks the job.
 Browser checks keep their existing snapshot and assertion rules.
 
 Default PR CI runs lint, types, unit tests, docs, API/MCP checks, media relay tests, backend bootstrap, and the web build. Verify Media and Script Contracts runs alongside Build Web and adds the broad script suite when selected. Native Restream and broad script coverage remain required for relevant changes, `ci:full`, and main pushes.
@@ -874,4 +880,4 @@ index refresh and download have 60 seconds on MIT and a 190-second retry on
 Ubuntu. Installation only runs after a complete download. Both binaries must
 work before the tests can run.
 
-Browser setup and FFmpeg refreshes use `.github/scripts/configure-ubuntu-mirror.mjs`. For browser installations, `--browser` selects `https://security.ubuntu.com/ubuntu/` for direct sources and lists it first in mirror files, followed by MIT. A retry with `--fallback` switches to MIT for browsers or Ubuntu for standalone FFmpeg. The helper retains distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.
+Browser setup and FFmpeg refreshes use `.github/scripts/configure-ubuntu-mirror.mjs`. For browser installations, `--browser` selects `https://security.ubuntu.com/ubuntu/` for direct sources and lists it first in mirror files, followed by MIT. A retry with `--fallback` switches to `https://archive.ubuntu.com/ubuntu/` for browsers or `https://security.ubuntu.com/ubuntu/` for standalone FFmpeg. The helper retains distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.

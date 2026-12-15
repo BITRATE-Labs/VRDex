@@ -11,7 +11,8 @@ async function readOptional(file) {
 export async function configureUbuntuMirror(root, { browser = false, fallback = false } = {}) {
   // Keep the browser jobs on Ubuntu first and standalone FFmpeg on MIT first.
   const preferred = browser ? ubuntu : mit;
-  const alternate = browser ? mit : ubuntu;
+  // Browser mirror lists already offer MIT. Use a different host for the retry.
+  const alternate = browser ? "https://archive.ubuntu.com/ubuntu/" : ubuntu;
   const mirror = fallback ? alternate : preferred;
   await mkdir(path.join(root,"apt.conf.d"),{recursive:true});
   await writeFile(path.join(root,"apt.conf.d/99-vrdex-ci-acquire"),'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAcquire::Retries "1";\n');

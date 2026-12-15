@@ -21,12 +21,18 @@ test('FFmpeg setup and the broad script suite run in the same separate job', asy
  const verify = apiSteps.find(step => step.name === 'Run MCP package verification');
  assert.equal(verify.run, 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
 });
-test('both backend groups together run each tracked backend test exactly once', () => {
+test('both backend groups together run each tracked backend test exactly once', async () => {
  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'tests/backend'], { encoding: 'utf8' })
    .split('\0').filter(file => file.endsWith('.test.ts')).sort();
  const media = selectBackendTests('media');
  assert.deepEqual(media, ['output', 'poster', 'renderer'].map(name => `tests/backend/event-broadcast-${name}.test.ts`));
- assert.deepEqual([...selectBackendTests('unit'), ...media].sort(), tracked);
+ const unit = selectBackendTests('unit');
+ assert.deepEqual([...unit, ...media].sort(), tracked);
+ // Match executable names and skip messages, not local variables like ffmpeg.progressMs.
+ const tool = /["'`/\\]ff(?:mpeg|probe)\b|\.skip\([^\n]*\bff(?:mpeg|probe)\b/i;
+ for (const file of unit) {
+  assert.doesNotMatch(await readFile(file, 'utf8'), tool, file + ' needs the backend media runner');
+ }
  assert.throws(() => selectBackendTests('unknown'), /Expected unit or media/);
 });
 

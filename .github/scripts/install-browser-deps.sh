@@ -20,13 +20,17 @@ if [[ "$1" == chromium ]] && report=$("${deps[@]}" --dry-run 2>&1) && ready "$re
   exit 0
 fi
 
-sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
+mirror=(sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser)
+"${mirror[@]}"
+refresh() {
+  sudo timeout -k 5s 75s apt-get -o Acquire::Languages=none update
+}
 
 # A print-only CLI needs the ordinary installer, not a new mirror.
 change_mirror=true
 # Only bound the network phases. Never interrupt dpkg to switch mirrors.
 fetch() {
-  sudo timeout -k 5s 75s apt-get -o Acquire::Languages=none update || return 1
+  refresh || return 1
   local report
   local -a missing
   if report=$("${deps[@]}" --dry-run 2>&1); then
@@ -44,7 +48,7 @@ fetch() {
     return 1
   fi
   [[ ${#packages[@]} -eq 0 ]] ||
-    sudo timeout -k 5s 90s "${install[@]}" --download-only "${packages[@]}"
+    sudo timeout -k 5s 120s "${install[@]}" --download-only "${packages[@]}"
 }
 
 unexpected() {
@@ -58,8 +62,8 @@ if fetch; then
   "${deps[@]}" --dry-run
 else
   if [[ "$change_mirror" == true ]]; then
-    echo "::warning::Browser prerequisites need a fresh install. Retrying on the MIT mirror."
-    sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser --fallback
+    echo "::warning::Retrying browser setup on the Ubuntu archive."
+    "${mirror[@]}" --fallback
   fi
   "${deps[@]}"
   if [[ ${#extra[@]} -gt 0 ]]; then
@@ -67,7 +71,15 @@ else
   fi
 fi
 
-# Keep the media test's original recommended audio packages.
+# Keep recommended audio packages. Time out only the transfer, never dpkg.
 if [[ "$1" == firefox ]]; then
-  sudo apt-get install --yes ffmpeg pulseaudio pulseaudio-utils
+  media=(ffmpeg pulseaudio pulseaudio-utils)
+  download=(sudo timeout -k 5s 75s apt-get install --yes --download-only "${media[@]}")
+  if ! "${download[@]}"; then
+    echo "::warning::Retrying audio packages on the Ubuntu archive."
+    "${mirror[@]}" --fallback
+    refresh
+    "${download[@]}"
+  fi
+  sudo apt-get install --yes --no-download "${media[@]}"
 fi

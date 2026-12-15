@@ -43,6 +43,8 @@ async function runInstall(scenario, profile = 'chromium') {
   const input = `
 scenario=${scenario}
 installed=false
+media_attempts=0
+node() { return 1; }
 pnpm() {
   if [[ "$*" != *--dry-run* ]]; then
     echo "ordinary $*"
@@ -68,6 +70,9 @@ sudo() {
   echo "sudo $*"
   case " $* " in
     *" update "*) [[ "$scenario" != stale ]] ;;
+    *" --download-only ffmpeg pulseaudio pulseaudio-utils "*)
+      media_attempts=$((media_attempts + 1))
+      [[ "$scenario" != media_failed && ( "$scenario" != media_stall || "$media_attempts" == 2 ) ]] ;;
     *" --download-only "*) [[ "$scenario" != stalled && "$scenario" != blocked ]] ;;
     *" --no-download "*) installed=true ;;
   esac
@@ -75,7 +80,7 @@ sudo() {
 ${script}`;
   const result = spawnSync('bash', ['-s', '--', profile], { input, encoding: 'utf8' });
   assert.ifError(result.error);
-  assert.equal(result.status, scenario === 'blocked' ? 1 : 0, result.stdout + result.stderr);
+  assert.equal(result.status, ['blocked', 'media_failed'].includes(scenario) ? 1 : 0, result.stdout + result.stderr);
   return result.stdout + result.stderr;
 }
 
@@ -95,7 +100,7 @@ test('downloads the reported packages before installing and retains the media to
     assert.ok(output.includes('--download-only ' + packages));
     assert.ok(output.includes('--no-download ' + packages));
     assert.doesNotMatch(output, /ordinary|--fallback/);
-    if (profile === 'firefox') assert.match(output, /apt-get install --yes ffmpeg pulseaudio pulseaudio-utils/);
+    if (profile === 'firefox') assert.match(output, /apt-get install --yes --no-download ffmpeg pulseaudio pulseaudio-utils/);
   }
 });
 
@@ -116,6 +121,19 @@ test('a print-only dry run never grants a dependency skip', async () => {
     assert.doesNotMatch(output, /--fallback/);
     assert.match(output, /Unexpected Playwright dependency report: would install apt packages/);
     assert.match(output, /ordinary --dir apps\/web exec playwright install-deps/);
-    if (profile === 'firefox') assert.match(output, /apt-get install --yes ffmpeg pulseaudio pulseaudio-utils/);
+    if (profile === 'firefox') assert.match(output, /apt-get install --yes --no-download ffmpeg pulseaudio pulseaudio-utils/);
+  }
+});
+
+test('the Firefox audio packages retry a failed transfer before installing offline', async () => {
+  for (const scenario of ['media_stall', 'media_failed']) {
+    const output = await runInstall(scenario, 'firefox');
+    const download = /timeout -k 5s \d+s apt-get install --yes --download-only ffmpeg pulseaudio pulseaudio-utils/g;
+    const attempts = [...output.matchAll(download)];
+    assert.equal(attempts.length, 2, output);
+    assert.match(output.slice(attempts[0].index, attempts[1].index), /--browser --fallback[\s\S]* update/);
+    const install = output.indexOf('apt-get install --yes --no-download ffmpeg pulseaudio pulseaudio-utils');
+    if (scenario === 'media_failed') assert.equal(install, -1);
+    else assert.ok(install > attempts[1].index);
   }
 });
