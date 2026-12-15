@@ -159,8 +159,12 @@ standalone containers. Keep the ECS service off while the host is active.
    use the approved stop procedure to scale its desired count to zero and
    wait for all tasks to stop. That change is drift. The checked-in production
    configuration sets the count to one, and a release or manual apply can
-   start a second gateway. Stop any previous host gateway and disable its
-   automatic restart before collecting inventory.
+   start a second gateway.
+4. Verify the rollback image and reference record before retiring a host
+   gateway. With approval for that specific container, disable automatic
+   restart, stop it and remove the stopped container. Leave images, volumes
+   and other workers intact. If ownership or removal approval is unclear,
+   stop the procedure. Collect a new, complete host inventory.
 
 Collect fresh metadata under the hold. Stop if any inventory command fails,
 returns an incomplete page or targets an uncertain account, region or host.
@@ -196,9 +200,10 @@ include these two independent checks for the same dedicated cluster.
   [ListTasks](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ListTasks.html).
   Do not limit the request to a service, family or container instance. Preserve
   any extra filters in the evidence so the selector rejects them.
-- `clusterReport` comes from DescribeClusters. Require no failures and one
-  active cluster with the exact `clusterArn`, `status` and
-  `activeServicesCount`, plus zero `runningTasksCount` and `pendingTasksCount`.
+- For `clusterReport`, project DescribeClusters to `clusters` and `failures`.
+  Require no failures and exactly one active cluster. Project that record
+  to `clusterArn`, `status`, `activeServicesCount`, `runningTasksCount` and
+  `pendingTasksCount`. Both task counts must be zero.
 
 For an **existing service**, require one active service in the cluster and one
 matching service with no failures. Keep `clusterArn`, `serviceName`, `status`,
@@ -206,7 +211,8 @@ matching service with no failures. Keep `clusterArn`, `serviceName`, `status`,
 must be zero.
 
 For a **retired service**, require zero active services, an empty `services`
-list and one `MISSING` failure with the exact full service ARN. Include
+list and one failure with only `arn` (the exact full service ARN) and
+`reason` (`MISSING`). Stop if the failure includes extra detail. Include
 `serviceList` with the actual request's `clusterArn` and an empty
 `serviceArns` from the complete, unfiltered ListServices response.
 
@@ -218,7 +224,9 @@ A failed check exits with status 1 and writes no references. The diagnostic
 names a fixed group such as `ecs.taskList` or `container.image`. A `.fields`
 suffix means the projection has the wrong shape. Check the original, complete
 inventory before correcting it. Never discard a pagination token or error to
-make a check pass.
+make a check pass. For `hostGateways`, check for stopped and restarting
+containers too. Never filter out a match. Repeat step 4 for the approved
+container or keep recovery blocked.
 
 The encrypted option is available only after a separately approved provisioning
 step. The operator must confirm both `SecureString` parameters exist in the same
@@ -243,7 +251,8 @@ $operatorReferences = @($refs | ConvertFrom-Json -ErrorAction Stop)
 Hold exclusive control through startup. Abort on a failed read or changed
 inventory. Confirm one connected gateway, a fresh heartbeat and a successful
 relay. Record the active source and versions in the private recovery handoff.
-For a standalone rollback, stop the replacement first. Repeat all checks
+For a standalone rollback, repeat step 4 for the replacement, including
+removal of the stopped container. Repeat all checks
 without `parameters` or `handoff.parameterVersions`, using the previously
 approved handoff and pinned definition with current Secrets
 Manager references.
@@ -258,8 +267,9 @@ Manager references.
   infrastructure change that disables the managed service, preserves shared
   resources and checks alert coverage. Keep the hold until the reviewed plan
   and deployed inventory agree. A recovery does not authorize that apply.
-- For a **temporary transfer from ECS**, stop the host gateway, disable its
-  restart and confirm no other gateway remains. Recheck both inventories.
+- For a **temporary transfer from ECS**, repeat step 4 for the standalone
+  gateway, including removal of the stopped container. Recheck both
+  inventories and confirm that no gateway remains.
   Verify the pinned ECS definition still uses current Secrets Manager
   references. With separate rollout approval, restore the original service
   to one desired task and wait for exactly one running task. Check its new
