@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { selectBackendTests } from '../../.github/scripts/run-backend-tests.cjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
@@ -20,17 +21,42 @@ test('FFmpeg setup and the broad script suite run in the same separate job', asy
  const verify = apiSteps.find(step => step.name === 'Run MCP package verification');
  assert.equal(verify.run, 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
 });
+test('both backend groups together run each tracked backend test exactly once', () => {
+ const tracked = execFileSync('git', ['ls-files', '-z', '--', 'tests/backend'], { encoding: 'utf8' })
+   .split('\0').filter(file => file.endsWith('.test.ts')).sort();
+ const media = selectBackendTests('media');
+ assert.deepEqual(media, ['output', 'poster', 'renderer'].map(name => `tests/backend/event-broadcast-${name}.test.ts`));
+ assert.deepEqual([...selectBackendTests('unit'), ...media].sort(), tracked);
+ assert.throws(() => selectBackendTests('unknown'), /Expected unit or media/);
+});
+
+test('backend media coverage is required even when broad scripts are waived', async () => {
+ const { jobs } = parse(await readFile('.github/workflows/baseline-checks.yml', 'utf8'));
+ const backend = jobs['typecheck-backend'];
+ const media = jobs['verify-script-contracts'];
+ assert.equal(backend.if, undefined);
+ assert.ok(backend.steps.every(step => !step.run?.includes('ffmpeg')));
+ assert.equal(media.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+ for (const [job, group] of [[backend, 'unit'], [media, 'media']]) {
+  const step = job.steps.find(step => step.name === `Run backend ${group} tests`);
+  assert.equal(step.if, undefined);
+  assert.equal(step.run.trim(), `node scripts/guard-main-worktree.mjs\nnode .github/scripts/run-backend-tests.cjs ${group}`);
+ }
+ const stepIndex = name => media.steps.findIndex(step => step.name === name);
+ assert.ok(stepIndex('Install script media test prerequisites') < stepIndex('Run backend media tests'));
+ assert.ok(stepIndex('Run backend media tests') < stepIndex('Verify affected script contracts'));
+});
+
 test('media CI configures HTTPS mirrors without weakening package verification', async () => {
  const workflow = parse(await readFile('.github/workflows/baseline-checks.yml', 'utf8'));
  workflow.jobs.reusableProbe = { uses: './.github/workflows/reusable.yml' };
  const installs = Object.values(workflow.jobs).flatMap(job => job.steps ?? []).filter(step => ['Install script media test prerequisites', 'Install backend media test prerequisites', 'Install FFmpeg'].includes(step.name));
- assert.equal(installs.length, 3);
+ assert.equal(installs.length, 2);
  for (const step of installs) {
   const restreamInstall = step.name === 'Install FFmpeg';
-  const scriptInstall = step.name === 'Install script media test prerequisites';
-  assert.equal(step['timeout-minutes'], restreamInstall ? 8 : scriptInstall ? 6 : 5);
+  assert.equal(step['timeout-minutes'], restreamInstall ? 8 : 6);
   assert.equal(step.run, 'bash .github/scripts/install-ffmpeg.sh');
-  if (restreamInstall) assert.equal(step.if, "steps.changes.outputs.enabled == 'true'");
+  assert.equal(step.if, restreamInstall ? "steps.changes.outputs.enabled == 'true'" : undefined);
  }
  for (const file of ['install-ffmpeg.sh', 'configure-ubuntu-mirror.mjs']) {
   assert.doesNotMatch(await readFile('.github/scripts/' + file, 'utf8'), /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
@@ -45,7 +71,12 @@ scenario=${scenario}
 installed=false
 ffmpeg() { echo ffmpeg; [[ "$scenario" == warm || "$scenario" == probe || "$installed" == true ]]; }
 ffprobe() { echo ffprobe; [[ "$scenario" == warm || "$installed" == true ]]; }
-apt-get() { echo "apt-get $*"; }
+apt-get() {
+  echo "apt-get $*"
+  if [[ "$scenario" == index && "$*" == *update* ]]; then return 100; fi
+  if [[ "$scenario" == download && "$*" == *--download-only* ]]; then return 100; fi
+}
+export scenario
 export -f apt-get
 sudo() {
   case "$1" in
@@ -64,7 +95,8 @@ sudo() {
 ${script}`;
   const result = spawnSync('bash', ['-s'], { input, encoding: 'utf8' });
   assert.ifError(result.error);
-  assert.equal(result.status, scenario === 'failed' ? 124 : 0, result.stdout + result.stderr);
+  const status = { failed: 124, index: 100, download: 100 }[scenario] ?? 0;
+  assert.equal(result.status, status, result.stdout + result.stderr);
   return result.stdout;
 }
 
@@ -85,4 +117,13 @@ test('a failed Ubuntu retry cannot reach installation', async () => {
   const log = await runSetup('failed');
   assert.match(log, /timeout 55s[\s\S]*--fallback\ntimeout 165s/);
   assert.doesNotMatch(log, /--no-download/);
+});
+
+test('package errors identify the failed phase and stop before installation', async () => {
+  const index = await runSetup('index');
+  assert.match(index, /package index refresh failed \(exit 100\)/);
+  assert.doesNotMatch(index, /--download-only|--no-download/);
+  const download = await runSetup('download');
+  assert.match(download, /package download failed \(refresh, exit 100\)/);
+  assert.doesNotMatch(download, /--no-download/);
 });

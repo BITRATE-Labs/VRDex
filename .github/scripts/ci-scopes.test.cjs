@@ -316,11 +316,16 @@ test("all four script areas run unless every assigned area is eligible and expli
   assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-broadcasting"));
 });
 
-test("the narrowed script runner rejects incomplete discovery and reports only its actual omissions", () => {
+test("script scheduling keeps coverage, reports actual omissions and propagates failures", () => {
   const directory = mkdtempSync(join(tmpdir(), "vrdex-script-runner-"));
   const preload = join(directory, "probe.cjs");
   const output = join(directory, "output");
+  const fixture = join(directory, "fixture.cjs");
+  const plan = join(directory, "plan.json");
   try {
+    writeFileSync(fixture, `require("node:test")("runner proof", () => {
+      if (process.env.PROBE_FAIL) throw new Error("expected failure");
+    });`);
     writeFileSync(preload, String.raw`
 const fs = require("node:fs");
 const glob = fs.globSync;
@@ -328,14 +333,18 @@ if (process.env.PROBE_MISSING) {
   fs.globSync = (...args) => glob(...args).filter(file =>
     file.replaceAll("\\", "/") !== "tests/scripts/restream-image.test.mjs");
 }
-require("node:child_process").spawnSync = (_command, args) => {
-  console.log(JSON.stringify(args.slice(3)));
-  return { status: 7 };
+// Exercise Node's real summary and exit handling with a tiny dependency-free file.
+const runner = require("node:test");
+const run = runner.run;
+runner.run = options => {
+  fs.writeFileSync(process.env.PROBE_PLAN, JSON.stringify(options));
+  return run({ ...options, files: [process.env.PROBE_FIXTURE], execArgv: [] });
 };
 `);
     const run = extra => spawnSync(process.execPath, ["--require", preload, ".github/scripts/run-script-contracts.cjs"], {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PROBE_PLAN: plan, PROBE_FIXTURE: fixture,
+        GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
         LUNA_SKIPS: '",scripts-playback-media,"', ...extra },
     });
     const incomplete = run({ PROBE_MISSING: "1" });
@@ -344,9 +353,13 @@ require("node:child_process").spawnSync = (_command, args) => {
     assert.ok(!existsSync(output));
 
     const complete = run({ PROBE_MISSING: "" });
-    assert.equal(complete.status, 7);
-    const selected = JSON.parse(complete.stdout.trim().split(/\r?\n/).at(-1));
-    assert.ok(selected.includes("tests/scripts/restream-image.test.mjs"));
+    assert.equal(complete.status, 0, complete.stdout + complete.stderr);
+    assert.match(complete.stdout, /runner proof/);
+    const { files: selected, concurrency, execArgv } = JSON.parse(readFileSync(plan, "utf8"));
+    assert.equal(concurrency, true);
+    assert.deepEqual(execArgv, ["--import", "tsx"]);
+    assert.equal(selected[0], "tests/scripts/restream-image.test.mjs");
+    assert.equal(new Set(selected).size, selected.length);
     assert.ok(selected.includes("tests/scripts/media-relay-proof.test.ts"));
     const omitted = JSON.parse(readFileSync(output, "utf8").trim().slice("skipped=".length));
     assert.deepEqual(omitted, [
@@ -354,6 +367,13 @@ require("node:child_process").spawnSync = (_command, args) => {
       "tests/scripts/playwright-audio-backend.test.ts",
     ]);
     assert.ok(omitted.every(file => !selected.includes(file)));
+
+    const failure = run({ PROBE_FAIL: "1", SCRIPT_AREAS: "[]" });
+    assert.equal(failure.status, 1);
+    assert.match(failure.stdout, /expected failure/);
+    const full = JSON.parse(readFileSync(plan, "utf8")).files;
+    assert.equal(full[0], selected[0]);
+    assert.deepEqual(full.sort(), [...selected, ...omitted].sort());
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

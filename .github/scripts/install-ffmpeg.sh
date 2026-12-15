@@ -8,13 +8,23 @@ fi
 # Only time out downloads. Keep package installation outside the retry loop.
 fetch() {
   sudo timeout -k 5s "$1" bash -ec '
-    if [[ "$1" == refresh ]]; then apt-get -o Acquire::Languages=none update; fi
-    apt-get -o Acquire::Retries=1 install --download-only --no-install-recommends --yes ffmpeg
+    if [[ "$1" == refresh ]]; then
+      apt-get -o Acquire::Languages=none update || {
+        code=$?
+        echo "::warning::FFmpeg package index refresh failed (exit $code)."
+        exit "$code"
+      }
+    fi
+    apt-get -o Acquire::Retries=1 install --download-only --no-install-recommends --yes ffmpeg || {
+      code=$?
+      echo "::notice::FFmpeg package download failed ($1, exit $code)."
+      exit "$code"
+    }
   ' -- "$2"
 }
 
-# Existing indexes often work. Reserve most of the five-minute budget for
-# Ubuntu if the preferred mirror stalls or serves an outdated package list.
+# Allow about 90 seconds of the shortest step for offline installation,
+# including five seconds of grace for each download timeout.
 if ! fetch 35s cached; then
   sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
   if ! fetch 55s refresh; then

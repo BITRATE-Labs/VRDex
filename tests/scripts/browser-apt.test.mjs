@@ -48,6 +48,12 @@ pnpm() {
     [[ "$scenario" != blocked ]]
     return
   fi
+  if [[ "$scenario" == noisy || "$scenario" == conflict ]]; then
+    echo "pnpm warning" >&2
+    echo "All system dependencies are installed."
+    if [[ "$scenario" == conflict ]]; then echo "Missing system dependencies (1):"; fi
+    return 0
+  fi
   if [[ "$scenario" == print ]]; then echo "would install apt packages"; return 0; fi
   if [[ "$scenario" == warm || "$installed" == true ]]; then echo "All system dependencies are installed."; return 0; fi
   if [[ "$scenario" == truncated ]]; then echo "Missing system dependencies (2):"; echo "  libegl1"; return 1; fi
@@ -74,6 +80,10 @@ ${script}`;
 
 test('a ready Chromium runner needs no privileged setup', async () => {
   assert.equal((await runInstall('warm')).trim(), 'All system dependencies are installed.');
+  const noisy = await runInstall('noisy');
+  assert.match(noisy, /pnpm warning/);
+  assert.doesNotMatch(noisy, /sudo|ordinary/);
+  assert.match(await runInstall('conflict'), /ordinary --dir apps\/web exec playwright install-deps/);
 });
 
 test('downloads the reported packages before installing and retains the media tools', async () => {
@@ -101,6 +111,7 @@ test('stalled transfers and unknown package lists fall back to Playwright, which
 test('a print-only dry run never grants a dependency skip', async () => {
   for (const profile of ['chromium', 'broadcast', 'firefox']) {
     const output = await runInstall('print', profile);
+    assert.doesNotMatch(output, /--fallback/);
     assert.match(output, /Unexpected Playwright dependency report: would install apt packages/);
     assert.match(output, /ordinary --dir apps\/web exec playwright install-deps/);
     if (profile === 'firefox') assert.match(output, /apt-get install --yes ffmpeg pulseaudio pulseaudio-utils/);

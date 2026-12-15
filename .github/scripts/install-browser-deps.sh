@@ -13,7 +13,7 @@ packages=("${extra[@]}")
 
 # Older CLIs may print a command and exit zero without checking the runner.
 ready() {
-  [[ "$1" == "All system dependencies are installed." ]]
+  [[ "$1" != *"Missing system dependencies"* ]] && grep -Fxq "All system dependencies are installed." <<< "$1"
 }
 if [[ "$1" == chromium ]] && report=$("${deps[@]}" --dry-run 2>&1) && ready "$report"; then
   echo "$report"
@@ -22,13 +22,15 @@ fi
 
 sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
 
+# A print-only CLI needs the ordinary installer, not a new mirror.
+change_mirror=true
 # Only bound the network phases. Never interrupt dpkg to switch mirrors.
 fetch() {
   sudo timeout -k 5s 75s apt-get -o Acquire::Languages=none update || return 1
   local report
   local -a missing
   if report=$("${deps[@]}" --dry-run 2>&1); then
-    ready "$report" || { unexpected "$report"; return 1; }
+    ready "$report" || { change_mirror=false; unexpected "$report"; return 1; }
   elif [[ "$report" =~ Missing\ system\ dependencies\ \(([0-9]+)\): ]]; then
     local count=${BASH_REMATCH[1]}
     mapfile -t missing < <(sed -nE 's/^  ([a-z0-9][a-z0-9+.-]*[a-z0-9](:[a-z0-9]+)?)$/\1/p' <<< "$report")
@@ -55,8 +57,10 @@ if fetch; then
   fi
   "${deps[@]}" --dry-run
 else
-  echo "::warning::Browser prerequisites need a fresh install. Retrying with the Ubuntu fallback."
-  sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
+  if [[ "$change_mirror" == true ]]; then
+    echo "::warning::Browser prerequisites need a fresh install. Retrying with the Ubuntu fallback."
+    sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
+  fi
   "${deps[@]}"
   if [[ ${#extra[@]} -gt 0 ]]; then
     sudo "${install[@]}" "${extra[@]}"

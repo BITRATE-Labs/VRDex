@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { positiveProgram,simulatedOuter } from './event-marker-positive-program.test.mjs';
+import { positiveProgram,simulatedOuter } from '../fixtures/marker-positive-program-helpers.mjs';
 import { sha } from '../fixtures/marker-positive-program.mjs';
 import { verifyNativeOuterJoins,nativeArtifact } from '../../scripts/event-marker-native-controller.mjs';
 import { retrieveProgramOriginals,createRootRetrievalOwner } from '../../scripts/event-marker-root-retrieval.mjs';

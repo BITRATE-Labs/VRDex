@@ -274,6 +274,11 @@ jobs:
           pnpm --filter @vrdex/media-relay typecheck
           pnpm --filter @vrdex/media-relay test
 
+      - name: Run backend media tests
+        run: |
+          node scripts/guard-main-worktree.mjs
+          node .github/scripts/run-backend-tests.cjs media
+
       - name: Verify affected script contracts
         id: broad-contracts
         if: env.RUN_BROAD_SCRIPTS == 'true'
@@ -338,15 +343,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install backend media test prerequisites
-        timeout-minutes: 5
-        run: bash .github/scripts/install-ffmpeg.sh
-
       - name: Run backend typecheck
         run: pnpm typecheck:backend
 
       - name: Run backend unit tests
-        run: pnpm test:backend
+        run: |
+          node scripts/guard-main-worktree.mjs
+          node .github/scripts/run-backend-tests.cjs unit
 
       - name: Run temporal runtime tests
         run: pnpm test:temporal-runtime

@@ -441,13 +441,27 @@ Each data-flow run uses a unique `VRDEX_E2E_RUN_ID` prefix and creates only `e2e
 
 ## CI behavior
 
-The API/MCP, backend and restream host prerequisite steps prefer the official
-HTTPS Ubuntu archive. Shared mirror setup removes the previously preferred
-kernel mirror and Azure archive entries while preserving other mirror-list fallbacks.
+Typecheck Backend runs all backend tests except the three broadcast files
+that execute FFmpeg.
+Verify Media and Script Contracts runs those tests (output, poster and renderer)
+even when the broad script suite is waived. Local `pnpm test:backend` still runs
+every file. New backend test files run in Typecheck Backend by default.
+
+The broadcast script tests share `tests/fixtures/marker-positive-program-helpers.mjs`.
+Importing another test file registers all its tests in the importing process, so
+keep shared setup in the fixture. The positive program checks run once when
+their area is selected.
+
+When broad scripts run, the Node test runner starts `restream-image.test.mjs`
+first so its sequential image checks can overlap the other files. It keeps
+Node’s normal parallelism and runs each file in its own process. The runner
+checks file discovery against Git and requires a successful final summary.
+
 APT HTTP and HTTPS connection/data inactivity timeouts are 15 seconds with one
 retry. These are acquisition bounds, not total transaction deadlines. Ubuntu
 package-signature verification and existing job time limits remain in place.
-Installation keeps its five-minute bound. The native transport gate still uses its packaged runtime.
+Media allows six minutes for FFmpeg and Restream allows eight.
+The native transport gate still uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
 Browser jobs budget six minutes for Ubuntu dependencies and four for the Playwright
@@ -459,10 +473,12 @@ are present. The browser download and the selected tests still run.
 [`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.
 When packages are needed, it prepares the signed Ubuntu mirror, refreshes the index
 and downloads the packages before installation. Broadcast also needs FFmpeg, and
-synthetic media needs FFmpeg and PulseAudio. If the index or download stalls or
-the package list is unclear, the job switches to the same Ubuntu fallback as the
-media tests and lets Playwright install the dependencies. A failed installation
-blocks the job. Browser checks keep their existing snapshot and assertion rules.
+synthetic media needs FFmpeg and PulseAudio. Only a clear success message with
+no missing packages allows Chromium to skip setup. If a CLI just prints a
+command, Playwright installs the dependencies on the existing mirror. A failed
+probe with an unreadable list or a stalled transfer triggers the standard
+installer on the Ubuntu fallback. A failed installation blocks the job.
+Browser checks keep their existing snapshot and assertion rules.
 
 Default PR CI runs lint, types, unit tests, docs, API/MCP checks, media relay tests, backend bootstrap, and the web build. Verify Media and Script Contracts runs alongside Build Web and adds the broad script suite when selected. Native Restream and broad script coverage remain required for relevant changes, `ci:full`, and main pushes.
 
@@ -849,7 +865,7 @@ The controller owns whole-branch review and selected browser/visual CI.
 
 ### Ubuntu package prerequisites
 
-The backend, script and Restream checks share `.github/scripts/install-ffmpeg.sh`.
+The media and Restream checks share `.github/scripts/install-ffmpeg.sh`.
 If FFmpeg and ffprobe both work, the step finishes immediately. Otherwise it tries
 the runner’s current Ubuntu package index first. A miss triggers a refresh on the
 preferred mirror. A stall or failed download leaves 165 seconds for the Ubuntu
