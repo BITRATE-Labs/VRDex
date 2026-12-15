@@ -13,6 +13,7 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   const rail = cards.first().locator("../..");
   const previous = clubs.getByRole("button", { name: "Previous clubs", exact: true });
   const next = clubs.getByRole("button", { name: "Next clubs", exact: true });
+  const browse = clubs.getByRole("link", { name: "Browse", exact: true });
 
   await expect(next).toBeEnabled();
   await expect(previous).toBeDisabled();
@@ -28,7 +29,12 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
     await expect(rail).toHaveCSS("mask-image", "none");
     await expect(cards.first()).toBeInViewport({ ratio: 0.99 });
     await expect(cards.last()).not.toBeInViewport();
-    await next.press("Enter");
+    await clubs.getByRole("heading", { name: "Clubs", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(browse).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(next).toBeDisabled();
     await expect(next).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(next).toBeFocused();
@@ -54,6 +60,11 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   await expect(next).toBeDisabled();
   await expect(rail).toHaveCSS("mask-image", "none");
 
+  await browse.focus();
+  await page.keyboard.press("Tab");
+  await expect(previous).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(cards.last().getByRole("link").first()).toBeFocused();
   await previous.focus();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(next).toHaveCount(0);

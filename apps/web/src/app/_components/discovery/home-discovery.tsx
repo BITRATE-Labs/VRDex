@@ -183,13 +183,14 @@ function CardRail({
         >
           {title}
         </h3>
+        {/* Tab from the arrows can move straight into the visible card. */}
+        {standalone && <BrowseLink />}
         {!placeholder && count > 1 && (edges?.left || edges?.right) && (
           <div
             className={styles.railControls}
             ref={controlsRef}
             onKeyDown={(event) => {
               if (event.key !== "Tab" || event.shiftKey || edges.right) return;
-              if (standalone && event.target !== event.currentTarget.lastElementChild) return;
               const link = ref.current?.lastElementChild
                 ?.querySelector<HTMLAnchorElement>("a[href]");
               if (!link) return;
@@ -224,7 +225,6 @@ function CardRail({
             </button>
           </div>
         )}
-        {standalone && <BrowseLink />}
       </div>
       <div
         id={railId}
