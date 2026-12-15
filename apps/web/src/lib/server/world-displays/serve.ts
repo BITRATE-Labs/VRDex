@@ -10,7 +10,34 @@ type SheetDigest = {
   rendering?: Promise<Buffer | null>;
 };
 export type MirrorDigests = Map<string, { scheduleMinute: number; digest: string; images: Map<string, SheetDigest> }>;
+// Two responses at most (8.6 MB). Only finished, public
+// Pages PNGs live here, never source images or a club's permission decision.
+export class RecentMirrorPngs {
+  private files = new Map<string, { bytes: Buffer; until: number; timer: ReturnType<typeof setTimeout> }>();
+
+  get(etag: string) {
+    const file = this.files.get(etag);
+    return file && Date.now() < file.until ? file.bytes : undefined;
+  }
+
+  keep(etag: string, bytes: Buffer) {
+    if (this.get(etag)) return;
+    this.remove(etag);
+    if (this.files.size >= 2) this.remove(this.files.keys().next().value!);
+    const timer = setTimeout(() => this.files.delete(etag), 30_000);
+    timer.unref?.();
+    this.files.set(etag, { bytes, until: Date.now() + 30_000, timer });
+  }
+
+  private remove(etag: string) {
+    const file = this.files.get(etag);
+    if (file) clearTimeout(file.timer);
+    this.files.delete(etag);
+  }
+}
+
 type Source = {
+  recentPngs?: RecentMirrorPngs;
   pendingDirectories?: DirectoryReads;
   mirrorDigests?: MirrorDigests;
   slots: (args: { display: string; mirror: boolean }) => Promise<number[] | null>;
@@ -134,9 +161,11 @@ export async function serveDisplay(request: Request, display: string, path: stri
         const entry = snapshot?.scheduleMinute === schedule.scheduleMinute ? snapshot.images.get(name) : undefined;
         const sheet = entry?.fingerprint === sha256(serialized) ? entry : undefined;
         const prior = sheet?.validator;
-        if (prior && (request.method === "HEAD" || matches(prior.etag))) {
+        const cached = prior && source.recentPngs?.get(prior.etag);
+        if (prior && (cached || request.method === "HEAD" || matches(prior.etag))) {
           if (!await verifySources(file, source.read)) return unavailable(404);
           ({ etag, length } = prior);
+          bytes = cached;
         } else {
           const rendered = await renderOnce(sheet, file, source.read);
           if (!rendered) return unavailable(404);
@@ -147,7 +176,10 @@ export async function serveDisplay(request: Request, display: string, path: stri
         const current = await source.channel(single);
         const fresh = current && release(display, [current], mirror).files.get(name);
         if (JSON.stringify(fresh) !== serialized) return unavailable(404);
-        if (sheet && bytes) sheet.validator = { etag, length: bytes.byteLength };
+        if (sheet && bytes && !cached) {
+          sheet.validator = { etag, length: bytes.byteLength };
+          if (request.method === "GET" && !matches(etag)) source.recentPngs?.keep(etag, bytes);
+        }
       }
     }
     const headers = new Headers({

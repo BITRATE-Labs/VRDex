@@ -3,10 +3,11 @@ import { rejectBearerTokenQuery, rejectInvalidOrRateLimitedPublicApiRequest } fr
 import { convexHttpClient } from "@/lib/server/convex-http";
 import { readEventArtwork } from "@/lib/server/event-intake-api";
 import { readStoredPoster } from "./poster-storage";
-import { serveDisplay, type DirectoryReads, type MirrorDigests } from "@/lib/server/world-displays/serve";
+import { RecentMirrorPngs, serveDisplay, type DirectoryReads, type MirrorDigests } from "@/lib/server/world-displays/serve";
 
 const pendingDirectories: DirectoryReads = new Map();
 const mirrorDigests: MirrorDigests = new Map();
+const recentPngs = new RecentMirrorPngs();
 
 export type DisplayRequest = { params: Promise<{ display: string; file: string }> };
 
@@ -16,7 +17,7 @@ export async function readDisplay(request: Request, context: DisplayRequest, mir
   const { display, file } = await context.params;
   const client = convexHttpClient();
   return serveDisplay(request, display, mirror ? ["pages", file] : [file], {
-    pendingDirectories, mirrorDigests,
+    pendingDirectories, mirrorDigests, recentPngs,
     slots: args => client.query(api.worldDisplays.publicSlots, args),
     channel: args => client.query(api.worldDisplays.publicChannel, args),
     read: async ({ eventId, artworkId }) => {

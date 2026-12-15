@@ -148,7 +148,7 @@ test.describe("World displays @flow @fixture", () => {
     let attempts = 0;
     await page.route("**/api/account/world-displays/posters?*", route => {
       attempts++;
-      return route.fulfill({ status: attempts === 1 ? 422 : attempts === 2 ? 503 : 429 });
+      return route.fulfill({ status: [422, 503, 429, 403, 412][attempts - 1] });
     });
     await page.getByRole("button", { name: "Featured poster, Luma" }).click();
     const picker = page.getByRole("dialog");
@@ -168,12 +168,12 @@ test.describe("World displays @flow @fixture", () => {
     await expect(picker.getByRole("alert")).toHaveText("Profile media must be one valid, still image.");
     await expect(picker.getByRole("alert")).toBeInViewport();
     expect(attempts).toBe(1);
-    for (const message of ["Try again.", "Limit reached"]) {
+    for (const message of ["Try again.", "Limit reached", "Access denied", "Display changed"]) {
       await picker.getByRole("button", { name: "First Night" }).click();
       await expect(picker.getByRole("alert")).toHaveText(message);
       await expect(picker.getByRole("alert")).toBeInViewport();
     }
-    expect(attempts).toBe(3);
+    expect(attempts).toBe(5);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Featured poster, Luma" })).toBeVisible();
   });

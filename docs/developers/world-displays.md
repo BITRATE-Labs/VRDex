@@ -120,13 +120,14 @@ compare the returned release with the directory.
 A Pages image request checks its owning club first. An inactive bank or a
 withdrawn print needs no directory lookup. For active images, overlapping
 requests on one server can share a PNG encode. Each request still verifies
-its sources. Once the encode finishes the index keeps only fingerprints,
-strong ETags and lengths for up to 16 displays. An unchanged sheet can reuse
-its validator across schedule changes. HEAD and matching conditional requests
-skip encoding after verifying each distinct source against its digest. A
-fresh GET needs image bytes. After the read, the server rechecks the owning
-club's sharing choice and the exact artwork for that bank before returning
-bytes, metadata or a Pages 304.
+its sources. The directory index keeps fingerprints, strong ETags and lengths
+for up to 16 displays. A separate, per-process cache holds at most two rendered
+public Pages PNGs for 30 seconds (8.6 MB total). It contains no uploads.
+A repeat GET can reuse the rendered bytes after checking the exact sheet
+and every source digest. HEAD and matching conditional requests can reuse
+the validator across schedule changes even after the PNG expires. After the
+read, the server rechecks the owning club's sharing choice and the exact
+artwork for that bank before returning bytes, metadata or a Pages 304.
 The publisher checks the full directory again before releasing the snapshot.
 
 An existing display with no available material returns 200 with an empty
@@ -154,7 +155,8 @@ internal mutation `worldDisplays:configure` with these inputs.
 | --- | --- |
 | `display`, `name`, `slot`, `code` | Display key, venue name, number 1 through 8 and a unique code of 4 to 10 uppercase letters or digits. The code is public. |
 | `communityProfileId`, `expectedCommunitySlug` | The exact published community. A reserved code and slot never transfer to another club. |
-| `enabled`, `mirrorApproved` | Venue enrollment and permission to offer GitHub Pages. Neither can opt an existing club into the mirror. |
+| `enabled` | **Setting this to false permanently clears all 13 positions and retires the uploaded display copies for deletion.** Re-enabling starts with an empty wall. |
+| `mirrorApproved` | Permission to offer GitHub Pages. Set this to false to withdraw only the mirror and keep the direct layout. Restoring approval requires a fresh opt-in. |
 | `initialLineups`, `initialPages` | Record the club's choices at first enrollment. The optional Pages choice defaults to off and requires both direct publishing and venue approval. |
 | `grants` | Use an empty array for self-service uploads and event artwork. Existing native grants stay scoped to a specific public asset, digest and venue. |
 | `expectedVersion` | Zero for a new slot. On subsequent changes use the current connection version. Reconcile a conflicting edit before retrying. |
@@ -185,7 +187,8 @@ Only the uploader can preview a staged image. Its reservation expires after
 24 hours if unsaved. Failed attempts also count towards the hourly limit.
 A temporary fetch or storage failure returns 503 so the manager can try again.
 Missing or withdrawn event art returns 409, an invalid upload returns 422,
-and the hourly limit returns 429. The existing media cleanup job deletes expired, failed
+and the hourly limit returns 429. A changed layout returns 412. Losing access
+to the display returns 403. The existing media cleanup job deletes expired, failed
 and removed derivatives under `profile-assets/world-displays/`. Removing a
 print revokes access immediately. Cleanup keeps the reservation until the
 hourly window ends. A failed deletion stays pending for retry while other

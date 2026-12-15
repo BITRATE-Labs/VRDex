@@ -69,8 +69,15 @@ export function displayPosterHandlers(deps = {
         } catch { return error(400); }
       }
       const reservation = await client.reserve(input).catch(cause => {
-        if (cause instanceof ConvexError && cause.data === "Poster upload limit") return error(429);
-        return error(cause instanceof TypeError ? 503 : 409);
+        if (cause instanceof ConvexError) {
+          switch (cause.data) {
+            case "Poster upload limit": return error(429);
+            case "Display access denied": return error(403);
+            case "Display changed": return error(412);
+            case "Unavailable poster": return error(409);
+          }
+        }
+        return error(503);
       });
       if (reservation instanceof Response) return reservation;
       try {

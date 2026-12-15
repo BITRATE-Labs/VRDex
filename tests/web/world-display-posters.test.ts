@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { ConvexError } from "convex/values";
 import sharp from "sharp";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -8,7 +9,7 @@ import { ProfileAssetSourceHttpError } from "../../apps/web/src/lib/server/profi
 import { displayPosterHandlers } from "../../apps/web/src/lib/server/world-displays/poster-session";
 import { deleteExpiredPosters, posterKey, preparePoster, storePoster } from "../../apps/web/src/lib/server/world-displays/poster-storage";
 import { release, sha256 } from "../../apps/web/src/lib/server/world-displays/release";
-import { serveDisplay } from "../../apps/web/src/lib/server/world-displays/serve";
+import { RecentMirrorPngs, serveDisplay } from "../../apps/web/src/lib/server/world-displays/serve";
 
 const origin = "https://example.org";
 const display = "orbit-spawn";
@@ -17,7 +18,7 @@ const png = (width = 480, height = 640) => sharp({ create: {
   width, height, channels: 3, background: "#0e4780",
 } }).png().toBuffer();
 
-async function setup(options: { withdrawDuringImport?: boolean; fail?: "fetch" | "write" | number } = {}) {
+async function setup(options: { withdrawDuringImport?: boolean; fail?: "fetch" | "write" | number | Error } = {}) {
   const f = await displayFixture();
   await f.approve();
   const [c] = await f.edit();
@@ -25,7 +26,10 @@ async function setup(options: { withdrawDuringImport?: boolean; fail?: "fetch" |
   const downloads: string[] = [];
   const handlers = (subject: string | null) => displayPosterHandlers({
     session: async () => subject && typeof subject === "string" ? {
-      reserve: args => f.as(subject).mutation(api.worldDisplayPosters.reserve, args),
+      reserve: async args => {
+        if (options.fail instanceof Error) throw options.fail;
+        return f.as(subject).mutation(api.worldDisplayPosters.reserve, args);
+      },
       preview: posterId => f.as(subject).query(api.worldDisplayPosters.preview, { posterId }),
     } : null,
     store: (reservation, file) => storePoster(reservation, file, {
@@ -54,9 +58,10 @@ async function setup(options: { withdrawDuringImport?: boolean; fail?: "fetch" |
     }));
   const read = async (id: string) => objects.get(posterKey(id)) ?? null;
   const mirrorDigests = new Map();
+  const recentPngs = new RecentMirrorPngs();
   const fetch = (path: string, init?: RequestInit, load = read) => serveDisplay(
     new Request(prefix + path, init), display, path.split("/"), {
-      mirrorDigests,
+      mirrorDigests, recentPngs,
       slots: args => f.t.query(api.worldDisplays.publicSlots, args),
       channel: args => f.t.query(api.worldDisplays.publicChannel, args),
       read: async p => load(p.artworkId),
@@ -74,7 +79,7 @@ it("requires a same-origin manager, limits uploads and never retrieves a URL typ
   const good = await png();
   assert.equal((await post(good, null)).status, 401);
   assert.equal((await post(good, "owner", "https://elsewhere.example")).status, 403);
-  assert.equal((await post(good, "outsider")).status, 409);
+  assert.equal((await post(good, "outsider")).status, 403);
   assert.equal((await post(good, "owner", origin, "image/svg+xml")).status, 415);
   assert.equal((await post(Buffer.alloc(4 * 1024 * 1024 + 1))).status, 413);
   assert.equal((await post("broken")).status, 422);
@@ -92,6 +97,21 @@ it("requires a same-origin manager, limits uploads and never retrieves a URL typ
   assert.equal(asset.title, "First Night");
   assert.deepEqual(Object.keys(asset).sort(), ["id", "title", "url"]);
   assert.equal(objects.size, 1);
+});
+
+it("distinguishes a stale editor from reservation outages before storage", async () => {
+  const image = await png();
+  const { post, save, objects } = await setup();
+  await save(1, null, false);
+  assert.equal((await post(image)).status, 412);
+  assert.equal(objects.size, 0);
+  for (const fail of [new Error("Server restarting"), new TypeError("Fetch failed"), new ConvexError("Other")]) {
+    const failed = await setup({ fail });
+    const result = await failed.post(image);
+    assert.equal(result.status, 503);
+    assert.equal(await result.text(), "");
+    assert.equal(failed.objects.size, 0);
+  }
 });
 
 it("returns the channel limit without fetching or storing another poster", async () => {
@@ -214,7 +234,7 @@ it("keeps the mirror snapshot across a minute boundary and rechecks only its own
   assert.deepEqual(calls, ["1/artwork/untimed", "slots", "1/all/timed", "2/all/timed", "1/artwork/untimed"]);
 });
 
-it("reuses a Pages label for unchanged images only and never caches consent or bytes", async t => {
+it("reuses a Pages label for unchanged images only and never caches consent", async t => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const { f, post, save, read } = await setup();
@@ -307,6 +327,50 @@ it("checks the owner first, combines overlapping PNG work and keeps validators a
   delete channel.mirrorArt;
   assert.equal((await get(name)).status, 404);
   assert.deepEqual([directories, checks, reads], [2, 8, 3]);
+});
+
+it("reuses only approved PNGs while rechecking the release, stored source and consent for every GET", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { f, post, save, fetch, read } = await setup();
+  const { id } = await (await post(await png(72, 48))).json();
+  await save(1, id, true);
+  const first = release(display, [(await f.read(true))!], true);
+  const file = "pages/" + [...first.files.keys()].find(path => path.startsWith("featured-"))!;
+  const encode = t.mock.method(sharp.prototype, "png");
+  const a = await fetch(file);
+  assert.equal(a.status, 200);
+  await f.t.run(ctx => ctx.db.patch(f.eventId, { title: "Updated lineup" }));
+  const b = await fetch(file);
+  assert.equal(b.status, 200);
+  assert.notEqual(b.headers.get("x-vrdex-release"), a.headers.get("x-vrdex-release"));
+  assert.equal(b.headers.get("x-vrdex-release"), release(display, [(await f.read(true))!], true).digest);
+  assert.deepEqual(await a.arrayBuffer(), await b.arrayBuffer());
+  assert.equal(encode.mock.callCount(), 1);
+  assert.equal((await fetch(file, {}, async () => new Uint8Array())).status, 404);
+  now += 30_001;
+  assert.equal((await fetch(file)).status, 200);
+  assert.equal(encode.mock.callCount(), 2);
+  const revoked = await fetch(file, {}, async key => {
+    await save(2, id, false);
+    return read(key);
+  });
+  assert.equal(revoked.status, 404);
+  assert.equal((await revoked.arrayBuffer()).byteLength, 0);
+  assert.equal(encode.mock.callCount(), 2);
+});
+
+it("holds at most two recent response bodies and expires them even after a paused server resumes", t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const cache = new RecentMirrorPngs();
+  for (const key of ["a", "b", "c"]) cache.keep(key, Buffer.from(key));
+  assert.equal(cache.get("a"), undefined);
+  assert.equal(cache.get("b")?.toString(), "b");
+  assert.equal(cache.get("c")?.toString(), "c");
+  now += 30_000;
+  assert.equal(cache.get("b"), undefined);
+  assert.equal(cache.get("c"), undefined);
 });
 
 it("checks the release again when a different worker issued the directory or no hint was sent", async t => {

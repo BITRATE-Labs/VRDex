@@ -14,16 +14,20 @@ const draftWindow = 24 * 60 * 60_000;
 
 export async function manager(ctx: QueryCtx, communityProfileId: Id<"profiles">) {
   const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, communityProfileId);
-  requireClubPermission(actor, "manage_integrations");
-  if (!actor.subject) throw new Error("Signed-in user required");
+  try {
+    requireClubPermission(actor, "manage_integrations");
+  } catch {
+    throw new ConvexError("Display access denied");
+  }
+  if (!actor.subject) throw new ConvexError("Display access denied");
   return { subject: actor.subject, adminModeActivationId };
 }
 
 async function editable(ctx: QueryCtx, id: Channel["_id"]) {
   const channel = await ctx.db.get(id);
-  if (!channel?.enabled) throw new Error("Connection unavailable");
+  if (!channel?.enabled) throw new ConvexError("Display access denied");
   const actor = await manager(ctx, channel.communityProfileId);
-  if (!await getPublishedCommunity(ctx.db, channel)) throw new Error("Community unavailable");
+  if (!await getPublishedCommunity(ctx.db, channel)) throw new ConvexError("Display access denied");
   return { channel, actor };
 }
 
@@ -89,12 +93,12 @@ export const reserve = mutation({
     event: v.optional(v.object({ id: v.id("events"), url: v.string() })) },
   handler: async (ctx, { channelId, expectedVersion, event }) => {
     const { channel, actor } = await editable(ctx, channelId);
-    if (channel.version !== expectedVersion) throw new Error("Display changed");
+    if (channel.version !== expectedVersion) throw new ConvexError("Display changed");
     const recent = await ctx.db.query("worldDisplayPosters").withIndex("by_channel", q =>
       q.eq("channelId", channelId).gte("_creationTime", Date.now() - reservationWindow)).take(52);
     if (recent.length >= 52) throw new ConvexError("Poster upload limit");
     const selected = event && await source(ctx.db, channel, await ctx.db.get(event.id));
-    if (event && (!selected || selected.url !== event.url)) throw new Error("Unavailable poster");
+    if (event && (!selected || selected.url !== event.url)) throw new ConvexError("Unavailable poster");
     const writeUntil = Date.now() + writeWindow;
     const posterId = await ctx.db.insert("worldDisplayPosters", {
       channelId, subject: actor.subject.tokenIdentifier, state: "pending", cleanupAt: Date.now() + reservationWindow,
