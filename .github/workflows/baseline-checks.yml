@@ -849,7 +849,8 @@ jobs:
 
       - name: Install synthetic media tools
         if: needs.visual-selection.outputs.media == 'true'
-        timeout-minutes: 6
+        # The Firefox helper reserves the last minute for package installation.
+        timeout-minutes: 9
         run: bash .github/scripts/install-browser-deps.sh firefox
       - name: Install Playwright Firefox
         if: needs.visual-selection.outputs.media == 'true'

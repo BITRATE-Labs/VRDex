@@ -24,7 +24,7 @@ test('each browser job checks its own system dependencies before downloading Pla
           assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
         }
         assert.equal(native.if, step.if, file);
-        assert.equal(native['timeout-minutes'], 6);
+        assert.equal(native['timeout-minutes'], profile === 'firefox' ? 9 : 6);
         assert.equal(step['timeout-minutes'], 4);
         assert.equal(step['working-directory'], 'apps/web');
         assert.equal(step.run, `pnpm exec playwright install ${profile === 'firefox' ? 'firefox' : 'chromium'}`);
@@ -69,18 +69,25 @@ pnpm() {
 sudo() {
   echo "sudo $*"
   case " $* " in
-    *" update "*) [[ "$scenario" != stale ]] ;;
+    *" update "*)
+      if ((media_attempts)); then
+        case "$scenario" in
+          media_late) SECONDS=450 ;;
+          media_expired) SECONDS=480 ;;
+        esac
+      fi
+      [[ "$scenario" != stale ]] ;;
     *" --download-only ffmpeg pulseaudio pulseaudio-utils "*)
       media_attempts=$((media_attempts + 1))
-      [[ "$scenario" != media_failed && ( "$scenario" != media_stall || "$media_attempts" == 2 ) ]] ;;
-    *" --download-only "*) [[ "$scenario" != stalled && "$scenario" != blocked ]] ;;
+      [[ "$scenario" != media_failed && ( ! "$scenario" =~ ^(media_stall|both_stall|media_late|media_expired)$ || "$media_attempts" == 2 ) ]] ;;
+    *" --download-only "*) [[ "$scenario" != stalled && "$scenario" != blocked && "$scenario" != both_stall ]] ;;
     *" --no-download "*) installed=true ;;
   esac
 }
 ${script}`;
   const result = spawnSync('bash', ['-s', '--', profile], { input, encoding: 'utf8' });
   assert.ifError(result.error);
-  assert.equal(result.status, ['blocked', 'media_failed'].includes(scenario) ? 1 : 0, result.stdout + result.stderr);
+  assert.equal(result.status, ['blocked', 'media_failed', 'media_expired'].includes(scenario) ? 1 : 0, result.stdout + result.stderr);
   return result.stdout + result.stderr;
 }
 
@@ -126,14 +133,32 @@ test('a print-only dry run never grants a dependency skip', async () => {
 });
 
 test('the Firefox audio packages retry a failed transfer before installing offline', async () => {
-  for (const scenario of ['media_stall', 'media_failed']) {
+  for (const scenario of ['media_stall', 'media_failed', 'both_stall', 'media_late']) {
     const output = await runInstall(scenario, 'firefox');
-    const download = /timeout -k 5s \d+s apt-get install --yes --download-only ffmpeg pulseaudio pulseaudio-utils/g;
+    const download = /timeout -k 5s (\d+)s apt-get install --yes --download-only ffmpeg pulseaudio pulseaudio-utils/g;
     const attempts = [...output.matchAll(download)];
     assert.equal(attempts.length, 2, output);
-    assert.match(output.slice(attempts[0].index, attempts[1].index), /--browser --fallback[\s\S]* update/);
+    assert.equal(Number(attempts[0][1]), 75);
+    const retryLimit = Number(attempts[1][1]);
+    if (scenario === 'media_late') assert.ok(retryLimit > 0 && retryLimit <= 30, output);
+    else assert.ok(retryLimit > 75 && retryLimit <= 480, output);
+    const retry = output.slice(attempts[0].index, attempts[1].index);
+    if (scenario === 'both_stall') {
+      assert.match(output.slice(0, attempts[0].index), /--browser --fallback\n[\s\S]*ordinary .* install-deps firefox/);
+      assert.match(retry, /--browser\n[\s\S]* update/);
+      assert.doesNotMatch(retry, /--fallback/);
+    } else {
+      assert.match(retry, /--browser --fallback[\s\S]* update/);
+    }
     const install = output.indexOf('apt-get install --yes --no-download ffmpeg pulseaudio pulseaudio-utils');
     if (scenario === 'media_failed') assert.equal(install, -1);
     else assert.ok(install > attempts[1].index);
   }
+});
+
+test('an exhausted Firefox download budget never starts an unlimited retry', async () => {
+  const output = await runInstall('media_expired', 'firefox');
+  assert.match(output, /Firefox package download budget exhausted/);
+  assert.equal((output.match(/--download-only ffmpeg pulseaudio pulseaudio-utils/g) ?? []).length, 1);
+  assert.doesNotMatch(output, /--no-download ffmpeg pulseaudio pulseaudio-utils/);
 });

@@ -470,10 +470,16 @@ Media allows six minutes for FFmpeg and Restream allows eight.
 The native transport gate still uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Browser jobs budget six minutes for Ubuntu dependencies and four for the Playwright
-browser download. The two steps share the same selection condition. A Chromium job can
-skip package setup when the installed Playwright version confirms all dependencies
-are present. The browser download and the selected tests still run.
+Chromium jobs allow six minutes for Ubuntu packages. The data-flow job allows
+nine minutes for Firefox and audio packages when synthetic media is selected.
+The first audio download gets 75 seconds. After a mirror switch, the retry
+can use the time left in the first eight minutes of the step. This leaves
+a minute for installing the packages. Playwright has four minutes to download
+the browser.
+
+Both steps use the same selection condition. Chromium skips package setup when
+Playwright confirms all dependencies are present. The browser download and
+selected tests still run.
 
 `.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
 [`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.
@@ -485,7 +491,9 @@ command, Playwright installs the dependencies on the existing mirror. A failed
 probe with an unreadable list or a stalled transfer triggers the standard
 installer on the Ubuntu archive. Firefox downloads the audio packages with
 their recommended dependencies in a separate timed transfer. A failed transfer
-retries after an index refresh. Package installation uses the downloaded files.
+switches to the other mirror and refreshes the package index before retrying.
+If browser setup already switched to the archive, audio retries on the primary
+Ubuntu mirror. Package installation uses the downloaded files.
 A failed installation blocks the job.
 Browser checks keep their existing snapshot and assertion rules.
 

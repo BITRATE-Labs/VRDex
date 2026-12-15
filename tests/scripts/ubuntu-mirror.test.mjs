@@ -71,6 +71,9 @@ test("browser jobs use the existing Ubuntu fallback first without duplicating so
       assert.equal(await readFile(legacy,"utf8"),"deb https://archive.ubuntu.com/ubuntu/ noble main\n");
       assert.equal(await readFile(src,"utf8"),original);
     }
+    await configureUbuntuMirror(root, { browser: true });
+    assert.equal(await readFile(file,"utf8"),"https://security.ubuntu.com/ubuntu/\tpriority:1\nhttps://mirrors.mit.edu/ubuntu/\tpriority:2\n"+another);
+    assert.equal(await readFile(src,"utf8"),original.replace("archive.ubuntu.com","security.ubuntu.com"));
   } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
 });
 

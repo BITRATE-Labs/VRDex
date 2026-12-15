@@ -22,8 +22,23 @@ fi
 
 mirror=(sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser)
 "${mirror[@]}"
+# Reserve the last minute of the nine-minute Firefox step for offline installation.
+transfer() {
+  local seconds=$1
+  shift
+  if [[ "$browser" == firefox ]]; then
+    local remaining=$((480 - SECONDS))
+    if ((remaining <= 0)); then
+      echo "::error::Firefox package download budget exhausted." >&2
+      exit 1
+    fi
+    if ((remaining < seconds)); then seconds=$remaining; fi
+  fi
+  sudo timeout -k 5s "${seconds}s" "$@"
+}
+
 refresh() {
-  sudo timeout -k 5s 75s apt-get -o Acquire::Languages=none update
+  transfer 75 apt-get -o Acquire::Languages=none update
 }
 
 # A print-only CLI needs the ordinary installer, not a new mirror.
@@ -48,13 +63,14 @@ fetch() {
     return 1
   fi
   [[ ${#packages[@]} -eq 0 ]] ||
-    sudo timeout -k 5s 120s "${install[@]}" --download-only "${packages[@]}"
+    transfer 120 "${install[@]}" --download-only "${packages[@]}"
 }
 
 unexpected() {
   printf 'Unexpected Playwright dependency report: %.240s\n' "${1//$'\n'/ }" >&2
 }
 
+audio_retry_mirror=(--fallback)
 if fetch; then
   if [[ ${#packages[@]} -gt 0 ]]; then
     sudo "${install[@]}" --no-download "${packages[@]}"
@@ -64,6 +80,8 @@ else
   if [[ "$change_mirror" == true ]]; then
     echo "::warning::Retrying browser setup on the Ubuntu archive."
     "${mirror[@]}" --fallback
+    # If audio also stalls, switch back to the primary instead of retrying the archive.
+    audio_retry_mirror=()
   fi
   "${deps[@]}"
   if [[ ${#extra[@]} -gt 0 ]]; then
@@ -74,12 +92,12 @@ fi
 # Keep recommended audio packages. Time out only the transfer, never dpkg.
 if [[ "$1" == firefox ]]; then
   media=(ffmpeg pulseaudio pulseaudio-utils)
-  download=(sudo timeout -k 5s 75s apt-get install --yes --download-only "${media[@]}")
-  if ! "${download[@]}"; then
-    echo "::warning::Retrying audio packages on the Ubuntu archive."
-    "${mirror[@]}" --fallback
+  download=(apt-get install --yes --download-only "${media[@]}")
+  if ! transfer 75 "${download[@]}"; then
+    echo "::warning::Retrying audio packages on the other Ubuntu mirror."
+    "${mirror[@]}" "${audio_retry_mirror[@]}"
     refresh
-    "${download[@]}"
+    transfer 480 "${download[@]}"
   fi
   sudo apt-get install --yes --no-download "${media[@]}"
 fi
