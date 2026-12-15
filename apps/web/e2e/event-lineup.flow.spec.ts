@@ -565,6 +565,62 @@ test("mixed timed and untimed DJ credits keep consistent role labels @flow @fixt
   }
 });
 
+test("keyboard Back keeps a reordered artist clear of the header before and after a late poster @flow @fixture", async ({ page }) => {
+  const key = "event-lineup-fixture-public";
+  const posterImageUrl = "/late-lineup-poster.svg";
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  const aurora = { label: "DJ Aurora", personSlug: "playwright-dj-aurora" };
+  const guests = [
+    { label: "The Electronic Underground Sound Collective", personSlug: "playwright-dj-kite" },
+    { label: "Pacific Coast Bass Ensemble" }, { label: "Midnight Harbour Crew" },
+  ];
+  const event = (performers: { label: string; personSlug?: string }[]) => ({
+    id: "landscape", slug: "landscape", title: "Afterglow", posterImageUrl, startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [{ key: "shared", position: 0, displayLabel: performers.map(person => person.label).join(", "), startAt, performers }],
+  });
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data: event([...guests, aurora]) });
+  let releasePoster!: () => void;
+  const held = new Promise<void>(resolve => { releasePoster = resolve; });
+  await page.route(`**${posterImageUrl}`, async route => {
+    await held;
+    await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"/>' });
+  });
+  try {
+    await page.goto("/playwright/event-lineup", { waitUntil: "domcontentloaded" });
+    await page.addStyleTag({ content: "html { font-size: 200% !important; overflow-anchor: none }" });
+    const row = page.locator('li[data-lineup-row="shared"]');
+    const artist = row.getByRole("link", { name: aurora.label, exact: true });
+    const expectVisibleFocus = async () => {
+      await expect(artist).toBeFocused();
+      await expect(artist).toHaveCSS("outline-style", "solid");
+      await expect.poll(() => artist.evaluate(link => {
+        const bounds = link.getBoundingClientRect();
+        const header = document.querySelector("header")!.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+        return Math.min(bounds.top - header.bottom, bottom - bounds.bottom);
+      })).toBeGreaterThanOrEqual(0);
+    };
+    await artist.evaluate(link => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    expect((await row.boundingBox())?.height).toBeGreaterThan(320);
+    await artist.press("Enter");
+    await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+    await page.evaluate(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data: event([aurora, ...guests]) });
+    await page.goBack({ waitUntil: "domcontentloaded" });
+    await expect(row.getByRole("link").first()).toHaveAccessibleName(aurora.label);
+    await expectVisibleFocus();
+    releasePoster();
+    const poster = page.getByAltText("Afterglow poster");
+    await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expectVisibleFocus();
+  } finally {
+    releasePoster();
+  }
+});
+
 test("a changed credit returns keyboard focus to its original set @flow @fixture", async ({ page }) => {
   const key = "event-lineup-fixture-public";
   const guest = { label: "DJ Kite", personSlug: "playwright-dj-kite" };
