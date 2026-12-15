@@ -1,13 +1,17 @@
 import {readFile,writeFile,readdir,mkdir} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-const mirror="https://mirrors.mit.edu/ubuntu/";
+const mit="https://mirrors.mit.edu/ubuntu/";
+const ubuntu="https://security.ubuntu.com/ubuntu/";
 const replacedMirrors=new Set(["archive.ubuntu.com","azure.archive.ubuntu.com","mirrors.edge.kernel.org","mirrors.mit.edu"].flatMap(host=>["http","https"].map(protocol=>`${protocol}://${host}/ubuntu`)));
 async function readOptional(file) {
   try { return await readFile(file,"utf8"); }
   catch(error) { if(error.code==="ENOENT") return null; throw error; }
 }
-export async function configureUbuntuMirror(root) {
+export async function configureUbuntuMirror(root, { browser = false } = {}) {
+  // The standalone FFmpeg jobs already retry on Ubuntu. Playwright handles
+  // downloads and installation together, so prefer Ubuntu from the start.
+  const mirror = browser ? ubuntu : mit;
   await mkdir(path.join(root,"apt.conf.d"),{recursive:true});
   await writeFile(path.join(root,"apt.conf.d/99-vrdex-ci-acquire"),'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAcquire::Retries "1";\n');
   const mirrorFile=path.join(root,"apt-mirrors.txt");
@@ -17,10 +21,13 @@ export async function configureUbuntuMirror(root) {
       try {
         const url=new URL(line.trim().split(/\s+/)[0]);
         const regionalUbuntu=["http:","https:"].includes(url.protocol)&&/^[a-z0-9-]+\.ec2\.archive\.ubuntu\.com$/.test(url.hostname)&&["/ubuntu","/ubuntu/"].includes(url.pathname);
-        return !replacedMirrors.has(url.href.replace(/\/$/,""))&&!regionalUbuntu;
+        const base = url.href.replace(/\/$/,"");
+        const ubuntuMirror = browser && /^https?:\/\/security\.ubuntu\.com\/ubuntu$/.test(base);
+        return !replacedMirrors.has(base) && !regionalUbuntu && !ubuntuMirror;
       } catch { return true; }
     }).join("\n");
-    await writeFile(mirrorFile,`${mirror}\tpriority:1\n${remaining}`);
+    const fallback=browser ? `${mit}\tpriority:2\n` : "";
+    await writeFile(mirrorFile,`${mirror}\tpriority:1\n${fallback}${remaining}`);
   }
   let entries=[];
   try { entries=await readdir(path.join(root,"sources.list.d")); }
@@ -29,7 +36,7 @@ export async function configureUbuntuMirror(root) {
   for(const file of files) {
     const source=await readOptional(file);
     if(source===null) continue;
-    let updated=source.replace(/https?:\/\/(?:(?:azure\.archive|archive|security)\.ubuntu\.com|[a-z0-9-]+\.ec2\.archive\.ubuntu\.com|mirrors\.edge\.kernel\.org)\/ubuntu\/?(?=\s|$)/g,mirror);
+    let updated=source.replace(/https?:\/\/(?:(?:azure\.archive|archive|security)\.ubuntu\.com|[a-z0-9-]+\.ec2\.archive\.ubuntu\.com|mirrors\.(?:edge\.kernel\.org|mit\.edu))\/ubuntu\/?(?=\s|$)/g,mirror);
     // FFmpeg and Playwright dependencies use Ubuntu packages; the runner's Microsoft feed can return 403.
     if(file.endsWith(".list")) {
       updated=updated.replace(/^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]+\][ \t]+)?https:\/\/packages\.microsoft\.com\/ubuntu\/26\.04\/prod\/?[ \t]+resolute(?=[ \t]|$)[^\r\n]*)/gm,"# $1");
@@ -44,7 +51,7 @@ export async function configureUbuntuMirror(root) {
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-  await configureUbuntuMirror("/etc/apt");
+  await configureUbuntuMirror("/etc/apt", { browser: process.argv[2] === "--browser" });
   console.log("Ubuntu mirror configured; signature and suite settings retained.");
   console.log(await readOptional("/etc/apt/apt-mirrors.txt") ?? "No mirror list; configured source files remain in use.");
 }

@@ -3320,6 +3320,88 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+  /api/v0/world-displays/{display}/{file}:
+    get:
+      operationId: getWorldDisplayFile
+      summary: Read a world display directory, lineup or poster sheet
+      tags:
+        - Worlds
+      security: &a11
+        - bearerAuth: []
+        - oauth2:
+            - public:read
+        - {}
+      parameters:
+        - name: display
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-z0-9][a-z0-9-]{0,47}$
+        - name: file
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$
+      responses:
+        "200":
+          description: Use display.json to find the current bank for each club. Revalidate on every read.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/WorldDisplayDirectory"
+                  - $ref: "#/components/schemas/WorldDisplayLineup"
+            image/png:
+              schema: &a12
+                type: string
+                format: binary
+        "304":
+          description: The selected file still matches If-None-Match.
+        "400": *a1
+        "404":
+          description: Unknown display, unassigned bank or withdrawn file.
+        "429": *a3
+        "503":
+          description: Display data temporarily unavailable.
+  /api/v0/world-displays/{display}/pages/{file}:
+    get:
+      operationId: getWorldDisplayMirror
+      summary: Read approved display data for GitHub Pages
+      tags:
+        - Worlds
+      security: *a11
+      parameters:
+        - name: display
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-z0-9][a-z0-9-]{0,47}$
+        - name: file
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json)$
+      responses:
+        "200":
+          description: Use display.json to find the current bank for each club. Revalidate on every read.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/WorldDisplayDirectory"
+                  - $ref: "#/components/schemas/WorldDisplayLineup"
+        "304":
+          description: The selected file still matches If-None-Match.
+        "400": *a1
+        "404":
+          description: Unknown display, unassigned bank or withdrawn file.
+        "429": *a3
+        "503":
+          description: Display data temporarily unavailable.
   /api/v0/events/{slug}/report:
     post:
       operationId: reportEvent
@@ -3388,9 +3470,7 @@ paths:
           description: Explicitly selected WebP artwork for this currently public event. Private source evidence is never returned. Responses are not cached.
           content:
             image/webp:
-              schema: &a13
-                type: string
-                format: binary
+              schema: *a12
         "400": *a1
         "404": *a2
         "429": *a3
@@ -3578,7 +3658,7 @@ paths:
         - Developer
       summary: List current developer API tokens
       description: Returns user-owned personal API token metadata for a bearer credential with user authority and developer:read scope.
-      security: &a12
+      security: &a14
         - bearerAuth: []
         - oauth2:
             - developer:read
@@ -3624,7 +3704,7 @@ paths:
         - Developer
       summary: Create a current developer API token
       description: Creates a user-owned personal API token for a bearer credential with user authority and developer:write scope. The raw token value is returned once.
-      security: &a11
+      security: &a13
         - bearerAuth: []
         - oauth2:
             - developer:write
@@ -3667,7 +3747,7 @@ paths:
         - Developer
       summary: Revoke a current developer API token
       description: Revokes a user-owned personal API token for a bearer credential with user authority and developer:write scope.
-      security: *a11
+      security: *a13
       parameters:
         - in: path
           name: tokenId
@@ -3711,7 +3791,7 @@ paths:
         - Developer
       summary: List current developer OAuth apps
       description: Returns user-owned and community-owned OAuth application metadata for a bearer credential with user authority and developer:read scope.
-      security: *a12
+      security: *a14
       parameters:
         - in: query
           name: includeRevoked
@@ -3754,7 +3834,7 @@ paths:
         - Developer
       summary: Create a current developer OAuth app
       description: Creates a user-owned OAuth application, or a community-owned OAuth application when ownerCommunitySlug is supplied, for a bearer credential with user authority and developer:write scope. Confidential clients receive a one-time client secret value.
-      security: *a11
+      security: *a13
       requestBody:
         required: true
         content:
@@ -3800,7 +3880,7 @@ paths:
         - Developer
       summary: Update a current developer OAuth app
       description: Updates editable metadata, redirect URIs, allowed grants, and allowed scopes for a user-owned or community-owned OAuth application.
-      security: *a11
+      security: *a13
       parameters:
         - in: path
           name: clientId
@@ -3854,7 +3934,7 @@ paths:
         - Developer
       summary: Revoke a current developer OAuth app
       description: Revokes a user-owned or community-owned OAuth application and its active secrets for a bearer credential with user authority and developer:write scope.
-      security: *a11
+      security: *a13
       parameters:
         - in: path
           name: clientId
@@ -3898,7 +3978,7 @@ paths:
         - Developer
       summary: Create a current developer OAuth app secret
       description: Creates an additional client secret for a user-owned or community-owned confidential OAuth application. The raw client secret value is returned once.
-      security: *a11
+      security: *a13
       parameters:
         - in: path
           name: clientId
@@ -4204,11 +4284,7 @@ paths:
         - Profiles
         - Assets
       summary: Get public image details and history
-      security: &a14
-        - bearerAuth: []
-        - oauth2:
-            - public:read
-        - {}
+      security: *a11
       parameters:
         - in: path
           name: slug
@@ -4385,13 +4461,13 @@ paths:
           description: The stored public profile asset file.
           content:
             image/png:
-              schema: *a13
+              schema: *a12
             image/jpeg:
-              schema: *a13
+              schema: *a12
             image/webp:
-              schema: *a13
+              schema: *a12
             image/svg+xml:
-              schema: *a13
+              schema: *a12
         "400": *a1
         "404":
           description: The profile asset or stored object was not found.
@@ -4514,7 +4590,7 @@ paths:
           description: A ZIP archive containing public profile logos.
           content:
             application/zip:
-              schema: *a13
+              schema: *a12
         "400": *a1
         "404":
           description: The profile, logos, or stored logo objects were not found.
@@ -4562,7 +4638,7 @@ paths:
               required:
                 - file
               properties:
-                file: *a13
+                file: *a12
       responses:
         "200":
           description: Completed profile media upload result.
@@ -4656,7 +4732,7 @@ paths:
         - Assets
       summary: Probe profile asset upload storage
       description: Returns deployment health for the profile asset upload storage backend.
-      security: *a14
+      security: *a11
       responses:
         "200":
           description: Profile asset storage is configured and reachable.
@@ -6227,7 +6303,7 @@ paths:
         - Usage
       summary: Get API and MCP rate-limit policy information
       description: Returns the default route-class policy table and the current request's effective API rate-limit window.
-      security: *a14
+      security: *a11
       responses:
         "200":
           description: Rate-limit policy and current caller window.
@@ -7283,6 +7359,257 @@ components:
         - type
       additionalProperties: false
       description: RFC 9457 problem details error response.
+    WorldDisplayDirectory:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 1
+        display:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{0,47}$
+        groups:
+          maxItems: 8
+          type: array
+          items:
+            type: object
+            properties:
+              slot:
+                type: integer
+                minimum: 1
+                maximum: 8
+              code:
+                type: string
+                pattern: ^[A-Z0-9]{4,10}$
+              name:
+                type: string
+                minLength: 1
+                maxLength: 48
+                pattern: ^[^\p{Cc}]+$
+              revision:
+                type: string
+                pattern: ^[0-9A-F]{24}$
+              featured:
+                minItems: 3
+                maxItems: 3
+                type: array
+                items:
+                  type: integer
+                  minimum: 0
+                  maximum: 2048
+                description: Bank, width and height. All zero when empty.
+              gallery:
+                minItems: 3
+                maxItems: 3
+                type: array
+                items:
+                  type: integer
+                  minimum: 0
+                  maximum: 2048
+                description: Bank, width and height. All zero when empty.
+              prints:
+                minItems: 48
+                maxItems: 48
+                type: array
+                items:
+                  type: integer
+                  minimum: 0
+                  maximum: 2048
+                description: Twelve bottom-left x, y, width, height rectangles in gallery pixels.
+              lineup:
+                type: object
+                properties:
+                  bank:
+                    type: integer
+                    minimum: 1
+                    maximum: 16
+                  communitySlug:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,128}$
+                  revision:
+                    type: string
+                    pattern: ^[0-9A-F]{24}$
+                required:
+                  - bank
+                  - communitySlug
+                  - revision
+                additionalProperties: false
+            required:
+              - slot
+              - code
+              - name
+              - revision
+              - featured
+              - gallery
+              - prints
+            additionalProperties: false
+      required:
+        - version
+        - display
+        - groups
+      additionalProperties: false
+    WorldDisplayLineup:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 1
+        display:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{0,47}$
+        code:
+          type: string
+          pattern: ^[A-Z0-9]{4,10}$
+        slot:
+          type: integer
+          minimum: 1
+          maximum: 8
+        communitySlug:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,128}$
+        displayRevision:
+          type: string
+          pattern: ^[0-9A-F]{24}$
+        events:
+          minItems: 1
+          maxItems: 32
+          type: array
+          items:
+            $ref: "#/components/schemas/WorldDisplayEvent"
+      required:
+        - version
+        - display
+        - code
+        - slot
+        - communitySlug
+        - displayRevision
+        - events
+      additionalProperties: false
+    WorldDisplayEvent:
+      oneOf:
+        - type: object
+          properties:
+            id:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            slug:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            communitySlug:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            communityName:
+              type: string
+              minLength: 1
+              maxLength: 160
+              pattern: ^[^\p{Cc}]+$
+            title:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: ^[^\p{Cc}]+$
+            status:
+              type: string
+              const: scheduled
+            lineup:
+              maxItems: 64
+              type: array
+              items:
+                $ref: "#/components/schemas/WorldDisplaySet"
+            scheduleKind:
+              type: string
+              const: timed
+            startAt:
+              type: integer
+              minimum: 946684800000
+              maximum: 4102444799999
+            endAt:
+              type: integer
+              minimum: 946684800000
+              maximum: 4102444799999
+          required:
+            - id
+            - slug
+            - communitySlug
+            - communityName
+            - title
+            - status
+            - lineup
+            - scheduleKind
+            - startAt
+          additionalProperties: false
+        - type: object
+          properties:
+            id:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            slug:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            communitySlug:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,128}$
+            communityName:
+              type: string
+              minLength: 1
+              maxLength: 160
+              pattern: ^[^\p{Cc}]+$
+            title:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: ^[^\p{Cc}]+$
+            status:
+              type: string
+              const: scheduled
+            lineup:
+              maxItems: 64
+              type: array
+              items:
+                $ref: "#/components/schemas/WorldDisplaySet"
+            scheduleKind:
+              type: string
+              const: date_only
+            eventDate:
+              type: string
+              format: date
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$
+          required:
+            - id
+            - slug
+            - communitySlug
+            - communityName
+            - title
+            - status
+            - lineup
+            - scheduleKind
+            - eventDate
+          additionalProperties: false
+      type: object
+    WorldDisplaySet:
+      type: object
+      properties:
+        displayLabel:
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: ^[^\p{Cc}]+$
+        position:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        startAt:
+          type: integer
+          minimum: 946684800000
+          maximum: 4102444799999
+        endAt:
+          type: integer
+          minimum: 946684800000
+          maximum: 4102444799999
+      required:
+        - displayLabel
+        - position
+      additionalProperties: false
     ApiMeResponse:
       type: object
       properties:

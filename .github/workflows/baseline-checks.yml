@@ -270,16 +270,16 @@ jobs:
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
           fetch_ffmpeg() {
-            sudo timeout -k 5s 125s bash -ec '
+            sudo timeout -k 5s "$1" bash -ec '
               apt-get -o Acquire::Languages=none update
               apt-get install --download-only --no-install-recommends --yes ffmpeg
             '
           }
-          if ! fetch_ffmpeg; then
+          if ! fetch_ffmpeg 60s; then
             # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
             sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
               -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
+            fetch_ffmpeg 190s
           fi
           sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
@@ -359,15 +359,15 @@ jobs:
         run: |
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
           fetch_ffmpeg() {
-            sudo timeout -k 5s 105s bash -ec '
+            sudo timeout -k 5s "$1" bash -ec '
               apt-get -o Acquire::Languages=none update
               apt-get install --download-only --no-install-recommends --yes ffmpeg
             '
           }
-          if ! fetch_ffmpeg; then
+          if ! fetch_ffmpeg 60s; then
             sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
               -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
+            fetch_ffmpeg 150s
           fi
           sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
@@ -502,15 +502,15 @@ jobs:
           if command -v ffmpeg && command -v ffprobe; then exit 0; fi
           sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
           fetch_ffmpeg() {
-            sudo timeout -k 5s 125s bash -ec '
+            sudo timeout -k 5s "$1" bash -ec '
               apt-get -o Acquire::Languages=none update
               apt-get install --download-only --no-install-recommends --yes ffmpeg
             '
           }
-          if ! fetch_ffmpeg; then
+          if ! fetch_ffmpeg 60s; then
             sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
               -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
+            fetch_ffmpeg 190s
           fi
           sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
           ffmpeg -version
@@ -739,7 +739,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Verify review capture modes
@@ -813,7 +813,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run current-branch signed-in claim and host regressions
@@ -889,7 +889,7 @@ jobs:
         if: needs.visual-selection.outputs.media == 'true'
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
           sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils
           pnpm --filter web exec playwright install --with-deps firefox
 
@@ -1031,7 +1031,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run public route assertions and selected captures
@@ -1165,7 +1165,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Compare public route screenshots to baselines
@@ -1256,7 +1256,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run Storybook assertions and selected captures
@@ -1335,7 +1335,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Compare Storybook component screenshots to baselines
@@ -1408,7 +1408,7 @@ jobs:
       - name: Install native browser prerequisites
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes ffmpeg
           pnpm --filter web exec playwright install --with-deps chromium

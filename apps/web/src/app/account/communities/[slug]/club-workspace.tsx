@@ -76,7 +76,7 @@ export function ClubWorkspaceView({
     data.actor.kind === "owner",
     data.actor.permissions,
     data.readableCategories,
-    data.eventConnectorsEnabled ?? false,
+    Boolean(data.eventConnectorsEnabled || data.worldDisplaysEnabled),
   );
   return (
     <WorkspaceContext.Provider value={data}>
