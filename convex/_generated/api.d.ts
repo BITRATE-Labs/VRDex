@@ -172,6 +172,7 @@ import type * as _vrcdnOutputAccounts from "../_vrcdnOutputAccounts.js";
 import type * as _vrchatCalendarConnector from "../_vrchatCalendarConnector.js";
 import type * as _vrchatIdentity from "../_vrchatIdentity.js";
 import type * as _vrclinkingSecretRef from "../_vrclinkingSecretRef.js";
+import type * as _worldDisplayModel from "../_worldDisplayModel.js";
 import type * as _worldEvents from "../_worldEvents.js";
 import type * as _worldIds from "../_worldIds.js";
 import type * as _worldPublic from "../_worldPublic.js";
@@ -287,6 +288,7 @@ import type * as temporalParsingActions from "../temporalParsingActions.js";
 import type * as users from "../users.js";
 import type * as vrchatCalendarConnector from "../vrchatCalendarConnector.js";
 import type * as vrclinkingCredentials from "../vrclinkingCredentials.js";
+import type * as worldDisplays from "../worldDisplays.js";
 import type * as worlds from "../worlds.js";
 
 import type {
@@ -460,6 +462,7 @@ declare const fullApi: ApiFromModules<{
   _vrchatCalendarConnector: typeof _vrchatCalendarConnector;
   _vrchatIdentity: typeof _vrchatIdentity;
   _vrclinkingSecretRef: typeof _vrclinkingSecretRef;
+  _worldDisplayModel: typeof _worldDisplayModel;
   _worldEvents: typeof _worldEvents;
   _worldIds: typeof _worldIds;
   _worldPublic: typeof _worldPublic;
@@ -575,6 +578,7 @@ declare const fullApi: ApiFromModules<{
   users: typeof users;
   vrchatCalendarConnector: typeof vrchatCalendarConnector;
   vrclinkingCredentials: typeof vrclinkingCredentials;
+  worldDisplays: typeof worldDisplays;
   worlds: typeof worlds;
 }>;
 

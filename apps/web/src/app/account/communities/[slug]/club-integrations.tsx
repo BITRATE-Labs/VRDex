@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import { GoogleCalendarConnect } from "./club-google-calendar";
 import { VrchatCalendarConnect } from "./club-vrchat-calendar";
 import { ClubAccessNotice, useClubWorkspace } from "./club-workspace";
+import { WorldDisplays } from "./world-displays";
 import { DiscordBoardConnect } from "./discord-board-connect";
 import { DiscordConnect } from "./discord-connect";
 import { DiscordScheduledEventsConnect } from "./discord-scheduled-events-connect";
@@ -218,6 +219,12 @@ function ConnectedIntegrations({ communityProfileId, communitySlug }: { communit
   );
 }
 
+function ConnectedWorldDisplays({ communityProfileId }: { communityProfileId: Id<"profiles"> }) {
+  const channels = useQuery(api.worldDisplays.forCommunity, { communityProfileId });
+  const save = useMutation(api.worldDisplays.save);
+  return channels ? <WorldDisplays channels={channels} onSave={save} /> : null;
+}
+
 export function ClubIntegrations() {
   const data = useClubWorkspace();
   if (
@@ -225,6 +232,13 @@ export function ClubIntegrations() {
     !data.actor.permissions.includes("manage_integrations")
   )
     return <ClubAccessNotice />;
-  if (!data.eventConnectorsEnabled) return <ClubAccessNotice />;
-  return <ConnectedIntegrations communityProfileId={data.community._id} communitySlug={data.community.slug} />;
+  if (!data.worldDisplaysEnabled && !data.eventConnectorsEnabled) return <ClubAccessNotice />;
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-6 [overflow-wrap:anywhere]">
+      {data.eventConnectorsEnabled
+        ? <ConnectedIntegrations communityProfileId={data.community._id} communitySlug={data.community.slug} />
+        : <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Integrations</h1>}
+      {data.worldDisplaysEnabled ? <ConnectedWorldDisplays communityProfileId={data.community._id} /> : null}
+    </div>
+  );
 }

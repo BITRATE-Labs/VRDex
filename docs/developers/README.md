@@ -34,6 +34,7 @@ Audience:
 - [Public API posture](./public-api.md)
 - [API authentication](./api-auth.md)
 - [VRDex Time API](./time-api.md)
+- [World displays](./world-displays.md)
 - [OAuth applications](./oauth-apps.md)
 - [API and MCP rate limits](./api-rate-limits.md)
 - [Self-hosting and IaC](./self-hosting-and-iac.md)
@@ -49,6 +50,7 @@ Files:
 - `docs/developers/opencode-skill-adapter.md`
 - `docs/developers/public-api.md`
 - `docs/developers/api-auth.md`
+- `docs/developers/world-displays.md`
 - `docs/developers/oauth-apps.md`
 - `docs/developers/api-rate-limits.md`
 - `docs/developers/self-hosting-and-iac.md`

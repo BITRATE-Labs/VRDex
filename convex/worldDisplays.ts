@@ -1,0 +1,185 @@
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
+import { requireClubPermission, resolveBrowserClubAuthority } from "./_clubAccess";
+import { getDisplayLineup, getPublishedCommunity } from "./_eventPublic";
+import { dateOnlyEventsEnabled, eventSortEndAt } from "./_eventSchedule";
+import { artworkGrant, print, printCount, slotCount } from "./_worldDisplayModel";
+
+type Channel = Doc<"worldDisplayConnections">;
+type Grant = Channel["grants"][number];
+
+async function manager(ctx: QueryCtx, communityProfileId: Id<"profiles">) {
+  const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, communityProfileId);
+  requireClubPermission(actor, "manage_integrations");
+  if (!actor.subject) throw new Error("Signed-in user required");
+  return { subject: actor.subject, adminModeActivationId };
+}
+
+async function channels(db: DatabaseReader, display: string) {
+  return db.query("worldDisplayConnections").withIndex("by_display_slot", q =>
+    q.eq("display", display)).take(slotCount);
+}
+
+async function publicPoster(db: DatabaseReader, communityProfileId: Id<"profiles">, grant: Grant) {
+  const art = await db.get(grant.artworkId);
+  if (!art?.eventId || !art.storageKey || art.state !== "published" || art.sha256 !== grant.sha256) return null;
+  const event = await db.get(art.eventId);
+  const path = `/api/v0/events/${art.eventId}/artwork/${art._id}`;
+  if (!event || event.communityProfileId !== communityProfileId || event.publicationState !== "published" ||
+      event.moderationRemovedAt !== undefined || event.eventStatus !== "scheduled" ||
+      event.posterImageUrl !== path) return null;
+  return { ...grant, eventId: art.eventId, title: event.title, path };
+}
+
+// Only the venue operator can provision channels and authorize a specific
+// version of a poster. No browser action can create or transfer these grants.
+export const configure = internalMutation({
+  args: {
+    display: v.string(), name: v.string(), slot: v.number(), code: v.string(),
+    communityProfileId: v.id("profiles"), expectedCommunitySlug: v.string(), enabled: v.boolean(),
+    mirrorApproved: v.boolean(), grants: v.array(artworkGrant),
+    initialLineups: v.boolean(), expectedVersion: v.number(),
+  },
+  handler: async ({ db }, args) => {
+    const { display, name, slot, code, communityProfileId, enabled, grants, mirrorApproved } = args;
+    if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(display) || !/^[A-Z0-9]{4,10}$/.test(code) ||
+        !name.trim() || name.length > 64 || !Number.isInteger(slot) || slot < 1 || slot > slotCount ||
+        grants.length > 48 || new Set(grants.map(g => g.artworkId)).size !== grants.length)
+      throw new Error("Invalid display configuration");
+    const records = await channels(db, display);
+    const old = records.find(row => row.slot === slot);
+    if ((old && (old.code !== code || old.communityProfileId !== communityProfileId)) ||
+        records.some(row => row.slot !== slot && (row.code === code || row.communityProfileId === communityProfileId)))
+      throw new Error("Display channel is reserved");
+    if ((old?.version ?? 0) !== args.expectedVersion) throw new Error("Display changed");
+    if (enabled && (await getPublishedCommunity(db, args))?.slug !== args.expectedCommunitySlug)
+      throw new Error("Public community required");
+    if (!enabled && (!old || grants.length || mirrorApproved)) throw new Error("Revoke all grants when disconnecting");
+    for (const g of grants) {
+      if (!/^[a-f0-9]{64}$/.test(g.sha256) || !Number.isSafeInteger(g.width) || !Number.isSafeInteger(g.height) ||
+          g.width < 1 || g.height < 1 || g.width * g.height > 50_000_000 ||
+          !await publicPoster(db, communityProfileId, g)) throw new Error("Unavailable poster");
+    }
+    const version = args.expectedVersion + 1;
+    const state = {
+      display, name, slot, code, communityProfileId, enabled, mirrorApproved, grants, version,
+      lineups: enabled && (old?.lineups ?? args.initialLineups),
+      prints: old ? old.prints.map(id => grants.some(g => g.artworkId === id &&
+        old.grants.some(prior => prior.artworkId === id && prior.sha256 === g.sha256)) ? id : null)
+        : Array<Id<"eventPosterArtwork"> | null>(printCount).fill(null),
+      updatedAt: Date.now(),
+    };
+    if (old) await db.replace(old._id, state);
+    else await db.insert("worldDisplayConnections", state);
+    return { display, slot, version };
+  },
+});
+
+async function editorState(db: DatabaseReader, channel: Channel) {
+  const grants = await getPublishedCommunity(db, channel) ? channel.grants : [];
+  const assets = (await Promise.all(grants.map(g => publicPoster(db, channel.communityProfileId, g))))
+    .flatMap(p => p ? [{ id: p.artworkId, title: p.title, url: p.path }] : []);
+  return {
+    id: channel._id, version: channel.version, name: channel.name, code: channel.code,
+    lineups: channel.lineups, mirrorApproved: channel.mirrorApproved, assets,
+    prints: channel.prints.map(id => assets.some(p => p.id === id) ? id : null),
+  };
+}
+
+export const forCommunity = query({
+  args: { communityProfileId: v.id("profiles") },
+  handler: async (ctx, { communityProfileId }) => {
+    await manager(ctx, communityProfileId);
+    const rows = await ctx.db.query("worldDisplayConnections")
+      .withIndex("by_community_enabled", q => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
+      .take(16);
+    return Promise.all(rows.map(row => editorState(ctx.db, row)));
+  },
+});
+
+export const save = mutation({
+  args: {
+    channelId: v.id("worldDisplayConnections"), expectedVersion: v.number(),
+    lineups: v.boolean(), prints: v.array(print),
+  },
+  handler: async (ctx, args) => {
+    const channel = await ctx.db.get(args.channelId);
+    if (!channel?.enabled) throw new Error("Connection unavailable");
+    const actor = await manager(ctx, channel.communityProfileId);
+    if (channel.version !== args.expectedVersion) return { saved: false as const };
+    if (args.prints.length !== printCount) throw new Error("Invalid print count");
+    const published = await getPublishedCommunity(ctx.db, channel);
+    if (!published && (args.lineups || args.prints.some(Boolean))) throw new Error("Community unavailable");
+    for (const id of new Set(args.prints)) {
+      if (!id) continue;
+      const grant = channel.grants.find(g => g.artworkId === id);
+      if (!grant || !await publicPoster(ctx.db, channel.communityProfileId, grant)) throw new Error("Unavailable poster");
+    }
+    const version = channel.version + 1;
+    const now = Date.now();
+    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, version, updatedAt: now });
+    await ctx.db.insert("communityActionLog", {
+      communityProfileId: channel.communityProfileId, actorSubject: actor.subject,
+      action: "world_display_updated", createdAt: now,
+      details: { targetId: channel._id, version: String(version), adminModeActivationId: actor.adminModeActivationId ?? null },
+    });
+    return { saved: true as const, version };
+  },
+});
+
+async function publicPrograms(db: DatabaseReader, communityProfileId: Id<"profiles">) {
+  const now = Date.now();
+  const byDate = dateOnlyEventsEnabled();
+  const index = byDate ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt";
+  const field = byDate ? "sortAt" : "startAt";
+  const [started, future] = await Promise.all([
+    db.query("events").withIndex(index, q => q.eq("communityProfileId", communityProfileId)
+      .eq("publicationState", "published").eq("eventStatus", "scheduled").lt(field, now)).order("desc").take(16),
+    db.query("events").withIndex(index, q => q.eq("communityProfileId", communityProfileId)
+      .eq("publicationState", "published").eq("eventStatus", "scheduled").gte(field, now)).take(32),
+  ]);
+  const available = (event: Doc<"events">) => event.moderationRemovedAt === undefined && !!event.slug &&
+    (event.scheduleKind === "date_only" ? byDate && !!event.eventDate && event.sortAt !== undefined :
+      event.startAt !== undefined);
+  const visibleStarted = started.filter(available);
+  const active = visibleStarted.filter(event => eventSortEndAt(event) >= now);
+  const recent = visibleStarted.filter(event => eventSortEndAt(event) < now).slice(0, 3);
+  const visible = [...active, ...future.filter(available), ...recent];
+  const events = await Promise.all(visible.slice(0, 32).map(e => getDisplayLineup(db, e)));
+  // Never present a truncated lineup as complete.
+  return events.flatMap(e => e && e.lineup.length <= 64 ? [e] : []);
+}
+
+// Keep each club's work bounded in a separate transaction. Every channel read
+// checks its current grant, even when the caller already has a directory.
+export const publicSlots = query({
+  args: { display: v.string(), mirror: v.boolean() },
+  handler: async ({ db }, { display, mirror }) => {
+    const rows = await channels(db, display);
+    return rows.length ? rows.filter(row => row.enabled && (!mirror || row.mirrorApproved)).map(row => row.slot) : null;
+  },
+});
+
+export const publicChannel = query({
+  args: { display: v.string(), slot: v.number(), mirror: v.boolean() },
+  handler: async ({ db }, { display, slot, mirror }) => {
+    const row = await db.query("worldDisplayConnections")
+      .withIndex("by_display_slot", q => q.eq("display", display).eq("slot", slot)).unique();
+    if (!row?.enabled || (mirror && !row.mirrorApproved)) return null;
+    const club = await getPublishedCommunity(db, row);
+    if (!club) return null;
+    const events = row.lineups ? await publicPrograms(db, club._id) : [];
+    // Mirror rights for artwork are intentionally separate. None are granted.
+    const prints = await Promise.all(row.prints.map(async id => {
+      if (!id || mirror) return null;
+      const grant = row.grants.find(g => g.artworkId === id);
+      if (!grant) return null;
+      const poster = await publicPoster(db, club._id, grant);
+      if (!poster) return null;
+      return { ...grant, eventId: poster.eventId };
+    }));
+    if (!events.length && !prints.some(Boolean)) return null;
+    return { code: row.code, name: club.displayName, slot, communitySlug: club.slug, events, prints };
+  },
+});
