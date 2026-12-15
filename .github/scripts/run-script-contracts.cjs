@@ -40,6 +40,6 @@ if (image > 0) selected.unshift(...selected.splice(image, 1));
 process.exitCode = 1;
 const results = run({ files: selected, concurrency: true, execArgv: ["--import", "tsx"] });
 results.on("test:summary", ({ file, success, counts }) => {
-  if (file === undefined && success && counts.tests > 0) process.exitCode = 0;
+  if (file === undefined) process.exitCode = success && counts.tests > 0 ? 0 : 1;
 });
 results.compose(spec).pipe(process.stdout);

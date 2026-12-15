@@ -337,8 +337,10 @@ test("script scheduling keeps coverage, reports actual omissions and propagates 
   const preload = join(directory, "probe.cjs");
   const output = join(directory, "output");
   const fixture = join(directory, "fixture.cjs");
+  const passing = join(directory, "passing.cjs");
   const plan = join(directory, "plan.json");
   try {
+    writeFileSync(passing, 'require("node:test")("passing neighbor", () => {});');
     writeFileSync(fixture, `require("node:test")("runner proof", () => {
       if (process.env.PROBE_FAIL) throw new Error("expected failure");
     });`);
@@ -349,17 +351,22 @@ if (process.env.PROBE_MISSING) {
   fs.globSync = (...args) => glob(...args).filter(file =>
     file.replaceAll("\\", "/") !== "tests/scripts/restream-image.test.mjs");
 }
-// Exercise Node's real summary and exit handling with a tiny dependency-free file.
+// Exercise the real runner on a mix of passing and failing files.
 const runner = require("node:test");
 const run = runner.run;
 runner.run = options => {
   fs.writeFileSync(process.env.PROBE_PLAN, JSON.stringify(options));
-  return run({ ...options, files: [process.env.PROBE_FIXTURE], execArgv: [] });
+  const files = [process.env.PROBE_PASSING, process.env.PROBE_FIXTURE];
+  const results = run({ ...options, files, execArgv: [] });
+  // An earlier success with no file must not mask the real failing aggregate.
+  if (process.env.PROBE_EARLY_SUCCESS) process.nextTick(() =>
+    results.emit("test:summary", { success: true, counts: { tests: 1 } }));
+  return results;
 };
 `);
     const run = extra => spawnSync(process.execPath, ["--require", preload, ".github/scripts/run-script-contracts.cjs"], {
       encoding: "utf8",
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PROBE_PLAN: plan, PROBE_FIXTURE: fixture,
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PROBE_PLAN: plan, PROBE_FIXTURE: fixture, PROBE_PASSING: passing,
         GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
         LUNA_SKIPS: '",scripts-playback-media,"', ...extra },
     });
@@ -386,10 +393,16 @@ runner.run = options => {
 
     const failure = run({ PROBE_FAIL: "1", SCRIPT_AREAS: "[]" });
     assert.equal(failure.status, 1);
+    assert.match(failure.stdout, /passing neighbor/);
     assert.match(failure.stdout, /expected failure/);
     const full = JSON.parse(readFileSync(plan, "utf8")).files;
     assert.equal(full[0], selected[0]);
     assert.deepEqual(full.sort(), [...selected, ...omitted].sort());
+
+    const mixed = run({ PROBE_FAIL: "1", PROBE_EARLY_SUCCESS: "1" });
+    assert.match(mixed.stdout, /passing neighbor/);
+    assert.match(mixed.stdout, /expected failure/);
+    assert.equal(mixed.status, 1, "the final failed summary must win");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
