@@ -80,6 +80,82 @@ it("reads updated public sets at fixed addresses, handles conditional requests a
   }
 });
 
+it("refreshes cached public event windows each minute on both origins without any edits", async t => {
+  let now = Date.UTC(2030, 0, 1);
+  t.mock.method(Date, "now", () => now);
+  const { f, fetch, source } = await setup();
+  await f.approve();
+  const query = source.channel;
+  const cached = new Map<string, ReturnType<typeof query>>();
+  source.channel = args => {
+    const key = JSON.stringify(args);
+    if (!cached.has(key)) cached.set(key, query(args));
+    return cached.get(key)!;
+  };
+  async function read(prefix: string) {
+    const directory = WorldDisplayDirectorySchema.parse(await (await fetch(prefix + "display.json")).json());
+    const group = directory.groups[0];
+    assert.ok(group.lineup);
+    const response = await fetch(prefix + filename(group.lineup.bank));
+    const file = WorldDisplayLineupSchema.parse(await response.json());
+    assert.equal(file.displayRevision, group.lineup.revision);
+    return { art: group.revision, schedule: file.displayRevision, order: file.events.map(e => e.slug) };
+  }
+  const first = await read("");
+  assert.deepEqual(first.order, ["firstnight", "dawn"]);
+  assert.deepEqual(await read("pages/"), first);
+  assert.equal(cached.size, 3);
+  now += 59_999;
+  assert.deepEqual(await read(""), first);
+  assert.deepEqual(await read("pages/"), first);
+  assert.equal(cached.size, 3);
+  now++;
+  assert.deepEqual(await read(""), first);
+  assert.deepEqual(await read("pages/"), first);
+  assert.equal(cached.size, 6);
+  now += 3 * 3_600_000;
+  const after = await read("");
+  assert.deepEqual(after.order, ["dawn", "firstnight"]);
+  assert.deepEqual(await read("pages/"), after);
+  assert.equal(after.art, first.art);
+  assert.notEqual(after.schedule, first.schedule);
+  await assert.rejects(query({ display, mirror: false, slot: 1, scheduleMinute: 0 }), /Invalid schedule minute/);
+});
+
+it("shares only overlapping directory work and rechecks after failure or withdrawal", async t => {
+  t.mock.method(Date, "now", () => Date.UTC(2030, 0, 1));
+  const { source, f, fetch } = await setup();
+  await f.approve();
+  source.pendingDirectories = new Map();
+  const channel = source.channel;
+  let reads = 0;
+  source.channel = args => { reads++; return channel(args); };
+  const polls = Array.from({ length: 40 }, () => fetch("display.json"));
+  const responses = await Promise.all([...polls, fetch("pages/display.json")]);
+  assert.equal(reads, 2);
+  assert.equal(source.pendingDirectories.size, 0);
+  const etag = responses[0].headers.get("etag")!;
+  assert.ok(responses.every(r => r.status === 200 && r.headers.get("etag") === etag));
+  assert.equal(responses[0].headers.has("x-vrdex-public-mirror"), false);
+  assert.equal(responses[40].headers.get("x-vrdex-public-mirror"), "approved");
+  const conditional = { headers: { "If-None-Match": etag } };
+  const [match, full] = await Promise.all([fetch("display.json", conditional), fetch("display.json")]);
+  assert.deepEqual([reads, match.status, full.status], [3, 304, 200]);
+  source.channel = async () => { throw new Error("Transient outage"); };
+  assert.equal((await fetch("display.json", conditional)).status, 503);
+  assert.equal(source.pendingDirectories.size, 0);
+  source.channel = channel;
+  const [c] = await f.edit();
+  await f.as("owner").mutation(api.worldDisplays.save, {
+    channelId: c.id, prints: c.prints, expectedVersion: c.version, lineups: false, shareOnPages: false,
+  });
+  for (const prefix of ["", "pages/"]) {
+    const empty = await fetch(prefix + "display.json", conditional);
+    assert.equal(empty.status, 200);
+    assert.deepEqual((await empty.json()).groups, []);
+  }
+});
+
 it("serves only the assigned bytes, verifies UVs and rechecks publication before sending a rendered image", async () => {
   const { f, store, source, fetch } = await setup();
   const bytes = await sharp({ create: { width: 99, height: 160, channels: 3, background: "#ef476f" } }).webp().toBuffer();
@@ -172,6 +248,22 @@ it("keeps long Unicode club names in the directory without splitting characters 
     const [group] = WorldDisplayDirectorySchema.parse(JSON.parse(files.get("display.json")!.toString())).groups;
     assert.equal(group.name, expected);
     assert.ok(group.lineup && files.has(filename(group.lineup.bank)));
+  }
+});
+
+it("keeps every public event when the club name needs cleanup or exceeds the lineup limit", async () => {
+  const { f, fetch } = await setup();
+  await f.approve();
+  const name = "Club\tNight\n" + "A".repeat(148) + "🌙";
+  await f.t.run(ctx => ctx.db.patch(f.communityProfileId, { displayName: name }));
+  for (const prefix of ["", "pages/"]) {
+    const { groups: [group] } = WorldDisplayDirectorySchema.parse(await (await fetch(prefix + "display.json")).json());
+    assert.equal(group.name, "Club Night " + "A".repeat(37));
+    assert.ok(group.lineup);
+    const file = await fetch(prefix + filename(group.lineup.bank));
+    const { events } = WorldDisplayLineupSchema.parse(await file.json());
+    assert.deepEqual(events.map(e => e.id), [f.eventId, f.laterId]);
+    for (const event of events) assert.equal(event.communityName, "Club Night " + "A".repeat(148));
   }
 });
 

@@ -16,7 +16,7 @@ const safeId = (v: string) => /^[A-Za-z0-9_-]{1,128}$/.test(v);
 function program(e: Program, slug: string) {
   if (e.communitySlug !== slug) return null;
   const result = WorldDisplayEventSchema.safeParse({
-    id: e.id, slug: e.slug, communitySlug: slug, communityName: e.communityName, title: e.title, status: e.status,
+    id: e.id, slug: e.slug, communitySlug: slug, communityName: groupName(e.communityName, 160), title: e.title, status: e.status,
     scheduleKind: e.scheduleKind,
     ...(e.scheduleKind === "timed" ? { startAt: e.startAt, endAt: e.endAt } : { eventDate: e.eventDate }),
     lineup: e.lineup.map(({ displayLabel, position, startAt, endAt }) => ({ displayLabel, position, startAt, endAt })),
@@ -30,12 +30,11 @@ const bankFor = (slot: number, rev: string) => 2 * slot - 1 + parseInt(rev[0], 1
 const filename = (kind: string, bank: number) =>
   kind + "-" + String(bank).padStart(2, "0") + (kind === "lineup" ? ".json" : ".png");
 
-// The directory and Udon both allow 48 UTF-16 units. Keep whole characters
-// at the boundary, even when the public name contains supplementary symbols.
-function groupName(raw: string) {
+// Both Udon labels have UTF-16 limits. Keep whole characters at each boundary.
+function groupName(raw: string, maxUnits: number) {
   let name = "";
   for (const character of raw.replace(/[<>\p{Cc}]/gu, " ").trim()) {
-    if (name.length + character.length > 48) break;
+    if (name.length + character.length > maxUnits) break;
     name += character;
   }
   return name.trimEnd();
@@ -106,7 +105,7 @@ export function release(display: string, channels: Channel[], mirror: boolean) {
     const { slot, code, communitySlug } = c;
     if (!safeId(communitySlug) || !/^[A-Z0-9]{4,10}$/.test(code) || !Number.isInteger(slot) ||
         slot < 1 || slot > 8 || groups.some(g => g.code === code || g.slot === slot)) continue;
-    const name = groupName(c.name);
+    const name = groupName(c.name, 48);
     if (!name) continue;
     const lineup = lineupFile(display, c);
     const posters = mirror ? [] : c.prints;

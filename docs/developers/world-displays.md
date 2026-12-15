@@ -42,6 +42,9 @@ the corresponding lineup file. Before painting it, check `version`, `display`,
 - The `events` array contains up to 32 scheduled public events. VRDex considers
   the 16 most recently started and 32 next listings, with active entries first,
   then upcoming entries, then up to three recent ones for manual selection.
+  Time alone can move the selection window each minute. Each event includes
+  the club name (up to 160 UTF-16 units). Both name fields replace control
+  characters and angle brackets with spaces and keep whole Unicode characters.
   The file ends at a complete event within 256 KiB.
 - Use `id` to remember a selection through title or set changes. Clear a removed
   selection. For Auto, use a current or upcoming timed event. An archive is
@@ -60,7 +63,11 @@ derived from the current approved sources, layout and renderer version.
 A matching `If-None-Match` returns 304. The server checks the current connection
 and poster grants before reusing an image validator. An unchanged gallery
 requires no image downloads or rendering. Direct file reads query only the
-owning club. A directory or Pages release still checks all eligible clubs. An existing display with no available material returns 200 with an empty
+owning club. A directory or Pages release still checks all eligible clubs.
+Overlapping requests for the same directory can share a lookup on one server.
+The next request after it finishes checks again, including after a withdrawal.
+
+An existing display with no available material returns 200 with an empty
 group list. An unknown display or a missing file returns 404. Clear withdrawn
 material. Retry a 503, or respect `Retry-After` on a 429.
 

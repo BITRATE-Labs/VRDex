@@ -2,11 +2,33 @@ import { worldDisplayKeyPattern } from "@vrdex/api-contracts";
 import { release, sha256, type Channel } from "./release";
 import { render, type ReadPoster } from "./render";
 
+type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
+export type DirectoryReads = Map<string, Promise<ReturnType<typeof release> | null>>;
 type Source = {
+  pendingDirectories?: DirectoryReads;
   slots: (args: { display: string; mirror: boolean }) => Promise<number[] | null>;
-  channel: (args: { display: string; slot: number; mirror: boolean; part?: "artwork" | "lineup" }) => Promise<Channel | null>;
+  channel: (args: { display: string; slot: number; mirror: boolean; part?: "artwork" | "lineup";
+    scheduleMinute?: number }) => Promise<Channel | null>;
   read: ReadPoster;
 };
+
+async function readDirectory(source: Source, args: DirectoryArgs) {
+  const { display, mirror, scheduleMinute } = args;
+  const key = [display, mirror, scheduleMinute].join(":");
+  const pending = source.pendingDirectories;
+  const existing = pending?.get(key);
+  if (existing) return existing;
+  // Combine concurrent anonymous polls, never retain a completed response
+  // across a possible edit, moderation change or withdrawal.
+  const read = (async () => {
+    const slots = await source.slots({ display, mirror });
+    if (!slots) return null;
+    const channels = await Promise.all(slots.map(slot => source.channel({ ...args, slot })));
+    return release(display, channels.filter((c): c is Channel => c !== null), mirror);
+  })().finally(() => pending?.delete(key));
+  pending?.set(key, read);
+  return read;
+}
 
 function unavailable(status: number) {
   return new Response(null, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -23,14 +45,15 @@ export async function serveDisplay(request: Request, display: string, path: stri
   const args = { display, mirror };
   try {
     // Only a directory or the common Pages digest needs every club.
+    const schedule = { ...args, scheduleMinute: Math.floor(Date.now() / 60_000) };
     const bank = image?.[1] ?? lineup?.[1];
     const single = !mirror && bank ? {
-      ...args, slot: Math.ceil(Number(bank) / 2), part: image ? "artwork" as const : "lineup" as const,
+      ...(image ? args : schedule), slot: Math.ceil(Number(bank) / 2), part: image ? "artwork" as const : "lineup" as const,
     } : null;
-    const slots = single ? [single.slot] : await source.slots(args);
-    if (!slots) return unavailable(404);
-    const channels = await Promise.all(slots.map(slot => source.channel(single ?? { ...args, slot })));
-    const { files, digest } = release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    const channel = single ? await source.channel(single) : null;
+    const result = single ? (channel && release(display, [channel], false)) : await readDirectory(source, schedule);
+    if (!result) return unavailable(404);
+    const { files, digest } = result;
     const file = files.get(name);
     if (!file) return unavailable(404);
     // A PNG can be encoded differently from identical approved inputs. A weak

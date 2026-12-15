@@ -134,8 +134,14 @@ export const save = mutation({
   },
 });
 
-async function publicPrograms(db: DatabaseReader, communityProfileId: Id<"profiles">) {
-  const now = Date.now();
+async function publicPrograms(db: DatabaseReader, communityProfileId: Id<"profiles">, scheduleMinute?: number) {
+  // The route changes the Convex query key once per minute, even in a quiet
+  // club. Allow clock skew at the boundary, never a caller-selected archive.
+  const current = Math.floor(Date.now() / 60_000);
+  const minute = scheduleMinute ?? current;
+  if (!Number.isSafeInteger(minute) || Math.abs(minute - current) > 1)
+    throw new Error("Invalid schedule minute");
+  const now = minute * 60_000;
   const byDate = dateOnlyEventsEnabled();
   const index = byDate ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt";
   const field = byDate ? "sortAt" : "startAt";
@@ -171,14 +177,15 @@ export const publicChannel = query({
   args: {
     display: v.string(), slot: v.number(), mirror: v.boolean(),
     part: v.optional(v.union(v.literal("artwork"), v.literal("lineup"))),
+    scheduleMinute: v.optional(v.number()),
   },
-  handler: async ({ db }, { display, slot, mirror, part }) => {
+  handler: async ({ db }, { display, slot, mirror, part, scheduleMinute }) => {
     const row = await db.query("worldDisplayConnections")
       .withIndex("by_display_slot", q => q.eq("display", display).eq("slot", slot)).unique();
     if (!row?.enabled || (mirror && (!row.mirrorApproved || !row.shareOnPages))) return null;
     const club = await getPublishedCommunity(db, row);
     if (!club) return null;
-    const events = row.lineups && part !== "artwork" ? await publicPrograms(db, club._id) : [];
+    const events = row.lineups && part !== "artwork" ? await publicPrograms(db, club._id, scheduleMinute) : [];
     // Mirror rights for artwork are intentionally separate. None are granted.
     const prints = await Promise.all(row.prints.map(async id => {
       if (!id || mirror || part === "lineup") return null;
