@@ -83,8 +83,7 @@ sudo() {
   case "$1" in
     timeout)
       echo "timeout $4"
-      if [[ "$4" == 35s && "$scenario" != cached && "$scenario" != probe ]]; then return 124; fi
-      if [[ "$4" == 55s && "$scenario" != refreshed ]]; then return 124; fi
+      if [[ "$4" == 60s && "$scenario" == fallback ]]; then return 124; fi
       if [[ "$scenario" == failed ]]; then return 124; fi
       shift 4
       "$@"
@@ -101,22 +100,22 @@ ${script}`;
   return result.stdout;
 }
 
-test('FFmpeg skips only when both binaries work and tries local indexes before a refresh', async () => {
+test('FFmpeg checks both binaries before using the bounded MIT and Ubuntu downloads', async () => {
   assert.equal(await runSetup('warm'), '');
-  for (const scenario of ['cached', 'probe', 'refreshed', 'fallback']) {
+  for (const scenario of ['probe', 'cold', 'fallback']) {
     const log = await runSetup(scenario);
-    assert.match(log, /^timeout 35s/);
+    assert.match(log, /configure-ubuntu-mirror\.mjs\ntimeout 60s\n/);
     assert.match(log, /install --download-only --no-install-recommends --yes ffmpeg/);
     assert.match(log, /install apt-get install --no-download --no-install-recommends --yes ffmpeg\nffmpeg\nffprobe/);
-    assert.equal(log.includes('configure-ubuntu-mirror.mjs'), ['refreshed', 'fallback'].includes(scenario));
-    assert.equal(log.includes(' update'), ['refreshed', 'fallback'].includes(scenario));
+    assert.ok(log.includes(' update'));
+    assert.equal(log.includes('timeout 190s'), scenario === 'fallback');
     assert.equal(log.includes('--fallback'), scenario === 'fallback');
   }
 });
 
 test('a failed Ubuntu retry cannot reach installation', async () => {
   const log = await runSetup('failed');
-  assert.match(log, /timeout 55s[\s\S]*--fallback\ntimeout 165s/);
+  assert.match(log, /timeout 60s[\s\S]*--fallback\ntimeout 190s/);
   assert.doesNotMatch(log, /--no-download/);
 });
 
@@ -125,6 +124,6 @@ test('package errors identify the failed phase and stop before installation', as
   assert.match(index, /package index refresh failed \(exit 100\)/);
   assert.doesNotMatch(index, /--download-only|--no-download/);
   const download = await runSetup('download');
-  assert.match(download, /package download failed \(refresh, exit 100\)/);
+  assert.match(download, /package download failed \(exit 100\)/);
   assert.doesNotMatch(download, /--no-download/);
 });

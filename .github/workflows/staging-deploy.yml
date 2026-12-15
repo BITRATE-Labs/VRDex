@@ -368,7 +368,7 @@ jobs:
           if [[ -f .github/scripts/install-browser-deps.sh ]]; then
             bash .github/scripts/install-browser-deps.sh chromium
           else
-            sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+            sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
             pnpm --dir apps/web exec playwright install-deps chromium
           fi
       - name: Install Playwright Chromium

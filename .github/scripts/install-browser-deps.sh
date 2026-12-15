@@ -20,7 +20,7 @@ if [[ "$1" == chromium ]] && report=$("${deps[@]}" --dry-run 2>&1) && ready "$re
   exit 0
 fi
 
-sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
 
 # A print-only CLI needs the ordinary installer, not a new mirror.
 change_mirror=true
@@ -58,8 +58,8 @@ if fetch; then
   "${deps[@]}" --dry-run
 else
   if [[ "$change_mirror" == true ]]; then
-    echo "::warning::Browser prerequisites need a fresh install. Retrying with the Ubuntu fallback."
-    sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
+    echo "::warning::Browser prerequisites need a fresh install. Retrying on the MIT mirror."
+    sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser --fallback
   fi
   "${deps[@]}"
   if [[ ${#extra[@]} -gt 0 ]]; then

@@ -782,6 +782,7 @@ async function getPublicEventRecord(
     includeAssociationMediaKits?: boolean;
     includeUnpublished?: boolean;
     includeLineupPeople?: boolean;
+    lineupOnly?: boolean;
     playbackOnly?: boolean;
   } = {},
 ): Promise<PublicEventRecord | null> {
@@ -796,10 +797,10 @@ async function getPublicEventRecord(
   };
   const [community, worlds, participants, slots, media, lineupEntries] = await Promise.all([
     getPublishedCommunity(db, event),
-    options.playbackOnly ? Promise.resolve([]) : getPublicEventWorldRecords(db, event),
+    options.playbackOnly || options.lineupOnly ? Promise.resolve([]) : getPublicEventWorldRecords(db, event),
     options.playbackOnly ? Promise.resolve([]) : getPublicEventParticipantRecords(db, event, rosterOptions),
     getPublicEventSlotRecords(db, event, rosterOptions),
-    getPublicEventMediaRecord(db, event),
+    options.lineupOnly ? Promise.resolve({}) : getPublicEventMediaRecord(db, event),
     getPublicEventLineupRecords(db, event, rosterOptions),
   ]);
 
@@ -820,7 +821,7 @@ async function getPublicEventRecord(
       if (isPublicEventPerformer(person)) visibleLineupPeople.set(id, person);
     }));
   }
-  const communityMediaKit = community === undefined || options.playbackOnly
+  const communityMediaKit = community === undefined || options.playbackOnly || options.lineupOnly
     ? undefined
     : await getPublicProfileMediaKit(db, community, { surface: "discovery" });
   const communityImageUrl = options.playbackOnly
@@ -838,6 +839,27 @@ async function getPublicEventRecord(
     ...optionalField("community", community),
     ...optionalField("communityImageUrl", communityImageUrl),
     ...optionalField("communityAvatarAppearance", communityMediaKit?.avatarAppearance),
+  };
+}
+
+// Use the same confirmed slots, shared billing and participant fallbacks as the
+// public event page. No playback, media kit, world or outbound link is exported.
+export async function getDisplayLineup(db: DatabaseReader, event: Doc<"events">) {
+  if (!event.slug || event.moderationRemovedAt !== undefined || event.eventStatus !== "scheduled") return null;
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true,
+  });
+  if (!record?.community) return null;
+  const lineup = publicLineup(record).map(({ displayLabel, position, startAt, endAt }) => ({
+    displayLabel, position, ...(startAt === undefined ? {} : { startAt }), ...(endAt === undefined ? {} : { endAt }),
+  }));
+  return {
+    id: event._id, slug: event.slug, communitySlug: record.community.slug,
+    communityName: record.community.displayName, title: event.title, status: event.eventStatus,
+    ...(event.scheduleKind === "date_only"
+      ? { scheduleKind: "date_only" as const, eventDate: event.eventDate }
+      : { scheduleKind: "timed" as const, startAt: event.startAt, ...(event.endAt === undefined ? {} : { endAt: event.endAt }) }),
+    lineup,
   };
 }
 

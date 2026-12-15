@@ -8,30 +8,26 @@ fi
 # Only time out downloads. Keep package installation outside the retry loop.
 fetch() {
   sudo timeout -k 5s "$1" bash -ec '
-    if [[ "$1" == refresh ]]; then
-      apt-get -o Acquire::Languages=none update || {
-        code=$?
-        echo "::warning::FFmpeg package index refresh failed (exit $code)."
-        exit "$code"
-      }
-    fi
-    apt-get -o Acquire::Retries=1 install --download-only --no-install-recommends --yes ffmpeg || {
+    apt-get -o Acquire::Languages=none update || {
       code=$?
-      echo "::notice::FFmpeg package download failed ($1, exit $code)."
+      echo "::warning::FFmpeg package index refresh failed (exit $code)."
       exit "$code"
     }
-  ' -- "$2"
+    apt-get -o Acquire::Retries=1 install --download-only --no-install-recommends --yes ffmpeg || {
+      code=$?
+      echo "::notice::FFmpeg package download failed (exit $code)."
+      exit "$code"
+    }
+  '
 }
 
-# Allow about 90 seconds of the shortest step for offline installation,
-# including five seconds of grace for each download timeout.
-if ! fetch 35s cached; then
-  sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-  if ! fetch 55s refresh; then
-    echo "::warning::Retrying FFmpeg using the Ubuntu fallback."
-    sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
-    fetch 165s refresh
-  fi
+# Try MIT for 60s, then Ubuntu for 190s. Even after timeout grace,
+# the shorter six-minute step leaves about 100 seconds for installation.
+sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+if ! fetch 60s; then
+  echo "::warning::Retrying FFmpeg using the Ubuntu fallback."
+  sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
+  fetch 190s
 fi
 
 sudo apt-get install --no-download --no-install-recommends --yes ffmpeg

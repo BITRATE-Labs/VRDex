@@ -20,6 +20,7 @@ test('each browser job checks its own system dependencies before downloading Pla
         assert.equal(setup?.trim(), `bash ${helper} ${profile}`);
         if (['vercel-preview-deploy.yml', 'staging-deploy.yml'].includes(file)) {
           assert.ok(native.run.includes(`if [[ -f ${helper} ]]; then`), file);
+          assert.match(native.run, /configure-ubuntu-mirror\.mjs --browser\n/, file);
           assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
         }
         assert.equal(native.if, step.if, file);
@@ -89,6 +90,7 @@ test('a ready Chromium runner needs no privileged setup', async () => {
 test('downloads the reported packages before installing and retains the media tools', async () => {
   for (const [profile, extra] of [['chromium', ''], ['broadcast', 'ffmpeg '], ['firefox', '']]) {
     const output = await runInstall('cold', profile);
+    assert.match(output, /configure-ubuntu-mirror\.mjs --browser\n/);
     const packages = extra + 'fonts-noto-color-emoji libasound2t64';
     assert.ok(output.includes('--download-only ' + packages));
     assert.ok(output.includes('--no-download ' + packages));
@@ -100,7 +102,7 @@ test('downloads the reported packages before installing and retains the media to
 test('stalled transfers and unknown package lists fall back to Playwright, which must succeed', async () => {
   for (const scenario of ['stale', 'stalled', 'unknown', 'truncated', 'blocked']) {
     const output = await runInstall(scenario, 'broadcast');
-    assert.match(output, /configure-ubuntu-mirror\.mjs --fallback/);
+    assert.match(output, /configure-ubuntu-mirror\.mjs --browser\n[\s\S]*configure-ubuntu-mirror\.mjs --browser --fallback/);
     if (scenario === 'unknown') assert.match(output, /Unexpected Playwright dependency report: unexpected format/);
     assert.match(output, /ordinary --dir apps\/web exec playwright install-deps chromium/);
     assert.doesNotMatch(output, /--no-download/);
