@@ -58,7 +58,18 @@ controls use short utility labels, including `Add event`, `Link Discord`, `Revie
 
 ## Status
 
-Deployed by `infra/terraform/discord-gateway`, production only. Staging has no gateway.
+The gateway runs in production only. The December 14, 2026 deployment
+handoff records the standalone host as the owner. The ECS service was
+absent and its cluster had no tasks. Check current inventory before acting.
+
+**Production hold.** The checked-in `production.tfvars` still declares
+`enable_service = true`. An apply can recreate the retired service. BASIC
+owns the hold on managed releases and manual gateway applies while the
+host owns the session. The release workflow accepts changes to the service
+address, including creation. The hold alone does not disable the workflow.
+Verify the release setting in [operator recovery references](#operator-recovery-references).
+The ECS release and bootstrap steps below apply only to a separately
+approved managed deployment.
 
 The process relays announcement messages, scheduled event changes, and `/vrdex` commands to Convex. Media controls in the checked-in runtime are ACK/routing-only; they do not enqueue Convex commands or mutate live media.
 
@@ -74,7 +85,7 @@ The runtime entrypoint acknowledges interactions quickly and keeps provider muta
 - It does not mutate guild state.
 - It does not register commands at startup; `pnpm --filter @vrdex/discord-gateway register-commands` is the separate step that does.
 
-It runs as one Fargate task (256 CPU, 512 MiB) in cluster and service `vrdex-discord-gateway`:
+The Terraform configuration supports a single Fargate task (256 CPU, 512 MiB) in cluster and service `vrdex-discord-gateway` when enabled. The following describes that configuration only. A standalone host uses the operator recovery procedure below.
 
 - It sits in the collector's NAT-routed subnet `vrdex-group-telemetry-egress` with security group `vrdex-discord-gateway-egress` (outbound 443 only, no ingress, no public IP).
 - Logs go to `/aws/ecs/vrdex-discord-gateway`, kept for 30 days.
@@ -118,18 +129,192 @@ If a component carries an old panel revision, or the runtime cannot verify fresh
 
 Dangerous live actions such as `stop` and `fallback` are marked confirmation-gated in the routing layer and do not expose an enqueueable command until confirmation succeeds. The first implementation records the routing contract; the confirmation UI and Convex enqueue call are follow-on integration work.
 
+## Operator recovery references
+
+The gateway starts with the bot token, intake secret and Convex site URL.
+Command registration and the Convex invite link still read their own copies
+of `DISCORD_APPLICATION_ID`. Leave both copies in place.
+
+Use `scripts/discord-gateway-recovery.mjs` only for a standalone host.
+It checks offline metadata and returns references for the private operator's
+reader. It has no cloud client or launch hook. Omit `parameters` to keep all
+three Secrets Manager references. Never register the result as an ECS task
+definition, change the execution role or edit Terraform as part of recovery.
+ECS releases use the original Secrets Manager definition and do not manage
+standalone containers. Keep the ECS service off while the host is active.
+
+### Before replacing a gateway
+
+1. Record whether the gateway currently runs on a standalone host, an enabled
+   ECS service or neither. Record the current release setting, image digest,
+   site and reference versions in the private handoff. Never record values.
+2. Under the approved maintenance window, require
+   `DISCORD_GATEWAY_RELEASE_ENABLED` to be disabled. If enabled, obtain
+   approval to pause it first. Verify the effective variable and wait for
+   any queued and running releases to finish. Block manual gateway applies
+   and operator launches for the entire time a standalone gateway owns the
+   session. Name the responsible operator in the handoff. If the hold cannot
+   be confirmed or maintained, stop.
+3. Leave retired ECS services retired. If transferring from an enabled service,
+   use the approved stop procedure to scale its desired count to zero and
+   wait for all tasks to stop. That change is drift. The checked-in production
+   configuration sets the count to one, and a release or manual apply can
+   start a second gateway.
+4. Verify the rollback image and reference record before retiring a host
+   gateway. With approval for that specific container, disable automatic
+   restart, stop it and remove the stopped container. Leave images, volumes
+   and other workers intact. If ownership or removal approval is unclear,
+   stop the procedure. Collect a new, complete host inventory.
+
+Collect fresh metadata under the hold. Stop if any inventory command fails,
+returns an incomplete page or targets an uncertain account, region or host.
+Use the production release account and `us-east-1`. Verify the operator
+identity independently. The selector pins the target but cannot authenticate
+the caller. Pass a single JSON object on stdin containing only the following
+fields. The synthetic example in `tests/scripts/discord-gateway-recovery.test.mjs`
+shows the projection.
+
+| Field | Source |
+| --- | --- |
+| `account`, `region` | Independently confirmed target account string and region |
+| `handoff` | Approved production `site` (exact HTTPS origin) and `image` (full digest-qualified URI) from the independent release record. Include `parameterVersions` only when using the encrypted pair. |
+| `container` | Pinned gateway definition projected to `name`, digest-qualified `image`, `environment` (only `CONVEX_SITE_URL`) and `secrets` (name and valueFrom only) |
+| `ecs` | The exact gateway service and task evidence described below |
+| `hostGateways` | All matching containers on the verified recovery host, including stopped or restarting containers. Check both names and images. |
+| `parameters` (opt in) | Two [DescribeParameters metadata records](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_ParameterMetadata.html), each limited to `Name`, `ARN`, `Type` and `Version` |
+
+Keep the release record separate from the observed definition. Do not fill
+the handoff from the inventory under test. For encrypted recovery, take
+`handoff.parameterVersions` from the latest approved post-rotation record.
+It maps `DISCORD_BOT_TOKEN` and `DISCORD_INTAKE_SECRET` to their positive
+integer versions. Reject the pair if either differs from fresh metadata,
+including when the observed version is newer. Stop if the record is stale,
+missing or uncertain. The selector checks equality, not who made the record.
+
+Require zero host matches. Collect the complete DescribeServices response
+for the gateway, projected to `services` and `failures`. In both service states
+include these two independent checks for the same dedicated cluster.
+
+- `taskList` pairs the actual request's full `clusterArn` and explicit
+  `desiredStatus` of `RUNNING` with the empty `taskArns` returned by
+  [ListTasks](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ListTasks.html).
+  Do not limit the request to a service, family or container instance. Preserve
+  any extra filters in the evidence so the selector rejects them.
+- For `clusterReport`, project DescribeClusters to `clusters` and `failures`.
+  Require no failures and exactly one active cluster. Project that record
+  to `clusterArn`, `status`, `activeServicesCount`, `runningTasksCount` and
+  `pendingTasksCount`. Both task counts must be zero.
+
+For an **existing service**, require one active service in the cluster and one
+matching service with no failures. Keep `clusterArn`, `serviceName`, `status`,
+`desiredCount`, `runningCount` and `pendingCount`. All three service counts
+must be zero.
+
+For a **retired service**, require zero active services, an empty `services`
+list and one failure with only `arn` (the exact full service ARN) and
+`reason` (`MISSING`). Stop if the failure includes extra detail. Include
+`serviceList` with the actual request's `clusterArn` and an empty
+`serviceArns` from the complete, unfiltered ListServices response.
+
+Keep any pagination tokens or errors so the selector rejects incomplete data.
+Never substitute empty arrays for missing evidence. The selector cannot
+verify the caller's inventory or prevent a concurrent start.
+
+A failed check exits with status 1 and writes no references. The diagnostic
+names a fixed group. For `json`, check that the pipe delivered one complete
+JSON document. For `internal`, stop recovery and escalate the tool or I/O
+failure to the operator responsible for the release. Keep the inventory and
+raw errors private. For `container.name`, check that the definition is
+for the gateway. For `container.image`, verify the image and its approved
+digest. A `.fields` suffix means the projection has the wrong shape.
+Check the original, complete inventory before correcting it. Never discard
+a pagination token or error to make a check pass. For `hostGateways`, check
+for stopped and restarting containers too. Never filter out a match.
+Repeat step 4 for the approved container or keep recovery blocked.
+
+The encrypted option is available only after a separately approved provisioning
+step. The operator must confirm both `SecureString` parameters exist in the same
+account and region, the approved private reader can resolve both pinned versions,
+and rollback references are current. The ECS stack provisions neither the pair
+nor access to it. Stop if any prerequisite is unconfirmed. The selector checks
+metadata only and cannot grant access or validate a read.
+
+Use the result in memory immediately before the private operator's per-reference
+reader. In encrypted mode it selects only the two [versioned parameters](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html)
+listed below. Each reference includes the verified `arn` alongside the
+`Name:Version` selector in `valueFrom`. Before a read, the private reader
+must match its account, region and parameter path to that ARN and the
+approved target. Require the response ARN and version to match the reference
+before using the result. Stop on any mismatch or missing evidence. Keep the
+approved digest and site checks. Never send plaintext values or the whole
+task definition to the selector.
+
+```powershell
+$refs = $metadata | ConvertTo-Json -Depth 8 -Compress | node scripts/discord-gateway-recovery.mjs
+if ($LASTEXITCODE -ne 0 -or -not $refs) { throw 'Gateway recovery blocked' }
+$operatorReferences = @($refs | ConvertFrom-Json -ErrorAction Stop)
+```
+
+Hold exclusive control through startup. Abort on a failed read or changed
+inventory. Confirm one connected gateway, a fresh heartbeat and a successful
+relay. Record the active source and versions in the private recovery handoff.
+For a standalone rollback, repeat step 4 for the replacement, including
+removal of the stopped container. Repeat all checks
+without `parameters` or `handoff.parameterVersions`, using the previously
+approved handoff and pinned definition with current Secrets
+Manager references.
+
+### Close the recovery window
+
+- For a standalone deployment, leave releases disabled and keep the restriction
+  on manual gateway applies in the handoff. Transfer responsibility for that
+  hold to the operator monitoring the heartbeat and relay. The ECS task alarm
+  cannot confirm standalone health. Do not recreate a retired service.
+  Reconcile a permanent standalone deployment through a separate reviewed
+  infrastructure change that disables the managed service, preserves shared
+  resources and checks alert coverage. Keep the hold until the reviewed plan
+  and deployed inventory agree. A recovery does not authorize that apply.
+- For a **temporary transfer from ECS**, repeat step 4 for the standalone
+  gateway, including removal of the stopped container. Recheck both
+  inventories and confirm that no gateway remains.
+  Verify the pinned ECS definition still uses current Secrets Manager
+  references. With separate rollout approval, restore the original service
+  to one desired task and wait for exactly one running task. Check its new
+  connected heartbeat and a successful relay. Before restoring releases,
+  verify that the ECS task alarm is healthy and its actions are enabled.
+  If actions are off, keep the hold and obtain approval to reconcile the
+  alarm through the infrastructure change. Confirm a test notification
+  reaches the intended operator and the reviewed plan has no alarm drift.
+  Only then restore the recorded release setting and lift the apply hold.
+  If verification fails, keep releases paused. Repeat the stop and inventory
+  checks before attempting another recovery.
+
+For either outcome, record whether the pair was never created, retained or
+removed. If retained, name the owner, consumer, current versions and next
+review date in the private handoff. BASIC remains responsible for rotation.
+When the last consumer and rollback window are gone, obtain removal approval,
+retire the pair and its dedicated access, then verify absence and record
+the result. Until verified, treat both as retained.
+
 ## Environment
 
 | Name | Source | Owner | Rotation |
 | --- | --- | --- | --- |
-| `DISCORD_BOT_TOKEN` | Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Three places, below |
+| `DISCORD_BOT_TOKEN` | Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Update every active and rollback copy below |
 | `DISCORD_APPLICATION_ID` | Secrets Manager `vrdex/discord-gateway/DISCORD_APPLICATION_ID` | BASIC | Changes only when the gateway moves to another Discord application |
-| `DISCORD_INTAKE_SECRET` | Secrets Manager `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Two places, below |
+| `DISCORD_INTAKE_SECRET` | Secrets Manager `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Update every active and rollback copy below |
+| `DISCORD_BOT_TOKEN` | Optional standalone SecureString `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` | BASIC | Rotate with the bot token whenever retained |
+| `DISCORD_INTAKE_SECRET` | Optional standalone SecureString `/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | BASIC | Rotate with the intake secret whenever retained |
 | `CONVEX_SITE_URL` | Terraform variable `convex_site_url`, from GitHub variable `GROUP_TELEMETRY_CONVEX_SITE_URL` in releases | BASIC | Not a secret. Update the GitHub variable and release |
 
 Startup throws when `DISCORD_BOT_TOKEN`, `CONVEX_SITE_URL`, or `DISCORD_INTAKE_SECRET` is missing. ECS also refuses to start a task while any of the three secrets has no value.
 
-ECS injects secrets at task start, so a running task keeps its old values until it is replaced. This is how a task picks up a new secret:
+After rotation, **standalone operators** must collect fresh metadata, select
+the new versions, replace the container under the same exclusive window and
+verify a heartbeat and relay. Restarting reuses its original environment.
+
+**ECS-managed installations only** pick up a rotated secret by replacing the task.
+Use the following command only for an enabled service with no standalone gateway.
 
 ```bash
 aws ecs update-service --region us-east-1 --cluster vrdex-discord-gateway --service vrdex-discord-gateway --force-new-deployment
@@ -137,13 +322,17 @@ aws ecs update-service --region us-east-1 --cluster vrdex-discord-gateway --serv
 
 A release does not replace this step: with no image change it leaves the running task alone.
 
-**Rotate the bot token** by resetting it in the Discord developer portal, which revokes the old value at once, then writing the new value to all three holders and forcing a new deployment:
+**Rotate the bot token** by resetting it in the Discord developer portal, which revokes the old value at once. Update each retained copy before replacing the active runtime.
 
 - Secrets Manager `vrdex/discord-gateway/DISCORD_BOT_TOKEN`.
 - `DISCORD_BOT_TOKEN` in GitHub environment `discord-gateway-commands`, used by command registration.
 - Convex `DISCORD_BOT_TOKEN`, used by the Integrations page. It must be the same application's token.
+- Parameter Store `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` if retained.
 
-**Rotate `DISCORD_INTAKE_SECRET`** by writing the new value to Secrets Manager and Convex, then forcing a new deployment. The value must equal the Convex env value. Heartbeats and relays return 401 in between, and an outage longer than five minutes raises the heartbeat alert.
+**Rotate `DISCORD_INTAKE_SECRET`** in Secrets Manager, Convex and the optional
+`/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` parameter if retained. Replace
+the active runtime with the matching value. Heartbeats and relays return 401
+while the values differ. An outage longer than five minutes raises the heartbeat alert.
 
 Future media enqueue integration should add a scoped service credential. Do not store stream keys, ingest URLs, or provider credentials in Discord messages, command payloads, logs, or ordinary event records.
 
@@ -154,10 +343,12 @@ Future media enqueue integration should add a scoped service credential. Do not 
 | `vrdex/discord-gateway/DISCORD_BOT_TOKEN` | Secrets Manager | The production Convex `DISCORD_BOT_TOKEN`. Resetting it in the portal revokes every copy | Yes |
 | `vrdex/discord-gateway/DISCORD_APPLICATION_ID` | Secrets Manager | Portal, General Information page | Yes |
 | `vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | Secrets Manager | `openssl rand -base64 32` | Yes |
+| `/vrdex/discord-gateway/DISCORD_BOT_TOKEN` | Production Parameter Store | Current approved bot token, using the encrypted pair procedure below | Optional standalone recovery only |
+| `/vrdex/discord-gateway/DISCORD_INTAKE_SECRET` | Production Parameter Store | Current approved intake secret, using the same procedure | Optional standalone recovery only |
 | `DISCORD_BOT_TOKEN` | GitHub environment `discord-gateway-commands` secret | Same value as Secrets Manager | Yes, for command registration |
 | `DISCORD_APPLICATION_ID` | GitHub environment `discord-gateway-commands` secret | Same value as Secrets Manager | Yes, for command registration |
 | `AWS_DISCORD_GATEWAY_RELEASE_ROLE_ARN` | GitHub variable | `terraform output -raw discord_gateway_release_role_arn` in `infra/terraform/state-mgmt` | Yes |
-| `DISCORD_GATEWAY_RELEASE_ENABLED` | GitHub variable | `true`. Anything else skips every release | Yes |
+| `DISCORD_GATEWAY_RELEASE_ENABLED` | GitHub variable | `true` for managed releases only. Keep disabled for standalone operation | Yes |
 | `GROUP_TELEMETRY_CONVEX_SITE_URL` | GitHub variable | Production Convex HTTP actions origin. Shared with the collector release | Yes |
 | `DISCORD_INTAKE_SECRET` | Convex production | Same value as Secrets Manager | Yes |
 | `DISCORD_APPLICATION_ID` | Convex production | Same value as Secrets Manager. The Integrations page builds the bot invite from it | Yes |
@@ -183,15 +374,33 @@ With extraction off or `OPENAI_API_KEY` unset, every run fails with `extraction_
 
 A new `TERRAFORM_DISCORD_POSTER_TOKEN` reaches Vercel on the next `vercel` stack apply, and serving deployments only after the next web deploy.
 
+### Provision or recreate the optional encrypted pair
+
+BASIC owns both parameters. Require separate approval for the two names,
+the encryption key and reader access before provisioning. In the verified
+production account in `us-east-1`, use the approved private provisioning
+process to create both as standard `SecureString` parameters using the
+approved KMS key. Use the current values for the corresponding Secrets
+Manager entries. Do not generate independent replacements. Keep values out
+of shell arguments, transcripts and this tool.
+
+For rotation, update the existing pair with the same type and approved key.
+If a parameter was removed, recreate it at the exact path above and discard
+all earlier version selections. Verify the resulting metadata and the private
+reader's access before opting in. Leave the original references in place
+for rollback. Stay on the original source if the pair is incomplete.
+
 ## Alarms
 
 `vrdex-discord-gateway-missing-task` reads ECS `RunningTaskCount` with `Maximum` over five minutes, with missing data breaching.
 
 - It means no running task for a whole five-minute window. Allow up to ten minutes for it to fire.
+- **Standalone handoff, December 14, 2026.** BASIC owns the review. The retired service had no tasks and the ECS alarm was in `ALARM` with actions off. This observation covers that check only. Investigate later notifications, a change in service state or a missing heartbeat. Check the host signal, Discord heartbeat and an actual relay independently.
+- Suggested follow-up for BASIC is December 15, 2026 or before the next gateway change, whichever comes first. Record the decision and operator in the handoff. Reconcile the task alarm with service retirement in the same infrastructure review, preserving host coverage, collector alerts, the shared topic and release failure notifications.
 - A deploy's gap of a minute or two does not trip it.
 - A crash-looping task that runs at all in each window does not trip it. The heartbeat alert covers that case once the Discord session stops being ready.
 - It may fire once right after the service is first created, before metrics exist.
-- It emails alarm and recovery through SNS topic `vrdex-group-telemetry-alerts`, the collector topic subscribed to `basic@basicbit.net`.
+- When its actions are enabled it emails alarm and recovery through SNS topic `vrdex-group-telemetry-alerts`, the collector topic subscribed to `basic@basicbit.net`.
 - That topic exists only while the collector stack is enabled. Disabling the collector stack removes the topic and leaves this alarm with no action. Every plan of this stack, release plans included, then fails at the topic lookup until the topic exists again. The heartbeat email still works.
 
 `internal.discordIntake.checkHeartbeat` runs every five minutes.
@@ -210,6 +419,9 @@ All three Convex alerts use the [ops alert path](./convex-environments.md#ops-al
 
 ## Releases
 
+Check the [production hold](#status) before any release, apply or bootstrap.
+Do not run these steps while a standalone gateway owns the session.
+
 `.github/workflows/discord-gateway-release.yml` rolls the image. It runs on a push to `main` that touches `apps/discord-gateway/**` or the workflow file, and on dispatch, and only while `DISCORD_GATEWAY_RELEASE_ENABLED` is `true`. A change outside those paths, such as a lockfile bump, needs a dispatch:
 
 ```bash
@@ -219,7 +431,7 @@ gh workflow run discord-gateway-release.yml --ref main
 Each run:
 
 1. Builds and pushes the image tagged `git-` plus the commit SHA, or reuses it if already published.
-2. Saves a Terraform plan and refuses it unless it changes only `aws_ecs_task_definition.gateway` and `aws_ecs_service.gateway[0]`.
+2. Saves a Terraform plan and refuses it unless it changes only `aws_ecs_task_definition.gateway` and `aws_ecs_service.gateway[0]`. This check tests addresses only. It permits service creation. Unrelated drift can reject one plan without protecting the next.
 3. Applies that saved plan and waits for the rollout. A circuit-breaker rollback fails the job, even though ECS reports the rollout complete, because the job compares the running task definition with the one it applied.
 4. Registers slash commands in its own job after the roll, from the `discord-gateway-commands` environment, including while the service is disabled. A failed roll registers nothing.
 
