@@ -450,7 +450,10 @@ every file. New backend test files run in Typecheck Backend by default.
 The broadcast script tests share `tests/fixtures/marker-positive-program-helpers.mjs`.
 Importing another test file registers all its tests in the importing process, so
 keep shared setup in the fixture. The positive program checks run once when
-their area is selected.
+their area is selected. A change to `tests/fixtures/` alone selects the entire
+script suite. If the visual plan fails, backend media tests still run with a
+three-minute limit unless the workflow was canceled. The failed plan still
+blocks PR verification.
 
 When broad scripts run, the Node test runner starts `restream-image.test.mjs`
 first so its sequential image checks can overlap the other files. It keeps

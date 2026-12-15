@@ -240,7 +240,8 @@ jobs:
   verify-script-contracts:
     name: Verify Media and Script Contracts
     needs: [visual-selection, browser-job-plan]
-    if: ${{ !cancelled() && needs.visual-selection.result == 'success' }}
+    # Backend media tests still run if the visual plan is unavailable.
+    if: ${{ !cancelled() }}
     outputs:
       broad-scripts-result: ${{ steps.broad-contracts.outcome }}
       skipped-script-tests: ${{ steps.broad-contracts.outputs.skipped }}
@@ -275,6 +276,7 @@ jobs:
           pnpm --filter @vrdex/media-relay test
 
       - name: Run backend media tests
+        timeout-minutes: 3
         run: |
           node scripts/guard-main-worktree.mjs
           node .github/scripts/run-backend-tests.cjs media

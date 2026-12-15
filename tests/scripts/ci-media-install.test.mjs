@@ -36,13 +36,14 @@ test('backend media coverage is required even when broad scripts are waived', as
  const media = jobs['verify-script-contracts'];
  assert.equal(backend.if, undefined);
  assert.ok(backend.steps.every(step => !step.run?.includes('ffmpeg')));
- assert.equal(media.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+ assert.equal(media.if, "${{ !cancelled() }}");
  for (const [job, group] of [[backend, 'unit'], [media, 'media']]) {
   const step = job.steps.find(step => step.name === `Run backend ${group} tests`);
   assert.equal(step.if, undefined);
   assert.equal(step.run.trim(), `node scripts/guard-main-worktree.mjs\nnode .github/scripts/run-backend-tests.cjs ${group}`);
  }
  const stepIndex = name => media.steps.findIndex(step => step.name === name);
+ assert.equal(media.steps[stepIndex('Run backend media tests')]['timeout-minutes'], 3);
  assert.ok(stepIndex('Install script media test prerequisites') < stepIndex('Run backend media tests'));
  assert.ok(stepIndex('Run backend media tests') < stepIndex('Verify affected script contracts'));
 });

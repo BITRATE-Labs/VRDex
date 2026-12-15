@@ -481,7 +481,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(api.needs, "visual-selection");
     assert.equal(api.steps.find((step: { name?: string }) => step.name === "Verify web source contracts").run, "pnpm test:scripts:web");
     assert.deepEqual(broad.needs, ["visual-selection", "browser-job-plan"]);
-    assert.equal(broad.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+    assert.equal(broad.if, "${{ !cancelled() }}");
     assert.equal(broad.env.RUN_BROAD_SCRIPTS, "${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}");
     assert.equal(broad.outputs["broad-scripts-result"], "${{ steps.broad-contracts.outcome }}");
     assert.equal(broad.steps.find((step: { id?: string }) => step.id === "broad-contracts").if, "env.RUN_BROAD_SCRIPTS == 'true'");

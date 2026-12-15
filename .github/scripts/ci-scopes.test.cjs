@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
@@ -71,6 +71,21 @@ test("profile and event changes select their own flows; host authority keeps bro
   assert.equal(event.claimAuth, true);
   assert.equal(select(["apps/web/src/app/_components/event-public-page.tsx"]).claimAuth, true);
   assert.equal(select(["apps/web/src/app/events/[slug]/host/page.tsx"]).claimAuth, true);
+});
+
+test("a shared fixture alone requires the complete script suite", () => {
+  for (const path of ["tests/fixtures/marker-positive-program-helpers.mjs", "tests/fixtures/event-encoded-continuing-train.json"]) {
+    const coverage = select([path], []);
+    assert.equal(coverage.scripts, true, path);
+    assert.equal(coverage.scriptsWaivable, false, path);
+    assert.deepEqual(coverage.scriptNarrowable, [], path);
+  }
+});
+
+test("browser setup changes protect broadcast even when Restream is waived", () => {
+  const coverage = select([".github/scripts/install-browser-deps.sh"]);
+  const jobs = selectBrowserJobs(coverage, ",restream-local," + Object.keys(SELECTOR_GROUPS).join(",") + ",");
+  assert.ok(jobs.includes("broadcast-native-acceptance"));
 });
 
 test("player selects media while shared controls retain broad coverage", () => {
@@ -222,6 +237,7 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
     ["apps/web/src/app/events/loading.tsx", ["ci:visuals"]],
     ["apps/web/src/app/opengraph-image.png", ["ci:visuals"]],
     [".github/workflows/baseline-checks.yml", ["ci:visuals"]],
+    [".github/scripts/install-browser-deps.sh", ["ci:browsers"]],
     ["apps/web/src/app/layout.tsx", ["ci:visuals"]],
     ["apps/web/src/app/globals.css", ["ci:visuals"]],
     ["tsconfig.base.json", ["ci:visuals"]],
