@@ -144,12 +144,21 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         if (focused !== document.body && focused?.id !== "event-lineup" && focused?.id !== "main-content") return;
         const links = Array.from(row.querySelectorAll("a"));
         const selected = entry.performerHref ? links.find(link => link.href === entry.performerHref) : links[0];
-        if (!selected) return;
-        selected.focus({ preventScroll: true });
+        // The organizer may have changed the credits. Keep the visitor on the same set.
+        const target = selected ?? row;
+        if (!selected) row.tabIndex = -1;
+        target.focus({ preventScroll: true });
         // WebKit can omit :focus-visible after a keyboard trip through a profile.
-        if (document.activeElement === selected && !selected.matches(":focus-visible")) {
-          selected.setAttribute("data-lineup-return", "");
-          selected.addEventListener("blur", () => selected.removeAttribute("data-lineup-return"), { once: true });
+        if (document.activeElement !== target) {
+          if (!selected) row.removeAttribute("tabindex");
+          return;
+        }
+        if (!selected || !target.matches(":focus-visible")) {
+          target.setAttribute("data-lineup-return", "");
+          target.addEventListener("blur", () => {
+            target.removeAttribute("data-lineup-return");
+            if (!selected) row.removeAttribute("tabindex");
+          }, { once: true });
         }
       };
       const initialHeight = poster?.getBoundingClientRect().height ?? 0;

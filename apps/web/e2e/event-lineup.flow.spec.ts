@@ -565,6 +565,34 @@ test("mixed timed and untimed DJ credits keep consistent role labels @flow @fixt
   }
 });
 
+test("a changed credit returns keyboard focus to its original set @flow @fixture", async ({ page }) => {
+  const key = "event-lineup-fixture-public";
+  const guest = { label: "DJ Kite", personSlug: "playwright-dj-kite" };
+  const aurora = { label: "DJ Aurora", personSlug: "playwright-dj-aurora" };
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  const event = {
+    id: "revised", slug: "revised", title: "Updated lineup", startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [{ key: "duo", position: 0, displayLabel: "DJ Kite & DJ Aurora", startAt, performers: [guest, aurora] }],
+  };
+  await page.addInitScript(({ key, event }) => localStorage.setItem(key, JSON.stringify(event)), { key, event });
+  await page.goto("/playwright/event-lineup");
+  const row = page.locator('li[data-lineup-row="duo"]');
+  await row.getByRole("link", { name: aurora.label }).press("Enter");
+  await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+  const updated = { ...event, lineup: [{ ...event.lineup[0], performers: [guest, { label: aurora.label }] }] };
+  await page.evaluate(({ key, updated }) => localStorage.setItem(key, JSON.stringify(updated)), { key, updated });
+  await page.goBack();
+  await expect(row.getByRole("link")).toHaveCount(1);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("link", { name: guest.label })).toBeFocused();
+  await expect(row).not.toHaveAttribute("data-lineup-return");
+  await expect(row).not.toHaveAttribute("tabindex");
+});
+
 test("public lineup returns to the exact shared credit and keeps the whole solo row actionable @flow @fixture", async ({ page, isMobile }) => {
   const startAt = Date.UTC(2027, 9, 15, 23);
   const hour = 3_600_000;
