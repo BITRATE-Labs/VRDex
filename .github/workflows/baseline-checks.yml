@@ -735,12 +735,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Verify review capture modes
         env:
@@ -809,12 +810,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Run current-branch signed-in claim and host regressions
         id: claim-auth
@@ -887,11 +889,13 @@ jobs:
 
       - name: Install synthetic media tools
         if: needs.visual-selection.outputs.media == 'true'
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils
-          pnpm --filter web exec playwright install --with-deps firefox
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh firefox
+      - name: Install Playwright Firefox
+        if: needs.visual-selection.outputs.media == 'true'
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: pnpm exec playwright install firefox
 
       - name: Prepare local browser audio backend
         if: needs.visual-selection.outputs.media == 'true'
@@ -1027,12 +1031,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Run public route assertions and selected captures
         id: visual
@@ -1161,12 +1166,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Compare public route screenshots to baselines
         id: snapshots
@@ -1252,12 +1258,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Run Storybook assertions and selected captures
         id: visual
@@ -1331,12 +1338,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Chromium system dependencies
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
 
       - name: Compare Storybook component screenshots to baselines
         id: snapshots
@@ -1406,12 +1414,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install native browser prerequisites
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes ffmpeg
-          pnpm --filter web exec playwright install --with-deps chromium
+        timeout-minutes: 7
+        run: bash .github/scripts/install-browser-deps.sh broadcast
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: pnpm exec playwright install chromium
       - name: Build candidate packaged worker
         timeout-minutes: 7
         run: docker build -f workers/restream/Dockerfile -t vrdex-broadcast-native:ci .

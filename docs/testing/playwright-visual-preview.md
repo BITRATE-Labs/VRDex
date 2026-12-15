@@ -450,15 +450,19 @@ package-signature verification and existing job time limits remain in place.
 Installation keeps its five-minute bound. The native transport gate still uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Playwright browser installs in baseline, deployed-health, and staging workflows, plus
-synthetic-media installation, prepare the same mirror and acquisition settings through
-`.github/scripts/configure-ubuntu-mirror.mjs` before installing dependencies. These install
-steps have a ten-minute timeout for system dependencies and browser downloads. The helper logs the effective mirror list and
-retains Ubuntu package signature verification and the existing HTTPS fallbacks.
-Runners without a mirror-list file explicitly report that their configured sources
-remain in use.
-Linux tests execute the helper against disposable missing, empty, unterminated and
-repeated mirror lists, including preservation of existing fallbacks.
+Browser jobs budget seven minutes for Ubuntu dependencies and three for the Playwright
+browser download. The two steps share the same selection condition. A Chromium job can
+skip package setup when the installed Playwright version confirms all dependencies
+are present. The browser download and the selected tests still run.
+
+`.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
+[`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.
+When packages are needed, it prepares the signed Ubuntu mirror, refreshes the index
+and downloads the packages before installation. Broadcast also needs FFmpeg, and
+synthetic media needs FFmpeg and PulseAudio. If the index or download stalls or
+the package list is unclear, the job switches to the same Ubuntu fallback as the
+media tests and lets Playwright install the dependencies. A failed installation
+blocks the job. Browser checks keep their existing snapshot and assertion rules.
 
 Default PR CI runs lint, types, unit tests, docs, API/MCP checks, media relay tests, backend bootstrap, and the web build. Verify Media and Script Contracts runs alongside Build Web and adds the broad script suite when selected. Native Restream and broad script coverage remain required for relevant changes, `ci:full`, and main pushes.
 
@@ -845,4 +849,4 @@ The controller owns whole-branch review and selected browser/visual CI.
 
 ### Ubuntu package prerequisites
 
-Baseline browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before APT dependency installation. It applies the MIT Ubuntu mirror to direct source files and mirror lists, retaining distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.
+When package installation is needed, browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before downloading Ubuntu packages. It applies the MIT Ubuntu mirror to direct source files and mirror lists, retaining distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.

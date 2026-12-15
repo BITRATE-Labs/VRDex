@@ -1,24 +1,95 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
 
-test('every browser dependency install prepares mirrors within a bounded step', async () => {
-  let installs = 0;
+const helper = '.github/scripts/install-browser-deps.sh';
+
+test('each browser job checks its own system dependencies before downloading Playwright', async () => {
+  const profiles = [];
   for (const file of ['baseline-checks.yml', 'deployed-health.yml', 'staging-deploy.yml', 'vercel-preview-deploy.yml']) {
     const workflow = parse(await readFile(`.github/workflows/${file}`, 'utf8'), { uniqueKeys: true });
     for (const job of Object.values(workflow.jobs)) {
-      for (const step of job.steps ?? []) {
-        if (!step.run?.includes('playwright install --with-deps')) continue;
-        installs++;
-        assert.equal(step['timeout-minutes'], 10, `${file}: ${step.name}`);
-        assert.ok(step.run.indexOf('configure-ubuntu-mirror.mjs') >= 0);
-        assert.ok(step.run.indexOf('configure-ubuntu-mirror.mjs') < step.run.indexOf('playwright install'));
+      for (const [index, step] of (job.steps ?? []).entries()) {
+        if (!step.run?.includes('playwright install ')) continue;
+        const native = job.steps[index - 1];
+        const setup = native.run?.split('\n').find(line => line.trim().startsWith(`bash ${helper} `));
+        const profile = setup?.trim().split(' ').at(-1);
+        profiles.push(profile);
+        assert.equal(setup?.trim(), `bash ${helper} ${profile}`);
+        if (['vercel-preview-deploy.yml', 'staging-deploy.yml'].includes(file)) {
+          assert.ok(native.run.includes(`if [[ -f ${helper} ]]; then`), file);
+          assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
+        }
+        assert.equal(native.if, step.if, file);
+        assert.equal(native['timeout-minutes'], 7);
+        assert.equal(step['timeout-minutes'], 3);
+        assert.equal(step['working-directory'], 'apps/web');
+        assert.equal(step.run, `pnpm exec playwright install ${profile === 'firefox' ? 'firefox' : 'chromium'}`);
       }
     }
   }
-  assert.equal(installs, 13);
-  const helper = await readFile('.github/scripts/configure-ubuntu-mirror.mjs', 'utf8');
-  assert.match(helper, /priority:1/);
-  assert.doesNotMatch(helper, /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
+  assert.deepEqual(profiles.sort(), ['broadcast', ...Array(11).fill('chromium'), 'firefox']);
+  const mirror = await readFile('.github/scripts/configure-ubuntu-mirror.mjs', 'utf8');
+  assert.match(mirror, /priority:1/);
+  assert.doesNotMatch(mirror + await readFile(helper, 'utf8'), /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
+});
+
+async function runInstall(scenario, profile = 'chromium') {
+  const script = (await readFile(helper, 'utf8')).replaceAll('\r\n', '\n');
+  // No system packages or mirrors change in these tests.
+  const input = `
+scenario=${scenario}
+installed=false
+pnpm() {
+  if [[ "$*" != *--dry-run* ]]; then
+    echo "ordinary $*"
+    [[ "$scenario" != blocked ]]
+    return
+  fi
+  if [[ "$scenario" == warm || "$installed" == true ]]; then return 0; fi
+  if [[ "$scenario" == unknown ]]; then echo "unexpected format"; return 1; fi
+  echo 'Missing system dependencies (2):'
+  echo '  fonts-noto-color-emoji'
+  echo '  libasound2t64'
+  return 1
+}
+sudo() {
+  echo "sudo $*"
+  case " $* " in
+    *" update "*) [[ "$scenario" != stale ]] ;;
+    *" --download-only "*) [[ "$scenario" != stalled && "$scenario" != blocked ]] ;;
+    *" --no-download "*) installed=true ;;
+  esac
+}
+${script}`;
+  const result = spawnSync('bash', ['-s', '--', profile], { input, encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, scenario === 'blocked' ? 1 : 0, result.stdout + result.stderr);
+  return result.stdout;
+}
+
+test('a ready Chromium runner needs no privileged setup', async () => {
+  assert.equal(await runInstall('warm'), '');
+});
+
+test('downloads the reported packages before installing and retains the media tools', async () => {
+  for (const [profile, extra] of [['chromium', ''], ['broadcast', 'ffmpeg '], ['firefox', 'ffmpeg pulseaudio pulseaudio-utils ']]) {
+    const output = await runInstall('cold', profile);
+    const packages = extra + 'fonts-noto-color-emoji libasound2t64';
+    assert.ok(output.includes('--download-only ' + packages));
+    assert.ok(output.includes('--no-download ' + packages));
+    assert.doesNotMatch(output, /ordinary|security\.ubuntu/);
+  }
+});
+
+test('stalled transfers and unknown package lists fall back to Playwright, which must succeed', async () => {
+  for (const scenario of ['stale', 'stalled', 'unknown', 'blocked']) {
+    const output = await runInstall(scenario, 'broadcast');
+    assert.match(output, /security\.ubuntu\.com/);
+    assert.match(output, /ordinary --dir apps\/web exec playwright install-deps chromium/);
+    assert.doesNotMatch(output, /--no-download/);
+    if (scenario !== 'blocked') assert.match(output, /--yes ffmpeg/);
+  }
 });
