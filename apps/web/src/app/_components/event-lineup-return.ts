@@ -155,10 +155,14 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         }
         if (!selected || !target.matches(":focus-visible")) {
           target.setAttribute("data-lineup-return", "");
-          target.addEventListener("blur", () => {
+          const clearReturnFocus = () => {
+            // Switching windows can blur the row without moving focus in this document.
+            if (document.activeElement === target) return;
+            target.removeEventListener("blur", clearReturnFocus);
             target.removeAttribute("data-lineup-return");
             if (!selected) row.removeAttribute("tabindex");
-          }, { once: true });
+          };
+          target.addEventListener("blur", clearReturnFocus);
         }
       };
       const initialHeight = poster?.getBoundingClientRect().height ?? 0;

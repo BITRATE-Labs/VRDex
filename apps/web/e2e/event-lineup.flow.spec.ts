@@ -587,6 +587,11 @@ test("a changed credit returns keyboard focus to its original set @flow @fixture
   await expect(row.getByRole("link")).toHaveCount(1);
   await expect(row).toBeFocused();
   await expect(row).toHaveCSS("outline-style", "solid");
+  // A window blur can leave the row as the active element in this document.
+  await row.dispatchEvent("blur", { relatedTarget: null });
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("tabindex", "-1");
+  await expect(row).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Tab");
   await expect(row.getByRole("link", { name: guest.label })).toBeFocused();
   await expect(row).not.toHaveAttribute("data-lineup-return");
