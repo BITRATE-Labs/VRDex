@@ -955,8 +955,20 @@ Automatic world inference, live VRChat presence, scraped popularity, and private
 Canonical timed slots preserve playback identity. Untimed or unmatched entries use
 ordered `eventLineupEntries`; matched entries retain a public person reference.
 The shared lineup adapter projects both, preserves repeated sets and removes only
-participant-only duplicates. Public rows show a portrait/fallback, name, optional
-role and local set time. They do not repeat outbound links under every performer.
+participant-only duplicates. On the public event page a linked solo performance
+opens its profile from the whole row. Shared billing preserves the organizer's
+wording and links each public credit separately. Unlinked names stay plain.
+Keyboard Back restores the selected credit whether visitors used the Lineup
+shortcut or went directly to that name. Outbound links stay on the profile.
+Artwork retains its frame and falls back to initials if the image fails.
+
+The viewer's local set time appears before the billing on every timed row.
+Distinct roles stay visible. If all DJ rows have times, repeated DJ labels remain
+available to screen readers.
+
+Only a single active, explicitly timed set gets the `Scheduled now` cue. Lineups
+with more than four rows also summarize it above the list. The cue follows the
+published schedule independently of the broadcast source.
 
 ## Performer streams and roster links
 

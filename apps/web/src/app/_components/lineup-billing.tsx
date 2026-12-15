@@ -1,31 +1,39 @@
 import { Fragment, type ReactNode } from "react";
 import { lineupPerformerLabel } from "@/lib/calendar/lineup-billing";
 
-export function LineupBilling<Credit extends { label: string }>({ label, people, renderPerson }: {
+export function LineupBilling<Credit extends { label: string }>({ label, people, renderPerson, attachPunctuation = false }: {
   label: string;
   people: readonly Credit[];
-  renderPerson: (person: Credit) => ReactNode;
+  attachPunctuation?: boolean;
+  renderPerson: (person: Credit, punctuation: string) => ReactNode;
 }) {
   // Keep the authored punctuation and billing when we can link each credit in place.
   let cursor = 0;
-  const parts: Array<{ before: string; person: Credit }> = [];
+  let separators: string[] = [];
   for (const person of people) {
     const start = label.indexOf(person.label, cursor);
     if (start === -1 || !person.label) break;
-    parts.push({ before: label.slice(cursor, start), person });
+    separators.push(label.slice(cursor, start));
     cursor = start + person.label.length;
   }
-  if (parts.length === people.length) return <>
-    {parts.map(({ before, person }, index) => <Fragment key={index}>{before}{renderPerson(person)}</Fragment>)}
-    {label.slice(cursor)}
-  </>;
+  if (separators.length === people.length) {
+    separators.push(label.slice(cursor));
+  } else {
+    // Free-form billing may use an alias or a different name order.
+    const customLabel = label !== lineupPerformerLabel(people) ? label : "";
+    separators = people.map((_, index) => index > 0 ? ", " : customLabel ? customLabel + " (" : "");
+    separators.push(customLabel ? ")" : "");
+  }
 
-  // Free-form billing may use an alias or a different name order.
-  const customLabel = label !== lineupPerformerLabel(people) ? label : "";
   return <>
-    {customLabel ? customLabel + " (" : null}
-    {people.map((person, index) => <Fragment key={index}>{index > 0 ? ", " : null}{renderPerson(person)}</Fragment>)}
-    {customLabel ? ")" : null}
+    {separators[0]}
+    {people.map((person, index) => {
+      const after = separators[index + 1];
+      // A rectangular touch target wraps as a unit. Keep a comma or closing
+      // bracket with the last word so it cannot start a line by itself.
+      const punctuation = attachPunctuation ? after.match(/^[,.:;!?…)\]]+/)?.[0] ?? "" : "";
+      return <Fragment key={index}>{renderPerson(person, punctuation)}{after.slice(punctuation.length)}</Fragment>;
+    })}
   </>;
 }
 
