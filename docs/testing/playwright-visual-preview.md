@@ -442,7 +442,8 @@ Each data-flow run uses a unique `VRDEX_E2E_RUN_ID` prefix and creates only `e2e
 ## CI behavior
 
 Standalone FFmpeg downloads for script checks, backend tests and restream
-verification start on MIT and retry on Ubuntu's HTTPS mirror if needed.
+verification allow MIT 60 seconds before retrying on Ubuntu's HTTPS mirror.
+The retry has 150 seconds for backend and 190 for script and restream jobs.
 Browser jobs prefer the same Ubuntu mirror from the first request, with MIT
 second on runners that use mirror lists. Shared mirror setup removes the
 kernel mirror and Azure archive entries while preserving other fallbacks.

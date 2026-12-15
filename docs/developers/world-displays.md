@@ -43,8 +43,10 @@ the corresponding lineup file. Before painting it, check `version`, `display`,
   the 16 most recently started and 32 next listings, with active entries first,
   then upcoming entries, then up to three recent ones for manual selection.
   Time alone can move the selection window each minute. Each event includes
-  the club name (up to 160 UTF-16 units). Both name fields replace control
-  characters and angle brackets with spaces and keep whole Unicode characters.
+  the club name (up to 160 UTF-16 units). Titles and set labels allow 256 units
+  each. The display replaces control characters and line breaks with spaces
+  and keeps whole Unicode characters at the limit. Club names also replace
+  angle brackets with spaces. The original event and profile stay unchanged.
   The file ends at a complete event within 256 KiB.
 - Use `id` to remember a selection through title or set changes. Clear a removed
   selection. For Auto, use a current or upcoming timed event. An archive is

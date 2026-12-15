@@ -16,10 +16,13 @@ const safeId = (v: string) => /^[A-Za-z0-9_-]{1,128}$/.test(v);
 function program(e: Program, slug: string) {
   if (e.communitySlug !== slug) return null;
   const result = WorldDisplayEventSchema.safeParse({
-    id: e.id, slug: e.slug, communitySlug: slug, communityName: groupName(e.communityName, 160), title: e.title, status: e.status,
+    id: e.id, slug: e.slug, communitySlug: slug, communityName: groupName(e.communityName, 160),
+    title: displayText(e.title, 256), status: e.status,
     scheduleKind: e.scheduleKind,
     ...(e.scheduleKind === "timed" ? { startAt: e.startAt, endAt: e.endAt } : { eventDate: e.eventDate }),
-    lineup: e.lineup.map(({ displayLabel, position, startAt, endAt }) => ({ displayLabel, position, startAt, endAt })),
+    lineup: e.lineup.map(({ displayLabel, position, startAt, endAt }) => ({
+      displayLabel: displayText(displayLabel, 256), position, startAt, endAt,
+    })),
   });
   return result.success ? result.data : null;
 }
@@ -30,10 +33,14 @@ const bankFor = (slot: number, rev: string) => 2 * slot - 1 + parseInt(rev[0], 1
 const filename = (kind: string, bank: number) =>
   kind + "-" + String(bank).padStart(2, "0") + (kind === "lineup" ? ".json" : ".png");
 
-// Both Udon labels have UTF-16 limits. Keep whole characters at each boundary.
 function groupName(raw: string, maxUnits: number) {
+  return displayText(raw.replace(/[<>]/g, " "), maxUnits);
+}
+
+// Udon limits labels by UTF-16 units. Keep whole characters at each boundary.
+function displayText(raw: string, maxUnits: number) {
   let name = "";
-  for (const character of raw.replace(/[<>\p{Cc}]/gu, " ").trim()) {
+  for (const character of raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim()) {
     if (name.length + character.length > maxUnits) break;
     name += character;
   }

@@ -267,6 +267,56 @@ it("keeps every public event when the club name needs cleanup or exceeds the lin
   }
 });
 
+it("keeps multiline titles and shared sets on both feeds without editing the event", async () => {
+  const { f, fetch } = await setup();
+  await f.approve();
+  const title = "Neon Nights\nVol. 3";
+  const displayLabel = "Violet\tb2b\r\nCyan <3";
+  await f.t.run(async ({ db }) => {
+    await db.patch(f.eventId, { title });
+    await db.patch(f.slotId, { displayLabel });
+  });
+  for (const prefix of ["", "pages/"]) {
+    const { groups: [group] } = WorldDisplayDirectorySchema.parse(await (await fetch(prefix + "display.json")).json());
+    assert.ok(group.lineup);
+    const file = await fetch(prefix + filename(group.lineup.bank));
+    const { events } = WorldDisplayLineupSchema.parse(await file.json());
+    assert.deepEqual(events.map(e => e.id), [f.eventId, f.laterId]);
+    assert.equal(events[0].title, "Neon Nights Vol. 3");
+    assert.deepEqual(events[0].lineup.map(s => s.displayLabel), ["Violet b2b Cyan <3", "Amber"]);
+  }
+  const original = await f.read();
+  assert.equal(original?.events[0].title, title);
+  assert.equal(original?.events[0].lineup[0].displayLabel, displayLabel);
+});
+
+it("bounds projected labels at whole characters and never drops just one unrenderable set", async () => {
+  const { f } = await setup();
+  await f.approve();
+  const channel = (await f.read())!;
+  const [first, later] = channel.events;
+  for (const [label, expected] of [
+    ["A".repeat(254) + "🌙 X", "A".repeat(254) + "🌙"],
+    ["A".repeat(255) + "🌙", "A".repeat(255)],
+    ["\t\n", ""],
+  ]) {
+    const lineup = first.lineup.map((s, i) => i ? { ...s, displayLabel: label } : s);
+    const { files } = release(display, [{ ...channel, events: [
+      { ...first, title: "B".repeat(255) + "🌙", lineup }, later,
+    ] }], false);
+    const file = files.get("lineup-01.json") ?? files.get("lineup-02.json");
+    assert.ok(Buffer.isBuffer(file));
+    const { events } = WorldDisplayLineupSchema.parse(JSON.parse(file.toString()));
+    if (!expected) {
+      assert.deepEqual(events.map(e => e.id), [f.laterId]);
+      continue;
+    }
+    assert.deepEqual(events.map(e => e.id), [f.eventId, f.laterId]);
+    assert.equal(events[0].title, "B".repeat(255));
+    assert.equal(events[0].lineup[1].displayLabel, expected);
+  }
+});
+
 it("omits incompatible events individually and respects both Udon date boundaries and the wire size budget", async () => {
   const { f } = await setup();
   await f.approve();
