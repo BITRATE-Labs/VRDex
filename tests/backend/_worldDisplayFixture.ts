@@ -26,7 +26,7 @@ export async function displayFixture() {
     return { eventId, slotId, laterId };
   });
   const binding = { display: "orbit-spawn", name: "Orbit", code: "CLUB1", slot: 1, communityProfileId, expectedCommunitySlug: "club",
-    enabled: true, mirrorApproved: true, initialLineups: true };
+    enabled: true, mirrorApproved: true, initialLineups: true, initialPages: true };
   const approve = (expectedVersion = 0, grants: {artworkId: Id<"eventPosterArtwork">; width: number; height: number; sha256: string}[] = []) =>
     t.mutation(internal.worldDisplays.configure, { ...binding, grants, expectedVersion });
   const addPoster = (id: Id<"events">, sha256: string, width: number, height: number) => t.run(async ({ db }) => {

@@ -21,6 +21,7 @@ export const worldDisplayConnections = defineTable({
   communityProfileId: v.id("profiles"),
   enabled: v.boolean(),
   mirrorApproved: v.boolean(),
+  shareOnPages: v.optional(v.boolean()),
   grants: v.array(artworkGrant),
   lineups: v.boolean(),
   prints: v.array(print),

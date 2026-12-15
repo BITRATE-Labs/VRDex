@@ -72,7 +72,7 @@ it("reads updated public sets at fixed addresses, handles conditional requests a
   assert.equal((await changed.json()).events[0].lineup[0].displayLabel, "Amber & Dawn");
   const [c] = await f.edit();
   await f.as("owner").mutation(api.worldDisplays.save, {
-    channelId: c.id, prints: c.prints, expectedVersion: c.version, lineups: false,
+    channelId: c.id, prints: c.prints, expectedVersion: c.version, lineups: false, shareOnPages: false,
   });
   for (const prefix of ["", "pages/"]) {
     assert.deepEqual((await (await fetch(prefix + "display.json")).json()).groups, []);
@@ -89,7 +89,7 @@ it("serves only the assigned bytes, verifies UVs and rechecks publication before
   const [c] = await f.edit();
   const prints = c.prints.map((_, i) => [0, 1, 4, 12].includes(i) ? poster.artworkId : null);
   const [before] = (await (await fetch("display.json")).json()).groups;
-  await f.as("owner").mutation(api.worldDisplays.save, { channelId: c.id, prints, lineups: true, expectedVersion: 1 });
+  await f.as("owner").mutation(api.worldDisplays.save, { channelId: c.id, prints, lineups: true, shareOnPages: true, expectedVersion: 1 });
   const [group] = (await (await fetch("display.json")).json()).groups;
   assert.deepEqual(before.lineup, group.lineup);
   assert.notEqual(before.revision, group.revision);
@@ -106,6 +106,12 @@ it("serves only the assigned bytes, verifies UVs and rechecks publication before
   source.read = p => { reads++; return get(p); };
   const sheet = await fetch(gallery);
   assert.equal(reads, 1);
+  const etag = sheet.headers.get("etag")!;
+  assert.match(etag, /^W\/"[a-f0-9]{64}"$/);
+  const conditional = { headers: { "If-None-Match": '"other", ' + etag } };
+  assert.equal((await fetch(gallery, conditional)).status, 304);
+  assert.equal(reads, 1);
+  assert.equal((await fetch(featured, conditional)).status, 200);
   const { data, info } = await sharp(await sheet.arrayBuffer()).raw().toBuffer({ resolveWithObject: true });
   assert.deepEqual([info.width, info.height], group.gallery.slice(1));
   for (let i = 0; i < 12; i++) {
@@ -126,6 +132,47 @@ it("serves only the assigned bytes, verifies UVs and rechecks publication before
   };
   assert.equal((await fetch(featured)).status, 404);
   assert.equal((await fetch(gallery)).status, 404);
+  assert.equal((await fetch(gallery, conditional)).status, 404);
+});
+
+it("limits direct file reads to their owner and retains the release digest for mirrored files", async () => {
+  const { f, source, fetch } = await setup();
+  await f.approve();
+  const direct = (await (await fetch("display.json")).json()).groups[0];
+  const file = filename(direct.lineup.bank);
+  const queries: Array<[number, string | undefined]> = [];
+  let listings = 0;
+  source.slots = async () => { listings++; return [1, 2]; };
+  const channel = source.channel;
+  source.channel = args => { queries.push([args.slot, args.part]); return channel(args); };
+  const result = await fetch(file);
+  assert.equal(result.status, 200);
+  const text = await result.text();
+  assert.equal(result.headers.get("etag"), '"' + sha256(text) + '"');
+  assert.equal((await fetch("gallery-15.png")).status, 404);
+  assert.deepEqual(queries, [[1, "lineup"], [8, "artwork"]]);
+  assert.equal(listings, 0);
+  const pages = await fetch("pages/" + file);
+  assert.equal(listings, 1);
+  assert.deepEqual(queries.slice(-2), [[1, undefined], [2, undefined]]);
+  assert.equal(await pages.text(), text);
+  assert.equal(pages.headers.get("x-vrdex-release"), sha256(await (await fetch("pages/display.json")).text()));
+});
+
+it("keeps long Unicode club names in the directory without splitting characters at 48 units", async () => {
+  const { f } = await setup();
+  await f.approve();
+  const channel = (await f.read())!;
+  for (const [name, expected] of [
+    ["A".repeat(47) + "🌙 Club", "A".repeat(47)],
+    ["A".repeat(46) + "🌙 Club", "A".repeat(46) + "🌙"],
+    ["🌙".repeat(48), "🌙".repeat(24)],
+  ]) {
+    const { files } = release(display, [{ ...channel, name }], false);
+    const [group] = WorldDisplayDirectorySchema.parse(JSON.parse(files.get("display.json")!.toString())).groups;
+    assert.equal(group.name, expected);
+    assert.ok(group.lineup && files.has(filename(group.lineup.bank)));
+  }
 });
 
 it("omits incompatible events individually and respects both Udon date boundaries and the wire size budget", async () => {

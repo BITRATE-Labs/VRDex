@@ -26,7 +26,7 @@ bank in the directory. Never use an old bank as a substitute. Multiple edits may
 reuse a URL, so check the revision even if the bank stays the same.
 
 A directory contains `version`, `display` and up to eight `groups`. Each group has
-a public `code`, `name`, permanent `slot`, artwork `revision`, `featured`, `gallery`
+a public `code`, the club’s `name` (up to 48 UTF-16 units), a permanent `slot`, artwork `revision`, `featured`, `gallery`
 and `prints`. Each image header is a three-element array of bank, width and
 height. Three zeroes mean no image. The 48 numbers in `prints` describe 12
 rectangles, each with x, y, width and height in pixels from the bottom left.
@@ -55,8 +55,12 @@ the corresponding lineup file. Before painting it, check `version`, `display`,
 
 See the [OpenAPI document](https://vrdex.net/api/v0/openapi.json) for the field types. Direct
 responses use `private, no-store`. The approved Pages source must revalidate.
-An ETag identifies the exact response bytes. A matching `If-None-Match` returns
-304. An existing display with no available material returns 200 with an empty
+JSON responses use a strong ETag for the exact bytes. A PNG has a weak ETag
+derived from the current approved sources, layout and renderer version.
+A matching `If-None-Match` returns 304. The server checks the current connection
+and poster grants before reusing an image validator. An unchanged gallery
+requires no image downloads or rendering. Direct file reads query only the
+owning club. A directory or Pages release still checks all eligible clubs. An existing display with no available material returns 200 with an empty
 group list. An unknown display or a missing file returns 404. Clear withdrawn
 material. Retry a 503, or respect `Retry-After` on a 429.
 
@@ -80,12 +84,17 @@ internal mutation `worldDisplays:configure` with these inputs.
 | --- | --- |
 | `display`, `name`, `slot`, `code` | Display key, venue name, number 1 through 8 and a unique code of 4 to 10 uppercase letters or digits. The code is public. |
 | `communityProfileId`, `expectedCommunitySlug` | The exact published community. A reserved code and slot never transfer to another club. |
-| `enabled`, `initialLineups`, `mirrorApproved` | Venue enrollment, first enrollment's public schedule setting, and separate redistribution approval. Reconfiguring an existing channel respects the club's switch. |
+| `enabled`, `mirrorApproved` | Venue enrollment and permission to offer GitHub Pages. Neither can opt an existing club into the mirror. |
+| `initialLineups`, `initialPages` | Record the club's choices at first enrollment. The optional Pages choice defaults to off and requires both direct publishing and venue approval. |
 | `grants` | Empty by default. Each approved print names the selected native event `artworkId`, lowercase `sha256`, `width` and `height` of its public WebP. Approve each version for the specific venue. |
 | `expectedVersion` | Zero for a new slot. On subsequent changes use the current connection version. Reconcile a conflicting edit before retrying. |
 
-A club owner or staff member with `manage_integrations` can switch public
-lineups on or off, choose the featured poster, and arrange the gallery.
+The venue name appears in the editor. The public directory shows the club's
+own display name. A club owner or staff member with `manage_integrations` can
+switch public lineups on or off, share them on GitHub Pages separately, choose
+the featured poster and arrange the gallery. Turning off direct publishing or
+revoking mirror approval clears the club's Pages choice. Restoring either
+requires the club to select GitHub Pages again before the mirror receives data.
 A save checks current authority and grants. It replaces the channel's selection
 in a single mutation. Replacing a poster, making its event private, cancelling
 it, or hiding the club removes that material from subsequent reads.

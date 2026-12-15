@@ -39,7 +39,7 @@ export const configure = internalMutation({
     display: v.string(), name: v.string(), slot: v.number(), code: v.string(),
     communityProfileId: v.id("profiles"), expectedCommunitySlug: v.string(), enabled: v.boolean(),
     mirrorApproved: v.boolean(), grants: v.array(artworkGrant),
-    initialLineups: v.boolean(), expectedVersion: v.number(),
+    initialLineups: v.boolean(), initialPages: v.optional(v.boolean()), expectedVersion: v.number(),
   },
   handler: async ({ db }, args) => {
     const { display, name, slot, code, communityProfileId, enabled, grants, mirrorApproved } = args;
@@ -53,6 +53,8 @@ export const configure = internalMutation({
         records.some(row => row.slot !== slot && (row.code === code || row.communityProfileId === communityProfileId)))
       throw new Error("Display channel is reserved");
     if ((old?.version ?? 0) !== args.expectedVersion) throw new Error("Display changed");
+    if (!old && args.initialPages && (!args.initialLineups || !mirrorApproved))
+      throw new Error("Pages requires approved public lineups");
     if (enabled && (await getPublishedCommunity(db, args))?.slug !== args.expectedCommunitySlug)
       throw new Error("Public community required");
     if (!enabled && (!old || grants.length || mirrorApproved)) throw new Error("Revoke all grants when disconnecting");
@@ -65,6 +67,8 @@ export const configure = internalMutation({
     const state = {
       display, name, slot, code, communityProfileId, enabled, mirrorApproved, grants, version,
       lineups: enabled && (old?.lineups ?? args.initialLineups),
+      // Enabling or restoring venue approval cannot opt an existing club in.
+      shareOnPages: enabled && mirrorApproved && (old ? old.shareOnPages === true : args.initialPages === true),
       prints: old ? old.prints.map(id => grants.some(g => g.artworkId === id &&
         old.grants.some(prior => prior.artworkId === id && prior.sha256 === g.sha256)) ? id : null)
         : Array<Id<"eventPosterArtwork"> | null>(printCount).fill(null),
@@ -82,7 +86,7 @@ async function editorState(db: DatabaseReader, channel: Channel) {
     .flatMap(p => p ? [{ id: p.artworkId, title: p.title, url: p.path }] : []);
   return {
     id: channel._id, version: channel.version, name: channel.name, code: channel.code,
-    lineups: channel.lineups, mirrorApproved: channel.mirrorApproved, assets,
+    lineups: channel.lineups, mirrorApproved: channel.mirrorApproved, shareOnPages: channel.shareOnPages === true, assets,
     prints: channel.prints.map(id => assets.some(p => p.id === id) ? id : null),
   };
 }
@@ -101,13 +105,15 @@ export const forCommunity = query({
 export const save = mutation({
   args: {
     channelId: v.id("worldDisplayConnections"), expectedVersion: v.number(),
-    lineups: v.boolean(), prints: v.array(print),
+    lineups: v.boolean(), shareOnPages: v.boolean(), prints: v.array(print),
   },
   handler: async (ctx, args) => {
     const channel = await ctx.db.get(args.channelId);
     if (!channel?.enabled) throw new Error("Connection unavailable");
     const actor = await manager(ctx, channel.communityProfileId);
     if (channel.version !== args.expectedVersion) return { saved: false as const };
+    if (args.shareOnPages && (!args.lineups || !channel.mirrorApproved))
+      throw new Error("Pages requires approved public lineups");
     if (args.prints.length !== printCount) throw new Error("Invalid print count");
     const published = await getPublishedCommunity(ctx.db, channel);
     if (!published && (args.lineups || args.prints.some(Boolean))) throw new Error("Community unavailable");
@@ -118,7 +124,7 @@ export const save = mutation({
     }
     const version = channel.version + 1;
     const now = Date.now();
-    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, version, updatedAt: now });
+    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, shareOnPages: args.shareOnPages, version, updatedAt: now });
     await ctx.db.insert("communityActionLog", {
       communityProfileId: channel.communityProfileId, actorSubject: actor.subject,
       action: "world_display_updated", createdAt: now,
@@ -157,22 +163,25 @@ export const publicSlots = query({
   args: { display: v.string(), mirror: v.boolean() },
   handler: async ({ db }, { display, mirror }) => {
     const rows = await channels(db, display);
-    return rows.length ? rows.filter(row => row.enabled && (!mirror || row.mirrorApproved)).map(row => row.slot) : null;
+    return rows.length ? rows.filter(row => row.enabled && (!mirror || (row.mirrorApproved && row.shareOnPages))).map(row => row.slot) : null;
   },
 });
 
 export const publicChannel = query({
-  args: { display: v.string(), slot: v.number(), mirror: v.boolean() },
-  handler: async ({ db }, { display, slot, mirror }) => {
+  args: {
+    display: v.string(), slot: v.number(), mirror: v.boolean(),
+    part: v.optional(v.union(v.literal("artwork"), v.literal("lineup"))),
+  },
+  handler: async ({ db }, { display, slot, mirror, part }) => {
     const row = await db.query("worldDisplayConnections")
       .withIndex("by_display_slot", q => q.eq("display", display).eq("slot", slot)).unique();
-    if (!row?.enabled || (mirror && !row.mirrorApproved)) return null;
+    if (!row?.enabled || (mirror && (!row.mirrorApproved || !row.shareOnPages))) return null;
     const club = await getPublishedCommunity(db, row);
     if (!club) return null;
-    const events = row.lineups ? await publicPrograms(db, club._id) : [];
+    const events = row.lineups && part !== "artwork" ? await publicPrograms(db, club._id) : [];
     // Mirror rights for artwork are intentionally separate. None are granted.
     const prints = await Promise.all(row.prints.map(async id => {
-      if (!id || mirror) return null;
+      if (!id || mirror || part === "lineup") return null;
       const grant = row.grants.find(g => g.artworkId === id);
       if (!grant) return null;
       const poster = await publicPoster(db, club._id, grant);

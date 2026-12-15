@@ -64,16 +64,47 @@ it("requires venue approval independently of club authority and reserves disconn
   assert.equal(await f.read(), null);
   assert.deepEqual(await f.t.query(api.worldDisplays.publicSlots, {display: data.display, mirror: false}), []);
   await assert.rejects(f.as("owner").mutation(api.worldDisplays.save, {
-    channelId: channel.id, expectedVersion: 2, prints: channel.prints, lineups: true,
+    channelId: channel.id, expectedVersion: 2, prints: channel.prints, lineups: true, shareOnPages: false,
   }), /unavailable/);
   await assert.rejects(configure({ ...data, slot: 2, expectedVersion: 0 }), /reserved/);
+});
+
+it("keeps an existing direct schedule off Pages until a club opts in to an approved mirror", async () => {
+  const f = await displayFixture();
+  const config = { ...f.binding, grants: [], expectedVersion: 0, mirrorApproved: false };
+  const configure = (input: typeof config) => f.t.mutation(internal.worldDisplays.configure, input);
+  await assert.rejects(configure(config), /Pages requires/);
+  await configure({ ...config, initialPages: false });
+  const [c] = await f.edit();
+  const save = (expectedVersion: number, lineups: boolean, shareOnPages: boolean) =>
+    f.as("integrator").mutation(api.worldDisplays.save, {
+      channelId: c.id, prints: c.prints, expectedVersion, lineups, shareOnPages,
+    });
+  await assert.rejects(save(1, true, true), /Pages requires/);
+  await configure({ ...config, expectedVersion: 1, mirrorApproved: true });
+  assert.ok(await f.read());
+  assert.equal(await f.read(true), null);
+  assert.equal((await f.edit())[0].shareOnPages, false);
+  assert.deepEqual(await f.t.query(api.worldDisplays.publicSlots, { display: config.display, mirror: true }), []);
+  await assert.rejects(save(2, false, true), /Pages requires/);
+  assert.equal((await save(2, true, true)).saved, true);
+  assert.ok(await f.read(true));
+  await configure({ ...config, expectedVersion: 3 });
+  assert.equal(await f.read(true), null);
+  await configure({ ...config, expectedVersion: 4, mirrorApproved: true });
+  assert.equal(await f.read(true), null);
+  assert.ok(await f.read());
+  assert.equal((await save(5, true, true)).saved, true);
+  assert.equal((await save(6, true, false)).saved, true);
+  assert.ok(await f.read());
+  assert.equal(await f.read(true), null);
 });
 
 it("saves through current integration authority with optimistic concurrency, audit and no event writes", async () => {
   const f = await displayFixture();
   await f.approve();
   const [c] = await f.edit("integrator");
-  const args = { channelId: c.id, prints: c.prints, lineups: false, expectedVersion: c.version };
+  const args = { channelId: c.id, prints: c.prints, lineups: false, shareOnPages: false, expectedVersion: c.version };
   for (const subject of ["outsider", "event-staff", "admin"]) {
     await assert.rejects(f.edit(subject), /access/);
     await assert.rejects(f.as(subject).mutation(api.worldDisplays.save, args), /access/);
@@ -125,7 +156,7 @@ it("requires a separately granted current poster and strips all originals from m
   await f.approve(0, [p]);
   const [channel] = await f.edit();
   const save = (prints: typeof channel.prints) => f.as("owner").mutation(api.worldDisplays.save, {
-    channelId: channel.id, expectedVersion: channel.version, prints, lineups: true,
+    channelId: channel.id, expectedVersion: channel.version, prints, lineups: true, shareOnPages: true,
   });
   await assert.rejects(save([p.artworkId]), /count/);
   await assert.rejects(save([other.artworkId, ...channel.prints.slice(1)]), /Unavailable/);

@@ -23,7 +23,7 @@ const assets = ["Luma", "Solaris", "Velvet Circuit"].map((title, i) => ({
 export function DisplayFixture({ posters }: { posters: boolean }) {
   const [channel, setChannel] = useState<Channel>({
     id: "one" as Id<"worldDisplayConnections">, name: "Orbit", code: "CLUB1", version: 1,
-    mirrorApproved: true, lineups: true, assets: posters ? assets : [],
+    mirrorApproved: true, shareOnPages: true, lineups: true, assets: posters ? assets : [],
     prints: Array.from({ length: 13 }, (_, i) => posters ? assets[i]?.id ?? null : null),
   });
   return (
@@ -32,10 +32,10 @@ export function DisplayFixture({ posters }: { posters: boolean }) {
         <ClubWorkspaceView data={workspace} pathname="/account/communities/afterhours/integrations">
           <div className="grid min-w-0 grid-cols-1 gap-6 [overflow-wrap:anywhere]">
             <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Integrations</h1>
-            <WorldDisplays channels={[channel]} onSave={async ({ channelId, expectedVersion, lineups, prints }) => {
+            <WorldDisplays channels={[channel]} onSave={async ({ channelId, expectedVersion, lineups, shareOnPages, prints }) => {
               if (channelId !== channel.id || channel.version !== expectedVersion) return { saved: false };
               const version = channel.version + 1;
-              setChannel({ ...channel, prints, lineups, version });
+              setChannel({ ...channel, prints, lineups, shareOnPages, version });
               return { saved: true, version };
             }} />
           </div>

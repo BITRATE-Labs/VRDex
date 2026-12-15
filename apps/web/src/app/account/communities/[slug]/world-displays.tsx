@@ -13,7 +13,7 @@ import { cn } from "@/lib/cn";
 type Channel = FunctionReturnType<typeof api.worldDisplays.forCommunity>[number];
 type Save = (input: FunctionArgs<typeof api.worldDisplays.save>) =>
   Promise<FunctionReturnType<typeof api.worldDisplays.save>>;
-type Draft = Pick<Channel, "version" | "prints" | "lineups">;
+type Draft = Pick<Channel, "version" | "prints" | "lineups" | "shareOnPages">;
 
 function ChannelEditor({ channel, onSave }: { channel: Channel; onSave: Save }) {
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -26,9 +26,9 @@ function ChannelEditor({ channel, onSave }: { channel: Channel; onSave: Save }) 
   const selected = current.prints[selection];
   const selectedAsset = channel.assets.find(a => a.id === selected);
   const hasArt = channel.assets.length > 0 || current.prints.some(Boolean);
-  function edit(patch: Partial<Pick<Draft, "lineups" | "prints">>) {
+  function edit(patch: Partial<Omit<Draft, "version">>) {
     setStatus("idle");
-    setDraft({ version: current.version, lineups: current.lineups, prints: current.prints, ...patch });
+    setDraft({ version: current.version, lineups: current.lineups, prints: current.prints, shareOnPages: current.shareOnPages, ...patch });
   }
   function assign(value: string) {
     const id = channel.assets.find(a => a.id === value)?.id ?? null;
@@ -42,7 +42,7 @@ function ChannelEditor({ channel, onSave }: { channel: Channel; onSave: Save }) 
     if (!draft || stale || saving) return;
     setStatus("saving");
     try {
-      const result = await onSave({ channelId: channel.id, expectedVersion: draft.version, prints: draft.prints, lineups: draft.lineups });
+      const result = await onSave({ channelId: channel.id, expectedVersion: draft.version, prints: draft.prints, lineups: draft.lineups, shareOnPages: draft.shareOnPages });
       if (result.saved) {
         setDraft(null);
         setStatus("saved");
@@ -75,10 +75,19 @@ function ChannelEditor({ channel, onSave }: { channel: Channel; onSave: Save }) 
         <code className="text-sm text-muted">{channel.code}</code>
       </div>
       <fieldset className="grid min-w-0 grid-cols-1 gap-5" disabled={saving || Boolean(stale)}>
-        <CheckboxField className="min-h-11 w-fit max-w-full px-[min(0.75rem,12px)] [overflow-wrap:anywhere] [&>input]:shrink-0" checked={current.lineups}
-          onChange={e => edit({ lineups: e.target.checked })}>
-          Public lineups{channel.mirrorApproved ? " · VRDex + GitHub Pages" : ""}
-        </CheckboxField>
+        <div className="flex flex-wrap gap-2 [&_input]:shrink-0">
+          <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]" checked={current.lineups}
+            onChange={e => edit({ lineups: e.target.checked, shareOnPages: false })}>
+            Public lineups
+          </CheckboxField>
+          {channel.mirrorApproved ? (
+            <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]" checked={current.shareOnPages}
+              disabled={!current.lineups} aria-label="Share public lineups on GitHub Pages"
+              onChange={e => edit({ shareOnPages: e.target.checked })}>
+              GitHub Pages
+            </CheckboxField>
+          ) : null}
+        </div>
         {hasArt ? <>
           <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]">
             <div className="grid min-w-0 grid-rows-[auto_1fr] gap-2">
