@@ -491,7 +491,7 @@ function DiscoverySection({
       )}
       <div className={cn(
         "mt-3 grid grid-cols-1 gap-x-4",
-        columns === "single" ? "divide-y divide-border" : "lg:grid-cols-2",
+        columns === "single" ? "divide-y divide-border" : "gap-y-4 lg:grid-cols-2",
         columns === "single-xl" && "xl:grid-cols-1",
       )}>
         {results.length === 0 ? (

@@ -99,6 +99,12 @@ test("static discovery cards preserve attribution, sparse evidence and canonical
       AppRouterContext.Provider, { value: {} },
       React.createElement(DiscoveryLandingPage, { activeWorldStatus: 'live', activeWorlds: [], data, now: 0, status }),
     ));
+    const fallbackEvents = ['prism-1', 'prism-2'].map(slug => ({
+      entityType: 'event', slug, routePath: '/prism/events/' + slug, title: slug, startsAt: 5000,
+    }));
+    const fallbackList = landing('live', { ...directory, eventSchedule: [], upcomingEvents: fallbackEvents });
+    assert.ok(fallbackList.includes('href="/prism/events/prism-1"') && fallbackList.includes('href="/prism/events/prism-2"'));
+    assert.match(fallbackList, /class="[^"]*gap-y-4 lg:grid-cols-2[^"]*"/);
     const sparse = landing('live', directory);
     assert.ok(sparse.includes('href="/prism"'));
     assert.ok(sparse.includes(community.logoImageUrl) && !sparse.includes(community.imageUrl));

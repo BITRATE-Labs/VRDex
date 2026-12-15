@@ -353,7 +353,8 @@ function ScheduleContent({
     data.kind === "ready" && !data.revalidating && empty;
   const retainedRefresh = data.revalidating && data.isCurrentViewport;
   // A pending save or refresh should leave the published schedule readable.
-  const showChartLoading = data.kind === "loading" && !retainedRefresh && visible.length === 0;
+  const loadingEvents = data.kind === "loading" && !retainedRefresh;
+  const showChartLoading = loadingEvents && visible.length === 0;
   const backgroundLoading = !showChartLoading && (data.kind === "loading" || data.savedState === "loading");
   const showFavoritesEmptyState = navigation.favoritesOnly && compactEmpty;
   const showInlineFavoritesRecovery =
@@ -401,6 +402,7 @@ function ScheduleContent({
     >
       <TimelineToolbar
         navigation={navigation}
+        loadingEvents={loadingEvents && !showChartLoading}
         timeZone={timeZone}
         hour12={runtime.hour12}
         date={formatZonedDateTimeInput(anchor, timeZone).slice(0, 10)}

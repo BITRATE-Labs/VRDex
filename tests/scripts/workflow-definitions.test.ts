@@ -318,9 +318,19 @@ describe("optional browser and visual evidence contract", () => {
         ...productionDeploy.needs.map((job: string) => `needs.${job}.result == 'success'`),
       ].join(" && ") + " }}",
     );
-    assert.ok(workflow.jobs["playwright-hosted-data-flow"].if.includes("head.repo.fork == false"));
     const candidate = workflow.jobs["playwright-hosted-data-flow"];
-    assert.ok(candidate.needs.includes("verify-script-contracts"));
+    assert.deepEqual(candidate.needs, ["build-web", "visual-selection", "verify-script-contracts"]);
+    assert.equal(
+      candidate.if.replace(/\s+/g, " ").trim(),
+      [
+        "${{ !cancelled() && !failure()",
+        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false",
+        ...candidate.needs.map((job: string) => `needs.${job}.result == 'success'`),
+        "needs.visual-selection.outputs.browsers == 'true'",
+        "contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-hosted-data-flow')",
+      ].join(" && ") + " }}",
+      "A skipped optional selector must not suppress acceptance or let a failed prerequisite deploy",
+    );
     assert.equal(candidate.uses, "./.github/workflows/vercel-preview-deploy.yml");
     assert.equal(candidate.with.head_sha, "${{ github.event.pull_request.head.sha }}");
     assert.equal(candidate.with.browser_acceptance, true);

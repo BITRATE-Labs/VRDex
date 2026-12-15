@@ -473,7 +473,7 @@ Agents select `ci:browsers` for UI, authentication and navigation changes. Add `
 
 The selector snapshots changed paths and labels. Timeline changes select home/timeline flows and, with visuals, the timeline image cases. Profile and event surfaces select their flow families and public image specs. Player changes select media acceptance and Storybook; stories select Storybook additively. Shared UI primitives, security-sensitive and unmapped application changes conservatively select broad coverage. On eligible broad fallback runs, the shared selector may narrow Storybook, public preview and image diff, public smoke, or mutation-backed flow specs. A flow spec tagged with multiple areas skips only if every assigned area receives an explicit skip. The PR report lists any Luna skips. Add explicit mappings and regression cases for new deterministic scopes in `.github/scripts/ci-scopes.cjs`. See [targeted PR CI](../engineering/targeted-pr-ci.md).
 
-Selected candidate preview acceptance requires a same-repository PR and nonempty passing browser/backend evidence, including full commit and both Convex URLs. It never uses shared staging as PR evidence. Forks do not receive private browser credentials and cannot claim this acceptance. See [candidate preview acceptance](../deployment/vercel-preview.md).
+Selected candidate preview acceptance requires a same-repository PR and nonempty passing browser/backend evidence, including full commit and both Convex URLs. Skipping the optional CI selector leaves this check enabled. Selection, the web build and script verification must all pass. An upstream failure or cancellation blocks the preview. It never uses shared staging as PR evidence. Forks do not receive private browser credentials and cannot claim this acceptance. See [candidate preview acceptance](../deployment/vercel-preview.md).
 
 Only selected jobs run. Storybook is not built for an unrelated timeline fix. Auth and media steps inside the data-flow job are selected independently; its ordinary flow invocation receives a quoted filename pattern. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
 
@@ -540,8 +540,8 @@ Current hosted mutation target: `https://staging.vrdex.net`, backed by the share
 local public events and profiles. `home-timeline.visual.spec.ts` compares desktop
 and mobile snapshots for ordinary browsing (long title, missing logo and original
 transparent 120×60 community artwork), selected poster, overlapping purple My
-night, empty range, failed range and the 81-slot detail fixture. A settled empty
-range without saved plans uses a single 94px public row. The clock is fixed
+night, empty range, failed range and the 81-slot detail fixture. The chart reserves two 94px rows even when the
+visible time range is empty. The clock is fixed
 at October 26, 2026 21:30 UTC; configured browser timezone is UTC. Every case owns
 and exactly cleans its records through the gated helper. The default, prefetch
 and detail scenarios share that ownership boundary.
@@ -550,6 +550,10 @@ The Schedule toolbar check uses 200% text at 320px and 601px. It measures the
 space for the date inside the native input, checks that Indianapolis stays
 on one line, and verifies that the day label and Later button fit. For visual
 review, compare the loading and interactive states at 100% and 200%.
+While an adjacent time window loads, the calendar icon changes to a spinner
+if cached events are already visible. Confirm the chart stays in place and
+events remain readable. A background refresh or a pending save alone leaves
+the calendar icon in place.
 Check that the day, hour scale and current time stay in view when scrolling
 through a busy Schedule. On a day with only an untimed listing in view,
 the listing should be visible immediately even if later sets are cached.

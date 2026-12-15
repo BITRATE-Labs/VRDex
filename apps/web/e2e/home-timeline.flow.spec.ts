@@ -361,6 +361,7 @@ test.describe("continuous schedule @flow @fixture", () => {
       await expect(schedule.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready");
       await expect(schedule.locator("[data-loading-placeholder]")).toHaveCount(0);
       await expect(schedule.getByLabel("Schedule refresh")).toHaveText("Loading events");
+      await expect(schedule.getByTestId("schedule-loading-indicator")).toHaveCount(0);
     } finally {
       updates.release();
     }
@@ -387,6 +388,7 @@ test.describe("continuous schedule @flow @fixture", () => {
       await expect(status).toHaveAttribute("data-state", "loading");
       await expect(status.getByText("Loading events", { exact: true })).toHaveCount(0);
       await expect(refresh).toHaveText("Loading events");
+      await expect(page.getByTestId("schedule-loading-indicator")).toHaveCount(0);
       await expect(page.locator("[data-home-schedule] [data-loading-placeholder]")).toHaveCount(0);
       expect(await discoverTop()).toBe(initialDiscoverTop);
       await expect(clear).toBeFocused();
@@ -1810,6 +1812,7 @@ test.describe("continuous schedule @flow @fixture", () => {
       });
       // Starting without the neighbor also preserves the established row when
       // panning back loads that earlier window for the first time.
+      const updates = await bufferTimelineUpdates(page);
       await page.goto(`/?at=${boundary + 7 * h}`);
       await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
         "data-state",
@@ -1819,10 +1822,31 @@ test.describe("continuous schedule @flow @fixture", () => {
       await expect
         .poll(() => ongoing.evaluate((el) => el.style.top))
         .toBe("8px");
-      await chart.evaluate((el) => {
-        el.scrollLeft -= 400;
-      });
+      const geometry = () =>
+        chart.evaluate((el) => {
+          const { top, height } = el.getBoundingClientRect();
+          return [top + window.scrollY, height];
+        });
+      const before = await geometry();
+      const indicator = page.getByTestId("schedule-loading-indicator");
+      updates.hold();
+      try {
+        await chart.evaluate((el) => {
+          el.scrollLeft -= 400;
+        });
+        await expect.poll(updates.pending).toBeGreaterThan(0);
+        await expect(indicator).toBeVisible();
+        await expect(page.getByLabel("Schedule refresh")).toHaveText("Loading events");
+        await expect(ongoing).toBeVisible();
+        await expect(chart.locator("[data-loading-placeholder]")).toHaveCount(0);
+        expect(await geometry()).toEqual(before);
+        await page.locator("[data-home-schedule]").screenshot({ path: info.outputPath("schedule-partial-window.png") });
+      } finally {
+        updates.release();
+      }
       await expect(earlier).toHaveCount(1);
+      await expect(indicator).toHaveCount(0);
+      expect(await geometry()).toEqual(before);
       await expect
         .poll(() => ongoing.evaluate((el) => el.style.top))
         .toBe("8px");
