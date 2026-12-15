@@ -958,9 +958,10 @@ jobs:
     name: Candidate Preview Acceptance
     # Upper bound for the reusable manual-report jobs; its PR build/test jobs
     # explicitly restrict their own tokens to read-only.
-    # A skipped optional selector is not a failed build. Check every direct prerequisite.
+    # The optional CI selector can fail or skip. Require every direct prerequisite
+    # without inheriting its failure through the waiver plan.
     if: >-
-      ${{ !cancelled() && !failure() &&
+      ${{ !cancelled() &&
           github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false &&
           needs.build-web.result == 'success' &&
           needs.visual-selection.result == 'success' &&

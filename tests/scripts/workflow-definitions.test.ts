@@ -323,13 +323,13 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(
       candidate.if.replace(/\s+/g, " ").trim(),
       [
-        "${{ !cancelled() && !failure()",
+        "${{ !cancelled()",
         "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false",
         ...candidate.needs.map((job: string) => `needs.${job}.result == 'success'`),
         "needs.visual-selection.outputs.browsers == 'true'",
         "contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-hosted-data-flow')",
       ].join(" && ") + " }}",
-      "A skipped optional selector must not suppress acceptance or let a failed prerequisite deploy",
+      "A failed or skipped optional selector must preserve preview coverage when every direct prerequisite succeeds",
     );
     assert.equal(candidate.uses, "./.github/workflows/vercel-preview-deploy.yml");
     assert.equal(candidate.with.head_sha, "${{ github.event.pull_request.head.sha }}");
