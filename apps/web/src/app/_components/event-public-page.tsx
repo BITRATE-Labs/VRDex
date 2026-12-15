@@ -442,10 +442,12 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
     ? authoredRows.filter(row => row.startAt <= now && now < row.endAt)
     : [];
   const scheduledRow = scheduledRows.length === 1 ? scheduledRows[0] : undefined;
+  const djRows = lineup.filter(row => row.roleLabel?.trim() === "DJ");
+  const repeatedTimedDj = djRows.length > 1 && djRows.every(row => row.startAt !== undefined);
 
   return (
     <Card className={styles.lineup} surface="white">
-      <div className="flex items-center justify-between gap-2 sm:justify-start sm:gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start sm:gap-4">
         <h2
           className={cn(styles.lineupTitle, "scroll-mt-24 text-xl font-semibold tracking-tight")}
           id="event-lineup"
@@ -462,53 +464,59 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
           Watch
         </Link>
       </div>
-      {scheduledRow ? (
+      {scheduledRow && lineup.length > 4 ? (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <EventScheduleNowLabel label="Scheduled now" />
           <strong className="min-w-0 [overflow-wrap:anywhere]">{scheduledRow.displayLabel}</strong>
-          <ViewerLocalEventTimeRange className="text-muted" disambiguateOffset endAt={scheduledRow.endAt} startAt={scheduledRow.startAt} />
+          <ViewerLocalEventTimeRange className={cn(styles.summaryTime, "text-muted")} disambiguateOffset endAt={scheduledRow.endAt} startAt={scheduledRow.startAt} />
         </p>
       ) : null}
-      <ol ref={listRef} className="mt-5 divide-y divide-border">
+      <ol ref={listRef} className="mt-2 divide-y divide-border">
         {lineup.map((row, index) => {
           const isScheduledNow = row.key === scheduledRow?.key;
-          const hasMetadata = Boolean(row.roleLabel) || row.startAt !== undefined;
-          const metadataId = row.performer && hasMetadata ? `${lineupMetadataId}-${index}` : undefined;
+          const roleLabel = row.roleLabel?.trim().toLowerCase() === "participant" ? undefined : row.roleLabel;
+          const hideRole = repeatedTimedDj && roleLabel?.trim() === "DJ";
+          const metadataId = roleLabel || row.startAt !== undefined ? `${lineupMetadataId}-${index}` : undefined;
+          const soloSlug = row.performer?.slug;
           const content = (
             <>
-              <EventAvatar appearance={row.performer?.avatarAppearance} imageUrl={row.performer?.imageUrl} label={row.displayLabel} />
-              <div className="min-w-0">
-                <span className={cn(
-                  "font-semibold [overflow-wrap:anywhere]",
-                  row.performer && inlineActionClassName,
-                  row.performer && "group-hover:decoration-accent",
-                )}>{row.displayLabel}</span>
-                {hasMetadata ? (
-                  <div className="flow-root" id={metadataId}>
-                    {isScheduledNow ? <div className="mt-1"><EventScheduleNowLabel label="Scheduled now" /></div> : null}
-                    {row.roleLabel ? <div className="mt-1 text-sm text-muted">{row.roleLabel}</div> : null}
-                    {row.startAt !== undefined ? <ViewerLocalEventTimeRange className="mt-1 block text-sm text-muted" disambiguateOffset endAt={row.endAt} startAt={row.startAt} /> : null}
-                  </div>
-                ) : null}
-              </div>
+              <span className={cn(styles.billing, soloSlug && inlineActionClassName)}>
+                {row.displayLabel}
+              </span>
+              {metadataId ? (
+                <div className={styles.lineupMeta} id={metadataId}>
+                  {isScheduledNow || roleLabel ? (
+                    <span className={hideRole && !isScheduledNow ? "contents" : styles.lineupNotes}>
+                      {isScheduledNow ? <span className={styles.currentSlot}>Scheduled now</span> : null}
+                      {roleLabel ? <span className={hideRole ? "sr-only" : "text-muted"}>{roleLabel}</span> : null}
+                    </span>
+                  ) : null}
+                  {row.startAt !== undefined ? (
+                    <ViewerLocalEventTimeRange className={styles.setTime} disambiguateOffset endAt={row.endAt} startAt={row.startAt} />
+                  ) : null}
+                </div>
+              ) : null}
+              {row.performer?.imageUrl || row.performer?.avatarAppearance ? (
+                <span className={styles.portrait}>
+                  <EventAvatar appearance={row.performer.avatarAppearance} imageUrl={row.performer.imageUrl} label={row.displayLabel} />
+                </span>
+              ) : null}
             </>
           );
-          const rowClassName = "flex min-w-0 items-center gap-4";
 
           return (
-            <li aria-current={isScheduledNow ? "time" : undefined} className="min-w-0 py-4 first:pt-0 last:pb-0" data-lineup-row={row.key} key={row.key}>
-              {row.performer ? (
+            <li aria-current={isScheduledNow ? "time" : undefined} data-lineup-row={row.key} key={row.key}>
+              {soloSlug ? (
                 <Link
                   aria-label={row.displayLabel}
                   aria-describedby={metadataId}
-                  className={cn(rowClassName, "group rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-sm:min-h-11 sm:w-fit")}
-                  href={`/${row.performer.slug}`}
-                  onClick={(event) => rememberLineupRow(row.key, event)}
+                  className={styles.lineupEntry}
+                  href={`/${soloSlug}`}
+                  onClick={event => rememberLineupRow(row.key, event)}
                 >
                   {content}
-                  <ChevronRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted group-hover:text-accent-strong sm:hidden" />
                 </Link>
-              ) : <div className={rowClassName}>{content}</div>}
+              ) : <div className={styles.lineupEntry}>{content}</div>}
             </li>
           );
         })}

@@ -8,6 +8,7 @@ const inputEvents = ["keydown", "wheel", "pointerdown", "touchstart"] as const;
 const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
 
 type LineupReturn = {
+  performerHref?: string;
   href: string;
   rowKey: string;
   top: number;
@@ -102,7 +103,9 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
       }
 
       const row = lineupRow(listRef.current, entry.rowKey);
-      if (!row || (!poster && !fromLineup)) return;
+      // Keyboard visitors can tab straight to a credit without the Lineup shortcut.
+      const restoreFocus = entry.keyboard && (Boolean(captured) || fromCache);
+      if (!row || (!poster && !fromLineup && !restoreFocus)) return;
 
       const removeListeners = new AbortController();
       const { signal } = removeListeners;
@@ -133,6 +136,31 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         return;
       }
 
+      // The profile link can regain keyboard focus before the poster finishes loading.
+      const focusCredit = () => {
+        if (!restoreFocus) return;
+        if (captured) captured.visit.entry = { ...entry, keyboard: false };
+        const focused = document.activeElement;
+        if (focused !== document.body && focused?.id !== "event-lineup" && focused?.id !== "main-content") return;
+        const links = Array.from(row.querySelectorAll("a"));
+        const selected = entry.performerHref ? links.find(link => link.href === entry.performerHref) : links[0];
+        // The organizer may have changed the credits. Keep the visitor on the same set.
+        const target = selected ?? row;
+        if (!selected) row.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        // WebKit can omit :focus-visible after a keyboard trip through a profile.
+        if (document.activeElement !== target) {
+          if (!selected) row.removeAttribute("tabindex");
+          return;
+        }
+        if (!selected || !target.matches(":focus-visible")) {
+          target.setAttribute("data-lineup-return", "");
+          target.addEventListener("blur", () => {
+            target.removeAttribute("data-lineup-return");
+            if (!selected) row.removeAttribute("tabindex");
+          }, { once: true });
+        }
+      };
       const initialHeight = poster?.getBoundingClientRect().height ?? 0;
       const settle = () => {
         frame = requestAnimationFrame(() => {
@@ -141,7 +169,9 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
               && captured.visit.position === eventEditorHistoryPosition(history.state));
             finish();
             if (!canRestore || !row.isConnected || (poster && !poster.isConnected) || location.href !== entry.href
-              || innerWidth !== entry.viewportWidth || (!fromLineup && poster?.naturalWidth === 0)) return;
+              || innerWidth !== entry.viewportWidth) return;
+            focusCredit();
+            if (!fromLineup && !restoreFocus && poster?.naturalWidth === 0) return;
 
             const height = poster?.getBoundingClientRect().height ?? 0;
             const bounds = row.getBoundingClientRect();
@@ -150,23 +180,27 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
             const posterChanged = Math.abs(height - entry.posterHeight) >= 2 || Math.abs(height - initialHeight) >= 2;
             // The browser can clamp the scroll against the shorter profile or land on the heading.
             const shift = bounds.top - entry.top;
-            if ((fromLineup || posterChanged) && Math.abs(shift) >= 2) {
+            if ((fromLineup || restoreFocus || posterChanged) && Math.abs(shift) >= 2) {
               window.scrollBy({ top: shift, behavior: "instant" });
-            }
-            const focused = document.activeElement;
-            if (fromLineup && entry.keyboard) {
-              if (captured) captured.visit.entry = { ...entry, keyboard: false };
-              if (focused === document.body || focused?.id === "event-lineup" || focused?.id === "main-content") {
-                row.querySelector("a")?.focus({ preventScroll: true });
-              }
             }
           });
         });
       };
       if (!poster || poster.complete) settle();
       else {
+        // Restore the row at its current height before the cold poster arrives.
+        if (captured) {
+          frame = requestAnimationFrame(() => {
+            if (signal.aborted || pendingReturn !== captured || captured.input.signal.aborted || !row.isConnected
+              || captured.visit.position !== eventEditorHistoryPosition(history.state)
+              || location.href !== entry.href || innerWidth !== entry.viewportWidth) return;
+            focusCredit();
+            const shift = row.getBoundingClientRect().top - entry.top;
+            if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
+          });
+        }
         poster.addEventListener("load", settle, { once: true, signal });
-        poster.addEventListener("error", fromLineup ? settle : finish, { once: true, signal });
+        poster.addEventListener("error", fromLineup || restoreFocus ? settle : finish, { once: true, signal });
       }
     };
 
@@ -209,20 +243,22 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
     if (!isPlainClick(event)) return;
     const row = lineupRow(listRef.current, rowKey);
     const poster = posterRef.current;
-    if (!row || (!poster && location.hash !== "#event-lineup")) return;
+    const keyboard = event.detail === 0;
+    if (!row || (!poster && location.hash !== "#event-lineup" && !keyboard)) return;
     const entry: LineupReturn = {
       href: location.href,
+      performerHref: event.currentTarget.href,
       rowKey,
       top: row.getBoundingClientRect().top,
       posterHeight: poster?.getBoundingClientRect().height ?? 0,
       posterUrl,
-      keyboard: event.detail === 0,
+      keyboard,
       viewportWidth: innerWidth,
       timeOrigin: performance.timeOrigin,
     };
     updateLineupReturn(entry);
     const position = eventEditorHistoryPosition(history.state);
-    if (location.hash === "#event-lineup" && position !== undefined) {
+    if (position !== undefined) {
       const visit = { position, destination: event.currentTarget.href, entry };
       performerVisits.set(position, visit);
       awaitingReturn = visit;
