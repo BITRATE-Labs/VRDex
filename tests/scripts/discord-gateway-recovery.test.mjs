@@ -68,8 +68,8 @@ test("default recovery preserves all three legacy references without mutating th
 
 test("only a complete, explicit encrypted pair replaces the runtime references", () => {
   const input = encrypted();
-  const expected = input.parameters.map(({ Name, Version }, index) => ({
-    name: keys[index], valueFrom: `${Name}:${Version}`,
+  const expected = input.parameters.map(({ Name, ARN, Version }, index) => ({
+    name: keys[index], valueFrom: `${Name}:${Version}`, arn: ARN,
   }));
   input.parameters.reverse();
   assert.deepEqual(selectGatewayReferences(input), expected);
@@ -259,12 +259,20 @@ test("bare MISSING, contradictory, partial, misdirected or busy retirement evide
 });
 
 test("the operator pipe only emits references on success and never echoes rejected input", () => {
-  const run = input => spawnSync(process.execPath, [
+  const run = (input, args = []) => spawnSync(process.execPath, [
+    ...args,
     fileURLToPath(new URL("../../scripts/discord-gateway-recovery.mjs", import.meta.url)),
   ], { input, encoding: "utf8" });
   const success = run(JSON.stringify(encrypted()));
   assert.equal(success.status, 0);
   assert.deepEqual(JSON.parse(success.stdout), selectGatewayReferences(encrypted()));
+  // Simulate a fault after parsing in the child only. Even a SyntaxError here
+  // is an internal problem, not malformed input.
+  const failWrite = 'process.stdout.write = () => { throw new SyntaxError("must-never-echo"); };';
+  const fault = run(JSON.stringify(encrypted()), ["--import", "data:text/javascript," + encodeURIComponent(failWrite)]);
+  assert.equal(fault.status, 1);
+  assert.equal(fault.stdout, "");
+  assert.equal(fault.stderr.trim(), "Gateway recovery blocked (internal).");
   const extra = encrypted();
   extra.parameters[0].unexpected = "must-never-echo";
   const busy = fixture();
@@ -278,7 +286,7 @@ test("the operator pipe only emits references on success and never echoes reject
   const renamed = fixture();
   renamed.container.name = "must-never-echo";
   for (const [bad, reason] of [
-    ['{"must-never-echo":', "input"],
+    ['{"must-never-echo":', "json"],
     [JSON.stringify({ ...fixture(), unexpected: "must-never-echo" }), "inventory.fields"],
     [JSON.stringify(extra), "parameters.fields"],
     [JSON.stringify(busy), "ecs.taskList"],

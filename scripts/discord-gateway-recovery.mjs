@@ -107,16 +107,25 @@ export function selectGatewayReferences(input) {
     check("parameters", param.Type === "SecureString" && param.ARN === `arn:aws:ssm:${scope}:parameter${path}`);
     check("parameters", Number.isSafeInteger(param.Version) && param.Version > 0);
     check("parameters.version", param.Version === handoff.parameterVersions[name]);
-    return { name, valueFrom: `${param.Name}:${param.Version}` };
+    return { name, valueFrom: `${param.Name}:${param.Version}`, arn: param.ARN };
   });
+}
+
+function parseInventory(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new InvalidInventory("json");
+    throw error;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const refs = selectGatewayReferences(JSON.parse(readFileSync(0, "utf8")));
+    const refs = selectGatewayReferences(parseInventory(readFileSync(0, "utf8")));
     process.stdout.write(JSON.stringify(refs) + "\n");
   } catch (error) {
-    const group = error instanceof InvalidInventory ? error.message : "input";
+    const group = error instanceof InvalidInventory ? error.message : "internal";
     console.error(`Gateway recovery blocked (${group}).`);
     process.exitCode = 1;
   }

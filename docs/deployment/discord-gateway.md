@@ -221,7 +221,10 @@ Never substitute empty arrays for missing evidence. The selector cannot
 verify the caller's inventory or prevent a concurrent start.
 
 A failed check exits with status 1 and writes no references. The diagnostic
-names a fixed group. For `container.name`, check that the definition is
+names a fixed group. For `json`, check that the pipe delivered one complete
+JSON document. For `internal`, stop recovery and escalate the tool or I/O
+failure to the operator responsible for the release. Keep the inventory and
+raw errors private. For `container.name`, check that the definition is
 for the gateway. For `container.image`, verify the image and its approved
 digest. A `.fields` suffix means the projection has the wrong shape.
 Check the original, complete inventory before correcting it. Never discard
@@ -238,10 +241,13 @@ metadata only and cannot grant access or validate a read.
 
 Use the result in memory immediately before the private operator's per-reference
 reader. In encrypted mode it selects only the two [versioned parameters](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameter.html)
-listed below as `Name:Version`. The reader must use the verified production
-account and region and reject a mismatched ARN or version. Keep the approved
-digest and site checks. Never send plaintext
-values or the whole task definition to the selector.
+listed below. Each reference includes the verified `arn` alongside the
+`Name:Version` selector in `valueFrom`. Before a read, the private reader
+must match its account, region and parameter path to that ARN and the
+approved target. Require the response ARN and version to match the reference
+before using the result. Stop on any mismatch or missing evidence. Keep the
+approved digest and site checks. Never send plaintext values or the whole
+task definition to the selector.
 
 ```powershell
 $refs = $metadata | ConvertTo-Json -Depth 8 -Compress | node scripts/discord-gateway-recovery.mjs
