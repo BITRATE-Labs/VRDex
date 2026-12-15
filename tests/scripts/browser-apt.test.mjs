@@ -23,8 +23,8 @@ test('each browser job checks its own system dependencies before downloading Pla
           assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
         }
         assert.equal(native.if, step.if, file);
-        assert.equal(native['timeout-minutes'], 7);
-        assert.equal(step['timeout-minutes'], 3);
+        assert.equal(native['timeout-minutes'], 6);
+        assert.equal(step['timeout-minutes'], 4);
         assert.equal(step['working-directory'], 'apps/web');
         assert.equal(step.run, `pnpm exec playwright install ${profile === 'firefox' ? 'firefox' : 'chromium'}`);
       }
@@ -48,7 +48,9 @@ pnpm() {
     [[ "$scenario" != blocked ]]
     return
   fi
-  if [[ "$scenario" == warm || "$installed" == true ]]; then return 0; fi
+  if [[ "$scenario" == print ]]; then echo "would install apt packages"; return 0; fi
+  if [[ "$scenario" == warm || "$installed" == true ]]; then echo "All system dependencies are installed."; return 0; fi
+  if [[ "$scenario" == truncated ]]; then echo "Missing system dependencies (2):"; echo "  libegl1"; return 1; fi
   if [[ "$scenario" == unknown ]]; then echo "unexpected format"; return 1; fi
   echo 'Missing system dependencies (2):'
   echo '  fonts-noto-color-emoji'
@@ -67,29 +69,40 @@ ${script}`;
   const result = spawnSync('bash', ['-s', '--', profile], { input, encoding: 'utf8' });
   assert.ifError(result.error);
   assert.equal(result.status, scenario === 'blocked' ? 1 : 0, result.stdout + result.stderr);
-  return result.stdout;
+  return result.stdout + result.stderr;
 }
 
 test('a ready Chromium runner needs no privileged setup', async () => {
-  assert.equal(await runInstall('warm'), '');
+  assert.equal((await runInstall('warm')).trim(), 'All system dependencies are installed.');
 });
 
 test('downloads the reported packages before installing and retains the media tools', async () => {
-  for (const [profile, extra] of [['chromium', ''], ['broadcast', 'ffmpeg '], ['firefox', 'ffmpeg pulseaudio pulseaudio-utils ']]) {
+  for (const [profile, extra] of [['chromium', ''], ['broadcast', 'ffmpeg '], ['firefox', '']]) {
     const output = await runInstall('cold', profile);
     const packages = extra + 'fonts-noto-color-emoji libasound2t64';
     assert.ok(output.includes('--download-only ' + packages));
     assert.ok(output.includes('--no-download ' + packages));
-    assert.doesNotMatch(output, /ordinary|security\.ubuntu/);
+    assert.doesNotMatch(output, /ordinary|--fallback/);
+    if (profile === 'firefox') assert.match(output, /apt-get install --yes ffmpeg pulseaudio pulseaudio-utils/);
   }
 });
 
 test('stalled transfers and unknown package lists fall back to Playwright, which must succeed', async () => {
-  for (const scenario of ['stale', 'stalled', 'unknown', 'blocked']) {
+  for (const scenario of ['stale', 'stalled', 'unknown', 'truncated', 'blocked']) {
     const output = await runInstall(scenario, 'broadcast');
-    assert.match(output, /security\.ubuntu\.com/);
+    assert.match(output, /configure-ubuntu-mirror\.mjs --fallback/);
+    if (scenario === 'unknown') assert.match(output, /Unexpected Playwright dependency report: unexpected format/);
     assert.match(output, /ordinary --dir apps\/web exec playwright install-deps chromium/);
     assert.doesNotMatch(output, /--no-download/);
     if (scenario !== 'blocked') assert.match(output, /--yes ffmpeg/);
+  }
+});
+
+test('a print-only dry run never grants a dependency skip', async () => {
+  for (const profile of ['chromium', 'broadcast', 'firefox']) {
+    const output = await runInstall('print', profile);
+    assert.match(output, /Unexpected Playwright dependency report: would install apt packages/);
+    assert.match(output, /ordinary --dir apps\/web exec playwright install-deps/);
+    if (profile === 'firefox') assert.match(output, /apt-get install --yes ffmpeg pulseaudio pulseaudio-utils/);
   }
 });

@@ -735,7 +735,7 @@ jobs:
       - name: Verify candidate identity before mutations
         run: node scripts/candidate-preview-acceptance.mjs preflight
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: |
           # A manually selected preview head can predate the helper.
           if [[ -f .github/scripts/install-browser-deps.sh ]]; then
@@ -746,7 +746,7 @@ jobs:
           fi
       - name: Install Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
       - name: Profile mutation, public readback and owned cleanup
         working-directory: apps/web

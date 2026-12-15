@@ -1,37 +1,52 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Ask the locked Playwright CLI which packages this runner is missing.
 case "$1" in
   chromium) browser=chromium; extra=() ;;
   broadcast) browser=chromium; extra=(ffmpeg) ;;
-  firefox) browser=firefox; extra=(ffmpeg pulseaudio pulseaudio-utils) ;;
+  firefox) browser=firefox; extra=() ;;
   *) echo "Unknown browser setup: $1" >&2; exit 2 ;;
 esac
 deps=(pnpm --dir apps/web exec playwright install-deps "$browser")
-if [[ "$1" == chromium ]] && "${deps[@]}" --dry-run; then
+install=(apt-get install --no-install-recommends --yes)
+packages=("${extra[@]}")
+
+# Older CLIs may print a command and exit zero without checking the runner.
+ready() {
+  [[ "$1" == "All system dependencies are installed." ]]
+}
+if [[ "$1" == chromium ]] && report=$("${deps[@]}" --dry-run 2>&1) && ready "$report"; then
+  echo "$report"
   exit 0
 fi
 
 sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-packages=("${extra[@]}")
-install=(apt-get install --no-install-recommends --yes)
 
 # Only bound the network phases. Never interrupt dpkg to switch mirrors.
 fetch() {
   sudo timeout -k 5s 75s apt-get -o Acquire::Languages=none update || return 1
   local report
   local -a missing
-  if ! report=$("${deps[@]}" --dry-run); then
-    # Unknown output takes the ordinary Playwright install path below.
-    [[ "$report" =~ Missing\ system\ dependencies\ \(([0-9]+)\): ]] || return 1
+  if report=$("${deps[@]}" --dry-run 2>&1); then
+    ready "$report" || { unexpected "$report"; return 1; }
+  elif [[ "$report" =~ Missing\ system\ dependencies\ \(([0-9]+)\): ]]; then
     local count=${BASH_REMATCH[1]}
     mapfile -t missing < <(sed -nE 's/^  ([a-z0-9][a-z0-9+.-]*[a-z0-9](:[a-z0-9]+)?)$/\1/p' <<< "$report")
-    [[ "$count" -gt 0 && ${#missing[@]} -eq "$count" ]] || return 1
+    if [[ "$count" -eq 0 || ${#missing[@]} -ne "$count" ]]; then
+      unexpected "$report"
+      return 1
+    fi
     packages+=("${missing[@]}")
+  else
+    unexpected "$report"
+    return 1
   fi
   [[ ${#packages[@]} -eq 0 ]] ||
     sudo timeout -k 5s 90s "${install[@]}" --download-only "${packages[@]}"
+}
+
+unexpected() {
+  printf 'Unexpected Playwright dependency report: %.240s\n' "${1//$'\n'/ }" >&2
 }
 
 if fetch; then
@@ -41,10 +56,14 @@ if fetch; then
   "${deps[@]}" --dry-run
 else
   echo "::warning::Browser prerequisites need a fresh install. Retrying with the Ubuntu fallback."
-  sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
-    -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
+  sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --fallback
   "${deps[@]}"
   if [[ ${#extra[@]} -gt 0 ]]; then
     sudo "${install[@]}" "${extra[@]}"
   fi
+fi
+
+# Keep the media test's original recommended audio packages.
+if [[ "$1" == firefox ]]; then
+  sudo apt-get install --yes ffmpeg pulseaudio pulseaudio-utils
 fi

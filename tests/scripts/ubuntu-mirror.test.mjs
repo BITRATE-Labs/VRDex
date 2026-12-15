@@ -68,3 +68,22 @@ test("Ubuntu mirror lists handle absence, empty files, missing final newlines an
     }
   } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
 });
+
+test("the signed fallback replaces the preferred mirror in lists and direct sources",async()=>{
+  const root=await mkdtemp(path.join(tmpdir(),"vrdex-apt-"));
+  try {
+    const list=path.join(root,"apt-mirrors.txt");
+    const direct=path.join(root,"sources.list");
+    const ubuntu="https://security.ubuntu.com/ubuntu/";
+    const entry=`deb [signed-by=/etc/key.gpg] ${ubuntu} noble main universe\n`;
+    await writeFile(list,`${ubuntu}\tpriority:3\n`);
+    await writeFile(direct,entry);
+    await configureUbuntuMirror(root);
+    assert.match(await readFile(direct,"utf8"),/mirrors\.mit\.edu/);
+    for(let i=0;i<2;i++){
+      await configureUbuntuMirror(root,{fallback:true});
+      assert.equal(await readFile(direct,"utf8"),entry);
+      assert.equal((await readFile(list,"utf8")).trim(),`${ubuntu}\tpriority:1`);
+    }
+  } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
+});

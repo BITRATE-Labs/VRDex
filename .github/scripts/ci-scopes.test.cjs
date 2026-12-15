@@ -16,7 +16,7 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
   }
   assert.equal(waiveRestream(select(files, ["ci:full"]), ",restream-local,"), false);
   assert.equal(waiveRestream(select(["docs/readme.md"], []), ",restream-local,"), false);
-  for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
+  for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", ".github/scripts/install-ffmpeg.sh", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
     assert.equal(waiveRestream(select([path], []), ",restream-local,"), false, path);
   }
   for (const path of [
@@ -26,6 +26,7 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
     "workers/restream/Dockerfile",
     ".github/workflows/restream-image.yml",
     ".github/scripts/configure-ubuntu-mirror.mjs",
+    ".github/scripts/install-ffmpeg.sh",
     "infra/terraform/restream-worker/rehearsal.tf",
     "tests/fixtures/event-encoded-continuing-train.json",
     "tests/native/event-media-timing.test.mjs",

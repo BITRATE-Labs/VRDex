@@ -362,7 +362,7 @@ jobs:
 
       - name: Install Chromium system dependencies
         if: steps.gate.outputs.enabled == 'true'
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: |
           # The completed main run can predate the helper.
           if [[ -f .github/scripts/install-browser-deps.sh ]]; then
@@ -374,7 +374,7 @@ jobs:
       - name: Install Playwright Chromium
         if: steps.gate.outputs.enabled == 'true'
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Run hosted staging data-flow health

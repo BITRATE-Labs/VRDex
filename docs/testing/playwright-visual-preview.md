@@ -450,7 +450,7 @@ package-signature verification and existing job time limits remain in place.
 Installation keeps its five-minute bound. The native transport gate still uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Browser jobs budget seven minutes for Ubuntu dependencies and three for the Playwright
+Browser jobs budget six minutes for Ubuntu dependencies and four for the Playwright
 browser download. The two steps share the same selection condition. A Chromium job can
 skip package setup when the installed Playwright version confirms all dependencies
 are present. The browser download and the selected tests still run.
@@ -849,4 +849,11 @@ The controller owns whole-branch review and selected browser/visual CI.
 
 ### Ubuntu package prerequisites
 
-When package installation is needed, browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before downloading Ubuntu packages. It applies the MIT Ubuntu mirror to direct source files and mirror lists, retaining distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.
+The backend, script and Restream checks share `.github/scripts/install-ffmpeg.sh`.
+If FFmpeg and ffprobe both work, the step finishes immediately. Otherwise it tries
+the runner’s current Ubuntu package index first. A miss triggers a refresh on the
+preferred mirror. A stall or failed download leaves 165 seconds for the Ubuntu
+fallback. Installation only runs after a complete download. Both binaries must
+work before the tests can run.
+
+Browser setup and FFmpeg refreshes use `.github/scripts/configure-ubuntu-mirror.mjs`. It applies the MIT Ubuntu mirror to direct source files and mirror lists, retaining distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.

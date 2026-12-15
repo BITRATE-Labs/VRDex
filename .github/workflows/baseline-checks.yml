@@ -267,23 +267,7 @@ jobs:
 
       - name: Install script media test prerequisites
         timeout-minutes: 6
-        run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          fetch_ffmpeg() {
-            sudo timeout -k 5s 125s bash -ec '
-              apt-get -o Acquire::Languages=none update
-              apt-get install --download-only --no-install-recommends --yes ffmpeg
-            '
-          }
-          if ! fetch_ffmpeg; then
-            # Switch the file-backed mirror list and any literal Ubuntu mirror URLs on the runner.
-            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
-              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
-          fi
-          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
-          ffmpeg -version
-          ffprobe -version
+        run: bash .github/scripts/install-ffmpeg.sh
 
       - name: Verify media relay package
         run: |
@@ -356,21 +340,7 @@ jobs:
 
       - name: Install backend media test prerequisites
         timeout-minutes: 5
-        run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          fetch_ffmpeg() {
-            sudo timeout -k 5s 105s bash -ec '
-              apt-get -o Acquire::Languages=none update
-              apt-get install --download-only --no-install-recommends --yes ffmpeg
-            '
-          }
-          if ! fetch_ffmpeg; then
-            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
-              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
-          fi
-          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
-          ffmpeg -version
+        run: bash .github/scripts/install-ffmpeg.sh
 
       - name: Run backend typecheck
         run: pnpm typecheck:backend
@@ -498,22 +468,7 @@ jobs:
       - name: Install FFmpeg
         if: steps.changes.outputs.enabled == 'true'
         timeout-minutes: 8
-        run: |
-          if command -v ffmpeg && command -v ffprobe; then exit 0; fi
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
-          fetch_ffmpeg() {
-            sudo timeout -k 5s 125s bash -ec '
-              apt-get -o Acquire::Languages=none update
-              apt-get install --download-only --no-install-recommends --yes ffmpeg
-            '
-          }
-          if ! fetch_ffmpeg; then
-            sudo find /etc/apt -maxdepth 2 -type f \( -name apt-mirrors.txt -o -name '*.list' -o -name '*.sources' \) \
-              -exec sed -i 's|https://mirrors\.mit\.edu/ubuntu/|https://security.ubuntu.com/ubuntu/|g' {} +
-            fetch_ffmpeg
-          fi
-          sudo apt-get install --no-download --no-install-recommends --yes ffmpeg
-          ffmpeg -version
+        run: bash .github/scripts/install-ffmpeg.sh
 
       - name: Typecheck Discord Gateway
         if: steps.changes.outputs.enabled == 'true'
@@ -736,11 +691,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Verify review capture modes
@@ -811,11 +766,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Run current-branch signed-in claim and host regressions
@@ -889,12 +844,12 @@ jobs:
 
       - name: Install synthetic media tools
         if: needs.visual-selection.outputs.media == 'true'
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh firefox
       - name: Install Playwright Firefox
         if: needs.visual-selection.outputs.media == 'true'
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install firefox
 
       - name: Prepare local browser audio backend
@@ -1032,11 +987,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Run public route assertions and selected captures
@@ -1167,11 +1122,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Compare public route screenshots to baselines
@@ -1259,11 +1214,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Run Storybook assertions and selected captures
@@ -1339,11 +1294,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium system dependencies
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
 
       - name: Compare Storybook component screenshots to baselines
@@ -1414,11 +1369,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install native browser prerequisites
-        timeout-minutes: 7
+        timeout-minutes: 6
         run: bash .github/scripts/install-browser-deps.sh broadcast
       - name: Install Playwright Chromium
         working-directory: apps/web
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: pnpm exec playwright install chromium
       - name: Build candidate packaged worker
         timeout-minutes: 7
