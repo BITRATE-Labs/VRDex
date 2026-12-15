@@ -194,7 +194,7 @@ function AddEventLink() {
 function DiscoveryEventsHeading({ title }: { title: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <SectionTitle className="wrap-anywhere">{title}</SectionTitle>
+      <SectionTitle className={cn(styles.sectionTitle, "wrap-anywhere")}>{title}</SectionTitle>
       <AddEventLink />
     </div>
   );
@@ -482,7 +482,7 @@ function DiscoverySection({
         <DiscoveryEventsHeading title={title} />
       ) : (
         <SectionTitle
-          className={cn(styles.directoryTitle, "wrap-anywhere", headingId && "scroll-mt-24 focus-visible:rounded-control focus-visible:outline-2 focus-visible:outline-accent")}
+          className={cn(styles.sectionTitle, "wrap-anywhere", headingId && "scroll-mt-24 focus-visible:rounded-control focus-visible:outline-2 focus-visible:outline-accent")}
           id={headingId}
           tabIndex={headingId ? -1 : undefined}
         >
@@ -636,7 +636,7 @@ export function DiscoveryLandingPage({
         {data.featured.length > 0 ? (
           <DiscoveryFeatureGate flag={FEATURED_DISCOVERY_UI_FLAG}>
             <section className="min-w-0 border-t border-border pt-6">
-              <SectionTitle>Featured</SectionTitle>
+              <SectionTitle className={styles.sectionTitle}>Featured</SectionTitle>
               <div className="mt-5 grid gap-4 md:grid-cols-2">
                 {data.featured.slice(0, 2).map((result) => <PosterCard key={`${result.entityType}-${result.slug}`} result={result} />)}
               </div>
@@ -662,7 +662,7 @@ export function DiscoveryLandingPage({
           ))}
         </section> : status === "missing-url" && activeWorlds.length > 0 ? (
           <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
-            <SectionTitle className="max-sm:text-xl">Directory</SectionTitle>
+            <SectionTitle className={styles.sectionTitle}>Directory</SectionTitle>
             <Notice className="mt-3 sm:mt-6" variant="dashed">Unavailable</Notice>
           </section>
         ) : null}
@@ -672,7 +672,7 @@ export function DiscoveryLandingPage({
             <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
               <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <h2 className={cn(styles.emptyTitle, "text-base font-semibold wrap-anywhere")}>Upcoming events</h2>
+                <h2 className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
                 <p className="text-sm text-muted">No events</p>
               </div>
             </div>

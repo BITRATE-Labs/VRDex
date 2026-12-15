@@ -117,10 +117,10 @@ test("featured world fits the narrow discovery viewport", async ({ page }) => {
     .toBe(320);
 
   await nextEvent.click();
-  await expect(page).toHaveURL("/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions");
+  await page.waitForURL("/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions", { waitUntil: "commit" });
   await page.goBack();
   await card.click({ position: { x: 8, y: 8 } });
-  await expect(page).toHaveURL("/playwright-neon-harbor");
+  await page.waitForURL("/playwright-neon-harbor", { waitUntil: "commit" });
   await page.goBack();
 
   await page.setViewportSize({ width: 1280, height: 900 });

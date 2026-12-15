@@ -1319,6 +1319,7 @@ test("Back from a Discovery category result restores the category @flow @fixture
     if (keyboard) await result.press("Enter");
     else if (isMobile) await result.tap();
     else await result.click();
+    await page.waitForURL("/playwright-dj-aurora", { waitUntil: "commit" });
     await expect(profile).toBeVisible();
 
     await page.goBack();

@@ -7,6 +7,7 @@ import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/cn";
 import { publicEventPath } from "@/lib/event-path";
 import { safeImageUrl } from "@/lib/safe-image";
+import styles from "./discovery-public-page.module.css";
 import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
 
 type EventSourceType = "manual" | "community" | "partner" | "import" | "ai_suggested" | "contributor";
@@ -111,7 +112,7 @@ export function HomeActiveWorldsSection({
 }) {
   return (
     <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
-      <SectionTitle className={cn("max-sm:text-xl", paired && "lg:flex lg:min-h-11 lg:items-center")}>Featured worlds</SectionTitle>
+      <SectionTitle className={cn(styles.sectionTitle, paired && "lg:flex lg:min-h-11 lg:items-center")}>Featured worlds</SectionTitle>
 
       {worlds.length > 0 ? (
         <div className={cn("mt-3 grid grid-cols-1 gap-4 sm:mt-6", paired ? "lg:mt-5" : "lg:grid-cols-3")}>
