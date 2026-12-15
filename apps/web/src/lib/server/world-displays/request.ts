@@ -2,6 +2,7 @@ import { api } from "@convex-generated-api";
 import { rejectBearerTokenQuery, rejectInvalidOrRateLimitedPublicApiRequest } from "@/lib/server/api-v0";
 import { convexHttpClient } from "@/lib/server/convex-http";
 import { readEventArtwork } from "@/lib/server/event-intake-api";
+import { readStoredPoster } from "./poster-storage";
 import { serveDisplay, type DirectoryReads } from "@/lib/server/world-displays/serve";
 
 const pendingDirectories: DirectoryReads = new Map();
@@ -18,6 +19,7 @@ export async function readDisplay(request: Request, context: DisplayRequest, mir
     slots: args => client.query(api.worldDisplays.publicSlots, args),
     channel: args => client.query(api.worldDisplays.publicChannel, args),
     read: async ({ eventId, artworkId }) => {
+      if (!eventId) return readStoredPoster(artworkId);
       const response = await readEventArtwork(eventId, artworkId);
       return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
     },

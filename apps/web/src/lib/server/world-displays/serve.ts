@@ -40,8 +40,7 @@ export async function serveDisplay(request: Request, display: string, path: stri
   const image = /^(?:featured|gallery)-(0[1-9]|1[0-6])\.png$/.exec(name);
   const lineup = /^lineup-(0[1-9]|1[0-6])\.json$/.exec(name);
   if (!worldDisplayKeyPattern.test(display) || (!mirror && path.length !== 1) ||
-      (name !== "display.json" && !lineup &&
-        (mirror || !image))) return unavailable(404);
+      (name !== "display.json" && !lineup && !image)) return unavailable(404);
   const args = { display, mirror };
   try {
     // Only a directory or the common Pages digest needs every club.
@@ -56,10 +55,20 @@ export async function serveDisplay(request: Request, display: string, path: stri
     const { files, digest } = result;
     const file = files.get(name);
     if (!file) return unavailable(404);
-    // A PNG can be encoded differently from identical approved inputs. A weak
-    // validator covers the full layout, source hashes and rendering version.
-    // The current grant check above always precedes a conditional response.
-    const etag = Buffer.isBuffer(file) ? '"' + sha256(file) + '"'
+    // Mirror exports promise a strong byte digest, even on HEAD or 304.
+    // Never combine an old render with a newly edited directory or grant.
+    const exported = mirror && !Buffer.isBuffer(file) ? await render(file, source.read) : null;
+    if (mirror && !Buffer.isBuffer(file)) {
+      if (!exported) return unavailable(404);
+      const fresh = await readDirectory({ ...source, pendingDirectories: undefined }, {
+        ...args, scheduleMinute: Math.floor(Date.now() / 60_000),
+      });
+      if (!fresh || JSON.stringify(fresh.files.get(name)) !== JSON.stringify(file)) return unavailable(404);
+      if (fresh.digest !== digest) return unavailable(503);
+    }
+    // Direct images can use a weak input validator to avoid redundant renders.
+    const bytes = Buffer.isBuffer(file) ? file : exported;
+    const etag = bytes ? '"' + sha256(bytes) + '"'
       : 'W/"' + sha256("png-v1:" + JSON.stringify(file)) + '"';
     const headers = new Headers({
       "Content-Type": image ? "image/png" : "application/json; charset=utf-8",
@@ -74,7 +83,7 @@ export async function serveDisplay(request: Request, display: string, path: stri
     const validators = request.headers.get("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
     if (validators?.includes(etag.replace(/^W\//, "")) || validators?.includes("*"))
       return new Response(null, { status: 304, headers });
-    const body = Buffer.isBuffer(file) ? file : await render(file, source.read);
+    const body = Buffer.isBuffer(file) ? file : exported ?? await render(file, source.read);
     if (!body) return unavailable(404);
     if (image && single) {
       // Recheck the exact print list after potentially slow storage reads.

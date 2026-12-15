@@ -3384,7 +3384,7 @@ paths:
           required: true
           schema:
             type: string
-            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json)$
+            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$
       responses:
         "200":
           description: Use display.json to find the current bank for each club. Revalidate on every read.
@@ -3394,6 +3394,8 @@ paths:
                 anyOf:
                   - $ref: "#/components/schemas/WorldDisplayDirectory"
                   - $ref: "#/components/schemas/WorldDisplayLineup"
+            image/png:
+              schema: *a12
         "304":
           description: The selected file still matches If-None-Match.
         "400": *a1

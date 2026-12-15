@@ -6106,7 +6106,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(display\\.json|lineup-(0[1-9]|1[0-6])\\.json)$"
+              "pattern": "^(display\\.json|lineup-(0[1-9]|1[0-6])\\.json|(featured|gallery)-(0[1-9]|1[0-6])\\.png)$"
             }
           }
         ],
@@ -6124,6 +6124,12 @@
                       "$ref": "#/components/schemas/WorldDisplayLineup"
                     }
                   ]
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }

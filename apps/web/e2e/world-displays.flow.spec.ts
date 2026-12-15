@@ -30,25 +30,28 @@ test.describe("World displays @flow @fixture", () => {
       const last = panel.getByRole("button", { name: "Print 12, Empty" });
       if (isMobile) await last.tap();
       else await last.press("Enter");
-      const picker = panel.getByRole("combobox", { name: "Print 12" });
-      await picker.selectOption({ label: "Solaris" });
+      const picker = page.getByRole("dialog", { name: /Right wall · Print 12/ });
+      await picker.getByRole("button", { name: /Reuse Solaris/ }).click();
+      await expect(picker).toHaveCount(0);
       await save.click();
       await expect(panel.getByRole("status")).toHaveText("Saved");
       await expect(save).toBeDisabled();
-      await expect(panel.getByRole("button", { name: "Print 12, Solaris" })).toHaveAttribute("aria-pressed", "true");
+      const chosen = panel.getByRole("button", { name: "Print 12, Solaris" });
+      await expect(chosen).toBeVisible();
       await panel.locator("img").evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())));
       await info.attach("world-displays-" + theme, { body: await panel.screenshot(capture), contentType: "image/png" });
-      await panel.getByRole("button", { name: "Clear Print 12" }).click();
+      await chosen.click();
+      await picker.getByRole("button", { name: "Clear" }).click();
       await expect(last).toBeVisible();
       await panel.getByRole("button", { name: "Cancel" }).click();
-      await expect(picker).toHaveValue("2");
+      await expect(chosen).toBeVisible();
       await panel.getByRole("checkbox", { name: "Public lineups", exact: true }).uncheck();
       await page.getByRole("button", { name: "Remote edit" }).click();
       await expect(save).toBeDisabled();
       await expect(panel.getByRole("alert")).toHaveText("Display changed");
       await panel.getByRole("button", { name: "Reload" }).click();
       await expect(panel.getByRole("checkbox", { name: "Public lineups", exact: true })).toBeChecked();
-      await expect(panel.getByRole("checkbox", { name: /GitHub Pages/ })).toBeChecked();
+      await expect(panel.getByRole("checkbox", { name: /lineups on GitHub Pages/ })).toBeChecked();
       await page.setViewportSize({ width: 320, height: 640 });
       await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
       await checkFit(page);
@@ -59,9 +62,10 @@ test.describe("World displays @flow @fixture", () => {
   test("manages public lineups without artwork or event connectors", async ({ page }) => {
     await page.goto("/playwright/world-displays?posters=off");
     const panel = page.getByRole("region", { name: "World displays" });
-    await expect(panel.getByRole("combobox")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /, Empty$/ })).toHaveCount(13);
+    await expect(panel.getByRole("checkbox", { name: /posters on GitHub Pages/ })).toBeDisabled();
     const lineups = panel.getByRole("checkbox", { name: "Public lineups", exact: true });
-    const pages = panel.getByRole("checkbox", { name: /GitHub Pages/ });
+    const pages = panel.getByRole("checkbox", { name: /lineups on GitHub Pages/ });
     const save = panel.getByRole("button", { name: "Save display" });
     await pages.uncheck();
     await save.click();
@@ -78,5 +82,108 @@ test.describe("World displays @flow @fixture", () => {
     await lineups.check();
     await expect(pages).toBeEnabled();
     await expect(pages).not.toBeChecked();
+  });
+  test("drops withdrawn prints from a moved draft without losing the other edits", async ({ page }) => {
+    await page.goto("/playwright/world-displays");
+    const panel = page.getByRole("region", { name: "World displays" });
+    await panel.getByRole("button", { name: "Print 2, Velvet Circuit" }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await panel.getByRole("button", { name: "Move Print 2 to Print 11" }).click();
+    const lineup = panel.getByRole("checkbox", { name: "Public lineups", exact: true });
+    await lineup.uncheck();
+    await page.getByRole("button", { name: "Withdraw print" }).click();
+    const missing = panel.getByRole("button", { name: "Print 11, Unavailable" });
+    await missing.click();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Clear" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Save display" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await expect(panel.getByRole("button", { name: "Print 11, Empty" })).toBeVisible();
+    await expect(lineup).not.toBeChecked();
+  });
+
+  test("rejects a display change between drag start and drop", async ({ page }) => {
+    await page.goto("/playwright/world-displays");
+    const panel = page.getByRole("region", { name: "World displays" });
+    const transfer = await page.evaluateHandle(() => new DataTransfer());
+    await panel.getByRole("button", { name: "Print 2, Velvet Circuit" }).dispatchEvent("dragstart", { dataTransfer: transfer });
+    await page.getByRole("button", { name: "Remote edit" }).click();
+    await panel.getByRole("button", { name: "Print 9, Empty" }).dispatchEvent("drop", { dataTransfer: transfer });
+    await expect(panel.getByRole("alert")).toHaveText("Display changed");
+    await expect(panel.getByRole("button", { name: "Save display" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Print 2, Velvet Circuit" })).toBeVisible();
+    await transfer.dispose();
+  });
+
+  test("keeps a rejected poster visible in a short keyboard dialog", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.goto("/playwright/world-displays");
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await page.route("**/api/account/world-displays/posters?*", route => route.fulfill({ status: 422 }));
+    await page.getByRole("button", { name: "Featured poster, Luma" }).click();
+    const picker = page.getByRole("dialog");
+    await picker.getByRole("button", { name: "First Night" }).click();
+    await expect(picker.getByRole("alert")).toBeInViewport();
+    await expect(picker.getByRole("button", { name: "Upload poster" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Featured poster, Luma" })).toBeVisible();
+  });
+
+  test("moves or swaps prints and shares only the selected art", async ({ page, isMobile }, info) => {
+    await page.goto("/playwright/world-displays");
+    const panel = page.getByRole("region", { name: "World displays" });
+    const left = panel.getByRole("group", { name: "Left wall" });
+    const print = (name: string) => panel.getByRole("button", { name, exact: true });
+    const sharing = panel.getByRole("checkbox", { name: /posters on GitHub Pages/ });
+    const picker = page.getByRole("dialog");
+    await expect(left.getByRole("button")).toHaveCount(2);
+    await sharing.check();
+    await print("Print 2, Velvet Circuit").click();
+    await picker.getByRole("button", { name: "Move" }).click();
+    await print("Move Print 2 to Print 11").click();
+    await expect(print("Print 2, Empty")).toBeVisible();
+    const target = print("Print 11, Velvet Circuit");
+    await expect(target).toBeVisible();
+    if (isMobile) {
+      await target.tap();
+      await picker.getByRole("button", { name: "Move" }).tap();
+      await print("Swap Print 11 with Featured poster").tap();
+    } else {
+      await target.dragTo(print("Featured poster, Luma"));
+    }
+    await expect(print("Print 11, Luma")).toBeVisible();
+    await expect(print("Featured poster, Velvet Circuit")).toBeVisible();
+    await expect(sharing).toBeChecked();
+    await expect(panel.getByText("GitHub Pages · All posters off")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Save display" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await page.route("**/api/account/world-displays/posters?*", async route => {
+      const req = route.request();
+      if (req.headers()["content-type"] === "application/json") {
+        expect(req.postDataJSON().id).toBe("example");
+        return route.fulfill({ json: { id: "sample", title: "First Night", url: "/seed/fixture-avatar-velvet-circuit.svg" } });
+      }
+      return route.fulfill({ json: { id: "test", title: "Upload", url: "/seed/fixture-avatar-luma.svg" } });
+    });
+    await print("Print 2, Empty").click();
+    await info.attach("picker", { body: await picker.screenshot(), contentType: "image/png" });
+    await picker.getByRole("button", { name: "First Night" }).click();
+    await expect(print("Print 2, First Night")).toBeVisible();
+    await expect(sharing).not.toBeChecked();
+    await expect(panel.getByRole("status")).toHaveText("GitHub Pages · All posters off");
+    await expect(panel.getByRole("checkbox", { name: /lineups on GitHub Pages/ })).toBeChecked();
+    await print("Print 9, Empty").click();
+    const image = await panel.getByRole("button", { name: "Print 2, First Night" }).screenshot();
+    await picker.locator("input[type=file]").setInputFiles({ name: "example.png", mimeType: "image/png", buffer: image });
+    await expect(print("Print 9, Upload")).toBeVisible();
+    await sharing.check();
+    await expect(panel.getByText("GitHub Pages · All posters off")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Save display" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await expect(sharing).toBeChecked();
+    await expect(print("Print 9, Upload")).toBeVisible();
+    await expect(print("Print 2, First Night")).toBeVisible();
+    await checkFit(page);
   });
 });

@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import sharp from "sharp";
+import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { displayFixture } from "../backend/_worldDisplayFixture";
+import { displayPosterHandlers } from "../../apps/web/src/lib/server/world-displays/poster-session";
+import { posterKey, preparePoster, storePoster } from "../../apps/web/src/lib/server/world-displays/poster-storage";
+import { sha256 } from "../../apps/web/src/lib/server/world-displays/release";
+import { serveDisplay } from "../../apps/web/src/lib/server/world-displays/serve";
+
+const origin = "https://example.org";
+const display = "orbit-spawn";
+const prefix = origin + "/api/v0/world-displays/" + display + "/";
+const png = (width = 480, height = 640) => sharp({ create: {
+  width, height, channels: 3, background: "#0e4780",
+} }).png().toBuffer();
+
+async function setup() {
+  const f = await displayFixture();
+  await f.approve();
+  const [c] = await f.edit();
+  const objects = new Map<string, Uint8Array>();
+  const downloads: string[] = [];
+  const handlers = (subject: string | null) => displayPosterHandlers({
+    session: async () => subject && typeof subject === "string" ? {
+      reserve: args => f.as(subject).mutation(api.worldDisplayPosters.reserve, args),
+      preview: posterId => f.as(subject).query(api.worldDisplayPosters.preview, { posterId }),
+    } : null,
+    store: (reservation, file) => storePoster(reservation, file, {
+      fromEvent: async source => {
+        downloads.push(source.url);
+        return { body: await png(200, 300), mimeType: "image/png" };
+      },
+      put: async args => {
+        assert.equal(args.contentType, "image/webp");
+        assert.equal(args.cacheControl, "private, no-store");
+        assert.equal(objects.has(args.storageKey), false);
+        objects.set(args.storageKey, args.body);
+      },
+    }),
+    complete: args => f.t.mutation(internal.worldDisplayPosters.complete, args),
+    read: async id => objects.get(posterKey(id)) ?? null,
+  });
+  const post = (body: Buffer | string, subject: string | null = "owner", site = origin, type = "image/png") =>
+    handlers(subject).upload(new Request(origin + "/api/account/world-displays/posters?channelId=" + c.id + "&version=1", {
+      method: "POST", headers: { origin: site, "content-type": type }, body: typeof body === "string" ? body : new Uint8Array(body),
+    }));
+  const read = async (id: string) => objects.get(posterKey(id)) ?? null;
+  const fetch = (path: string, init?: RequestInit, load = read) => serveDisplay(
+    new Request(prefix + path, init), display, path.split("/"), {
+      slots: args => f.t.query(api.worldDisplays.publicSlots, args),
+      channel: args => f.t.query(api.worldDisplays.publicChannel, args),
+      read: async p => load(p.artworkId),
+    });
+  const save = (expectedVersion: number, id: Id<"worldDisplayPosters"> | null, sharePostersOnPages: boolean) =>
+    f.as("owner").mutation(api.worldDisplays.save, {
+      channelId: c.id, expectedVersion, lineups: true, shareOnPages: true, sharePostersOnPages,
+      prints: c.prints.map((_, i) => i === 0 || i === 9 ? id : null),
+    });
+  return { f, objects, handlers, downloads, post, read, fetch, save };
+}
+
+it("requires a same-origin manager, limits uploads and never retrieves a URL typed by a caller", async () => {
+  const { f, post, downloads, objects } = await setup();
+  const good = await png();
+  assert.equal((await post(good, null)).status, 401);
+  assert.equal((await post(good, "owner", "https://elsewhere.example")).status, 403);
+  assert.equal((await post(good, "outsider")).status, 409);
+  assert.equal((await post(good, "owner", origin, "image/svg+xml")).status, 415);
+  assert.equal((await post(Buffer.alloc(4 * 1024 * 1024 + 1))).status, 413);
+  assert.equal((await post("broken")).status, 422);
+  assert.equal((await post(good, "owner", origin, "image/webp")).status, 422);
+  const url = "https://example.org/event.png";
+  const pick = (selected: string) => post(JSON.stringify({ id: f.eventId, url: selected }), "owner", origin, "application/json");
+  await f.t.run(ctx => ctx.db.patch(f.eventId, { posterImageUrl: url }));
+  assert.equal((await pick(url + "?replacement")).status, 409);
+  assert.deepEqual(downloads, []);
+  assert.equal(objects.size, 0);
+  const imported = await pick(url);
+  assert.equal(imported.status, 200);
+  assert.deepEqual(downloads, [url]);
+  const asset = await imported.json();
+  assert.equal(asset.title, "First Night");
+  assert.deepEqual(Object.keys(asset).sort(), ["id", "title", "url"]);
+  assert.equal(objects.size, 1);
+});
+
+it("orients and bounds private poster derivatives, removes metadata and rejects invalid source dimensions", async () => {
+  const jpeg = await sharp(await png(2700, 1800)).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const image = await preparePoster({ body: jpeg, mimeType: "image/jpeg" });
+  assert.equal(image.width, 1024);
+  assert.equal(image.height, 1536);
+  const meta = await sharp(image.body).metadata();
+  assert.equal(meta.format, "webp");
+  assert.equal(meta.exif, undefined);
+  assert.equal(meta.orientation, undefined);
+  assert.throws(() => posterKey("missing/key"));
+  await assert.rejects(preparePoster({ body: await png(8193, 100), mimeType: "image/png" }));
+});
+
+it("round trips an upload, preview, publication, mirror, conditional image request and withdrawal", async () => {
+  const { post, fetch, save, handlers, read } = await setup();
+  const upload = await post(await png());
+  assert.equal(upload.status, 200);
+  const { id } = await upload.json();
+  assert.equal((await handlers("integrator").preview(id)).status, 404);
+  assert.equal((await handlers(null).preview(id)).status, 401);
+  const preview = await handlers("owner").preview(id);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("cache-control"), "private, no-store");
+  assert.equal(preview.headers.get("content-type"), "image/webp");
+  const directory = async (sub: string) => (await (await fetch(sub + "display.json")).json()).groups[0];
+  const initial = await directory("");
+  assert.equal(initial.featured[0], 0);
+  await save(1, id, false);
+  assert.equal((await handlers("integrator").preview(id)).status, 200);
+  const direct = await directory("");
+  assert.notEqual(direct.featured[0], 0);
+  assert.deepEqual(await directory("pages/"), initial);
+  const suffix = "-" + String(direct.featured[0]).padStart(2, "0") + ".png";
+  assert.equal((await fetch("pages/featured" + suffix)).status, 404);
+  await save(2, id, true);
+  assert.deepEqual(await directory("pages/"), direct);
+  const release = sha256(new Uint8Array(await (await fetch("pages/display.json")).arrayBuffer()));
+  for (const file of ["featured", "gallery"]) {
+    const path = file + suffix;
+    const image = await fetch("pages/" + path);
+    assert.equal(image.status, 200);
+    const png = new Uint8Array(await image.arrayBuffer());
+    assert.deepEqual(png, new Uint8Array(await (await fetch(path)).arrayBuffer()));
+    assert.equal(image.headers.get("etag"), '"' + sha256(png) + '"');
+    assert.equal(image.headers.get("x-vrdex-public-mirror"), "approved");
+    assert.equal(image.headers.get("x-vrdex-release"), release);
+    const head = await fetch("pages/" + path, { method: "HEAD" });
+    assert.equal(head.headers.get("content-length"), String(png.byteLength));
+    assert.equal(head.body, null);
+    const init = { headers: { "if-none-match": image.headers.get("etag")! } };
+    assert.equal((await fetch("pages/" + path, init)).status, 304);
+    assert.equal((await fetch("pages/" + path, init, async () => new Uint8Array())).status, 404);
+  }
+  const file = "featured" + suffix;
+  const etag = (await fetch("pages/" + file)).headers.get("etag")!;
+  const old = { headers: { "if-none-match": etag } };
+  const raced = await fetch("pages/" + file, old, async key => {
+    await save(3, id, false);
+    return read(key);
+  });
+  assert.equal(raced.status, 404);
+  assert.equal(raced.headers.get("x-vrdex-public-mirror"), null);
+  assert.equal((await fetch("pages/gallery" + suffix, old)).status, 404);
+  assert.equal((await fetch(file)).status, 200);
+  assert.deepEqual(await directory("pages/"), initial);
+  await save(4, null, false);
+  assert.equal((await fetch(file)).status, 404);
+  assert.equal((await handlers("owner").preview(id)).status, 404);
+  assert.deepEqual(await directory(""), initial);
+});

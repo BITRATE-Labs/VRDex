@@ -17,6 +17,7 @@ export const connectorModules = {
   "../../convex/eventInventory.ts": () => import("../../convex/eventInventory"),
   "../../convex/eventConnectors.ts": () => import("../../convex/eventConnectors"),
   "../../convex/worldDisplays.ts": () => import("../../convex/worldDisplays"),
+  "../../convex/worldDisplayPosters.ts": () => import("../../convex/worldDisplayPosters"),
   "../../convex/clubStaff.ts": () => import("../../convex/clubStaff"),
   "../../convex/eventSync.ts": () => import("../../convex/eventSync"),
   "../../convex/communityTelemetry.ts": () => import("../../convex/communityTelemetry"),

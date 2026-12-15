@@ -7,7 +7,9 @@ export type ReadPoster = (poster: Poster) => Promise<Uint8Array | null>;
 // dimensions and UVs exact and use indexed colour only for large responses.
 async function fitResponse(bytes: Buffer) {
   if (bytes.byteLength <= 4_300_000) return bytes;
-  return sharp(bytes).png({ palette: true, colours: 256, effort: 2 }).toBuffer();
+  const indexed = await sharp(bytes).png({ palette: true, colours: 256, effort: 2 }).toBuffer();
+  if (indexed.byteLength > 4_300_000) throw new Error("Display image too large");
+  return indexed;
 }
 
 async function prepareTile({ poster, width, height, inset }: Tile, read: ReadPoster) {

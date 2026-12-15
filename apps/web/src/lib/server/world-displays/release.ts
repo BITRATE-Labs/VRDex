@@ -115,7 +115,7 @@ export function release(display: string, channels: Channel[], mirror: boolean) {
     const name = groupName(c.name, 48);
     if (!name) continue;
     const lineup = lineupFile(display, c);
-    const posters = mirror ? [] : c.prints;
+    const posters = mirror && !c.mirrorArt ? [] : c.prints;
     if (!lineup && !posters.some(Boolean)) continue;
     if (lineup) files.set(filename("lineup", lineup.reference.bank), lineup.bytes);
     const artRevision = revision(posters.some(Boolean)
