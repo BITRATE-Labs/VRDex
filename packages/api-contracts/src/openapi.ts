@@ -199,6 +199,11 @@ function displayFiles(mirror: boolean) {
     parameters: [
       { name: "display", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: worldDisplayKeyPattern.source } },
       { name: "file", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: file.source } },
+      ...(mirror ? [{
+        name: "X-VRDex-Release", in: "header" as const, required: false,
+        description: "Optional Pages PNG hint. Send the SHA-256 of display.json and check the returned release.",
+        schema: { type: "string" as const, pattern: "^[0-9a-f]{64}$" },
+      }] : []),
     ],
     responses: {
       ...publicReadProblemResponses,

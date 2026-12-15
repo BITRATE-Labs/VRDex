@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { ArrowLeftRight, Check, ImageOff, MonitorPlay, Plus, Star } from "lucide-react";
+import { ArrowLeftRight, Check, ExternalLink, ImageOff, MonitorPlay, Plus, Star } from "lucide-react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,9 @@ import { PosterPicker, type Asset, type Channel, type EventChoice } from "./worl
 
 type Save = (input: FunctionArgs<typeof api.worldDisplays.save>) =>
   Promise<FunctionReturnType<typeof api.worldDisplays.save>>;
-type Draft = Pick<Channel, "version" | "prints" | "lineups" | "shareOnPages" | "sharePostersOnPages">;
+type Draft = Pick<Channel, "version" | "lineups" | "shareOnPages" | "sharePostersOnPages"> & {
+  changes: Map<number, Channel["prints"][number]>;
+};
 type Props = { onSave: Save; sampleEvents?: EventChoice[] };
 const label = (i: number) => i === 0 ? "Featured poster" : "Print " + i;
 
@@ -40,23 +42,25 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
   const [move, setMoving] = useState<{ index: number; version: number } | null>(null);
   const moving = move?.index ?? null;
   const [dragging, setDragging] = useState<{ index: number; version: number; id: Asset["id"] } | null>(null);
-  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed" | "unavailable" | "conflict">("idle");
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "pagesChanged" | "failed" | "unavailable" | "conflict">("idle");
   const current = draft ?? channel;
   const saving = status === "saving";
   const stale = !saving && ((draft && draft.version !== channel.version) ||
     (picker && picker.version !== channel.version) || (move && move.version !== channel.version) || status === "conflict");
   const assets = [...channel.assets, ...pending.filter(p => !channel.assets.some(a => a.id === p.id))];
-  const assetAt = (i: number) => assets.find(a => a.id === current.prints[i]);
-  // An event can lose its poster without changing the display version. A draft
-  // may also have moved it elsewhere. Never resubmit a vanished selection.
-  const unavailableAt = (i: number) => (!draft && channel.unavailable?.includes(i)) ||
-    (Boolean(current.prints[i]) && !assetAt(i));
-  const visiblePrints = current.prints.map((id, i) => assetAt(i) ? id : null);
+  // Untouched positions follow the live source, including a withdrawal or
+  // restoration during an edit. An explicit clear is different from no edit.
+  const changes = draft?.changes ?? new Map<number, Channel["prints"][number]>();
+  const positions = channel.prints.map((id, i) => changes.has(i) ? changes.get(i)! : id);
+  const assetAt = (i: number) => assets.find(a => a.id === positions[i]);
+  const unavailableAt = (i: number) => (!changes.has(i) && channel.unavailable?.includes(i)) ||
+    (Boolean(positions[i]) && !assetAt(i));
+  const visiblePrints = positions.map((id, i) => assetAt(i) ? id : null);
   const count = visiblePrints.filter(Boolean).length;
 
   function edit(patch: Partial<Draft>) {
     setStatus("idle");
-    setDraft({ version: current.version, lineups: current.lineups, prints: current.prints,
+    setDraft({ version: current.version, lineups: current.lineups, changes,
       shareOnPages: current.shareOnPages, sharePostersOnPages: current.sharePostersOnPages, ...patch });
   }
 
@@ -64,12 +68,13 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     if (!picker || stale) return;
     const id = asset?.id ?? null;
     if (asset && !assets.some(a => a.id === id)) setPending([...pending, asset]);
-    const prints = current.prints.map((p, i) => i === picker.index ? id : p);
+    const anyPrints = !!id || visiblePrints.some((p, i) => i !== picker.index && p);
     // Newly added artwork always needs a deliberate opt-in, even when the
     // previous layout was mirrored. Moving an existing print keeps its choice.
-    const added = id && !current.prints.includes(id);
+    const added = id && !positions.includes(id);
     if (added && current.sharePostersOnPages) setSharingReset(true);
-    edit({ prints, sharePostersOnPages: !added && prints.some(Boolean) && current.sharePostersOnPages });
+    edit({ changes: new Map(changes).set(picker.index, id),
+      sharePostersOnPages: !added && anyPrints && current.sharePostersOnPages });
     setPicker(null);
   }
 
@@ -77,9 +82,7 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     setMoving(null);
     setDragging(null);
     if (from === to || stale || saving || !assetAt(from)) return;
-    const prints = [...current.prints];
-    [prints[from], prints[to]] = [prints[to], prints[from]];
-    edit({ prints });
+    edit({ changes: new Map(changes).set(from, positions[to]).set(to, positions[from]) });
   }
 
   function reset() {
@@ -96,12 +99,16 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
     if (!draft || stale || saving) return;
     setStatus("saving");
     try {
-      const { version, ...fields } = draft;
-      const result = await onSave({ channelId: channel.id, expectedVersion: version, ...fields,
-        prints: visiblePrints, sharePostersOnPages: fields.sharePostersOnPages && count > 0 });
+      const { version, lineups, shareOnPages } = draft;
+      const sharePostersOnPages = draft.sharePostersOnPages && count > 0;
+      const pagesChanged = channel.shareOnPages !== shareOnPages || channel.sharePostersOnPages !== sharePostersOnPages ||
+        (sharePostersOnPages && visiblePrints.some((id, i) => id !== channel.prints[i]));
+      const result = await onSave({ channelId: channel.id, expectedVersion: version, lineups, shareOnPages,
+        prints: visiblePrints, sharePostersOnPages });
       if (result.saved) {
         reset();
-        setStatus("saved");
+        setStatus(pagesChanged && channel.display === "orbit-spawn" && window.location.origin === "https://vrdex.net"
+          ? "pagesChanged" : "saved");
       } else if ("unavailable" in result && result.unavailable) {
         setPending(items => items.filter(asset => asset.id !== result.unavailable));
         setStatus("unavailable");
@@ -202,7 +209,14 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
           {saving ? "Saving…" : "Save display"}
         </Button>
         {(draft || stale) && (moving === null || stale) ? <Button className="min-h-11 min-w-0" type="button" disabled={saving} onClick={reset}>{stale ? "Reload" : "Cancel"}</Button> : null}
-        {status === "saved" ? <span role="status" className="flex items-center gap-1 text-sm"><Check size={16} aria-hidden /> Saved</span> : null}
+        {(status === "saved" || status === "pagesChanged") &&
+          <span role="status" className="flex items-center gap-1 text-sm"><Check size={16} aria-hidden /> Saved</span>}
+        {status === "pagesChanged" &&
+          <a className="inline-flex min-h-11 min-w-0 items-center gap-1 text-sm underline underline-offset-4 hover:text-accent"
+             href="https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml" rel="noreferrer" target="_blank"
+             aria-label="GitHub Pages publishing history (opens in a new tab)">
+            Pages status <ExternalLink className="shrink-0" size={15} aria-hidden />
+          </a>}
       </div>
       {picker && !stale && <PosterPicker title={picker.wall + " · " + label(picker.index)} assets={assets}
         channel={channel} selected={assetAt(picker.index)} unavailable={unavailableAt(picker.index)} sampleEvents={sampleEvents} assign={assign}

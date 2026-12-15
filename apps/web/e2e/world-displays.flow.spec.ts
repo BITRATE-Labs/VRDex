@@ -83,6 +83,30 @@ test.describe("World displays @flow @fixture", () => {
     await expect(pages).toBeEnabled();
     await expect(pages).not.toBeChecked();
   });
+  test("keeps an unavailable position marked through unrelated edits until explicitly changed", async ({ page }) => {
+    await page.goto("/playwright/world-displays");
+    const panel = page.getByRole("region", { name: "World displays" });
+    const print = (value: string) => panel.getByRole("button", { name: "Print 2, " + value, exact: true });
+    const picker = page.getByRole("dialog");
+    await page.getByRole("button", { name: "Withdraw print" }).click();
+    await expect(print("Unavailable")).toBeVisible();
+    await panel.getByRole("checkbox", { name: "Public lineups", exact: true }).uncheck();
+    await expect(print("Unavailable")).toBeVisible();
+    await panel.getByRole("button", { name: "Print 12, Empty" }).click();
+    await picker.getByRole("button", { name: "Reuse Solaris" }).click();
+    await expect(print("Unavailable")).toBeVisible();
+    await print("Unavailable").click();
+    await picker.getByRole("button", { name: "Clear" }).click();
+    await expect(print("Empty")).toBeVisible();
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    await print("Unavailable").click();
+    await picker.getByRole("button", { name: "Reuse Luma" }).click();
+    await expect(print("Luma")).toBeVisible();
+    await panel.getByRole("button", { name: "Save display" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Saved");
+    await expect(print("Luma")).toBeVisible();
+  });
+
   test("drops withdrawn prints from a moved draft without losing the other edits", async ({ page }) => {
     await page.goto("/playwright/world-displays");
     const panel = page.getByRole("region", { name: "World displays" });
@@ -92,6 +116,7 @@ test.describe("World displays @flow @fixture", () => {
     const lineup = panel.getByRole("checkbox", { name: "Public lineups", exact: true });
     await lineup.uncheck();
     await page.getByRole("button", { name: "Withdraw print" }).click();
+    await expect(panel.getByRole("button", { name: "Print 2, Empty" })).toBeVisible();
     const missing = panel.getByRole("button", { name: "Print 11, Unavailable" });
     await missing.click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Clear" })).toBeVisible();

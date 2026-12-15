@@ -36,6 +36,9 @@ Moving a print or reusing a print already on the wall preserves that choice.
 Clearing **Posters** and saving withdraws the image files from the approved
 export while leaving the direct display alone. Clearing the positions and saving
 withdraws them from both. An existing mirror or client cache can take longer to clear.
+**Saved** confirms the VRDex change. On vrdex.net, **Pages status** opens the
+publisher's run history after an Orbit edit that affects the mirror, including
+a withdrawal. Confirm the mirrored file separately.
 
 ## Reading a display
 
@@ -102,13 +105,18 @@ requests for the same directory can share a lookup on one server. The next
 directory request after it finishes checks again, including after a withdrawal.
 
 Each Pages response identifies the directory snapshot used to select the file.
-Within one schedule minute, a server can reuse a snapshot label for an image
-after checking the owning club's current sharing choice and matching the exact
-sheet fingerprint. A change requires a new snapshot. The index stores only
-digests for up to 16 displays. Pages HEAD and conditional requests still
-render the file to verify its strong ETag.
-After rendering an image, the server rechecks the owning club's sharing choice
-and the exact artwork for that bank before returning bytes or a Pages 304.
+When requesting a Pages PNG, the publisher can send the directory digest in
+`X-VRDex-Release`. The server can reuse that exact snapshot label within the
+same schedule minute after checking the club's current sharing choice and
+matching the sheet fingerprint. A missing or mismatched hint, including one
+from another server with a newer directory, triggers a full lookup. Always
+compare the returned release with the directory.
+
+A bounded index retains fingerprints, strong ETags and lengths for up to
+16 displays. Repeat Pages HEAD and matching conditional requests can skip PNG
+encoding after verifying each distinct source against its digest. After the
+read, the server rechecks the owning club's sharing choice and the exact
+artwork for that bank before returning bytes, metadata or a Pages 304.
 The publisher checks the full directory again before releasing the snapshot.
 
 An existing display with no available material returns 200 with an empty

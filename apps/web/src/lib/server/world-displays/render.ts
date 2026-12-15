@@ -11,9 +11,26 @@ async function fitResponse(bytes: Buffer) {
   return indexed.byteLength <= 4_300_000 ? indexed : null;
 }
 
-async function prepareTile({ poster, width, height, inset }: Tile, read: ReadPoster) {
+async function verifiedSource(poster: Poster, read: ReadPoster) {
   const source = await read(poster);
-  if (!source || sha256(source) !== poster.sha256) return null;
+  return source && sha256(source) === poster.sha256 ? source : null;
+}
+
+// A previous render attests to the encoding, not the continued existence of
+// its inputs. Check each distinct object before reusing a strong validator.
+export async function verifySources(sheet: Sheet, read: ReadPoster) {
+  const seen = new Set<string>();
+  for (const { poster } of sheet.tiles) {
+    if (seen.has(poster.artworkId)) continue;
+    if (!await verifiedSource(poster, read)) return false;
+    seen.add(poster.artworkId);
+  }
+  return true;
+}
+
+async function prepareTile({ poster, width, height, inset }: Tile, read: ReadPoster) {
+  const source = await verifiedSource(poster, read);
+  if (!source) return null;
   const image = sharp(source, { limitInputPixels: 50_000_000, failOn: "error" });
   const meta = await image.metadata();
   if (meta.format !== "webp" || (meta.pages ?? 1) !== 1 ||

@@ -194,10 +194,14 @@ it("reuses a Pages label for unchanged images only and never caches consent or b
   const directory = await get("display.json");
   const group = (await directory.json()).groups[0];
   const name = "featured-" + String(group.featured[0]).padStart(2, "0") + ".png";
-  const image = await get(name);
-  const conditional = { headers: { "If-None-Match": image.headers.get("etag")! } };
-  const head = await get(name, { method: "HEAD" });
+  const headers = { "X-VRDex-Release": directory.headers.get("x-vrdex-release")! };
+  const encode = t.mock.method(sharp.prototype, "png");
+  const image = await get(name, { headers });
+  const conditional = { headers: { ...headers, "If-None-Match": image.headers.get("etag")! } };
+  const head = await get(name, { method: "HEAD", headers });
   const match = await get(name, conditional);
+  assert.equal(head.headers.get("content-length"), image.headers.get("content-length"));
+  assert.equal(encode.mock.callCount(), 1);
   assert.deepEqual([image.status, head.status, match.status], [200, 200, 304]);
   for (const response of [image, head, match])
     assert.equal(response.headers.get("x-vrdex-release"), directory.headers.get("x-vrdex-release"));
@@ -214,11 +218,35 @@ it("reuses a Pages label for unchanged images only and never caches consent or b
   assert.notEqual(changed.headers.get("etag"), image.headers.get("etag"));
   assert.equal(directories, 2);
   now += 60_000;
-  assert.equal((await get(next)).status, 200);
+  assert.equal((await get(next, { headers: { "X-VRDex-Release": updated.digest } })).status, 200);
   assert.equal(directories, 3);
   await save(4, null, false);
   assert.equal((await (await get("display.json")).json()).groups[0].featured[0], 0);
   assert.equal(directories, 4);
+});
+
+it("checks the release again when a different worker issued the directory or no hint was sent", async t => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { f, post, save, fetch } = await setup();
+  const { id } = await (await post(await png(75, 40))).json();
+  await save(1, id, true);
+  const previous = await fetch("pages/display.json");
+  const group = (await previous.json()).groups[0];
+  const name = "pages/featured-" + String(group.featured[0]).padStart(2, "0") + ".png";
+  let digest = previous.headers.get("x-vrdex-release");
+  for (const hint of ["current", "absent", "invalid"]) {
+    await f.t.run(ctx => ctx.db.patch(f.eventId, { title: "Different schedule " + hint }));
+    const other = release(display, [(await f.read(true))!], true);
+    assert.notEqual(other.digest, digest);
+    const headers = new Headers();
+    if (hint !== "absent") headers.set("X-VRDex-Release", hint === "current" ? other.digest : "invalid");
+    const result = await fetch(name, { headers });
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("x-vrdex-release"), other.digest);
+    assert.equal(result.headers.get("vary"), "X-VRDex-Release");
+    digest = other.digest;
+  }
 });
 
 it("round trips an upload, preview, publication, mirror, conditional image request and withdrawal", async () => {

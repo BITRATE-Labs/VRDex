@@ -3385,6 +3385,13 @@ paths:
           schema:
             type: string
             pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$
+        - name: X-VRDex-Release
+          in: header
+          required: false
+          description: Optional Pages PNG hint. Send the SHA-256 of display.json and check the returned release.
+          schema:
+            type: string
+            pattern: ^[0-9a-f]{64}$
       responses:
         "200":
           description: Use display.json to find the current bank for each club. Revalidate on every read.
