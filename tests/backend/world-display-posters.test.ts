@@ -82,6 +82,31 @@ it("separates poster and lineup sharing, including a mirror with no lineups and 
   assert.equal((await f.t.run(ctx => ctx.db.get(posterId)))?.state, "retired");
 });
 
+it("keeps an unavailable club's saved layout and uploads intact until the club is public again", async () => {
+  const f = await setup();
+  const { posterId } = await f.start("owner");
+  await f.ready(posterId);
+  const prints = [...f.channel.prints];
+  prints[0] = prints[3] = posterId;
+  await f.save("owner", 1, prints, true);
+  const [before] = await f.edit();
+  for (const hidden of [{ publicSurfacingState: "suppressed" }, { publicationState: "draft_private" }] as const) {
+    await f.t.run(ctx => ctx.db.patch(f.communityProfileId, hidden));
+    assert.deepEqual(await f.edit(), []);
+    for (const mirror of [true, false]) assert.equal(await f.read(mirror), null);
+    // A client that had the editor open before the club disappeared can still send a save.
+    await assert.rejects(f.save("owner", before.version, f.channel.prints, false, false), /Community unavailable/);
+    const poster = await f.t.run(ctx => ctx.db.get(posterId));
+    assert.equal(poster?.state, "selected");
+    assert.equal(poster?.cleanupAt, undefined);
+    await f.t.run(ctx => ctx.db.patch(f.communityProfileId, {
+      publicSurfacingState: "public", publicationState: "published",
+    }));
+    assert.deepEqual(await f.edit(), [before]);
+    for (const mirror of [true, false]) assert.equal((await f.read(mirror))?.prints[3]?.artworkId, posterId);
+  }
+});
+
 it("checks linked public club artwork before, during and after selection, including remote images", async () => {
   const f = await setup();
   const event = { id: f.eventId, url: "https://media.example.org/poster.png" };

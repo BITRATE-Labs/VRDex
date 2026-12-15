@@ -6,7 +6,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { displayFixture } from "../backend/_worldDisplayFixture";
 import { displayPosterHandlers } from "../../apps/web/src/lib/server/world-displays/poster-session";
 import { deleteExpiredPosters, posterKey, preparePoster, storePoster } from "../../apps/web/src/lib/server/world-displays/poster-storage";
-import { sha256 } from "../../apps/web/src/lib/server/world-displays/release";
+import { release, sha256 } from "../../apps/web/src/lib/server/world-displays/release";
 import { serveDisplay } from "../../apps/web/src/lib/server/world-displays/serve";
 
 const origin = "https://example.org";
@@ -49,8 +49,10 @@ async function setup(options: { withdrawDuringImport?: boolean } = {}) {
       method: "POST", headers: { origin: site, "content-type": type }, body: typeof body === "string" ? body : new Uint8Array(body),
     }));
   const read = async (id: string) => objects.get(posterKey(id)) ?? null;
+  const mirrorDigests = new Map();
   const fetch = (path: string, init?: RequestInit, load = read) => serveDisplay(
     new Request(prefix + path, init), display, path.split("/"), {
+      mirrorDigests,
       slots: args => f.t.query(api.worldDisplays.publicSlots, args),
       channel: args => f.t.query(api.worldDisplays.publicChannel, args),
       read: async p => load(p.artworkId),
@@ -168,6 +170,55 @@ it("keeps the mirror snapshot across a minute boundary and rechecks only its own
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-vrdex-release"), directory.headers.get("x-vrdex-release"));
   assert.deepEqual(calls, ["slots", "1/all/timed", "2/all/timed", "1/artwork/untimed"]);
+});
+
+it("reuses a Pages label for unchanged images only and never caches consent or bytes", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { f, post, save, read } = await setup();
+  const a = await (await post(await png(40, 60))).json();
+  const b = await (await post(await png(75, 40))).json();
+  await save(1, a.id, true);
+  let directories = 0, ownerChecks = 0, downloads = 0;
+  const source: Parameters<typeof serveDisplay>[3] = {
+    mirrorDigests: new Map(),
+    slots: async () => { directories++; return [1, 2]; },
+    channel: args => {
+      if (args.part === "artwork") ownerChecks++;
+      return f.t.query(api.worldDisplays.publicChannel, args);
+    },
+    read: asset => { downloads++; return read(asset.artworkId); },
+  };
+  const get = (name: string, options?: RequestInit) =>
+    serveDisplay(new Request(prefix + "pages/" + name, options), display, ["pages", name], source);
+  const directory = await get("display.json");
+  const group = (await directory.json()).groups[0];
+  const name = "featured-" + String(group.featured[0]).padStart(2, "0") + ".png";
+  const image = await get(name);
+  const conditional = { headers: { "If-None-Match": image.headers.get("etag")! } };
+  const head = await get(name, { method: "HEAD" });
+  const match = await get(name, conditional);
+  assert.deepEqual([image.status, head.status, match.status], [200, 200, 304]);
+  for (const response of [image, head, match])
+    assert.equal(response.headers.get("x-vrdex-release"), directory.headers.get("x-vrdex-release"));
+  assert.deepEqual([directories, ownerChecks, downloads], [1, 6, 3]);
+  await save(2, a.id, false);
+  assert.equal((await get(name, conditional)).status, 404);
+  assert.deepEqual([directories, ownerChecks, downloads], [1, 7, 3]);
+  await save(3, b.id, true);
+  const updated = release(display, [(await f.read(true))!], true);
+  const next = [...updated.files.keys()].find(path => path.startsWith("featured-"))!;
+  const changed = await get(next, conditional);
+  assert.equal(changed.status, 200);
+  assert.equal(changed.headers.get("x-vrdex-release"), updated.digest);
+  assert.notEqual(changed.headers.get("etag"), image.headers.get("etag"));
+  assert.equal(directories, 2);
+  now += 60_000;
+  assert.equal((await get(next)).status, 200);
+  assert.equal(directories, 3);
+  await save(4, null, false);
+  assert.equal((await (await get("display.json")).json()).groups[0].featured[0], 0);
+  assert.equal(directories, 4);
 });
 
 it("round trips an upload, preview, publication, mirror, conditional image request and withdrawal", async () => {

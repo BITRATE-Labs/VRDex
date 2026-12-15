@@ -107,8 +107,7 @@ export const configure = internalMutation({
 async function editorState(db: DatabaseReader, channel: Channel) {
   const ids = new Set<PrintId>(channel.grants.map(g => g.artworkId));
   for (const id of channel.prints) if (id) ids.add(id);
-  const current = await getPublishedCommunity(db, channel)
-    ? await Promise.all([...ids].map(id => resolvePoster(db, channel, id))) : [];
+  const current = await Promise.all([...ids].map(id => resolvePoster(db, channel, id)));
   const assets = current.flatMap(p => p ? [{
     id: p.artworkId, title: p.title,
     url: "path" in p ? p.path : `/api/account/world-displays/posters/${p.artworkId}`,
@@ -126,6 +125,8 @@ export const forCommunity = query({
   args: { communityProfileId: v.id("profiles") },
   handler: async (ctx, { communityProfileId }) => {
     await manager(ctx, communityProfileId);
+    // Never offer a blank, saveable layout in place of a temporarily hidden one.
+    if (!await getPublishedCommunity(ctx.db, { communityProfileId })) return [];
     const rows = await ctx.db.query("worldDisplayConnections")
       .withIndex("by_community_enabled", q => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
       .take(16);
@@ -146,8 +147,7 @@ export const save = mutation({
     if (args.shareOnPages && (!args.lineups || !channel.mirrorApproved))
       throw new Error("Pages requires approved public lineups");
     if (args.prints.length !== printCount) throw new Error("Invalid print count");
-    const published = await getPublishedCommunity(ctx.db, channel);
-    if (!published && (args.lineups || args.prints.some(Boolean))) throw new Error("Community unavailable");
+    if (!await getPublishedCommunity(ctx.db, channel)) throw new Error("Community unavailable");
     const sharePostersOnPages = args.sharePostersOnPages === true;
     if (sharePostersOnPages && (!channel.mirrorApproved || !args.prints.some(Boolean)))
       throw new Error("Pages requires selected posters");

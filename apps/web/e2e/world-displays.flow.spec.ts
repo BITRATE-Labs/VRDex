@@ -120,12 +120,29 @@ test.describe("World displays @flow @fixture", () => {
     await page.setViewportSize({ width: 320, height: 480 });
     await page.goto("/playwright/world-displays");
     await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
-    await page.route("**/api/account/world-displays/posters?*", route => route.fulfill({ status: 422 }));
+    let attempts = 0;
+    await page.route("**/api/account/world-displays/posters?*", route => {
+      attempts++;
+      return route.fulfill({ status: 422 });
+    });
     await page.getByRole("button", { name: "Featured poster, Luma" }).click();
     const picker = page.getByRole("dialog");
     await picker.getByRole("button", { name: "First Night" }).click();
     await expect(picker.getByRole("alert")).toBeInViewport();
+    await expect(picker.getByRole("alert")).toHaveText("Image could not be prepared for upload.");
     await expect(picker.getByRole("button", { name: "Upload poster" })).toBeEnabled();
+    const animated = Buffer.alloc(30);
+    animated.write("RIFF");
+    animated.writeUInt32LE(animated.length - 8, 4);
+    animated.write("WEBPVP8X", 8);
+    animated.writeUInt32LE(10, 16);
+    animated[20] = 0x02;
+    await picker.locator('input[type="file"]').setInputFiles({
+      name: "animated.webp", mimeType: "image/webp", buffer: animated,
+    });
+    await expect(picker.getByRole("alert")).toHaveText("Profile media must be one valid, still image.");
+    await expect(picker.getByRole("alert")).toBeInViewport();
+    expect(attempts).toBe(1);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Featured poster, Luma" })).toBeVisible();
   });

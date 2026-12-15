@@ -4,8 +4,10 @@ import { render, type ReadPoster } from "./render";
 
 type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
 export type DirectoryReads = Map<string, Promise<ReturnType<typeof release> | null>>;
+export type MirrorDigests = Map<string, { scheduleMinute: number; digest: string; images: Map<string, string> }>;
 type Source = {
   pendingDirectories?: DirectoryReads;
+  mirrorDigests?: MirrorDigests;
   slots: (args: { display: string; mirror: boolean }) => Promise<number[] | null>;
   channel: (args: { display: string; slot: number; mirror: boolean; part?: "artwork" | "lineup";
     scheduleMinute?: number }) => Promise<Channel | null>;
@@ -24,10 +26,40 @@ async function readDirectory(source: Source, args: DirectoryArgs) {
     const slots = await source.slots({ display, mirror });
     if (!slots) return null;
     const channels = await Promise.all(slots.map(slot => source.channel({ ...args, slot })));
-    return release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    const result = release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    // Keep only a bounded index of snapshot labels, never grants, source IDs or bytes.
+    const cache = source.mirrorDigests;
+    if (mirror && cache) {
+      const images = new Map<string, string>();
+      for (const [name, file] of result.files) {
+        if (!Buffer.isBuffer(file)) images.set(name, sha256(JSON.stringify(file)));
+      }
+      cache.delete(display);
+      if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+      cache.set(display, { scheduleMinute, digest: result.digest, images });
+    }
+    return result;
   })().finally(() => pending?.delete(key));
   pending?.set(key, read);
   return read;
+}
+
+async function lookup(source: Source, args: DirectoryArgs, name: string, single: Parameters<Source["channel"]>[0] | null) {
+  const { display, mirror, scheduleMinute } = args;
+  const snapshot = mirror && single?.part === "artwork" ? source.mirrorDigests?.get(display) : undefined;
+  if (single && (!mirror || snapshot?.scheduleMinute === scheduleMinute)) {
+    const channel = await source.channel(single);
+    const file = channel && release(display, [channel], mirror).files.get(name);
+    if (!file) return null;
+    if (!mirror) return { file, digest: "" };
+    // A Pages image can reuse a release label only if its current, opted-in
+    // sheet is identical. A new or changed sheet needs a new full snapshot.
+    if (snapshot && snapshot.images.get(name) === sha256(JSON.stringify(file)))
+      return { file, digest: snapshot.digest };
+  }
+  const result = await readDirectory(source, args);
+  const file = result?.files.get(name);
+  return result && file ? { file, digest: result.digest } : null;
 }
 
 function unavailable(status: number) {
@@ -49,13 +81,9 @@ export async function serveDisplay(request: Request, display: string, path: stri
     const single = bank ? {
       ...(image ? args : schedule), slot: Math.ceil(Number(bank) / 2), part: image ? "artwork" as const : "lineup" as const,
     } : null;
-    const direct = single && !mirror;
-    const channel = direct ? await source.channel(single) : null;
-    const result = direct ? (channel && release(display, [channel], false)) : await readDirectory(source, schedule);
+    const result = await lookup(source, schedule, name, single);
     if (!result) return unavailable(404);
-    const { files, digest } = result;
-    const file = files.get(name);
-    if (!file) return unavailable(404);
+    const { file, digest } = result;
     // Keep the directory snapshot for the release header. After fetching the
     // images, recheck just their owner's current grant, bank and sources. A
     // minute change in another club's schedule cannot invalidate this artwork.

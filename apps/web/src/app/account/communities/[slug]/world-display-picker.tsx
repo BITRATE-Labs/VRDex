@@ -100,7 +100,7 @@ export function PosterPicker({ channel, title, selected, unavailable, assets, sa
         const message = cause instanceof Error ? cause.message : "";
         dialog.current?.scrollTo({ top: 0 });
         setError([limits, "Poster unavailable", "Image dimensions are too large.", "The file contents do not match the selected image type.",
-          "Image could not be prepared for upload."].includes(message) ? message : "Try again.");
+          "Profile media must be one valid, still image.", "Image could not be prepared for upload."].includes(message) ? message : "Try again.");
         setWorking(false);
       }
     }

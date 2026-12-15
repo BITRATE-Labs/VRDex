@@ -97,10 +97,16 @@ derived from the current approved sources, layout and renderer version.
 A matching `If-None-Match` returns 304. The server checks the current connection
 and poster selection before reusing an image validator. An unchanged direct gallery
 requires no image downloads or rendering. Direct file reads query only the
-owning club. A directory or Pages release still checks all eligible clubs.
-Overlapping requests for the same directory can share a lookup on one server.
-The next request after it finishes checks again, including after a withdrawal.
+owning club. A directory request checks all eligible clubs. Overlapping
+requests for the same directory can share a lookup on one server. The next
+directory request after it finishes checks again, including after a withdrawal.
+
 Each Pages response identifies the directory snapshot used to select the file.
+Within one schedule minute, a server can reuse a snapshot label for an image
+after checking the owning club's current sharing choice and matching the exact
+sheet fingerprint. A change requires a new snapshot. The index stores only
+digests for up to 16 displays. Pages HEAD and conditional requests still
+render the file to verify its strong ETag.
 After rendering an image, the server rechecks the owning club's sharing choice
 and the exact artwork for that bank before returning bytes or a Pages 304.
 The publisher checks the full directory again before releasing the snapshot.
@@ -146,10 +152,14 @@ The editor lists public scheduled events of the connected club, including past
 events. On selection, the server resolves the native poster or imports the exact
 current HTTPS image through the bounded profile asset importer. A linked print
 is a snapshot. The public reads recheck the event, URL and native digest. Making
-the event private, replacing the source, cancelling the event or hiding the club
-withdraws that linked print. Saving while its source is unavailable clears the
-position. Reselect it when the event is public again. To refresh a poster at the
-same external address, select it again.
+the event private, replacing the source or cancelling the event withdraws that
+linked print. Saving while its source is unavailable clears the position.
+Reselect it when the event is public again. To refresh a poster at the same
+external address, select it again.
+
+Hiding or unpublishing the whole club suspends the editor and both feeds.
+The server rejects saves from open tabs and preserves the saved wall, uploads
+and sharing choices. When the club is public again, eligible content resumes.
 
 The authenticated web route accepts up to 4 MiB and the server import keeps the
 existing 12 MiB source limit. The channel can reserve up to 52 images per hour.
