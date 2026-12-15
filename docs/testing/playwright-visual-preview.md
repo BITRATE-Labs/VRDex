@@ -441,17 +441,19 @@ Each data-flow run uses a unique `VRDEX_E2E_RUN_ID` prefix and creates only `e2e
 
 ## CI behavior
 
-The API/MCP, backend and restream host prerequisite steps prefer the official
-HTTPS Ubuntu archive. Shared mirror setup removes the previously preferred
-kernel mirror and Azure archive entries while preserving other mirror-list fallbacks.
+Standalone FFmpeg downloads for script checks, backend tests and restream
+verification start on MIT and retry on Ubuntu's HTTPS mirror if needed.
+Browser jobs prefer the same Ubuntu mirror from the first request, with MIT
+second on runners that use mirror lists. Shared mirror setup removes the
+kernel mirror and Azure archive entries while preserving other fallbacks.
 APT HTTP and HTTPS connection/data inactivity timeouts are 15 seconds with one
-retry. These are acquisition bounds, not total transaction deadlines. Ubuntu
-package-signature verification and existing job time limits remain in place.
-Installation keeps its five-minute bound. The native transport gate still uses its packaged runtime.
+retry. Ubuntu package signature checks remain enabled. Standalone FFmpeg
+installation steps allow up to six minutes for script checks, five for backend
+tests and eight for restream. The native transport gate uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Playwright browser installs in baseline, deployed-health, and staging workflows, plus
-synthetic-media installation, prepare the same mirror and acquisition settings through
+Playwright installs in baseline, deployed health, staging and Vercel preview
+workflows, including synthetic media, prepare the browser mirrors through
 `.github/scripts/configure-ubuntu-mirror.mjs` before installing dependencies. These install
 steps have a ten-minute timeout for system dependencies and browser downloads. The helper logs the effective mirror list and
 retains Ubuntu package signature verification and the existing HTTPS fallbacks.
@@ -845,4 +847,4 @@ The controller owns whole-branch review and selected browser/visual CI.
 
 ### Ubuntu package prerequisites
 
-Baseline browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before APT dependency installation. It applies the MIT Ubuntu mirror to direct source files and mirror lists, retaining distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.
+Baseline browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before APT dependency installation. For browser installations, `--browser` selects `https://security.ubuntu.com/ubuntu/` for direct sources and lists it first in mirror files, followed by MIT. The helper retains distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.

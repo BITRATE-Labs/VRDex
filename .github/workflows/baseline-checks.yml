@@ -739,7 +739,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Verify review capture modes
@@ -813,7 +813,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run current-branch signed-in claim and host regressions
@@ -889,7 +889,7 @@ jobs:
         if: needs.visual-selection.outputs.media == 'true'
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs
+          sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
           sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils
           pnpm --filter web exec playwright install --with-deps firefox
 
@@ -1031,7 +1031,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run public route assertions and selected captures
@@ -1165,7 +1165,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Compare public route screenshots to baselines
@@ -1256,7 +1256,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Run Storybook assertions and selected captures
@@ -1335,7 +1335,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           pnpm exec playwright install --with-deps chromium
 
       - name: Compare Storybook component screenshots to baselines
@@ -1408,7 +1408,7 @@ jobs:
       - name: Install native browser prerequisites
         timeout-minutes: 10
         run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs"
+          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes ffmpeg
           pnpm --filter web exec playwright install --with-deps chromium
