@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
 import { requireClubPermission, resolveBrowserClubAuthority } from "./_clubAccess";
@@ -92,7 +92,7 @@ export const reserve = mutation({
     if (channel.version !== expectedVersion) throw new Error("Display changed");
     const recent = await ctx.db.query("worldDisplayPosters").withIndex("by_channel", q =>
       q.eq("channelId", channelId).gte("_creationTime", Date.now() - reservationWindow)).take(52);
-    if (recent.length >= 52) throw new Error("Poster upload limit");
+    if (recent.length >= 52) throw new ConvexError("Poster upload limit");
     const selected = event && await source(ctx.db, channel, await ctx.db.get(event.id));
     if (event && (!selected || selected.url !== event.url)) throw new Error("Unavailable poster");
     const writeUntil = Date.now() + writeWindow;

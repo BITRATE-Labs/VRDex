@@ -104,6 +104,7 @@ export function PosterPicker({ channel, title, selected, unavailable, assets, sa
         headers: { "Content-Type": typeof body === "string" ? "application/json" : body.type },
       });
       if (response.status === 409) throw new Error("Poster unavailable");
+      if (response.status === 429) throw new Error("Limit reached");
       if (response.status === 422) throw new Error("Image could not be prepared for upload.");
       if (!response.ok) throw new Error("Try again.");
       const asset: Asset = await response.json();
@@ -112,7 +113,7 @@ export function PosterPicker({ channel, title, selected, unavailable, assets, sa
       if (!controller.signal.aborted) {
         const message = cause instanceof Error ? cause.message : "";
         dialog.current?.scrollTo({ top: 0 });
-        setError([limits, "Poster unavailable", "Image dimensions are too large.", "The file contents do not match the selected image type.",
+        setError([limits, "Poster unavailable", "Limit reached", "Image dimensions are too large.", "The file contents do not match the selected image type.",
           "Profile media must be one valid, still image.", "Image could not be prepared for upload."].includes(message) ? message : "Try again.");
         setWorking(false);
       }

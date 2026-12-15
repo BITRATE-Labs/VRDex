@@ -1,8 +1,9 @@
 import type { FunctionArgs } from "convex/server";
+import { ConvexError } from "convex/values";
 import { api, internal } from "../../../../../../convex/_generated/api";
 import { convexAdminHttpClient, convexHttpClient } from "../convex-http";
 import { displayImageTypes, displayUploadBytes } from "../../world-display-upload";
-import { readStoredPoster, storePoster } from "./poster-storage";
+import { PosterInputError, readStoredPoster, storePoster } from "./poster-storage";
 import { sha256 } from "./release";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -67,17 +68,22 @@ export function displayPosterHandlers(deps = {
           input.event = { id: event.id, url: event.url };
         } catch { return error(400); }
       }
-      const reservation = await client.reserve(input).catch(() => null);
-      if (!reservation) return error(409);
-      const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType }).catch(() => null);
-      if (!stored) return error(fromEvent ? 409 : 422);
+      const reservation = await client.reserve(input).catch(cause => {
+        if (cause instanceof ConvexError && cause.data === "Poster upload limit") return error(429);
+        return error(cause instanceof TypeError ? 503 : 409);
+      });
+      if (reservation instanceof Response) return reservation;
       try {
+        const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType });
         if (!await deps.complete(stored)) return error(409);
         const current = await client.preview(stored.posterId);
         if (current?.sha256 !== stored.sha256) return error(409);
         return Response.json({ id: stored.posterId, title: reservation.source?.title ?? "Upload",
           url: `/api/account/world-displays/posters/${stored.posterId}` }, { headers });
-      } catch { return error(503); }
+      } catch (cause) {
+        if (cause instanceof PosterInputError) return error(fromEvent ? 409 : 422);
+        return error(503);
+      }
     },
     async preview(id: string) {
       if (!identifier.test(id)) return error(404);

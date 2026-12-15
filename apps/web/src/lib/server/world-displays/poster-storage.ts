@@ -3,8 +3,10 @@ import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../../../../../convex/_generated/api";
 import { deleteProfileAssetObjects, getProfileAssetObject, putProfileAssetObject } from "../profile-asset-storage";
 import { detectedRasterMimeType, validatedProfileAssetRaster } from "../profile-asset-validation";
-import { fetchProfileAssetSourceUrl } from "../profile-asset-source-import";
+import { fetchProfileAssetSourceUrl, ProfileAssetSourceHttpError } from "../profile-asset-source-import";
 import { PROFILE_ASSET_MAX_STORED_BYTES } from "../../profile-asset-limits";
+
+export class PosterInputError extends Error {}
 
 export type Reservation = FunctionReturnType<typeof api.worldDisplayPosters.reserve>;
 type Input = { body: Uint8Array; mimeType: string };
@@ -36,9 +38,9 @@ async function eventImage(source: NonNullable<Reservation["source"]>): Promise<I
   if (!source.artworkId) return fetchProfileAssetSourceUrl(source.url);
   const { readEventArtwork } = await import("../event-intake-api");
   const response = await readEventArtwork(source.eventId, source.artworkId);
-  if (!response.ok) throw new Error("Unavailable artwork");
+  if (!response.ok) throw new ProfileAssetSourceHttpError(response.status);
   const body = new Uint8Array(await response.arrayBuffer());
-  if (digest(body) !== source.hash) throw new Error("Artwork changed");
+  if (digest(body) !== source.hash) throw new PosterInputError("Artwork changed");
   return { body, mimeType: "image/webp" };
 }
 
@@ -58,9 +60,17 @@ export async function storePoster(reservation: Reservation, file: Input | null, 
   fromEvent: eventImage, put: putProfileAssetObject,
 }) {
   const { source, posterId, writeUntil } = reservation;
-  const image = source ? await deps.fromEvent(source) : file;
-  if (!image || (source && file)) throw new Error("Invalid source");
-  const { body, ...metadata } = await preparePoster(image);
+  const image = source ? await deps.fromEvent(source).catch(cause => {
+    if (cause instanceof ProfileAssetSourceHttpError && (cause.status === 404 || cause.status === 410))
+      throw new PosterInputError("Unavailable artwork");
+    throw cause;
+  }) : file;
+  if (!image || (source && file)) throw new PosterInputError("Invalid source");
+  // Only decode the supplied input here. A timeout in either storage direction
+  // must remain retryable even when the original image is still valid.
+  const { body, ...metadata } = await preparePoster(image).catch(() => {
+    throw new PosterInputError("Invalid poster");
+  });
   const remaining = writeUntil - Date.now();
   if (remaining <= 0) throw new Error("Upload expired");
   await deps.put({

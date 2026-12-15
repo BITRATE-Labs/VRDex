@@ -35,7 +35,8 @@ async function setup() {
   return { t, s, authority };
 }
 
-it("deletes expired source-host windows in bounded pages and leaves current counters", async () => {
+it("deletes expired source-host windows in bounded pages and leaves current counters", async test => {
+  test.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { t } = await setup();
   const window = Math.floor(Date.now() / 60000);
   await t.run(async ctx => {

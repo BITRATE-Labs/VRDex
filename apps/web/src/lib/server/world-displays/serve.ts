@@ -1,10 +1,14 @@
 import { worldDisplayKeyPattern } from "@vrdex/api-contracts";
-import { release, sha256, type Channel } from "./release";
+import { release, sha256, type Channel, type Sheet } from "./release";
 import { render, verifySources, type ReadPoster } from "./render";
 
 type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
 export type DirectoryReads = Map<string, Promise<ReturnType<typeof release> | null>>;
-type SheetDigest = { fingerprint: string; validator?: { etag: string; length: number } };
+type SheetDigest = {
+  fingerprint: string;
+  validator?: { etag: string; length: number };
+  rendering?: Promise<Buffer | null>;
+};
 export type MirrorDigests = Map<string, { scheduleMinute: number; digest: string; images: Map<string, SheetDigest> }>;
 type Source = {
   pendingDirectories?: DirectoryReads;
@@ -36,7 +40,9 @@ async function readDirectory(source: Source, args: DirectoryArgs) {
       for (const [name, file] of result.files) {
         if (Buffer.isBuffer(file)) continue;
         const fingerprint = sha256(JSON.stringify(file));
-        const prior = previous?.scheduleMinute === scheduleMinute ? previous.images.get(name) : undefined;
+        // Lineup edits and clock ticks change the directory label but do not
+        // invalidate the PNG validator for an identical sheet.
+        const prior = previous?.images.get(name);
         images.set(name, prior?.fingerprint === fingerprint ? prior : { fingerprint });
       }
       cache.delete(display);
@@ -53,21 +59,38 @@ type Single = Parameters<Source["channel"]>[0];
 async function lookup(source: Source, args: DirectoryArgs, name: string, single: Single | null, expected: string | null) {
   const { display, mirror, scheduleMinute } = args;
   const snapshot = mirror && single?.part === "artwork" ? source.mirrorDigests?.get(display) : undefined;
-  // Another server may have issued a newer directory for unchanged art.
-  // Only reuse the exact snapshot the publisher is currently collecting.
-  if (single && (!mirror || (snapshot?.scheduleMinute === scheduleMinute && snapshot.digest === expected))) {
+  // Rule out inactive banks and withdrawn artwork before reading any schedules,
+  // even for ordinary requests with no publisher hint.
+  if (single && (!mirror || single.part === "artwork")) {
     const channel = await source.channel(single);
     const file = channel && release(display, [channel], mirror).files.get(name);
     if (!file) return null;
     if (!mirror) return { file, digest: "" };
     // A Pages image can reuse a release label only if its current, opted-in
     // sheet is identical. A new or changed sheet needs a new full snapshot.
-    if (snapshot && snapshot.images.get(name)?.fingerprint === sha256(JSON.stringify(file)))
+    if (snapshot?.scheduleMinute === scheduleMinute && snapshot.digest === expected &&
+        snapshot.images.get(name)?.fingerprint === sha256(JSON.stringify(file)))
       return { file, digest: snapshot.digest };
   }
   const result = await readDirectory(source, args);
   const file = result?.files.get(name);
   return result && file ? { file, digest: result.digest } : null;
+}
+
+// Overlapping requests may share an encode, never an authorization decision.
+// Each reader still checks its source objects and the current club after I/O.
+async function renderOnce(entry: SheetDigest | undefined, file: Sheet, read: ReadPoster) {
+  if (!entry) return render(file, read);
+  if (entry.rendering) {
+    const bytes = await entry.rendering;
+    return bytes && await verifySources(file, read) ? bytes : null;
+  }
+  entry.rendering = render(file, read);
+  try {
+    return await entry.rendering;
+  } finally {
+    delete entry.rendering;
+  }
 }
 
 function unavailable(status: number) {
@@ -115,7 +138,7 @@ export async function serveDisplay(request: Request, display: string, path: stri
           if (!await verifySources(file, source.read)) return unavailable(404);
           ({ etag, length } = prior);
         } else {
-          const rendered = await render(file, source.read);
+          const rendered = await renderOnce(sheet, file, source.read);
           if (!rendered) return unavailable(404);
           bytes = rendered;
           etag = mirror ? '"' + sha256(bytes) + '"' : weak;

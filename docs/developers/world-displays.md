@@ -117,11 +117,16 @@ matching the sheet fingerprint. A missing or mismatched hint, including one
 from another server with a newer directory, triggers a full lookup. Always
 compare the returned release with the directory.
 
-A bounded index retains fingerprints, strong ETags and lengths for up to
-16 displays. Repeat Pages HEAD and matching conditional requests can skip PNG
-encoding after verifying each distinct source against its digest. After the
-read, the server rechecks the owning club's sharing choice and the exact
-artwork for that bank before returning bytes, metadata or a Pages 304.
+A Pages image request checks its owning club first. An inactive bank or a
+withdrawn print needs no directory lookup. For active images, overlapping
+requests on one server can share a PNG encode. Each request still verifies
+its sources. Once the encode finishes the index keeps only fingerprints,
+strong ETags and lengths for up to 16 displays. An unchanged sheet can reuse
+its validator across schedule changes. HEAD and matching conditional requests
+skip encoding after verifying each distinct source against its digest. A
+fresh GET needs image bytes. After the read, the server rechecks the owning
+club's sharing choice and the exact artwork for that bank before returning
+bytes, metadata or a Pages 304.
 The publisher checks the full directory again before releasing the snapshot.
 
 An existing display with no available material returns 200 with an empty
@@ -177,7 +182,10 @@ and sharing choices. When the club is public again, eligible content resumes.
 The authenticated web route accepts up to 4 MiB and the server import keeps the
 existing 12 MiB source limit. The channel can reserve up to 52 images per hour.
 Only the uploader can preview a staged image. Its reservation expires after
-24 hours if unsaved. The existing media cleanup job deletes expired, failed
+24 hours if unsaved. Failed attempts also count towards the hourly limit.
+A temporary fetch or storage failure returns 503 so the manager can try again.
+Missing or withdrawn event art returns 409, an invalid upload returns 422,
+and the hourly limit returns 429. The existing media cleanup job deletes expired, failed
 and removed derivatives under `profile-assets/world-displays/`. Removing a
 print revokes access immediately. Cleanup keeps the reservation until the
 hourly window ends. A failed deletion stays pending for retry while other

@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { displayFixture } from "../backend/_worldDisplayFixture";
+import { ProfileAssetSourceHttpError } from "../../apps/web/src/lib/server/profile-asset-source-import";
 import { displayPosterHandlers } from "../../apps/web/src/lib/server/world-displays/poster-session";
 import { deleteExpiredPosters, posterKey, preparePoster, storePoster } from "../../apps/web/src/lib/server/world-displays/poster-storage";
 import { release, sha256 } from "../../apps/web/src/lib/server/world-displays/release";
@@ -16,7 +17,7 @@ const png = (width = 480, height = 640) => sharp({ create: {
   width, height, channels: 3, background: "#0e4780",
 } }).png().toBuffer();
 
-async function setup(options: { withdrawDuringImport?: boolean } = {}) {
+async function setup(options: { withdrawDuringImport?: boolean; fail?: "fetch" | "write" | number } = {}) {
   const f = await displayFixture();
   await f.approve();
   const [c] = await f.edit();
@@ -30,11 +31,14 @@ async function setup(options: { withdrawDuringImport?: boolean } = {}) {
     store: (reservation, file) => storePoster(reservation, file, {
       fromEvent: async source => {
         downloads.push(source.url);
+        if (typeof options.fail === "number") throw new ProfileAssetSourceHttpError(options.fail);
+        if (options.fail === "fetch") throw new Error("Temporary fetch error");
         if (options.withdrawDuringImport)
           await f.t.run(ctx => ctx.db.patch(source.eventId, { publicationState: "draft_private" }));
         return { body: await png(200, 300), mimeType: "image/png" };
       },
       put: async args => {
+        if (options.fail === "write") throw new Error("Temporary storage error");
         assert.equal(args.contentType, "image/webp");
         assert.equal(args.cacheControl, "private, no-store");
         assert.equal(objects.has(args.storageKey), false);
@@ -88,6 +92,44 @@ it("requires a same-origin manager, limits uploads and never retrieves a URL typ
   assert.equal(asset.title, "First Night");
   assert.deepEqual(Object.keys(asset).sort(), ["id", "title", "url"]);
   assert.equal(objects.size, 1);
+});
+
+it("returns the channel limit without fetching or storing another poster", async () => {
+  const { f, post, objects } = await setup();
+  const [channel] = await f.edit();
+  for (let i = 0; i < 52; i++)
+    await f.as("owner").mutation(api.worldDisplayPosters.reserve, { channelId: channel.id, expectedVersion: 1 });
+  const result = await post(await png());
+  assert.equal(result.status, 429);
+  assert.equal(objects.size, 0);
+});
+
+it("distinguishes withdrawn event artwork from a temporary origin outage", async () => {
+  const url = "https://example.org/poster.png";
+  for (const fail of [404, 410, 429, 503]) {
+    const { f, post, objects } = await setup({ fail });
+    await f.t.run(ctx => ctx.db.patch(f.eventId, { posterImageUrl: url }));
+    const result = await post(JSON.stringify({ id: f.eventId, url }), "owner", origin, "application/json");
+    assert.equal(result.status, fail === 404 || fail === 410 ? 409 : 503);
+    assert.equal(objects.size, 0);
+  }
+});
+
+it("reports temporary fetch and write failures as retryable without publishing a print", async () => {
+  const url = "https://example.org/show.png";
+  for (const fail of ["fetch", "write"] as const) {
+    const { f, post, objects } = await setup({ fail });
+    await f.t.run(ctx => ctx.db.patch(f.eventId, { posterImageUrl: url }));
+    const result = await post(JSON.stringify({ id: f.eventId, url }), "owner", origin, "application/json");
+    assert.equal(result.status, 503);
+    assert.equal(await result.text(), "");
+    if (fail === "write") assert.equal((await post(await png())).status, 503);
+    assert.equal(objects.size, 0);
+    const rows = await f.t.run(ctx => ctx.db.query("worldDisplayPosters").collect());
+    assert.equal(rows.length, fail === "write" ? 2 : 1);
+    assert.ok(rows.every(row => row.state === "pending" && row.cleanupAt));
+    assert.ok(!(await f.read())?.prints.some(Boolean));
+  }
 });
 
 it("reports a withdrawn event during import as unavailable and leaves the reservation for cleanup", async () => {
@@ -169,7 +211,7 @@ it("keeps the mirror snapshot across a minute boundary and rechecks only its own
   });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-vrdex-release"), directory.headers.get("x-vrdex-release"));
-  assert.deepEqual(calls, ["slots", "1/all/timed", "2/all/timed", "1/artwork/untimed"]);
+  assert.deepEqual(calls, ["1/artwork/untimed", "slots", "1/all/timed", "2/all/timed", "1/artwork/untimed"]);
 });
 
 it("reuses a Pages label for unchanged images only and never caches consent or bytes", async t => {
@@ -223,6 +265,48 @@ it("reuses a Pages label for unchanged images only and never caches consent or b
   await save(4, null, false);
   assert.equal((await (await get("display.json")).json()).groups[0].featured[0], 0);
   assert.equal(directories, 4);
+});
+
+it("checks the owner first, combines overlapping PNG work and keeps validators across schedule changes", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { f, post, save, read } = await setup();
+  const { id } = await (await post(await png(100, 150))).json();
+  await save(1, id, true);
+  const channel = (await f.read(true))!;
+  const name = [...release(display, [channel], true).files.keys()].find(n => n.startsWith("featured-"))!;
+  let directories = 0, checks = 0, reads = 0;
+  const source: Parameters<typeof serveDisplay>[3] = {
+    pendingDirectories: new Map(),
+    mirrorDigests: new Map(),
+    slots: async () => { directories++; return [1]; },
+    channel: async args => {
+      if (args.part === "artwork") checks++;
+      return args.slot === 1 ? channel : null;
+    },
+    read: async poster => { reads++; return read(poster.artworkId); },
+  };
+  const get = (file: string, options?: RequestInit) =>
+    serveDisplay(new Request(prefix + "pages/" + file, options), display, ["pages", file], source);
+  assert.equal((await get("gallery-16.png")).status, 404);
+  assert.deepEqual([directories, checks, reads], [0, 1, 0]);
+  const encode = t.mock.method(sharp.prototype, "png");
+  const [a, b] = await Promise.all([get(name), get(name)]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.deepEqual(await a.arrayBuffer(), await b.arrayBuffer());
+  assert.deepEqual([directories, checks, reads, encode.mock.callCount()], [1, 5, 2, 1]);
+  assert.ok([...source.mirrorDigests!.get(display)!.images.values()].every(sheet => !sheet.rendering));
+
+  now += 60_000;
+  channel.events = [];
+  const match = await get(name, { headers: { "If-None-Match": a.headers.get("etag")! } });
+  assert.equal(match.status, 304);
+  assert.equal(match.headers.get("x-vrdex-release"), release(display, [channel], true).digest);
+  assert.notEqual(match.headers.get("x-vrdex-release"), a.headers.get("x-vrdex-release"));
+  assert.deepEqual([directories, checks, reads, encode.mock.callCount()], [2, 7, 3, 1]);
+  delete channel.mirrorArt;
+  assert.equal((await get(name)).status, 404);
+  assert.deepEqual([directories, checks, reads], [2, 8, 3]);
 });
 
 it("checks the release again when a different worker issued the directory or no hint was sent", async t => {
