@@ -12,7 +12,7 @@ test('every browser dependency install prepares mirrors within a bounded step', 
         if (!step.run?.includes('playwright install --with-deps')) continue;
         installs++;
         assert.equal(step['timeout-minutes'], 10, `${file}: ${step.name}`);
-        assert.ok(step.run.indexOf('configure-ubuntu-mirror.mjs') >= 0);
+        assert.match(step.run, /configure-ubuntu-mirror\.mjs"? --browser\n/);
         assert.ok(step.run.indexOf('configure-ubuntu-mirror.mjs') < step.run.indexOf('playwright install'));
       }
     }

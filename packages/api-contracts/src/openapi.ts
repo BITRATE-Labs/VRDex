@@ -1,5 +1,6 @@
 import { createDocument, type ZodOpenApiObject, type ZodOpenApiResponsesObject } from "zod-openapi";
 import { stringify as stringifyYaml } from "yaml";
+import { worldDisplayKeyPattern, WorldDisplayDirectorySchema, WorldDisplayLineupSchema } from "./world-displays";
 import { z } from "zod";
 import { eventIntakeOperations, ReportEventSchema } from "./event-intake";
 
@@ -189,6 +190,31 @@ eventIntakePaths["/api/v0/event-intake/{draftId}"]!.patch = {
   requestBody: { required: true, content: jsonContent(z.strictObject({ expectedVersion: z.number().int().positive(), patch: eventIntakeOperations.draft_save.input.shape.patch })) },
 };
 
+function displayFiles(mirror: boolean) {
+  const file = mirror ? /^(display\.json|lineup-(0[1-9]|1[0-6])\.json)$/ :
+    /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
+  return {
+    operationId: mirror ? "getWorldDisplayMirror" : "getWorldDisplayFile",
+    summary: mirror ? "Read approved display data for GitHub Pages" : "Read a world display directory, lineup or poster sheet",
+    tags: ["Worlds"], security: optionalPublicReadSecurity,
+    parameters: [
+      { name: "display", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: worldDisplayKeyPattern.source } },
+      { name: "file", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: file.source } },
+    ],
+    responses: {
+      ...publicReadProblemResponses,
+      "200": {
+        description: "Use display.json to find the current bank for each club. Revalidate on every read.",
+        content: { ...jsonContent(z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema])),
+          ...(mirror ? {} : binaryContent("image/png")) },
+      },
+      "304": { description: "The selected file still matches If-None-Match." },
+      "404": { description: "Unknown display, unassigned bank or withdrawn file." },
+      "503": { description: "Display data temporarily unavailable." },
+    },
+  };
+}
+
 export const openApiSource = {
   openapi: "3.1.0",
   info: {
@@ -222,6 +248,8 @@ export const openApiSource = {
   ],
   paths: {
     ...eventIntakePaths,
+    "/api/v0/world-displays/{display}/{file}": { get: displayFiles(false) },
+    "/api/v0/world-displays/{display}/pages/{file}": { get: displayFiles(true) },
     "/api/v0/events/{slug}/report": {
       post: { operationId: "reportEvent", tags: ["Events"], summary: "Report an event", security: [],
         parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],

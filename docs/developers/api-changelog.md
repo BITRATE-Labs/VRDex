@@ -9,6 +9,8 @@ docs update and a changelog entry so early consumers and agents can adapt.
 
 ## Unreleased
 
+- added [world display reads](./world-displays.md) for public event lineups and approved organizer artwork under `/api/v0/world-displays/`.
+
 - added an optional `repeat` object to `POST /api/v0/events` and
   `vrdex_event_create`, which makes the new event the first night of a weekly,
   every-two-weeks, or monthly series. `repeat` requires `timezone`, and its

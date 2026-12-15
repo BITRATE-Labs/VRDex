@@ -47,6 +47,27 @@ test("Ubuntu mirror prep handles direct and mirror-list sources without changing
   } finally { assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-"))); await rm(root,{recursive:true,force:true}); }
 });
 
+test("browser jobs use the existing Ubuntu fallback first without duplicating sources", async () => {
+  const root=await mkdtemp(path.join(tmpdir(),"vrdex-apt-"));
+  try {
+    await mkdir(path.join(root,"sources.list.d"));
+    const file=path.join(root,"apt-mirrors.txt");
+    const legacy=path.join(root,"sources.list");
+    await writeFile(legacy,"deb https://mirrors.mit.edu/ubuntu/ noble main\n");
+    const original="Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\nSuites: noble noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n";
+    const src=path.join(root,"sources.list.d/ubuntu.sources");
+    await writeFile(src,original);
+    const another="https://example.invalid/ubuntu/\tpriority:4";
+    await writeFile(file,"https://mirrors.mit.edu/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:3\n"+another);
+    for(let i=0;i<2;i++){
+      await configureUbuntuMirror(root, { browser: true });
+      assert.equal(await readFile(file,"utf8"),"https://security.ubuntu.com/ubuntu/\tpriority:1\nhttps://mirrors.mit.edu/ubuntu/\tpriority:2\n"+another);
+      assert.equal(await readFile(legacy,"utf8"),"deb https://security.ubuntu.com/ubuntu/ noble main\n");
+      assert.equal(await readFile(src,"utf8"),original.replace("archive.ubuntu.com","security.ubuntu.com"));
+    }
+  } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
+});
+
 test("Ubuntu mirror lists handle absence, empty files, missing final newlines and duplicates", async () => {
   const root=await mkdtemp(path.join(tmpdir(),"vrdex-apt-"));
   const file=path.join(root,"apt-mirrors.txt");

@@ -4,6 +4,8 @@ Planning docs capture product, architecture, roadmap, and backlog decisions befo
 
 ## Core planning set
 
+- [Community displays in VRChat](./world-displays.md) covers club artwork and in-world event selection.
+
 - `docs/planning/research.md` - ecosystem scan and adjacent-code notes
 - `docs/planning/product-spec.md` - MVP scope, user flows, and product rules
 - `docs/planning/product-direction.md` - durable product compass, current niche, homepage posture, privacy stance, and development pattern
