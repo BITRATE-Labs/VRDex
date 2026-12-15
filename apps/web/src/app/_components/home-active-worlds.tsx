@@ -7,6 +7,7 @@ import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/cn";
 import { publicEventPath } from "@/lib/event-path";
 import { safeImageUrl } from "@/lib/safe-image";
+import styles from "./discovery-public-page.module.css";
 import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
 
 type EventSourceType = "manual" | "community" | "partner" | "import" | "ai_suggested" | "contributor";
@@ -60,7 +61,7 @@ function ActiveWorldCard({ world, compactNextEvent }: { world: PublicActiveWorld
       ) : null}
 
       <div className="relative col-start-1 row-start-1 p-4 [overflow-wrap:anywhere] sm:p-5">
-        <h3 className="text-xl font-semibold sm:text-3xl">
+        <h3 className="text-section font-semibold sm:text-xl">
           <Link
             className="group/world flex items-start justify-between gap-3 focus-visible:outline-none after:absolute after:inset-0 after:z-10 after:rounded-panel"
             href={`/${world.slug}`}
@@ -69,7 +70,7 @@ function ActiveWorldCard({ world, compactNextEvent }: { world: PublicActiveWorld
               "min-w-0 underline underline-offset-4 group-hover/world:decoration-current",
               imageUrl ? "decoration-white/55" : "decoration-border-strong",
             )}>{world.displayName}</span>
-            <ChevronRight aria-hidden="true" className={cn("mt-2 size-4 shrink-0", imageUrl ? "text-white/75 group-hover/world:text-white" : "text-muted group-hover/world:text-foreground")} />
+            <ChevronRight aria-hidden="true" className={cn("mt-1.5 size-4 shrink-0", imageUrl ? "text-white/75 group-hover/world:text-white" : "text-muted group-hover/world:text-foreground")} />
           </Link>
         </h3>
         <p className={cn("mt-2 line-clamp-2 text-sm leading-6 sm:mt-3", imageUrl ? "text-white/76" : "text-muted")}>
@@ -111,10 +112,10 @@ export function HomeActiveWorldsSection({
 }) {
   return (
     <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
-      <SectionTitle className={cn("max-sm:text-xl", paired && "xl:flex xl:min-h-11 xl:items-center")}>Featured worlds</SectionTitle>
+      <SectionTitle className={cn(styles.sectionTitle, paired && "lg:flex lg:min-h-11 lg:items-center")}>Featured worlds</SectionTitle>
 
       {worlds.length > 0 ? (
-        <div className={cn("mt-3 grid grid-cols-1 gap-4 sm:mt-6 lg:grid-cols-3", paired && "xl:mt-5 xl:grid-cols-1")}>
+        <div className={cn("mt-3 grid grid-cols-1 gap-4 sm:mt-6", paired ? "lg:mt-5" : "lg:grid-cols-3")}>
           {worlds.map((world) => (
             <ActiveWorldCard
               compactNextEvent={singleUpcomingEventPath !== undefined && publicEventPath(world.nextEvent) === singleUpcomingEventPath}

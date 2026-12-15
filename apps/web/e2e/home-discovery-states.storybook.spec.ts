@@ -13,6 +13,7 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   const rail = cards.first().locator("../..");
   const previous = clubs.getByRole("button", { name: "Previous clubs", exact: true });
   const next = clubs.getByRole("button", { name: "Next clubs", exact: true });
+  const browse = clubs.getByRole("link", { name: "Browse", exact: true });
 
   await expect(next).toBeEnabled();
   await expect(previous).toBeDisabled();
@@ -28,7 +29,12 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
     await expect(rail).toHaveCSS("mask-image", "none");
     await expect(cards.first()).toBeInViewport({ ratio: 0.99 });
     await expect(cards.last()).not.toBeInViewport();
-    await next.press("Enter");
+    await clubs.getByRole("heading", { name: "Clubs", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(browse).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(next).toBeDisabled();
     await expect(next).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(next).toBeFocused();
@@ -54,6 +60,11 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   await expect(next).toBeDisabled();
   await expect(rail).toHaveCSS("mask-image", "none");
 
+  await browse.focus();
+  await page.keyboard.press("Tab");
+  await expect(previous).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(cards.last().getByRole("link").first()).toBeFocused();
   await previous.focus();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(next).toHaveCount(0);
@@ -73,6 +84,39 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
       const bounds = (await artwork.boundingBox())!;
       expect(bounds.height).toBeCloseTo(bounds.width, 0);
     }
+  }
+});
+
+test("enlarged event cards keep the title, time and action clear of the rail edges @storybook-snapshot", async ({ page, isMobile }) => {
+  await page.goto("/iframe.html?id=home-discovery--two-events-no-clubs&viewMode=story");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const rail = page.locator("#discovery-events-rail");
+  const cards = rail.getByTestId("discovery-event-card");
+  const next = page.getByRole("button", { name: "Next events", exact: true });
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(next).toBeEnabled();
+    await expect(rail).toHaveCSS("mask-image", "none");
+    const first = cards.first();
+    const title = first.getByRole("link", { name: "ORBIT", exact: true });
+    expect(await title.evaluate((link) => link.getClientRects().length)).toBe(1);
+    const time = first.locator("time");
+    const action = first.getByRole("button", { name: "Interested: ORBIT", exact: true });
+    await expect(action).toBeVisible();
+    const timeBox = (await time.boundingBox())!;
+    const actionBox = (await action.boundingBox())!;
+    expect(actionBox.y).toBeGreaterThanOrEqual(timeBox.y + timeBox.height);
+    if (isMobile) await next.tap();
+    else await next.press("Enter");
+    await expect(next).toBeDisabled();
+    await expect(cards.last().getByRole("heading")).toBeInViewport({ ratio: 0.99 });
+    const previous = page.getByRole("button", { name: "Previous events", exact: true });
+    if (isMobile) await previous.tap();
+    else await previous.press("Enter");
+    await expect(previous).toBeDisabled();
+    await expect(title).toBeInViewport({ ratio: 0.99 });
   }
 });
 
@@ -178,18 +222,18 @@ for (const state of [
       const populated = page.getByRole("group", { name: populatedName, exact: true });
       const status = empty.getByText(`No ${emptyName.toLowerCase()}`, { exact: true });
       await expect(status).toBeVisible();
-      const statusContentTop = await status.evaluate((element) =>
-        element.getBoundingClientRect().top + parseFloat(getComputedStyle(element).paddingTop),
-      );
-      const heading = (await empty.getByRole("heading", { name: emptyName, exact: true }).boundingBox())!;
-      expect(statusContentTop - (heading.y + heading.height)).toBeLessThanOrEqual(20);
+      const groups = page.getByRole("region", { name: "Discover" }).getByRole("group");
+      await expect(groups.first()).toHaveAccessibleName(populatedName);
+      await expect(groups.last()).toHaveAccessibleName(emptyName);
       const emptyBounds = (await empty.boundingBox())!;
       const populatedBounds = (await populated.boundingBox())!;
-      if (isMobile) {
-        expect(emptyBounds.width).toBe(populatedBounds.width);
-      } else {
-        expect(emptyBounds.width).toBeLessThan(populatedBounds.width);
-      }
+      expect(emptyBounds.y).toBeGreaterThanOrEqual(populatedBounds.y + populatedBounds.height);
+      expect(emptyBounds.height).toBeLessThan(60);
+      const browse = populated.getByRole("link", { name: "Browse", exact: true });
+      await expect(browse).toHaveAttribute("href", "/discovery");
+      const bounds = (await browse.boundingBox())!;
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.x + bounds.width).toBeCloseTo(populatedBounds.x + populatedBounds.width, 0);
     }
     await page.locator("img").evaluateAll(async (images) => {
       await Promise.all(

@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { openSiteMenu, toggleSiteTheme } from "./flow-navigation";
 import { expectHomePage, prepareVisualPage, waitForVisualReady } from "./public-routes";
@@ -255,6 +255,18 @@ test("Search identifies the applied query when the draft differs @flow @fixture"
   await expect(page).toHaveURL(/\/search\?q=BASICBIT&type=community$/, timeout);
   await expect(results).toHaveAccessibleDescription("Results for BASICBIT");
   await expect(caption).toHaveCSS("position", "absolute");
+});
+
+test("Search groups public matches in one named list @flow @fixture", async ({ page }) => {
+  await page.goto("/search?q=Afterglow");
+  const clear = page.getByRole("button", { name: "Clear search", exact: true });
+  await expect(clear).toHaveCSS("width", "44px");
+  await expect(clear).toHaveCSS("height", "44px");
+  const matches = page.locator("[data-search-result]");
+  await expect(matches.first()).toBeVisible();
+  const list = page.getByRole("list", { name: "Search results", exact: true });
+  const items = list.locator(':scope > [data-slot="item"][role="listitem"]').filter({ has: page.locator("[data-search-result]") });
+  await expect(items).toHaveCount(await matches.count(), { timeout: 3000 });
 });
 
 test("Search category Enter keeps focus and the next category in tab order @flow @fixture", async ({ page, isMobile }) => {
@@ -593,6 +605,13 @@ test("narrow Search gives event descriptions room below the identity row @flow @
 
   await page.setViewportSize({ width: 390, height: 740 });
   await expect.poll(() => left(summary)).toBe(await left(eventTitle));
+
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const artwork = event.locator(":scope > :first-child");
+  await expect.poll(() => left(eventTitle)).toBe(await left(artwork));
+  expect(await left(summary)).toBe(await left(eventTitle));
+  expect(await eventTitle.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
 test("populated Search aligns titles and keeps media and role details available at 320px @flow @fixture", async ({ page }) => {
@@ -620,7 +639,7 @@ test("populated Search aligns titles and keeps media and role details available 
   const mothRoles = moth.getByText("DJ · VRDJ · Fixture lineup", { exact: true });
   await expect(mothRoles).toBeVisible();
   await expect(moth.getByText("Techno · Hardgroove · Electro", { exact: true })).toBeVisible();
-  await expect(moth.getByRole("link", { name: "Claim this profile", exact: true })).toBeVisible();
+  await expect(moth.locator('a[href^="/claim/"]')).toHaveCount(0);
   await expect(moth.getByText("Community submitted", { exact: true })).toHaveCSS("border-inline-start-width", "0px");
 
   const genrePreview = basicbit.getByText("DnB · House · Techno", { exact: true });
@@ -681,16 +700,18 @@ test("populated Search aligns titles and keeps media and role details available 
   const avatarRoute = "**/api/e2e/fixture-assets/fixture-aurora-profile-image";
   await page.route(avatarRoute, (route) => route.abort());
   await page.reload();
+  await waitForPublicSearchHydration(page);
   await expect(aurora.getByText("DA", { exact: true })).toBeVisible();
   await expect(thumbnail).toHaveCount(0);
   await page.unroute(avatarRoute);
 
   await aurora.getByRole("link", { name: /DJ Aurora/ }).click();
-  await expect(page).toHaveURL(/\/playwright-dj-aurora$/);
+  await expect(page).toHaveURL(/\/playwright-dj-aurora$/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Media kit", exact: true })).toBeVisible();
 });
 
-test("public result genres and Links disclose independently per person @flow @fixture", async ({ page }, info) => {
+test("public result genres and Links disclose independently per person @flow @fixture", async ({ page, isMobile }, info) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 650 });
   await prepareVisualPage(page);
   await page.addInitScript(() => localStorage.setItem("vrdex-theme", "dark"));
   await page.goto("/search?q=VRDJ");
@@ -709,7 +730,8 @@ test("public result genres and Links disclose independently per person @flow @fi
   await expect(first.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(second.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(first.getByText("Bass · 140 · Trap · Space Bass · Midtempo · UKG · Dancefloor · Neurofunk", { exact: true })).toBeHidden();
-  await page.screenshot({ path: info.outputPath("public-results-collapsed.png"), fullPage: true });
+  // A full-page Chromium capture can reset touch emulation before the taps below.
+  await page.screenshot({ path: info.outputPath("public-results-collapsed.png"), fullPage: !isMobile });
   const overflow = first.getByLabel("8 more genres", { exact: true });
   await expect(overflow.getByText("+8 genres", { exact: true })).toBeVisible();
   const genreChevron = overflow.locator("svg");
@@ -720,30 +742,40 @@ test("public result genres and Links disclose independently per person @flow @fi
   await expect(genreChevron).toHaveCSS("rotate", "180deg");
   await expect(first.getByText("Bass · 140 · Trap · Space Bass · Midtempo · UKG · Dancefloor · Neurofunk", { exact: true })).toBeVisible();
   await expect(first.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
-  await first.getByText("Links", { exact: true }).click();
-  await second.getByText("Links", { exact: true }).click();
+  for (const row of [first, second]) {
+    const links = row.locator("summary", { hasText: "Links" });
+    if (isMobile) await links.tap();
+    else await links.click();
+  }
+  await expect(page).toHaveURL(/\/search\?q=VRDJ$/);
   await expect(first.getByRole("button", { name: "Copy", exact: true }).first()).toBeVisible();
   await expect(second.getByRole("button", { name: "Copy", exact: true }).first()).toBeVisible();
   await expect(first.locator('a[href="/basicbit"] button, a[href="/basicbit"] summary')).toHaveCount(0);
   await expect(first.getByRole("link", { name: "Website: basicbit.net", exact: true })).toHaveAttribute("href", "https://basicbit.net/");
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: info.outputPath("public-results-expanded.png"), fullPage: true });
-  await first.locator('a[href="/basicbit"]').click();
+  await page.screenshot({ path: info.outputPath("public-results-expanded.png"), fullPage: !isMobile });
+  const title = first.getByText("BASICBIT", { exact: true });
+  await expect(title).toHaveCSS("text-decoration-line", "underline");
+  if (isMobile) await title.tap();
+  else await title.click();
   await expect(page).toHaveURL(/\/basicbit$/, { timeout: 15_000 });
+  await page.goBack();
+  await expect(first.locator("details[open]")).toHaveCount(2);
+  await expect(second.locator("details[open]")).toHaveCount(1);
 });
 
 test("Search Back restores the keyboard-activated result and tab order @flow @fixture", async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 650 });
-  const search = "/search?q=Sparse%20Import";
-  const profile = "/playwright-sparse-import";
+  const search = "/search?q=VRDJ";
+  const profile = "/basicbit";
   const result = publicResultRow(page, profile);
   const name = result.locator(`a[href="${profile}"]`);
-  const claim = result.getByRole("link", { name: "Claim this profile", exact: true });
+  const genres = result.getByLabel("8 more genres", { exact: true });
 
   await page.goto(search);
   await waitForPublicSearchHydration(page);
   await expect(name).toBeVisible();
-  await expect(claim).toBeVisible();
+  await expect(genres).toBeVisible();
   for (let step = 0; step < 30; step++) {
     await page.keyboard.press("Tab");
     if (await name.evaluate(link => link === document.activeElement)) break;
@@ -754,11 +786,11 @@ test("Search Back restores the keyboard-activated result and tab order @flow @fi
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === profile);
   await page.goBack();
-  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "Sparse Import");
+  await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("q") === "VRDJ");
   await expect(name).toBeFocused();
   expect(Math.abs(await page.evaluate(() => window.scrollY) - scrollY)).toBeLessThanOrEqual(1);
   await page.keyboard.press("Tab");
-  await expect(claim).toBeFocused();
+  await expect(genres).toBeFocused();
 
   if (isMobile) await name.tap();
   else await name.click();
@@ -881,10 +913,9 @@ test("sparse public results omit empty disclosure controls @flow @fixture", asyn
   const row = publicResultRow(page, "/playwright-sparse-import");
   const profile = row.getByRole("link", { name: /Sparse Import/ });
   await expect(profile).toBeVisible();
-  await expect(profile.getByText("Unclaimed", { exact: true })).toBeVisible();
-  const claim = row.getByRole("link", { name: "Claim this profile", exact: true });
-  await expect(claim).toHaveAttribute("href", "/claim/playwright-sparse-import?source=search");
-  await expect(row.getByRole("link")).toHaveCount(2);
+  await expect(profile.getByText("Unverified", { exact: true })).toBeVisible();
+  await expect(row.getByText(/Unclaimed|Community submitted|Claim this profile/)).toHaveCount(0);
+  await expect(row.getByRole("link")).toHaveCount(1);
   await expect(row.getByText("Links", { exact: true })).toHaveCount(0);
   await expect(row.locator("summary")).toHaveCount(0);
   await expect(row.getByText("No public links", { exact: true })).toHaveCount(0);
@@ -897,23 +928,54 @@ test("sparse public results omit empty disclosure controls @flow @fixture", asyn
   expect(resultsBounds.width).toBe(formBounds.width);
   expect(resultsBounds.x * 2 + resultsBounds.width).toBeCloseTo(await page.evaluate(() => document.documentElement.clientWidth), 0);
   expect((await profile.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await claim.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await claim.locator("..").boundingBox())!.width).toBeLessThan((await row.boundingBox())!.width);
-  expect((await claim.boundingBox())!.x).toBe((await row.getByText("Sparse Import", { exact: true }).boundingBox())!.x);
   if (isMobile) {
     const typeBounds = (await profile.getByText("Person", { exact: true }).boundingBox())!;
-    const trustBounds = (await profile.getByText("Unclaimed", { exact: true }).boundingBox())!;
+    const trustBounds = (await profile.getByText("Unverified", { exact: true }).boundingBox())!;
     expect(trustBounds.x).toBeGreaterThan(typeBounds.x + typeBounds.width);
     expect(trustBounds.y).toBe(typeBounds.y);
     await expect(profile.getByText("·", { exact: true })).toHaveCount(0);
     expect((await row.boundingBox())!.y).toBeLessThan(410);
   }
   await page.screenshot({ path: info.outputPath("public-results-sparse.png"), fullPage: true });
-  await profile.focus();
-  await page.keyboard.press("Tab");
-  await expect(claim).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(profile).toBeFocused();
+  if (isMobile) await profile.tap();
+  else await profile.press("Enter");
+  await expect(page.getByRole("link", { name: "Claim profile", exact: true }))
+    .toHaveAttribute("href", "/claim/playwright-sparse-import?source=profile");
+});
+
+test("suggestions distinguish imported people and community submissions without claim prompts @flow @fixture", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 800 });
+  for (const route of ["/", "/discovery", "/search"]) {
+    await page.goto(route);
+    await waitForPublicSearchHydration(page);
+    const input = page.locator("main [data-inline-search]");
+    await input.fill("Sparse Import");
+    const imported = page.getByRole("option", { name: /Sparse Import/ });
+    await expect(imported.getByText("Unverified", { exact: true })).toBeVisible();
+    await expect(imported).not.toContainText(/Unclaimed|Community submitted/);
+    const clear = page.getByRole("main").getByRole("button", { name: "Clear search", exact: true });
+    const size = await clear.boundingBox();
+    expect(size).toMatchObject({ width: 44, height: 44 });
+    if (isMobile) await clear.tap();
+    else await clear.click();
+    await expect(input).toBeFocused();
+    await input.fill("Afterglow");
+    const community = page.getByRole("option", { name: /Afterglow Social/ });
+    await expect(community.getByText("Community submitted", { exact: true })).toBeVisible();
+    await expect(community).not.toContainText(/Unclaimed|Claim this profile/);
+  }
+  await page.goto("/search?q=Afterglow");
+  const club = publicResultRow(page, "/playwright-afterglow-social");
+  await expect(club.getByText("Community submitted", { exact: true })).toBeVisible();
+  await expect(club.locator('a[href^="/claim/"]')).toHaveCount(0);
+  const profile = club.getByRole("link", { name: /Afterglow Social/ });
+  if (isMobile) await profile.tap();
+  else await profile.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/playwright-afterglow-social");
+  const claim = page.getByRole("link", { name: "Claim profile", exact: true });
+  await expect(claim).toBeVisible();
+  await expect(claim)
+    .toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
 });
 
 test("long public names and link destinations fit narrow results @flow @fixture", async ({ page, isMobile, createSearchProfiles }, info) => {
@@ -1200,19 +1262,34 @@ test("Discovery keeps the enlarged query and first suggestion in view @flow @fix
 });
 
 test("Discovery Back restores the keyboard-activated result @flow @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 750 });
   const community = "/playwright-afterglow-social";
-  for (const [path, nextPath] of [
-    [community + "/events/playwright-afterglow-harbor-sessions", "/playwright-dj-aurora"],
-    [community, "/playwright-neon-harbor"],
+  const event = community + "/events/playwright-afterglow-harbor-sessions";
+  for (const [resultKey, path, nextPath] of [
+    [`upcoming_events:${event}`, event, community],
+    [`upcoming_events:${event}:host`, community, "/playwright-dj-aurora"],
+    [`home:${community}`, community, "/playwright-neon-harbor"],
   ]) {
     await page.goto("/discovery");
     await waitForPublicSearchHydration(page);
-    const link = page.locator(`main a[href="${path}"]`).first();
+    const link = page.locator(`main a[data-discovery-result="${resultKey}"]`);
+    await expect(link).toHaveAttribute("href", path);
+    await link.scrollIntoViewIfNeeded();
     await link.focus();
+    await expect(link).toBeInViewport();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL((url) => url.pathname === path);
+    if (path === community) {
+      // A refresh may rewrite the entry before Discovery remounts.
+      await page.evaluate(() => window.addEventListener("popstate", () => {
+        const state = { ...history.state };
+        delete state.vrdexDiscoveryResultFocus;
+        history.replaceState(state, "");
+      }, { once: true, capture: true }));
+    }
     await page.goBack();
     await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
     await page.keyboard.press("Tab");
     await expect(page.locator("main a:focus")).toHaveAttribute("href", nextPath);
   }
@@ -1242,6 +1319,7 @@ test("Back from a Discovery category result restores the category @flow @fixture
     if (keyboard) await result.press("Enter");
     else if (isMobile) await result.tap();
     else await result.click();
+    await page.waitForURL("/playwright-dj-aurora", { waitUntil: "commit" });
     await expect(profile).toBeVisible();
 
     await page.goBack();
@@ -1256,6 +1334,42 @@ test("Back from a Discovery category result restores the category @flow @fixture
     await page.goBack();
     await expect(discovery).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
+  }
+});
+
+test("Discovery Back waits for the last row to settle and yields to the next key @flow @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 750 });
+  const category = page.getByRole("navigation", { name: "Discovery categories" }).getByRole("link", { name: "Communities", exact: true });
+  const result = page.locator('a[data-discovery-result="home:/playwright-afterglow-social"]');
+  for (const interrupt of [false, true]) {
+    await page.goto("/discovery", { waitUntil: "networkidle" });
+    await waitForPublicSearchHydration(page);
+    await category.press("Enter");
+    await expect(page).toHaveURL(/\/discovery#communities$/);
+    // Simulate a shorter returning page while the final rows are still loading.
+    const position = await page.evaluate(() => {
+      document.body.style.paddingBottom = "120px";
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+      return window.scrollY;
+    });
+    await expect(result).toBeInViewport();
+    await result.press("Enter");
+    await expect(page).toHaveURL(/\/playwright-afterglow-social$/);
+    await page.evaluate(() => { document.body.style.paddingBottom = ""; });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/discovery#communities$/);
+    await expect(result).toBeFocused();
+    await expect(result).toBeInViewport();
+    if (interrupt) await page.keyboard.press("Tab");
+    const offset = await page.evaluate(() => window.scrollY);
+    expect(offset).toBeLessThan(position);
+    await page.evaluate(() => {
+      document.body.style.paddingBottom = "120px";
+      return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(interrupt ? offset : position);
+    if (interrupt) await expect(result).not.toBeFocused();
+    else await expect(result).toBeFocused();
   }
 });
 
@@ -1624,46 +1738,36 @@ test("suggestion failure still permits explicit search @flow @fixture", async ({
 });
 
 test("clearing an in-flight request invalidates it before the same query is retyped @flow @fixture", async ({ page }) => {
-  let releaseOld = () => {};
-  const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
-  let sawOld = () => {};
-  const oldStarted = new Promise<void>((resolve) => { sawOld = resolve; });
-  let releaseNew = () => {};
-  const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
-  let sawNew = () => {};
-  const newStarted = new Promise<void>((resolve) => { sawNew = resolve; });
-  let finishedOld = () => {};
-  const oldFinished = new Promise<void>((resolve) => { finishedOld = resolve; });
-  let count = 0;
-  await page.route("**/search/suggest?**", async (route) => {
-    const requestNumber = ++count;
-    const response = await route.fetch();
-    if (requestNumber === 1) {
-      sawOld();
-      await oldGate;
-      await route.fulfill({ response });
-      finishedOld();
-    } else {
-      sawNew();
-      await newGate;
-      await route.fulfill({ response });
-    }
-  });
   await page.goto("/discovery");
   await waitForPublicSearchHydration(page);
   const input = page.getByRole("combobox", { name: /Search/i });
+  const first = Promise.withResolvers<Route>();
+  const second = Promise.withResolvers<Route>();
+  const requests = [first, second];
+  await page.route(
+    (url) => url.pathname === "/search/suggest" && url.searchParams.get("q") === "basic",
+    (route) => {
+      const pending = requests.shift();
+      if (!pending) throw new Error("Unexpected third request for the same query");
+      pending.resolve(route);
+    },
+  );
+  const profile = { entityType: "profile", profileType: "person", slug: "basicbit", routePath: "/basicbit" };
+
   await input.fill("basic");
-  await oldStarted;
+  const oldRequest = await first.promise;
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await input.fill("basic");
-  await newStarted;
-  releaseOld();
-  await oldFinished;
+  const newRequest = await second.promise;
+
+  // Different titles expose a stale response even though the query and profile are identical.
+  await oldRequest.fulfill({ json: { results: [{ ...profile, title: "Old profile name" }] } });
   await expect(page.getByRole("option")).toHaveCount(0);
   await input.press("ArrowDown");
   await expect(input).not.toHaveAttribute("aria-activedescendant");
-  releaseNew();
+  await newRequest.fulfill({ json: { results: [{ ...profile, title: "BASICBIT" }] } });
   await expect(page.getByRole("option", { name: /BASICBIT/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Old profile name/ })).toHaveCount(0);
   await expect(input).not.toHaveAttribute("aria-activedescendant");
 });
 

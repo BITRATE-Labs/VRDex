@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 
 function checkVercelEnvironment(environment: NodeJS.ProcessEnv) {
@@ -177,11 +178,25 @@ test("fixture-backed handoff coverage runs in the flow lane and stays out of pro
     scripts?: Record<string, string>;
   };
 
-  const fixtureTags = handoff.match(/@fixture/g) ?? [];
-  const flowTags = handoff.match(/@flow/g) ?? [];
-
-  assert.equal(fixtureTags.length, 7);
-  assert.equal(flowTags.length, 7);
+  // Check each title, including the parameterized invitation states. A tag on
+  // another test or in a comment cannot keep a fixture out of hosted runs.
+  const suite = ts.createSourceFile("handoff.flow.spec.ts", handoff, ts.ScriptTarget.Latest);
+  let definitions = 0;
+  function checkTags(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "test") {
+      const [title] = node.arguments;
+      assert.ok(title && (ts.isStringLiteralLike(title) || ts.isTemplateExpression(title)));
+      const suffix = ts.isTemplateExpression(title) ? title.templateSpans.at(-1)?.literal.text : title.text;
+      const words = suffix?.split(/\s+/);
+      for (const tag of ["@flow", "@fixture"]) {
+        assert.ok(words?.includes(tag), `Missing ${tag} in ${title.getText(suite)}`);
+      }
+      definitions++;
+    }
+    ts.forEachChild(node, checkTags);
+  }
+  checkTags(suite);
+  assert.ok(definitions >= 8, "Keep the existing handoff coverage");
   assert.match(workflow, /playwright test "\$CI_FLOW_PATTERN" --grep @flow --project=desktop-chromium/);
   assert.match(workflow, /if: needs\.visual-selection\.outputs\.flows == 'true'/);
   const hostedScript = webPackage.scripts?.["test:e2e:hosted"] ?? "";

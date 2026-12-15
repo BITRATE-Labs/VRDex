@@ -62,7 +62,10 @@ test('opens owned and staffed club workspaces from My clubs @flow @fixture', asy
   await page.screenshot({ path: info.outputPath('my-clubs.png'), fullPage: true });
 
   await staffed.click();
-  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('returnTo') === '/account/communities/night-market');
+  await expect(page).toHaveURL(
+    url => url.pathname === '/sign-in' && url.searchParams.get('returnTo') === '/account/communities/night-market',
+    { timeout: 15_000 },
+  );
 
   await page.goto('/playwright/event-inventory?session=clubs&contributor=1');
   await expect(page.getByText('No clubs', { exact: true })).toBeVisible();

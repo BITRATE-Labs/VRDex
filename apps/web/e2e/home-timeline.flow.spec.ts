@@ -21,6 +21,25 @@ async function toggleAuroraFavorite(page: Page, selected: boolean) {
   await panel.getByRole("button", { name: `${selected ? "Remove favorite" : "Favorite"}: Aurora`, exact: true }).first().click();
   await panel.getByRole("button", { name: "Close", exact: true }).click();
 }
+async function bufferTimelineUpdates(page: Page) {
+  let hold = false;
+  const buffered: (() => void)[] = [];
+  await page.routeWebSocket("**/api/**/sync", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (hold) buffered.push(() => socket.send(message));
+      else socket.send(message);
+    });
+  });
+  return {
+    hold() { hold = true; },
+    pending: () => buffered.length,
+    release() {
+      hold = false;
+      for (const send of buffered.splice(0)) send();
+    },
+  };
+}
 test.describe("continuous schedule @flow @fixture", () => {
   test.beforeEach(async ({ page, timelineFixture }) => {
     void timelineFixture;
@@ -92,6 +111,21 @@ test.describe("continuous schedule @flow @fixture", () => {
       .toEqual([upcoming, ...unavailable]);
   });
 
+  test("a date-only listing is visible without scrolling past empty time slots", async ({ page, timelineFixture }, info) => {
+    await page.goto(`/?at=${Date.UTC(2026, 9, 26)}&tz=UTC`);
+    await loadCompleteSchedule(page);
+    const marker = page.getByTestId(`date-marker-${timelineFixture.eventIds[7]}`);
+    await expect(marker).toContainText("Day Gathering");
+    await expect.poll(() => marker.evaluate((element) => {
+      const chart = element.closest<HTMLElement>('[aria-label="Timeline chart"]')!;
+      const top = chart.getBoundingClientRect().top + chart.clientTop;
+      const rect = element.getBoundingClientRect();
+      return chart.scrollTop === 0 && rect.top >= top && rect.bottom <= top + chart.clientHeight;
+    })).toBe(true);
+    await page.getByRole("region", { name: "Timeline chart", exact: true }).screenshot({ path: info.outputPath("schedule-untimed.png") });
+    await marker.getByRole("button", { name: "Open Day Gathering, Time TBA" }).click();
+    await expect(page.getByLabel("Event details", { exact: true })).toBeVisible();
+  });
   test("dateOnlyRecordsRemainDiscoverableWithoutAgenda", async ({ page, timelineFixture }) => {
     await page.goto(`/?at=${TIMELINE_NOW - 3600000}&tz=America%2FNew_York&scheduleView=agenda&tag=a&tag=b`);
     await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready");
@@ -309,17 +343,34 @@ test.describe("continuous schedule @flow @fixture", () => {
     await expect(favorites).toBeFocused();
     await expect(saved).toBeVisible();
   });
+  test("a pending My night save never covers loaded events", async ({ page }) => {
+    const updates = await bufferTimelineUpdates(page);
+    await page.reload();
+    await loadCompleteSchedule(page);
+    const schedule = page.locator("[data-home-schedule]");
+    const opener = schedule.getByTestId("public-timeline-lanes").getByRole("button", { name: "Open Low Tide", exact: true });
+    await opener.click();
+    const interested = page.getByLabel("Event details", { exact: true })
+      .getByRole("button", { name: "Interested: Low Tide", exact: true });
+    await expect(interested).toBeVisible();
+    updates.hold();
+    try {
+      await interested.click();
+      await expect(interested).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(updates.pending).toBeGreaterThan(0);
+      await expect(schedule.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready");
+      await expect(schedule.locator("[data-loading-placeholder]")).toHaveCount(0);
+      await expect(schedule.getByLabel("Schedule refresh")).toHaveText("Loading events");
+      await expect(schedule.getByTestId("schedule-loading-indicator")).toHaveCount(0);
+    } finally {
+      updates.release();
+    }
+    await expect(schedule.getByLabel("Schedule refresh")).toBeEmpty();
+    await expect(schedule.getByTestId("night-lanes")).toBeAttached();
+  });
   test("empty Favorites keeps its focused recovery action through refresh", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    let hold = false;
-    const buffered: (() => void)[] = [];
-    await page.routeWebSocket("**/api/**/sync", (socket) => {
-      const server = socket.connectToServer();
-      server.onMessage((message) => {
-        if (hold) buffered.push(() => socket.send(message));
-        else socket.send(message);
-      });
-    });
+    const updates = await bufferTimelineUpdates(page);
     await page.goto(`/?at=${TIMELINE_NOW}&tz=UTC&favorites=1`);
     const status = page.getByRole("status", { name: "Schedule data state" });
     const clear = page.getByRole("button", { name: "Clear filter", exact: true });
@@ -331,19 +382,19 @@ test.describe("continuous schedule @flow @fixture", () => {
     await clear.focus();
     const discoverTop = () => discover.evaluate((heading) => heading.getBoundingClientRect().top + window.scrollY);
     const initialDiscoverTop = await discoverTop();
-    hold = true;
+    updates.hold();
     try {
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(status).toHaveAttribute("data-state", "loading");
       await expect(status.getByText("Loading events", { exact: true })).toHaveCount(0);
       await expect(refresh).toHaveText("Loading events");
+      await expect(page.getByTestId("schedule-loading-indicator")).toHaveCount(0);
       await expect(page.locator("[data-home-schedule] [data-loading-placeholder]")).toHaveCount(0);
       expect(await discoverTop()).toBe(initialDiscoverTop);
       await expect(clear).toBeFocused();
       await expect(page.getByText("No events from favorite communities or performers", { exact: true })).toBeVisible();
     } finally {
-      hold = false;
-      buffered.splice(0).forEach((send) => send());
+      updates.release();
     }
     await expect(status).toHaveAttribute("data-state", "ready");
     await expect(refresh).toBeEmpty();
@@ -428,18 +479,40 @@ test.describe("continuous schedule @flow @fixture", () => {
       }
     }
   });
-  test("settled quiet date shows a single public row", async ({ page }, info) => {
+  test("the date, time scale and clock stay visible when scrolling a busy schedule", async ({ page }, info) => {
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    const labels = [
+      chart.locator('[aria-hidden="true"] > div > [data-axis-label-visible]').first(),
+      chart.locator('[aria-hidden="true"] > [data-axis-label-visible]').first(),
+      chart.locator('[data-current-time-label]'),
+    ];
+    for (const label of labels) await expect(label).toBeVisible();
+    const offsets = () => Promise.all(labels.map((label) => label.evaluate((element) => {
+      const viewport = element.closest('[aria-label="Timeline chart"]')!;
+      return Math.round(element.getBoundingClientRect().top - viewport.getBoundingClientRect().top);
+    })));
+    const start = await offsets();
+    await chart.evaluate((viewport) => { viewport.scrollTop = viewport.scrollHeight; });
+    await expect.poll(() => chart.evaluate((viewport) => viewport.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(offsets).toEqual(start);
+    await chart.screenshot({ path: info.outputPath("schedule-scrolled.png") });
+    await page.getByRole("button", { name: "Now", exact: true }).click();
+    await expect.poll(() => chart.evaluate((viewport) => viewport.scrollTop)).toBe(0);
+  });
+  test("schedule chart keeps its height when changing from a busy date to a quiet date", async ({ page }, info) => {
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    const chartHeight = () => chart.evaluate((viewport) => viewport.getBoundingClientRect().height);
+    const busyHeight = await chartHeight();
     await page.getByLabel("Schedule date", { exact: true }).fill("2026-11-05");
     await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready");
     const lanes = page.getByTestId("public-timeline-lanes");
-    await expect(lanes).toHaveCSS("height", "94px");
+    expect(await chartHeight()).toBe(busyHeight);
     await info.attach("quiet-lanes.json", { body: JSON.stringify(await lanes.boundingBox()), contentType: "application/json" });
-    await page.screenshot({ path: info.outputPath("quiet-one-row.png"), fullPage: true });
-    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    await page.screenshot({ path: info.outputPath("quiet-schedule.png"), fullPage: true });
     const scrollLeft = await chart.evaluate((element) => element.scrollLeft);
     await chart.press("ArrowRight");
     await expect.poll(() => chart.evaluate((element) => element.scrollLeft)).toBe(scrollLeft + 100);
-    await expect(lanes).toHaveCSS("height", "94px");
+    expect(await chartHeight()).toBe(busyHeight);
   });
   test("favorites synchronize across tabs and saves survive reload without public snapshots", async ({
     page,
@@ -671,12 +744,14 @@ test.describe("continuous schedule @flow @fixture", () => {
       } finally {
         release();
       }
-      await expect(page).toHaveURL(
+      // The pan is committed. Let Next run its timers while loading the destination.
+      await page.clock.resume();
+      await page.waitForURL(
         departure === "submit"
           ? /\/search\?q=BASICBIT$/
           : new RegExp(destination + "$"),
+        { waitUntil: "commit" },
       );
-      await page.clock.resume();
       await page.goBack();
       await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
         "data-state",
@@ -790,6 +865,44 @@ test.describe("continuous schedule @flow @fixture", () => {
       panel.getByRole("link", { name: "Open event", exact: true }),
     ).toHaveCount(0);
   });
+  test("Schedule fits its date, time zone, day label and controls at 200% text", async ({ page, isMobile }) => {
+    await page.setViewportSize({ width: isMobile ? 320 : 601, height: 940 });
+    await page.goto("/?tz=America%2FIndiana%2FIndianapolis");
+    await loadCompleteSchedule(page);
+    await page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      await document.fonts.ready;
+    });
+
+    const schedule = page.getByRole("region", { name: "Schedule", exact: true });
+    const date = schedule.getByLabel("Schedule date", { exact: true });
+    // The native input can clip the date even when its outer box fits.
+    const fits = await date.evaluate((input) => {
+      const style = getComputedStyle(input);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return room >= context.measureText("12/28/2026").width;
+    });
+    expect(fits).toBe(true);
+    const city = schedule.getByText(/Indianapolis/);
+    expect(await city.evaluate((zone) => {
+      const range = document.createRange();
+      range.selectNodeContents(zone.lastChild!);
+      return [...range.getClientRects()].filter((rect) => rect.width > 0).length;
+    })).toBe(1);
+
+    const day = schedule.locator('[aria-hidden="true"] > div > [data-axis-label-visible]').first();
+    await expect(day).toBeVisible();
+    expect(await day.evaluate((label) =>
+      label.getBoundingClientRect().bottom <= label.parentElement!.getBoundingClientRect().bottom,
+    )).toBe(true);
+    const later = schedule.getByRole("button", { name: "Later", exact: true });
+    await later.scrollIntoViewIfNeeded();
+    await expect(later).toBeInViewport({ ratio: 1 });
+    expect(await schedule.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(true);
+  });
+
   test("phone Schedule keeps Later separate from Favorites when text is enlarged", async ({ page, isMobile }) => {
     test.skip(!isMobile);
     await page.setViewportSize({ width: 320, height: 568 });
@@ -1701,6 +1814,7 @@ test.describe("continuous schedule @flow @fixture", () => {
       });
       // Starting without the neighbor also preserves the established row when
       // panning back loads that earlier window for the first time.
+      const updates = await bufferTimelineUpdates(page);
       await page.goto(`/?at=${boundary + 7 * h}`);
       await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
         "data-state",
@@ -1710,10 +1824,31 @@ test.describe("continuous schedule @flow @fixture", () => {
       await expect
         .poll(() => ongoing.evaluate((el) => el.style.top))
         .toBe("8px");
-      await chart.evaluate((el) => {
-        el.scrollLeft -= 400;
-      });
+      const geometry = () =>
+        chart.evaluate((el) => {
+          const { top, height } = el.getBoundingClientRect();
+          return [top + window.scrollY, height];
+        });
+      const before = await geometry();
+      const indicator = page.getByTestId("schedule-loading-indicator");
+      updates.hold();
+      try {
+        await chart.evaluate((el) => {
+          el.scrollLeft -= 400;
+        });
+        await expect.poll(updates.pending).toBeGreaterThan(0);
+        await expect(indicator).toBeVisible();
+        await expect(page.getByLabel("Schedule refresh")).toHaveText("Loading events");
+        await expect(ongoing).toBeVisible();
+        await expect(chart.locator("[data-loading-placeholder]")).toHaveCount(0);
+        expect(await geometry()).toEqual(before);
+        await page.locator("[data-home-schedule]").screenshot({ path: info.outputPath("schedule-partial-window.png") });
+      } finally {
+        updates.release();
+      }
       await expect(earlier).toHaveCount(1);
+      await expect(indicator).toHaveCount(0);
+      expect(await geometry()).toEqual(before);
       await expect
         .poll(() => ongoing.evaluate((el) => el.style.top))
         .toBe("8px");

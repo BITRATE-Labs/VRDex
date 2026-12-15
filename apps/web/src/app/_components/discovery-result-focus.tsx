@@ -9,26 +9,27 @@ const resultSelector = "a[data-discovery-result]";
 const categorySelector = "a[data-discovery-category]";
 const categoryPositions = new Map<number, { href: string; scroll: number }>();
 
-type CategoryReturn = {
+type DiscoveryReturn = {
   href: string;
   position: number;
-  scroll: number;
-  result: unknown;
+  scroll?: number;
+  result?: string;
   input: AbortController;
 };
 
-let pendingCategoryReturn: CategoryReturn | undefined;
-let restoreMountedCategory: (() => void) | undefined;
+let pendingDiscoveryReturn: DiscoveryReturn | undefined;
+let restoreMountedDiscovery: (() => void) | undefined;
 
-function captureCategoryReturn(event: PopStateEvent) {
-  pendingCategoryReturn?.input.abort();
-  pendingCategoryReturn = undefined;
+function captureDiscoveryReturn(event: PopStateEvent) {
+  pendingDiscoveryReturn?.input.abort();
+  pendingDiscoveryReturn = undefined;
   const position = eventEditorHistoryPosition(event.state);
   if (position === undefined) return;
   const saved = categoryPositions.get(position);
   const href = location.href;
   const scroll: unknown = event.state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
-  if (typeof scroll !== "number") return;
+  const result: unknown = event.state?.[historyKey];
+  if (typeof scroll !== "number" && typeof result !== "string") return;
 
   const input = new AbortController();
   const cancelOnInput = (interaction: Event) => {
@@ -37,9 +38,13 @@ function captureCategoryReturn(event: PopStateEvent) {
   for (const type of ["pointerdown", "wheel", "keydown"]) {
     window.addEventListener(type, cancelOnInput, { capture: true, passive: true, signal: input.signal });
   }
-  pendingCategoryReturn = { href, position, scroll, result: event.state?.[historyKey], input };
+  pendingDiscoveryReturn = {
+    href, position, input,
+    scroll: typeof scroll === "number" ? scroll : undefined,
+    result: typeof result === "string" ? result : undefined,
+  };
   // A cached return can mount Discovery before this listener receives popstate.
-  restoreMountedCategory?.();
+  restoreMountedDiscovery?.();
 }
 
 function updateHistoryEntry(state: Record<string, unknown>) {
@@ -48,6 +53,33 @@ function updateHistoryEntry(state: Record<string, unknown>) {
   } catch {
     // Focus restoration is optional if the browser rejects the history update.
   }
+}
+
+function matchesEntry(entry: DiscoveryReturn) {
+  return entry.href === location.href && entry.position === eventEditorHistoryPosition(history.state);
+}
+
+function restoreOffset(entry: DiscoveryReturn) {
+  const { input, scroll } = entry;
+  const align = () => {
+    if (input.signal.aborted) return;
+    if (scroll !== undefined && matchesEntry(entry)) {
+      window.scrollTo({ top: scroll, behavior: "instant" });
+      if (scroll > window.scrollY + 1) return;
+    }
+    input.abort();
+  };
+  align();
+  if (input.signal.aborted) return;
+
+  // The last row can be visible before the page is tall enough to reach its saved offset.
+  const observer = new ResizeObserver(align);
+  observer.observe(document.body, { box: "border-box" });
+  const timeout = window.setTimeout(() => input.abort(), 1000);
+  input.signal.addEventListener("abort", () => {
+    observer.disconnect();
+    window.clearTimeout(timeout);
+  }, { once: true });
 }
 
 export function DiscoveryResultFocus() {
@@ -76,62 +108,70 @@ export function DiscoveryResultFocus() {
       const fromCategory = heading?.matches("h2") && container.contains(heading);
       if (!keyboard && !fromCategory) return;
 
-      // Keep the category position on this entry so repeat Back/Forward visits can restore it.
-      const state = { ...history.state };
+      // WebKit can restore keyboard focus while leaving the result below the viewport.
+      const scroll = window.scrollY;
+      const state = { ...history.state, [scrollKey]: scroll };
       if (keyboard) state[historyKey] = link.dataset.discoveryResult;
       else delete state[historyKey];
-      if (fromCategory) {
-        const scroll = window.scrollY;
-        state[scrollKey] = scroll;
-        // A router refresh can replace custom state even after Discovery has remounted.
-        if (position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
-        window.addEventListener("popstate", captureCategoryReturn, true);
-      }
+      // A router refresh can replace custom state even after Discovery has remounted.
+      if (fromCategory && position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
+      // A route refresh can drop the focus key before the returning results mount.
+      window.addEventListener("popstate", captureDiscoveryReturn, true);
       updateHistoryEntry(state);
     };
 
     let scrollFrame = 0;
+    let settling: AbortController | undefined;
     const restore = () => {
       const state = { ...history.state };
-      const captured = pendingCategoryReturn?.href === location.href
-        && pendingCategoryReturn.position === eventEditorHistoryPosition(state) ? pendingCategoryReturn : undefined;
+      const captured = pendingDiscoveryReturn && matchesEntry(pendingDiscoveryReturn) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
       const key: unknown = captured?.result ?? state[historyKey];
-      const recoverScroll = typeof scroll === "number" && scroll !== state[scrollKey];
-      if (recoverScroll) state[scrollKey] = scroll;
+      // Preserve category offsets across repeat visits. Other offsets belong to this return only.
+      const savedScroll = location.hash ? scroll : undefined;
+      const updateScroll = savedScroll !== state[scrollKey];
+      if (typeof savedScroll === "number") state[scrollKey] = savedScroll;
+      else delete state[scrollKey];
       if (typeof key === "string") delete state[historyKey];
-      if (recoverScroll || typeof key === "string") updateHistoryEntry(state);
-      if (captured) {
-        cancelAnimationFrame(scrollFrame);
-        // The browser can snap back to the fragment just after this route mounts.
+      if (updateScroll || typeof key === "string") updateHistoryEntry(state);
+      const focusResult = () => {
+        if (typeof key !== "string" || captured?.input.signal.aborted) return;
+        const active = document.activeElement;
+        const atCategory = active?.matches("h2[id]") && container.contains(active) && location.hash === `#${active.id}`;
+        if (active !== document.body && !atCategory) return;
+        const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector))
+          .find((candidate) => candidate.dataset.discoveryResult === key);
+        link?.focus({ preventScroll: true });
+      };
+      if (!captured) {
+        if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+        focusResult();
+        return;
+      }
+
+      cancelAnimationFrame(scrollFrame);
+      // The browser can focus the fragment heading and scroll to it just after mount.
+      scrollFrame = requestAnimationFrame(() => {
         scrollFrame = requestAnimationFrame(() => {
-          scrollFrame = requestAnimationFrame(() => {
-            if (pendingCategoryReturn !== captured) return;
-            pendingCategoryReturn = undefined;
-            if (!captured.input.signal.aborted && captured.href === location.href
-              && captured.position === eventEditorHistoryPosition(history.state)) {
-              window.scrollTo({ top: captured.scroll, behavior: "instant" });
-            }
-            captured.input.abort();
-          });
+          if (pendingDiscoveryReturn !== captured) return;
+          pendingDiscoveryReturn = undefined;
+          if (captured.input.signal.aborted) return;
+          if (matchesEntry(captured)) focusResult();
+          settling?.abort();
+          settling = captured.input;
+          restoreOffset(captured);
         });
-      } else if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
-
-      if (typeof key !== "string" || captured?.input.signal.aborted) return;
-
-      if (document.activeElement !== document.body) return;
-      const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector))
-        .find((candidate) => candidate.dataset.discoveryResult === key);
-      link?.focus({ preventScroll: true });
+      });
     };
 
-    restoreMountedCategory = restore;
+    restoreMountedDiscovery = restore;
     restore();
     container.addEventListener("click", save, true);
     window.addEventListener("pageshow", restore);
     return () => {
-      if (restoreMountedCategory === restore) restoreMountedCategory = undefined;
+      if (restoreMountedDiscovery === restore) restoreMountedDiscovery = undefined;
       cancelAnimationFrame(scrollFrame);
+      settling?.abort();
       container.removeEventListener("click", save, true);
       window.removeEventListener("pageshow", restore);
     };

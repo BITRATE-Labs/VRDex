@@ -169,6 +169,9 @@ test.describe("Home schedule images @visual @snapshot @fixture", () => {
     // Save controls can scroll the canvas into view. Capture a fixed useful
     // anchor through the same native navigation on both devices.
     await page.getByRole("button", { name: "Now", exact: true }).click();
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    await expect.poll(() => chart.evaluate((viewport) => viewport.scrollTop)).toBe(0);
+    for (const bar of await overlappingBars.all()) await expect(bar).toBeInViewport();
     await capture(page, "night");
   });
   test("empty range is settled", async ({ page }) => {

@@ -11,7 +11,7 @@ const metadataListVariants = cva("flex flex-wrap items-center", {
     },
     tone: {
       default: "text-muted",
-      subtle: "text-subtle",
+      subtle: "text-[color:color-mix(in_srgb,var(--muted)_75%,var(--subtle))]",
     },
   },
   defaultVariants: {

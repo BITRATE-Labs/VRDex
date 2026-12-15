@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
+import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { clearHomeRailPosition, isHomeRailNavigation, readHomeRailPosition, saveHomeRailPosition } from "../home-rail-history";
 import {
   Children,
@@ -66,16 +66,19 @@ function CardRail({
   children,
   title,
   placeholder = false,
+  standalone = false,
   restoreRailPosition = false,
 }: {
   children: ReactNode;
   title: "Events" | "Clubs";
   placeholder?: boolean;
+  standalone?: boolean;
   restoreRailPosition?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const restoredRailPosition = useRef(false);
+  const previousStandalone = useRef(standalone);
   const userPanFrom = useRef<number | null>(null);
   const count = Children.count(children);
   const [edges, setEdges] = useState<{ left: boolean; right: boolean }>();
@@ -128,7 +131,21 @@ function CardRail({
       ? saved.left
       : card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
     rail.scrollTo({ left, behavior: "instant" });
+    if (group === "clubs" && document.activeElement === document.body) {
+      card.querySelector<HTMLAnchorElement>("a[href]")?.focus({ preventScroll: true });
+    }
   }, [children, group, restoreRailPosition]);
+
+  useLayoutEffect(() => {
+    if (previousStandalone.current === standalone) return;
+    previousStandalone.current = standalone;
+    // When the other group appears or disappears the active card may move
+    // below the viewport. Leave unrelated focus and scroll positions alone.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && ref.current?.contains(active)) {
+      active.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
+  }, [standalone]);
 
   function beginUserPan(rail: HTMLDivElement) {
     if (restoreRailPosition && userPanFrom.current === null && readHomeRailPosition()?.rail === group) {
@@ -166,6 +183,8 @@ function CardRail({
         >
           {title}
         </h3>
+        {/* Tab from the arrows can move straight into the visible card. */}
+        {standalone && <BrowseLink />}
         {!placeholder && count > 1 && (edges?.left || edges?.right) && (
           <div
             className={styles.railControls}
@@ -179,6 +198,11 @@ function CardRail({
               link.focus({ preventScroll: true });
             }}
           >
+            {standalone && count === 2 && (
+              <span className={styles.position} aria-hidden="true">
+                {edges.right ? 1 : 2} / {count}
+              </span>
+            )}
             <button
               type="button"
               aria-label={`Previous ${group}`}
@@ -262,6 +286,7 @@ type EventCardsProps = Pick<
   | "favoriteLineup"
 > & {
   events: Available["events"];
+  standalone?: boolean;
   restoreRailPosition?: boolean;
   onFocus(item: Available["events"][number], index: number): void;
   onBlur: FocusEventHandler<HTMLDivElement>;
@@ -271,11 +296,12 @@ function EventCards({
   favoriteLineup,
   onFocus,
   onBlur,
+  standalone,
   restoreRailPosition,
   ...props
 }: EventCardsProps) {
   return (
-    <CardRail title="Events" restoreRailPosition={restoreRailPosition}>
+    <CardRail title="Events" standalone={standalone} restoreRailPosition={restoreRailPosition}>
       {events.map((event, index) => (
         <div
           key={event.id}
@@ -319,21 +345,7 @@ function LiveEventCards(props: EventCardsProps) {
     </>
   );
 }
-function AvailableDiscovery({
-  snapshot,
-  liveFavoriteLineup,
-  onFocusedClubChange,
-  onFocusedEventChange,
-  ...props
-}: HomeDiscoveryViewProps & { snapshot: Available }) {
-  const [focused, setFocused] = useState<FocusedCard | null>(null);
-  useEffect(
-    () => () => {
-      onFocusedClubChange?.(null);
-      onFocusedEventChange?.(null);
-    },
-    [onFocusedClubChange, onFocusedEventChange],
-  );
+function visibleGroups(snapshot: Available, focused: FocusedCard | null) {
   const events = retainFocused(
     snapshot.events,
     focused?.kind === "event" ? focused : null,
@@ -344,13 +356,6 @@ function AvailableDiscovery({
     focused?.kind === "club" ? focused : null,
     snapshot.eligibleClubIds,
   );
-  const onBlur: FocusEventHandler<HTMLDivElement> = (event) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) {
-      setFocused(null);
-      onFocusedEventChange?.(null);
-      onFocusedClubChange?.(null);
-    }
-  };
   const noEvents =
     events.length === 0 &&
     snapshot.coverage.events.length > 0 &&
@@ -365,6 +370,44 @@ function AvailableDiscovery({
       : noClubs && events.length > 0
         ? "clubs"
         : undefined;
+  return { events, clubs, noEvents, noClubs, emptyGroup };
+}
+
+function BrowseLink() {
+  return (
+    <Link href="/discovery" className={styles.browse}>
+      Browse <ArrowRight size={14} aria-hidden="true" />
+    </Link>
+  );
+}
+
+function AvailableDiscovery({
+  groups,
+  setFocused,
+  liveFavoriteLineup,
+  onFocusedClubChange,
+  onFocusedEventChange,
+  ...props
+}: HomeDiscoveryViewProps & {
+  groups: ReturnType<typeof visibleGroups>;
+  setFocused(card: FocusedCard | null): void;
+}) {
+  const { events, clubs, noEvents, noClubs, emptyGroup } = groups;
+  useEffect(
+    () => () => {
+      setFocused(null);
+      onFocusedClubChange?.(null);
+      onFocusedEventChange?.(null);
+    },
+    [onFocusedClubChange, onFocusedEventChange, setFocused],
+  );
+  const onBlur: FocusEventHandler<HTMLDivElement> = (event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setFocused(null);
+      onFocusedEventChange?.(null);
+      onFocusedClubChange?.(null);
+    }
+  };
   const Cards = liveFavoriteLineup ? LiveEventCards : EventCards;
   return (
     <div
@@ -375,61 +418,76 @@ function AvailableDiscovery({
           clubs.every((club) => club.profileType === "community")) || undefined
       }
     >
-      <div role="group" aria-labelledby="discovery-events-heading">
-        <Cards
-          {...props}
-          events={events}
-          onFocus={(item, index) => {
-            setFocused({ kind: "event", item, index });
-            onFocusedEventChange?.(item.id);
-            onFocusedClubChange?.(null);
-          }}
-          onBlur={onBlur}
-        />
-        {events.length === 0 &&
-          (noEvents ? (
-            <p className={styles.status}>No events</p>
-          ) : (
-            <Link className={styles.browse} href="/discovery">
-              Browse <ArrowRight size={14} aria-hidden="true" />
-            </Link>
-          ))}
-      </div>
-      <div role="group" aria-labelledby="discovery-clubs-heading">
-        <CardRail title="Clubs" restoreRailPosition={props.restoreRailPosition}>
-          {clubs.map((club, index) =>
-            club.profileType === "community" ? (
-              <div
-                key={club.id}
-                data-home-rail-item={club.id}
-                onFocusCapture={() => {
-                  setFocused({ kind: "club", item: club, index });
-                  onFocusedEventChange?.(null);
-                  onFocusedClubChange?.(club.id);
-                }}
-                onBlurCapture={onBlur}
-              >
-                <DiscoveryClubCard
-                  club={club}
-                  preferences={props.preferences}
-                  onFavorite={props.onFavorite}
-                />
-              </div>
-            ) : null,
-          )}
-        </CardRail>
-        {clubs.length === 0 &&
-          (noClubs ? (
-            <p className={styles.status}>No clubs</p>
-          ) : (
-            <Link className={styles.browse} href="/discovery">
-              Browse <ArrowRight size={14} aria-hidden="true" />
-            </Link>
-          ))}
-      </div>
+      {/* Keep each populated rail in its React slot across live updates. */}
+      {emptyGroup !== "events" && (
+        <div role="group" aria-labelledby="discovery-events-heading">
+          <Cards
+            {...props}
+            events={events}
+            standalone={emptyGroup === "clubs"}
+            onFocus={(item, index) => {
+              setFocused({ kind: "event", item, index });
+              onFocusedEventChange?.(item.id);
+              onFocusedClubChange?.(null);
+            }}
+            onBlur={onBlur}
+          />
+          {events.length === 0 &&
+            (noEvents ? (
+              <p className={styles.status}>No events</p>
+            ) : (
+              <BrowseLink />
+            ))}
+        </div>
+      )}
+      {emptyGroup !== "clubs" && (
+        <div role="group" aria-labelledby="discovery-clubs-heading">
+          <CardRail title="Clubs" standalone={emptyGroup === "events"} restoreRailPosition={props.restoreRailPosition}>
+            {clubs.map((club, index) =>
+              club.profileType === "community" ? (
+                <div
+                  key={club.id}
+                  data-home-rail-item={club.id}
+                  onFocusCapture={() => {
+                    setFocused({ kind: "club", item: club, index });
+                    onFocusedEventChange?.(null);
+                    onFocusedClubChange?.(club.id);
+                  }}
+                  onBlurCapture={onBlur}
+                >
+                  <DiscoveryClubCard
+                    club={club}
+                    cover={emptyGroup === "events"}
+                    preferences={props.preferences}
+                    onFavorite={props.onFavorite}
+                  />
+                </div>
+              ) : null,
+            )}
+          </CardRail>
+          {clubs.length === 0 &&
+            (noClubs ? (
+              <p className={styles.status}>No clubs</p>
+            ) : (
+              <BrowseLink />
+            ))}
+        </div>
+      )}
+      {emptyGroup && (
+        <div role="group" aria-labelledby={`discovery-${emptyGroup}-heading`} className={styles.emptyGroup}>
+          <h3 id={`discovery-${emptyGroup}-heading`} className="sr-only">
+            {emptyGroup === "clubs" ? "Clubs" : "Events"}
+          </h3>
+          <p className={styles.status}>
+            {emptyGroup === "events" && <CalendarDays size={16} aria-hidden="true" />}
+            {emptyGroup === "clubs" ? "No clubs" : "No events"}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
+
 function DiscoveryFrames() {
   return (
     <div className={styles.groups} aria-hidden="true">
@@ -482,6 +540,8 @@ function DiscoveryFrames() {
 /** Static public view also used by Storybook, without storage or live queries. */
 export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
   const { snapshot, sectionRef, retry } = props;
+  const [focused, setFocused] = useState<FocusedCard | null>(null);
+  const groups = snapshot.kind === "available" ? visibleGroups(snapshot, focused) : null;
   const [showLoading, setShowLoading] = useState(false);
   useEffect(() => {
     if (snapshot.kind !== "loading") return;
@@ -498,7 +558,7 @@ export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
       aria-labelledby="discover-heading"
       aria-busy={snapshot.kind === "loading"}
     >
-      <header className={styles.heading}>
+      <header className={groups?.emptyGroup ? "sr-only" : styles.heading}>
         <h2 id="discover-heading" tabIndex={-1}>
           Discover
         </h2>
@@ -523,12 +583,10 @@ export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
               Clubs <ArrowDown size={14} aria-hidden="true" />
             </a>
           )}
-        <Link href="/discovery" className={styles.browse}>
-          Browse <ArrowRight size={14} aria-hidden="true" />
-        </Link>
+        {!groups?.emptyGroup && <BrowseLink />}
       </header>
-      {snapshot.kind === "available" ? (
-        <AvailableDiscovery {...props} snapshot={snapshot} />
+      {groups ? (
+        <AvailableDiscovery {...props} groups={groups} setFocused={setFocused} />
       ) : (
         <DiscoveryFrames />
       )}

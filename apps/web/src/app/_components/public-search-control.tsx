@@ -13,6 +13,7 @@ import { cn } from "@/lib/cn";
 import { isClerkDevelopmentStarting } from "@/lib/clerk-startup-navigation";
 import { restoreInitialInlineSearch } from "@/lib/initial-inline-search";
 import { captureProductEvent } from "@/lib/posthog";
+import { searchProfileNote } from "@/lib/public-search";
 import { type SearchSuggestion, useSearchSuggestions } from "./use-search-suggestions";
 import { searchHref, type SearchResultFilter } from "./search-view-state";
 import styles from "./public-search-control.module.css";
@@ -207,7 +208,7 @@ function SearchControl({
           {query ? (
             <button
               aria-label="Clear search"
-              className={cn("absolute top-1/2 right-1 flex size-10 -translate-y-1/2 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-focus", isInverse ? "text-white/70 hover:text-white" : "text-muted hover:text-foreground")}
+              className={cn("absolute top-1/2 right-0 flex size-11 -translate-y-1/2 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-focus", isInverse ? "text-white/70 hover:text-white" : "text-muted hover:text-foreground")}
               type="button"
               onClick={() => {
                 reset();
@@ -236,9 +237,9 @@ function SearchControl({
                 const label = result.entityType === "profile"
                   ? result.profileType === "person" ? "Person" : "Community"
                   : result.entityType === "event" ? "Event" : "World";
-                const trust = result.trustLabel === "community_submitted" ? "Community submitted"
-                  : result.trustLabel === "unclaimed" ? "Unclaimed"
-                  : result.trustLabel === "claimed_verified" ? "Verified profile" : null;
+                const trust = result.trustLabel === "claimed_verified"
+                  ? "Verified profile"
+                  : searchProfileNote(result.trustLabel);
                 const logoOnly = !result.profileImageUrl && Boolean(result.logoImageUrl);
                 const imageUrl = result.profileImageUrl ?? result.imageUrl ?? result.logoImageUrl;
                 return (

@@ -21,7 +21,6 @@ import {
   searchPlaywrightDiscoveryFixture,
 } from "./playwright-fixtures";
 import { PROFILE_SUGGESTION_QUERY } from "@/lib/auth-copy";
-import { profileClaimPath } from "@/lib/profile-claim";
 import type { PublicProfileShareCard } from "../../../../convex/_profileShareCard";
 import type { PublicEventShareCard } from "../../../../convex/_eventShareCard";
 
@@ -642,16 +641,6 @@ function matchesSearchFilter(
     : result.entityType === filter;
 }
 
-function withSearchClaimEntry<T extends {
-  claimEligible?: boolean;
-  slug: string;
-}>(result: T): T & { claimEntryPath?: string } {
-  return {
-    ...result,
-    ...(result.claimEligible ? { claimEntryPath: profileClaimPath(result.slug, "search") } : {}),
-  };
-}
-
 export async function fetchDiscoverySearch(
   query: string,
   filter: SearchResultFilter = "all",
@@ -666,9 +655,7 @@ export async function fetchDiscoverySearch(
   if (fixtureSearch.kind === "handled") {
     return {
       kind: "live" as const,
-      results: fixtureSearch.results
-        .filter((result) => matchesSearchFilter(result, filter))
-        .map(withSearchClaimEntry),
+      results: fixtureSearch.results.filter((result) => matchesSearchFilter(result, filter)),
     };
   }
 
@@ -685,7 +672,7 @@ export async function fetchDiscoverySearch(
 
     return {
       kind: "live" as const,
-      results: results.map(withSearchClaimEntry),
+      results,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
