@@ -744,12 +744,14 @@ test.describe("continuous schedule @flow @fixture", () => {
       } finally {
         release();
       }
-      await expect(page).toHaveURL(
+      // The pan is committed. Let Next run its timers while loading the destination.
+      await page.clock.resume();
+      await page.waitForURL(
         departure === "submit"
           ? /\/search\?q=BASICBIT$/
           : new RegExp(destination + "$"),
+        { waitUntil: "commit" },
       );
-      await page.clock.resume();
       await page.goBack();
       await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
         "data-state",

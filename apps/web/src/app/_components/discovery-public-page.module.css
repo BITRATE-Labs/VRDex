@@ -260,7 +260,7 @@
 
 /* BASIC a5430261: brands/vrdex.tokens.json + tokens/css/ruled-list.css.
    Keep the title link separate from the actions below it. */
-.standardResults[data-variant="ruled"] {
+.standardResults {
   container: standard-results / inline-size;
   gap: 0;
   background: var(--basic-card);

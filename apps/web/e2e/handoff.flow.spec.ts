@@ -83,7 +83,8 @@ test("handoff accepts individually selected fields and routes to the owner profi
   await expect(page.getByText("3 of 4 selected")).toBeVisible();
   await page.getByRole("button", { name: "Take ownership" }).click();
 
-  await expect(page).toHaveURL(/\/account\/privacy\?profileId=playwright-profile$/);
+  // The first visit can compile the destination after the invitation is accepted.
+  await page.waitForURL(/\/account\/privacy\?profileId=playwright-profile$/, { waitUntil: "commit" });
   await expect
     .poll(async () =>
       page.evaluate(() => window.sessionStorage.getItem("vrdex.e2e.handoff.selectedFieldIds")),

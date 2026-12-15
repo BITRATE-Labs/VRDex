@@ -605,6 +605,13 @@ test("narrow Search gives event descriptions room below the identity row @flow @
 
   await page.setViewportSize({ width: 390, height: 740 });
   await expect.poll(() => left(summary)).toBe(await left(eventTitle));
+
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const artwork = event.locator(":scope > :first-child");
+  await expect.poll(() => left(eventTitle)).toBe(await left(artwork));
+  expect(await left(summary)).toBe(await left(eventTitle));
+  expect(await eventTitle.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
 test("populated Search aligns titles and keeps media and role details available at 320px @flow @fixture", async ({ page }) => {
