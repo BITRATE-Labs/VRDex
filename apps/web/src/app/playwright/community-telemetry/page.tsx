@@ -8,7 +8,8 @@ import {
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { CommunityPopulationHistory } from "../../_components/public-group-population-chart";
 import { ProfilePublicPage } from "../../_components/profile-public-page";
-import { getPlaywrightPublicProfileFixture } from "@/convex/playwright-fixtures";
+import { playwrightGuestEventSlugs } from "@/convex/playwright-event-access";
+import { getPlaywrightPublicEventFixture, getPlaywrightPublicProfileFixture } from "@/convex/playwright-fixtures";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +69,30 @@ export default async function CommunityTelemetryPreviewPage({
       source: { sourceType: "manual" as const, label: "Afterglow" },
       worlds: [], participantCount: 0, slotCount: 0, nextSlots: [],
     };
+    if (state === "club-lineup" || state === "club-claimed") {
+      const first = getPlaywrightPublicEventFixture("playwright-afterglow-harbor-sessions-guest");
+      const second = getPlaywrightPublicEventFixture(playwrightGuestEventSlugs.clubNight);
+      if (!first || !second || first.startAt === undefined) notFound();
+      return <ProfilePublicPage yearReferenceAt={now} mediaKitGalleryEnabled={false} profile={{
+        ...profile,
+        trustLabel: state === "club-claimed" ? "claimed_verified" : "unclaimed",
+        hostedEvents: [],
+        recentEvents: [
+          { ...first, nextSlots: first.slots },
+          second,
+          { ...previousEvent, title: "Open Decks", slug: undefined, startAt: undefined, endAt: undefined,
+            scheduleKind: "date_only", eventDate: "2024-09-20" },
+        ],
+        telemetry: {
+          ...profile.telemetry,
+          publicationPolicy: "managed_categories",
+          eventRecaps: [{
+            event: { slug: first.slug, title: first.title }, startAt: first.startAt,
+            peakConcurrency: 45, playerHours: 0, durationMinutes: 90, coverageRatio: 0.9,
+          }],
+        },
+      }} />;
+    }
     const current = state === "club-group" || state === "club-automatic";
     return <ProfilePublicPage yearReferenceAt={now} mediaKitGalleryEnabled={false} profile={{
       ...profile,

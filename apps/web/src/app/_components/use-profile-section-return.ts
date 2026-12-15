@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, type RefObject } from "react";
-import { eventEditorHistoryPosition } from "@/lib/event-editor-history";
+import { eventEditorHistoryPosition, historyTraversalHref } from "@/lib/event-editor-history";
 
 const profileSections = {
   worlds: { headingId: "profile-worlds", linkSelector: "a[data-profile-world]" },
   events: { headingId: "profile-events", linkSelector: "a[data-profile-event]" },
+  recent: { headingId: "recent-club-events", linkSelector: "a[data-recent-event]" },
 };
 export type ProfileReturnSection = keyof typeof profileSections;
 const cancelEvents = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
@@ -15,6 +16,8 @@ const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home"
 type SectionVisit = {
   profile: string;
   destination: string;
+  section: ProfileReturnSection;
+  credit?: string;
   top: number;
   width: number;
   keyboard: boolean;
@@ -23,7 +26,7 @@ type SectionVisit = {
 const visits = new Map<number, SectionVisit>();
 let leavingSection: SectionVisit | undefined;
 let pending: { visit: SectionVisit; position: number; input: AbortController } | undefined;
-let applyOnProfile: (() => void) | undefined;
+const applyOnProfile = new Map<ProfileReturnSection, () => void>();
 
 function onTraversal(event: PopStateEvent) {
   pending?.input.abort();
@@ -34,9 +37,10 @@ function onTraversal(event: PopStateEvent) {
   if (position === undefined) return;
 
   // An actual Forward to the destination can be followed by another Back to the same list.
+  const destination = historyTraversalHref(event);
   const forward = visits.get(position - 1);
-  if (forward?.destination === location.href) leavingSection = forward;
-  if (!departed || visits.get(position) !== departed || departed.profile !== location.href) return;
+  if (forward?.destination === destination) leavingSection = forward;
+  if (!departed || visits.get(position) !== departed || departed.profile !== destination) return;
 
   const input = new AbortController();
   const cancel = (interaction: Event) => {
@@ -49,7 +53,7 @@ function onTraversal(event: PopStateEvent) {
   }
   pending = { visit: departed, position, input };
   // On a cached return the profile can commit before this popstate listener runs.
-  applyOnProfile?.();
+  applyOnProfile.get(departed.section)?.();
 }
 
 export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, section: ProfileReturnSection) {
@@ -70,11 +74,15 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       if (nav.current?.contains(link) && link.hash === hash && location.hash !== hash) {
         visits.delete((position ?? 0) + 1);
       }
-      if (position === undefined || location.hash !== hash || !link.matches(linkSelector)) return;
+      if (position === undefined || !link.matches(linkSelector)) return;
+      if (section === "recent" ? !nav.current?.contains(link) : location.hash !== hash) return;
 
       const visit = {
         profile: location.href,
         destination: link.href,
+        section,
+        // The same performer can appear in several events or twice on one bill.
+        credit: link.dataset.recentEvent,
         top: link.getBoundingClientRect().top,
         width: innerWidth,
         keyboard: event.detail === 0,
@@ -86,7 +94,7 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
 
     const restore = () => {
       const returned = pending;
-      if (!returned || returned.visit.profile !== location.href) return;
+      if (!returned || returned.visit.section !== section || returned.visit.profile !== location.href) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -99,14 +107,16 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
             || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) return;
 
           const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
-            .find((candidate) => candidate.href === visit.destination);
+            .find((candidate) => candidate.href === visit.destination && candidate.dataset.recentEvent === visit.credit);
           if (!link) return;
           const shift = link.getBoundingClientRect().top - visit.top;
           if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
 
           const focused = document.activeElement;
           const needsFocus = focused === document.body || focused?.id === "main-content";
-          if (section === "events" && (needsFocus || focused?.id === headingId)) {
+          if (section === "recent" && (needsFocus || focused?.id === headingId)) {
+            link.focus({ preventScroll: true });
+          } else if (section === "events" && (needsFocus || focused?.id === headingId)) {
             const heading = main.querySelector<HTMLElement>("#" + headingId);
             const headingBounds = heading?.getBoundingClientRect();
             const header = document.querySelector('[aria-label="Primary navigation"]')?.closest("header");
@@ -130,12 +140,12 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       if (position !== undefined && visits.get(position)?.profile === location.href) visits.delete(position);
     };
 
-    applyOnProfile = restore;
+    applyOnProfile.set(section, restore);
     restore();
     document.addEventListener("click", remember, true);
     for (const type of scrollEvents) window.addEventListener(type, forgetAfterScroll, { passive: true });
     return () => {
-      if (applyOnProfile === restore) applyOnProfile = undefined;
+      if (applyOnProfile.get(section) === restore) applyOnProfile.delete(section);
       cancelAnimationFrame(frame);
       document.removeEventListener("click", remember, true);
       for (const type of scrollEvents) window.removeEventListener(type, forgetAfterScroll);

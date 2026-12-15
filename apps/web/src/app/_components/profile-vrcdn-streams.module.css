@@ -1,3 +1,19 @@
+.linkCard {
+  container: profile-link / inline-size;
+  flex-wrap: wrap;
+}
+
+@container profile-link (width < 14rem) {
+  .linkCard > :first-child {
+    margin-inline-end: auto;
+  }
+
+  .linkCard > .linkText {
+    order: 1;
+    flex: 1 0 100%;
+  }
+}
+
 .compactLinkGrid {
   display: grid;
   container: compact-profile-links / inline-size;

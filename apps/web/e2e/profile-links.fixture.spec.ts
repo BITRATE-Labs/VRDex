@@ -462,17 +462,21 @@ test("a rich community confirms when its hosted event list is empty @fixture", a
   const heading = page.getByRole("heading", { name: "Hosted events", exact: true });
   const events = heading.locator("xpath=ancestor::section[1]");
   const status = events.getByText("No events", { exact: true });
-  const addEvent = events.getByRole("link", { name: "Add event", exact: true });
+  const options = page.getByRole("button", { name: "Club options" });
+  const addEvent = page.getByRole("link", { name: "Add event", exact: true });
 
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 740 });
     await heading.scrollIntoViewIfNeeded();
     await expect(status).toBeVisible();
+    await expect(addEvent).toHaveCount(0);
+    await options.click();
     await expect(addEvent).toHaveAttribute("href", `/events/new?community=${slug}`);
-    const [statusBox, actionBox] = await Promise.all([status.boundingBox(), addEvent.boundingBox()]);
-    if (!statusBox || !actionBox) throw new Error("Missing hosted event status or action");
-    expect(statusBox.y).toBeGreaterThanOrEqual(actionBox.y + actionBox.height);
-    expect(actionBox.height).toBeGreaterThanOrEqual(44);
+    await expect(addEvent).toBeInViewport({ ratio: 1 });
+    expect((await addEvent.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+    await expect(addEvent).toBeHidden();
+    await expect(options).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
 });
@@ -547,12 +551,13 @@ test("a sparse community highlights its group and confirms empty hosted events @
   expect((await options.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   expect((await claim.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   expect((await suggestion.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await expect(identity.getByRole("link", { name: "Add event", exact: true })).toHaveAttribute("href", `/events/new?community=${slug}`);
   await options.click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const events = page.getByRole("heading", { name: "Hosted events", exact: true }).locator("xpath=ancestor::section[1]");
   await expect(events.getByText("No events", { exact: true })).toBeVisible();
-  await expect(events.getByRole("link", { name: "Add event", exact: true })).toHaveAttribute("href", `/events/new?community=${slug}`);
+  await expect(events.getByRole("link", { name: "Add event", exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => document.fonts.ready);
   const [desktopGroupBounds, desktopTitleBounds] = await Promise.all([
@@ -594,16 +599,13 @@ test("a sparse community highlights its group and confirms empty hosted events @
   await richOptions.click();
   await expect(richIdentity.getByRole("link", { name: "Claim profile", exact: true })).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
   await expect(richIdentity.getByRole("link", { name: "Suggest an edit", exact: true })).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
-  await richOptions.click();
-  const richEventsHeading = page.getByRole("heading", { name: "Hosted events", exact: true });
-  const richAddEvent = page.getByRole("link", { name: "Add event", exact: true });
+  const richAddEvent = richIdentity.getByRole("link", { name: "Add event", exact: true });
   await expect(richAddEvent).toHaveAttribute("href", "/events/new?community=playwright-afterglow-social");
-  const [headingBounds, addEventBounds] = await Promise.all([richEventsHeading.boundingBox(), richAddEvent.boundingBox()]);
-  if (!headingBounds || !addEventBounds) throw new Error("Missing hosted events heading or action bounds");
-  expect(addEventBounds.height).toBeGreaterThanOrEqual(44);
-  expect(addEventBounds.x).toBeGreaterThan(headingBounds.x + headingBounds.width);
-  expect(addEventBounds.y).toBeLessThan(headingBounds.y + headingBounds.height);
-  expect(addEventBounds.y + addEventBounds.height).toBeGreaterThan(headingBounds.y);
+  expect((await richAddEvent.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await expect(richAddEvent).toBeInViewport({ ratio: 1 });
+  await richOptions.click();
+  await expect(page.getByRole("heading", { name: "Hosted events", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add event", exact: true })).toHaveCount(0);
   const visitorContent = [
     page.getByText("Afterglow event archive", { exact: true }),
     page.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true }),
@@ -717,7 +719,6 @@ test("an event entry stays above rich community content and the list follows the
   const worlds = page.getByRole("heading", { name: "Worlds", exact: true });
   const events = page.getByRole("heading", { name: "Hosted events", exact: true });
   const eventSection = events.locator("xpath=ancestor::section[1]");
-  const addEvent = eventSection.getByRole("link", { name: "Add event", exact: true });
   const firstEvent = eventSection.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true });
   const source = eventSection.getByRole("link", { name: "Afterglow event listing", exact: true }).first();
 
@@ -738,8 +739,6 @@ test("an event entry stays above rich community content and the list follows the
   if (!headerBox || !headingBox) throw new Error("Missing anchored heading or header bounds");
   expect(headingBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
   await expect(firstEvent).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press("Tab");
-  await expect(addEvent).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(firstEvent).toBeFocused();
   await page.keyboard.press("Tab");
