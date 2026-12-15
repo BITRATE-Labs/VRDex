@@ -87,6 +87,39 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   }
 });
 
+test("enlarged event cards keep the title, time and action clear of the rail edges @storybook-snapshot", async ({ page, isMobile }) => {
+  await page.goto("/iframe.html?id=home-discovery--two-events-no-clubs&viewMode=story");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const rail = page.locator("#discovery-events-rail");
+  const cards = rail.getByTestId("discovery-event-card");
+  const next = page.getByRole("button", { name: "Next events", exact: true });
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(next).toBeEnabled();
+    await expect(rail).toHaveCSS("mask-image", "none");
+    const first = cards.first();
+    const title = first.getByRole("link", { name: "ORBIT", exact: true });
+    expect(await title.evaluate((link) => link.getClientRects().length)).toBe(1);
+    const time = first.locator("time");
+    const action = first.getByRole("button", { name: "Interested: ORBIT", exact: true });
+    await expect(action).toBeVisible();
+    const timeBox = (await time.boundingBox())!;
+    const actionBox = (await action.boundingBox())!;
+    expect(actionBox.y).toBeGreaterThanOrEqual(timeBox.y + timeBox.height);
+    if (isMobile) await next.tap();
+    else await next.press("Enter");
+    await expect(next).toBeDisabled();
+    await expect(cards.last().getByRole("heading")).toBeInViewport({ ratio: 0.99 });
+    const previous = page.getByRole("button", { name: "Previous events", exact: true });
+    if (isMobile) await previous.tap();
+    else await previous.press("Enter");
+    await expect(previous).toBeDisabled();
+    await expect(title).toBeInViewport({ ratio: 0.99 });
+  }
+});
+
 test("missing or failed club artwork shows one linked name in the art tile", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 840 });
   await page.route("https://example.invalid/broken.png", (route) => route.abort());

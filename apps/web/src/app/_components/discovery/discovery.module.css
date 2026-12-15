@@ -854,6 +854,30 @@
       );
     }
   }
+  /* With large text there isn't room for a second card to peek through. */
+  @container (width < 13rem) {
+    .cards:not(.clubRail) {
+      grid-auto-columns: 100%;
+      scroll-padding-inline: 3px;
+      scroll-snap-type: x mandatory;
+    }
+    .cards:not(.clubRail):is([data-scroll-left], [data-scroll-right]) {
+      mask-image: none;
+    }
+    .eventCard > .eventMetadata {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .eventCard .save {
+      grid-area: auto;
+      justify-self: start;
+    }
+    .eventCard .hostDetails {
+      display: block;
+    }
+    .eventCard .hostDetails > [aria-hidden] {
+      display: none;
+    }
+  }
   .clubMetadata {
     min-height: 80px;
   }
