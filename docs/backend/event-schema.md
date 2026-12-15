@@ -963,7 +963,7 @@ shortcut or went directly to that name. Outbound links stay on the profile.
 Artwork retains its frame and falls back to initials if the image fails.
 
 The viewer's local set time appears before the billing on every timed row.
-Distinct roles stay visible and repeated DJ labels on timed rows remain
+Distinct roles stay visible. If all DJ rows have times, repeated DJ labels remain
 available to screen readers.
 
 Only a single active, explicitly timed set gets the `Scheduled now` cue. Lineups

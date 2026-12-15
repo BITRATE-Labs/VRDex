@@ -144,7 +144,13 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         if (focused !== document.body && focused?.id !== "event-lineup" && focused?.id !== "main-content") return;
         const links = Array.from(row.querySelectorAll("a"));
         const selected = entry.performerHref ? links.find(link => link.href === entry.performerHref) : links[0];
-        selected?.focus({ preventScroll: true });
+        if (!selected) return;
+        selected.focus({ preventScroll: true });
+        // WebKit can omit :focus-visible after a keyboard trip through a profile.
+        if (document.activeElement === selected && !selected.matches(":focus-visible")) {
+          selected.setAttribute("data-lineup-return", "");
+          selected.addEventListener("blur", () => selected.removeAttribute("data-lineup-return"), { once: true });
+        }
       };
       const initialHeight = poster?.getBoundingClientRect().height ?? 0;
       const settle = () => {

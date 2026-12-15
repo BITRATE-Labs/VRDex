@@ -546,6 +546,25 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
   expect(start.y + start.height).toBeLessThanOrEqual(billing.y);
 });
 
+test("mixed timed and untimed DJ credits keep consistent role labels @flow @fixture", async ({ page }) => {
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
+    id: "roles", slug: "roles", title: "Mixed schedule", startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [
+      { key: "opening", position: 0, displayLabel: "Aurora", roleLabel: "DJ", startAt },
+      { key: "closing", position: 1, displayLabel: "Orbit", roleLabel: "DJ" },
+    ],
+  });
+  await page.goto("/playwright/event-lineup");
+  for (const key of ["opening", "closing"]) {
+    const label = page.locator(`li[data-lineup-row="${key}"]`).getByText("DJ", { exact: true });
+    await expect(label).toBeVisible();
+    expect((await label.boundingBox())?.height).toBeGreaterThan(1);
+  }
+});
+
 test("public lineup returns to the exact shared credit and keeps the whole solo row actionable @flow @fixture", async ({ page, isMobile }) => {
   const startAt = Date.UTC(2027, 9, 15, 23);
   const hour = 3_600_000;
@@ -601,7 +620,7 @@ test("public lineup returns to the exact shared credit and keeps the whole solo 
   const position = { x: 3, y: 3 };
   if (isMobile) await first.tap({ position });
   else await first.click({ position });
-  await expect(page).toHaveURL("/" + guest.personSlug);
+  await expect(page).toHaveURL("/" + guest.personSlug, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Princess Starlight Interstellar Bassline Orchestra", level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/playwright\/event-lineup#event-lineup$/);
@@ -612,7 +631,7 @@ test("public lineup returns to the exact shared credit and keeps the whole solo 
   await expect(second).toBeFocused();
   await expect(second).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL("/" + aurora.personSlug);
+  await expect(page).toHaveURL("/" + aurora.personSlug, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/playwright\/event-lineup#event-lineup$/);

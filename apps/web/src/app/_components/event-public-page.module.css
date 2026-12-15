@@ -168,8 +168,9 @@
   padding-inline-end: 0;
 }
 
-.lineupEntry:focus,
-.credit:focus {
+.lineupEntry:focus-visible,
+.credit:focus-visible,
+.lineup [data-lineup-return]:focus {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
   border-radius: var(--radius-control);
@@ -250,8 +251,12 @@ a.lineupEntry:hover,
 
   /* Keep names aligned when only some rows have times or artwork. */
   .lineup:has(.setTime) .lineupEntry:not(:has(.setTime))::before,
-  .setTime {
+  .lineup:has(.portrait) .lineupEntry:not(:has(.portrait))::after {
     content: "";
+  }
+
+  .lineup:has(.setTime) .lineupEntry:not(:has(.setTime))::before,
+  .setTime {
     order: -2;
     flex: 0 0 11rem;
     font-size: 1rem;
@@ -259,7 +264,6 @@ a.lineupEntry:hover,
 
   .lineup:has(.portrait) .lineupEntry:not(:has(.portrait))::after,
   .portrait {
-    content: "";
     order: -1;
     flex: 0 0 44px;
   }

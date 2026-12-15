@@ -444,7 +444,8 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
     ? authoredRows.filter(row => row.startAt <= now && now < row.endAt)
     : [];
   const scheduledRow = scheduledRows.length === 1 ? scheduledRows[0] : undefined;
-  const repeatedDj = lineup.filter(row => row.roleLabel?.trim() === "DJ").length > 1;
+  const djRows = lineup.filter(row => row.roleLabel?.trim() === "DJ");
+  const repeatedTimedDj = djRows.length > 1 && djRows.every(row => row.startAt !== undefined);
 
   return (
     <Card className={styles.lineup} surface="white">
@@ -476,7 +477,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
         {lineup.map((row, index) => {
           const isScheduledNow = row.key === scheduledRow?.key;
           const roleLabel = row.roleLabel?.trim().toLowerCase() === "participant" ? undefined : row.roleLabel;
-          const hideRole = repeatedDj && roleLabel?.trim() === "DJ" && row.startAt !== undefined;
+          const hideRole = repeatedTimedDj && roleLabel?.trim() === "DJ";
           const metadataId = roleLabel || row.startAt !== undefined ? `${lineupMetadataId}-${index}` : undefined;
           const credits = row.performers;
           const soloCredit = credits?.length === 1 && credits[0].label === row.displayLabel ? credits[0] : undefined;
