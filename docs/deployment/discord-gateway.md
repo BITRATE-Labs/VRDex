@@ -221,12 +221,13 @@ Never substitute empty arrays for missing evidence. The selector cannot
 verify the caller's inventory or prevent a concurrent start.
 
 A failed check exits with status 1 and writes no references. The diagnostic
-names a fixed group such as `ecs.taskList` or `container.image`. A `.fields`
-suffix means the projection has the wrong shape. Check the original, complete
-inventory before correcting it. Never discard a pagination token or error to
-make a check pass. For `hostGateways`, check for stopped and restarting
-containers too. Never filter out a match. Repeat step 4 for the approved
-container or keep recovery blocked.
+names a fixed group. For `container.name`, check that the definition is
+for the gateway. For `container.image`, verify the image and its approved
+digest. A `.fields` suffix means the projection has the wrong shape.
+Check the original, complete inventory before correcting it. Never discard
+a pagination token or error to make a check pass. For `hostGateways`, check
+for stopped and restarting containers too. Never filter out a match.
+Repeat step 4 for the approved container or keep recovery blocked.
 
 The encrypted option is available only after a separately approved provisioning
 step. The operator must confirm both `SecureString` parameters exist in the same

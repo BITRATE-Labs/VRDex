@@ -76,7 +76,8 @@ export function selectGatewayReferences(input) {
 
   fields("container", container, ["name", "image", "environment", "secrets"]);
   const prefix = `${account}.dkr.ecr.${region}.amazonaws.com/${family}@sha256:`;
-  check("container.image", container.name === "gateway" && typeof container.image === "string");
+  check("container.name", container.name === "gateway");
+  check("container.image", typeof container.image === "string");
   check("container.image", container.image.startsWith(prefix) && /^[a-f0-9]{64}$/.test(container.image.slice(prefix.length)));
   check("container.image", container.image === handoff.image);
   check("container.environment", Array.isArray(container.environment) && container.environment.length === 1);

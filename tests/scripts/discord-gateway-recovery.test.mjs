@@ -78,35 +78,35 @@ test("only a complete, explicit encrypted pair replaces the runtime references",
 
 test("observed origins and image digests must match the independent handoff in both modes", () => {
   for (const create of [fixture, encrypted]) {
-    for (const change of [
-      p => delete p.handoff,
-      p => { p.container.environment[0].value = "https://other.convex.site"; },
-      p => { p.handoff.site = "https://other.convex.site"; },
-      p => { p.container.image = p.container.image.replace(/a{64}$/, "b".repeat(64)); },
-      p => { p.handoff.image = p.container.image = "latest"; },
-      p => { p.handoff.site = p.container.environment[0].value = "https://other.invalid"; },
+    for (const [group, change] of [
+      ["inventory.fields", p => delete p.handoff],
+      ["container.environment", p => { p.container.environment[0].value = "https://other.convex.site"; }],
+      ["container.environment", p => { p.handoff.site = "https://other.convex.site"; }],
+      ["container.image", p => { p.container.image = p.container.image.replace(/a{64}$/, "b".repeat(64)); }],
+      ["container.image", p => { p.handoff.image = p.container.image = "latest"; }],
+      ["container.environment", p => { p.handoff.site = p.container.environment[0].value = "https://other.invalid"; }],
     ]) {
       const input = create();
       change(input);
-      assert.throws(() => selectGatewayReferences(input), String(change));
+      assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
     }
   }
 });
 
 test("require exactly the approved parameter versions by name, with no silent switch to legacy", () => {
-  for (const change of [
-    p => delete p.parameters,
-    p => delete p.handoff.parameterVersions,
-    p => delete p.handoff.parameterVersions.DISCORD_BOT_TOKEN,
-    p => { p.handoff.parameterVersions.DISCORD_APPLICATION_ID = 1; },
-    p => { p.handoff.parameterVersions.DISCORD_BOT_TOKEN = "1"; },
-    p => { p.parameters[1].Version = 1; },
-    p => { p.parameters[0].Version = 2; },
-    p => { p.parameters[0].Version = 2; p.parameters[1].Version = 1; },
+  for (const [group, change] of [
+    ["handoff.fields", p => delete p.parameters],
+    ["handoff.fields", p => delete p.handoff.parameterVersions],
+    ["handoff.parameterVersions.fields", p => delete p.handoff.parameterVersions.DISCORD_BOT_TOKEN],
+    ["handoff.parameterVersions.fields", p => { p.handoff.parameterVersions.DISCORD_APPLICATION_ID = 1; }],
+    ["parameters.version", p => { p.handoff.parameterVersions.DISCORD_BOT_TOKEN = "1"; }],
+    ["parameters.version", p => { p.parameters[1].Version = 1; }],
+    ["parameters.version", p => { p.parameters[0].Version = 2; }],
+    ["parameters.version", p => { p.parameters[0].Version = 2; p.parameters[1].Version = 1; }],
   ]) {
     const input = encrypted();
     change(input);
-    assert.throws(() => selectGatewayReferences(input), String(change));
+    assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
   }
 });
 
@@ -115,64 +115,66 @@ test("consistent inventory from a different release account or region cannot aut
     for (const report of [create(), retired(create)]) {
       const input = JSON.stringify(report);
       for (const [from, to] of [[region, "us-west-2"], [account, "111111111111"]]) {
-        assert.throws(() => selectGatewayReferences(JSON.parse(input.replaceAll(from, to))));
+        assert.throws(() => selectGatewayReferences(JSON.parse(input.replaceAll(from, to))), { message: "target" });
       }
     }
   }
 });
 
 test("unknown or competing deployments block either source", () => {
-  for (const change of [
-    p => delete p.hostGateways,
-    p => p.hostGateways.push("restarting"),
-    p => p.ecs.failures.push({ reason: "MISSING" }),
-    p => p.ecs.services.pop(),
-    p => p.ecs.services.push(p.ecs.services[0]),
-    p => { p.ecs.services[0].clusterArn += "-other"; },
-    p => { p.ecs.services[0].serviceName = "other"; },
-    p => { p.ecs.services[0].status = "DRAINING"; },
-    p => { p.ecs.services[0].status = "INACTIVE"; },
-    p => { p.ecs.services[0].runningCount = 1; },
-    p => { p.ecs.services[0].desiredCount = 1; },
-    p => { p.ecs.services[0].pendingCount = 1; },
-    p => delete p.ecs.services[0].desiredCount,
-    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 0; },
-    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 2; },
-    p => { p.ecs.nextToken = "more"; },
-    p => { p.container.image = p.container.image.split("@")[0] + ":latest"; },
-    p => { p.container.name = "other"; },
-    p => { p.account = "111111111111"; },
-    p => { p.container.environment[0].value = "https://sample.convex.site\nX=value"; },
-    p => p.container.secrets.push(p.container.secrets[0]),
-    p => { p.container.secrets[0].valueFrom = p.container.secrets[1].valueFrom; },
+  for (const [group, change] of [
+    ["inventory.fields", p => delete p.hostGateways],
+    ["hostGateways", p => p.hostGateways.push("restarting")],
+    ["hostGateways", p => p.hostGateways.push("stopped")],
+    ["ecs.service", p => p.ecs.failures.push({ reason: "MISSING" })],
+    ["ecs.fields", p => p.ecs.services.pop()],
+    ["ecs.service", p => p.ecs.services.push(p.ecs.services[0])],
+    ["ecs.service", p => { p.ecs.services[0].clusterArn += "-other"; }],
+    ["ecs.service", p => { p.ecs.services[0].serviceName = "other"; }],
+    ["ecs.service", p => { p.ecs.services[0].status = "DRAINING"; }],
+    ["ecs.service", p => { p.ecs.services[0].status = "INACTIVE"; }],
+    ["ecs.service", p => { p.ecs.services[0].runningCount = 1; }],
+    ["ecs.service", p => { p.ecs.services[0].desiredCount = 1; }],
+    ["ecs.service", p => { p.ecs.services[0].pendingCount = 1; }],
+    ["ecs.service.fields", p => delete p.ecs.services[0].desiredCount],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 0; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 2; }],
+    ["ecs.fields", p => { p.ecs.nextToken = "more"; }],
+    ["container.image", p => { p.container.image = p.container.image.split("@")[0] + ":latest"; }],
+    ["container.name", p => { p.container.name = "other"; }],
+    ["container.image", p => { p.container.image = null; }],
+    ["target", p => { p.account = "111111111111"; }],
+    ["container.environment", p => { p.container.environment[0].value = "https://sample.convex.site\nX=value"; }],
+    ["container.secrets", p => p.container.secrets.push(p.container.secrets[0])],
+    ["container.secrets", p => { p.container.secrets[0].valueFrom = p.container.secrets[1].valueFrom; }],
   ]) {
     for (const create of [fixture, encrypted]) {
       const input = create();
       change(input);
-      assert.throws(() => selectGatewayReferences(input), String(change));
+      assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
     }
   }
 });
 
 test("malformed, incomplete or cross-scope parameters never fall back to legacy", () => {
-  for (const change of [
-    p => { p.parameters = null; },
-    p => { p.parameters = []; },
-    p => p.parameters.pop(),
-    p => { p.parameters[0] = p.parameters[1]; },
-    p => { p.parameters[1].Type = "String"; },
-    p => { p.parameters[1].Version = 0; },
-    p => { p.parameters[1].Name = "/unknown"; },
-    p => { p.parameters[1].ARN = p.parameters[0].ARN; },
-    p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(region, "us-west-2"); },
-    p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(account, "111111111111"); },
-    p => { p.parameters[1].ARN += "\n"; },
-    p => { p.parameters[1].Value = "must-never-echo"; },
-    p => { p.paramters = p.parameters; delete p.parameters; },
+  for (const [group, change] of [
+    ["parameters", p => { p.parameters = null; }],
+    ["parameters", p => { p.parameters = []; }],
+    ["parameters", p => p.parameters.pop()],
+    ["parameters.fields", p => { p.parameters[0] = p.parameters[1]; }],
+    ["parameters", p => { p.parameters[1].Type = "String"; }],
+    ["parameters", p => { p.parameters[1].Version = 0; }],
+    ["parameters.fields", p => { p.parameters[1].Name = "/unknown"; }],
+    ["parameters", p => { p.parameters[1].ARN = p.parameters[0].ARN; }],
+    ["parameters", p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(region, "us-west-2"); }],
+    ["parameters", p => { p.parameters[1].ARN = p.parameters[1].ARN.replace(account, "111111111111"); }],
+    ["parameters", p => { p.parameters[1].ARN += "\n"; }],
+    ["parameters.fields", p => { p.parameters[1].Value = "must-never-echo"; }],
+    ["inventory.fields", p => { p.paramters = p.parameters; delete p.parameters; }],
   ]) {
     const input = encrypted();
     change(input);
-    assert.throws(() => selectGatewayReferences(input), String(change));
+    assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
   }
 });
 
@@ -195,23 +197,23 @@ function retired(create = fixture) {
 }
 
 test("both service states require a scoped active-task check and independent zero task counts", () => {
-  for (const change of [
-    p => { delete p.ecs.taskList; p.ecs.taskArns = []; },
-    p => { p.ecs.taskList.clusterArn += "-other"; },
-    p => delete p.ecs.taskList.desiredStatus,
-    p => { p.ecs.taskList.desiredStatus = "STOPPED"; },
-    p => { p.ecs.taskList.desiredStatus = "PENDING"; },
-    p => { p.ecs.taskList.serviceName = gateway; },
-    p => { p.ecs.taskList.nextToken = "more"; },
-    p => p.ecs.taskList.taskArns.push("other-task"),
-    p => delete p.ecs.taskList.taskArns,
-    p => delete p.ecs.clusterReport,
-    p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; },
-    p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; },
+  for (const [group, change] of [
+    ["ecs.fields", p => { delete p.ecs.taskList; p.ecs.taskArns = []; }],
+    ["ecs.taskList", p => { p.ecs.taskList.clusterArn += "-other"; }],
+    ["ecs.taskList.fields", p => delete p.ecs.taskList.desiredStatus],
+    ["ecs.taskList", p => { p.ecs.taskList.desiredStatus = "STOPPED"; }],
+    ["ecs.taskList", p => { p.ecs.taskList.desiredStatus = "PENDING"; }],
+    ["ecs.taskList.fields", p => { p.ecs.taskList.serviceName = gateway; }],
+    ["ecs.taskList.fields", p => { p.ecs.taskList.nextToken = "more"; }],
+    ["ecs.taskList", p => p.ecs.taskList.taskArns.push("other-task")],
+    ["ecs.taskList.fields", p => delete p.ecs.taskList.taskArns],
+    ["ecs.fields", p => delete p.ecs.clusterReport],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; }],
   ]) {
     for (const input of [fixture(), encrypted(), retired(), retired(encrypted)]) {
       change(input);
-      assert.throws(() => selectGatewayReferences(input), String(change));
+      assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
     }
   }
 });
@@ -223,36 +225,36 @@ test("a retired service needs a corroborated empty cluster for both sources", ()
 });
 
 test("bare MISSING, contradictory, partial, misdirected or busy retirement evidence blocks recovery", () => {
-  for (const change of [
-    p => { p.ecs = { services: [], failures: p.ecs.failures, taskArns: [] }; },
-    p => p.hostGateways.push("running"),
-    p => p.ecs.services.push(fixture().ecs.services[0]),
-    p => p.ecs.failures.push(p.ecs.failures[0]),
-    p => p.ecs.failures.pop(),
-    p => { p.ecs.failures[0].reason = "ACCESS_DENIED"; },
-    p => { p.ecs.failures[0].arn += "-other"; },
-    p => { p.ecs.failures[0].detail = "unknown"; },
-    p => delete p.ecs.clusterReport,
-    p => p.ecs.clusterReport.failures.push({ reason: "MISSING" }),
-    p => p.ecs.clusterReport.clusters.push(p.ecs.clusterReport.clusters[0]),
-    p => { p.ecs.clusterReport.clusters[0].clusterArn += "-other"; },
-    p => { p.ecs.clusterReport.clusters[0].status = "INACTIVE"; },
-    p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 1; },
-    p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; },
-    p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; },
-    p => delete p.ecs.clusterReport.clusters[0].runningTasksCount,
-    p => delete p.ecs.serviceList,
-    p => delete p.ecs.taskList,
-    p => { p.ecs.taskList.clusterArn += "-other"; },
-    p => { p.ecs.serviceList.clusterArn += "-other"; },
-    p => { p.ecs.serviceList.nextToken = "more"; },
-    p => { p.ecs.taskList.nextToken = "more"; },
-    p => p.ecs.serviceList.serviceArns.push("running-service"),
-    p => p.ecs.taskList.taskArns.push("running-task"),
+  for (const [group, change] of [
+    ["ecs.fields", p => { p.ecs = { services: [], failures: p.ecs.failures, taskArns: [] }; }],
+    ["hostGateways", p => p.hostGateways.push("running")],
+    ["ecs.fields", p => p.ecs.services.push(fixture().ecs.services[0])],
+    ["ecs.missing", p => p.ecs.failures.push(p.ecs.failures[0])],
+    ["ecs.missing", p => p.ecs.failures.pop()],
+    ["ecs.missing", p => { p.ecs.failures[0].reason = "ACCESS_DENIED"; }],
+    ["ecs.missing", p => { p.ecs.failures[0].arn += "-other"; }],
+    ["ecs.missing.fields", p => { p.ecs.failures[0].detail = "unknown"; }],
+    ["ecs.fields", p => delete p.ecs.clusterReport],
+    ["ecs.clusterReport", p => p.ecs.clusterReport.failures.push({ reason: "MISSING" })],
+    ["ecs.clusterReport", p => p.ecs.clusterReport.clusters.push(p.ecs.clusterReport.clusters[0])],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].clusterArn += "-other"; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].status = "INACTIVE"; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].activeServicesCount = 1; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].runningTasksCount = 1; }],
+    ["ecs.clusterReport", p => { p.ecs.clusterReport.clusters[0].pendingTasksCount = 1; }],
+    ["ecs.clusterReport.fields", p => delete p.ecs.clusterReport.clusters[0].runningTasksCount],
+    ["ecs.fields", p => delete p.ecs.serviceList],
+    ["ecs.fields", p => delete p.ecs.taskList],
+    ["ecs.taskList", p => { p.ecs.taskList.clusterArn += "-other"; }],
+    ["ecs.serviceList", p => { p.ecs.serviceList.clusterArn += "-other"; }],
+    ["ecs.serviceList.fields", p => { p.ecs.serviceList.nextToken = "more"; }],
+    ["ecs.taskList.fields", p => { p.ecs.taskList.nextToken = "more"; }],
+    ["ecs.serviceList", p => p.ecs.serviceList.serviceArns.push("running-service")],
+    ["ecs.taskList", p => p.ecs.taskList.taskArns.push("running-task")],
   ]) {
     const input = retired(encrypted);
     change(input);
-    assert.throws(() => selectGatewayReferences(input), String(change));
+    assert.throws(() => selectGatewayReferences(input), { message: group }, String(change));
   }
 });
 
@@ -273,6 +275,8 @@ test("the operator pipe only emits references on success and never echoes reject
   wrongSite.handoff.site = "must-never-echo";
   const image = fixture();
   image.container.image = "must-never-echo";
+  const renamed = fixture();
+  renamed.container.name = "must-never-echo";
   for (const [bad, reason] of [
     ['{"must-never-echo":', "input"],
     [JSON.stringify({ ...fixture(), unexpected: "must-never-echo" }), "inventory.fields"],
@@ -281,6 +285,7 @@ test("the operator pipe only emits references on success and never echoes reject
     [JSON.stringify(stale), "parameters.version"],
     [JSON.stringify(wrongSite), "container.environment"],
     [JSON.stringify(image), "container.image"],
+    [JSON.stringify(renamed), "container.name"],
     [JSON.stringify({ ...fixture(), hostGateways: ["must-never-echo"] }), "hostGateways"],
   ]) {
     const denied = run(bad);
