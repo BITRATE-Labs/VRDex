@@ -4,6 +4,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
 import { checkProfileSlugAvailability, getProfileBySlug } from "./_profileSlugs";
 import { isPubliclySurfaced } from "./_profileSurfacing";
+import { refreshClubPages } from "./worldDisplayPages";
 import { assertIdentityNotSuppressed, surfacedProfileNames } from "./_suppressions";
 import { createProfileSortName, normalizeProfileInlineText } from "./_profileSubmissions";
 import { createProfileSearchDocument, upsertSearchDocument } from "./_searchDocuments";
@@ -203,6 +204,9 @@ export const setProfileIdentityAsOperator = internalMutation({
 
     if (updated !== null) {
       await upsertSearchDocument(ctx.db, createProfileSearchDocument(updated));
+      if (updated.profileType === "community" && isPubliclySurfaced(updated)) {
+        await refreshClubPages(ctx, updated._id);
+      }
     }
 
     // One event per change rather than one for both. A combined rename and

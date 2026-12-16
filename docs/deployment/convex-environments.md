@@ -70,13 +70,16 @@ other deployment. Never put it in the web app or in a workflow input.
    This check can publish pending approved changes. It leaves the club settings alone.
 
 A missing token or any deployment other than production returns `disabled`.
-For transport failures, HTTP 408 or a server error, `retry_scheduled` means
-Convex will try once more in a minute. Other client errors and failed retries
+For transport failures, HTTP 408, rate limits or server errors,
+`retry_scheduled` means Convex will try once more after at least a minute.
+It respects GitHub’s retry and quota reset times. Permission errors and failed retries
 appear as failed actions. Removing the variable disables new requests and makes
 pending ones skip delivery.
 This does not revoke existing sharing or cancel a run already accepted by GitHub.
 Check failed `worldDisplayPages:refresh` actions in Convex and use **Run workflow**
-for an immediate retry. See [World displays](../developers/world-displays.md#automatic-refresh-for-orbit)
+for an immediate retry. After a bulk import, migration or direct database
+change outside the editor, run the publisher and check the mirror.
+See [World displays](../developers/world-displays.md#automatic-refresh-for-orbit)
 for the separate lineup and artwork choices.
 
 ## Event intake staged release checks

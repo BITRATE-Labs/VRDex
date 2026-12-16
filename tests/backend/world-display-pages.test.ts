@@ -168,6 +168,66 @@ it("retries a transport error once, rechecking configuration, and skips retries 
   assert.equal((await f.t.run(({ db }) => db.system.query("_scheduled_functions").collect())).length, 1);
 });
 
+it("respects GitHub rate limits for the one retry without retrying permission failures", async t => {
+  const http = publisher(t);
+  const f = await displayFixture();
+  const request = () => f.t.action(internal.worldDisplayPages.refresh, {});
+  http.mock.mockImplementation(async () => Response.json({ message: "Forbidden" }, { status: 403 }));
+  await assert.rejects(request(), { message: "Orbit Pages refresh returned HTTP 403" });
+  const retryAfter = async (status: number, headers: Record<string, string>, seconds: number, message = "") => {
+    http.mock.mockImplementationOnce(async () => Response.json({ message }, { status, headers }));
+    assert.equal(await request(), "retry_scheduled");
+    const jobs = await f.t.run(({ db }) => db.system.query("_scheduled_functions").collect());
+    const pending = jobs.filter(job => job.state.kind === "pending");
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].scheduledTime, Date.now() + seconds * 1000);
+    http.mock.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+    t.mock.timers.tick(seconds * 1000);
+    await f.t.finishInProgressScheduledFunctions();
+  };
+  await retryAfter(429, { "Retry-After": "132" }, 132);
+  await retryAfter(403, { "Retry-After": "90", "X-RateLimit-Remaining": "0",
+    "X-RateLimit-Reset": String(Date.now() / 1000 + 300) }, 300);
+  await retryAfter(403, {}, 60, "You have exceeded a secondary rate limit.");
+  await retryAfter(429, { "Retry-After": "invalid" }, 60);
+  assert.equal(http.mock.callCount(), 9);
+});
+
+it("refreshes a shared club after a visible rename or slug change, but skips unrelated edits", async t => {
+  const http = publisher(t);
+  const f = await displayFixture();
+  await f.approve();
+  const flush = async () => {
+    t.mock.timers.tick(15_000);
+    await f.t.finishInProgressScheduledFunctions();
+    return http.mock.callCount();
+  };
+  assert.equal(await flush(), 1);
+  await f.t.run(ctx => ctx.db.patch(f.communityProfileId, { claimState: "claimed_verified" }));
+  const owner = f.as("owner");
+  const edit = async (fields: { displayName?: string; aliases?: string[] }) => {
+    const club = await f.t.run(ctx => ctx.db.get(f.communityProfileId));
+    await owner.mutation(api.profiles.updateProfileFromBrowser, {
+      slug: "club", expectedUpdatedAt: club!.updatedAt, ...fields,
+    });
+  };
+  await edit({ aliases: ["Alternate"] });
+  assert.equal(await flush(), 1);
+  await edit({ displayName: "New Club Name" });
+  assert.equal(await flush(), 2);
+  assert.equal((await f.read(true))?.name, "New Club Name");
+  // Operator corrections require an unreferenced profile.
+  await f.t.run(async ({ db }) => {
+    for (const slot of await db.query("eventSlots").collect()) await db.delete(slot._id);
+    for (const event of await db.query("events").collect()) await db.delete(event._id);
+  });
+  await f.t.mutation(internal.profileIdentity.setProfileIdentityAsOperator, {
+    slug: "club", newSlug: "new-club", confirmClaimed: true, reason: "Correct the club URL",
+    actor: { tokenIdentifier: "test|operator", issuer: "test", subject: "operator" },
+  });
+  assert.equal(await flush(), 3);
+});
+
 it("withdraws an archived or suppressed club and picks up restoration without changing consent", async t => {
   const http = publisher(t);
   const f = await displayFixture();

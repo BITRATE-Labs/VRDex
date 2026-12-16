@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, type MutationCtx } from "./_generated/server";
-import { boundedFetch } from "./_boundedFetch";
+import { boundedFetch, type BoundedResponse } from "./_boundedFetch";
 
 type Channel = Doc<"worldDisplayConnections">;
 type Selection = Pick<Channel, "display" | "shareOnPages" | "sharePostersOnPages" | "prints">;
@@ -49,6 +49,23 @@ export async function refreshClubPages(ctx: QueueContext, communityProfileId: Id
   if (pagesRefreshJob !== channel.pagesRefreshJob) await ctx.db.patch(channel._id, { pagesRefreshJob });
 }
 
+// GitHub uses 403 for both insufficient access and throttling. Only retry
+// the latter. https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api
+function retryDelay(result: BoundedResponse | null) {
+  if (!result) return 60_000;
+  const { status, headers, body } = result;
+  const retryAfter = Number(headers.get("retry-after"));
+  const exhausted = headers.get("x-ratelimit-remaining") === "0";
+  const message = body && typeof body === "object" && "message" in body ? body.message : undefined;
+  const rateLimited = status === 429 || (status === 403 && (
+    exhausted || retryAfter > 0 || (typeof message === "string" && /rate limit/i.test(message))
+  ));
+  if (!rateLimited && status !== 408 && status < 500) return;
+  const resetAt = exhausted ? Number(headers.get("x-ratelimit-reset")) * 1000 : 0;
+  return Math.max(60_000, Number.isSafeInteger(retryAfter) ? retryAfter * 1000 : 0,
+    Number.isSafeInteger(resetAt) ? resetAt - Date.now() : 0);
+}
+
 export const refresh = internalAction({
   args: { retry: v.optional(v.boolean()) },
   returns: v.union(v.literal("disabled"), v.literal("requested"), v.literal("retry_scheduled")),
@@ -65,6 +82,7 @@ export const refresh = internalAction({
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
           "User-Agent": "VRDex-Orbit",
+          // https://docs.github.com/rest/about-the-rest-api/api-versions
           "X-GitHub-Api-Version": "2026-03-10",
         },
         body: JSON.stringify({ ref: "main" }),
@@ -73,8 +91,9 @@ export const refresh = internalAction({
     if (result?.ok) return "requested";
     // A timeout can occur after GitHub has accepted the dispatch. Re-reading
     // the current export and skipping unchanged files makes one retry safe.
-    if (!retry && (!result || result.status === 408 || result.status >= 500)) {
-      await ctx.scheduler.runAfter(60_000, internal.worldDisplayPages.refresh, { retry: true });
+    const delay = retry ? undefined : retryDelay(result);
+    if (delay !== undefined) {
+      await ctx.scheduler.runAfter(delay, internal.worldDisplayPages.refresh, { retry: true });
       return "retry_scheduled";
     }
     if (!result) throw new Error("Orbit Pages refresh request failed");

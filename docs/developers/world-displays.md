@@ -150,7 +150,8 @@ display. Caches and a failed refresh can delay withdrawals on a mirror.
 With the [production connection](../deployment/convex-environments.md#orbit-pages-refresh)
 enabled, VRDex requests a [publisher run](https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml)
 when a club changes its mirror choices, moves a shared print or disconnects.
-Archiving, restoring or suppressing a club also refreshes its display.
+Changes to a public club’s name or slug also refresh its display, as do
+archiving, restoring or suppressing the club.
 Public event changes request a refresh for participating clubs. An event
 can supply lineup data or artwork. A private draft edit alone triggers neither.
 
@@ -161,8 +162,9 @@ and at most one pending run. Each reads the current approved export after
 acquiring the lock and skips an unchanged site.
 
 A failed request leaves the saved display intact. Convex retries a connection
-failure, HTTP 408 or server error once after one minute. The existing
-scheduled check and **Run workflow** can also pick up changes.
+failure, timeout, rate limit or server error once after a minute, or later
+if GitHub asks it to wait. The scheduled check and **Run workflow** can
+also pick up changes.
 A successful run can precede the update in Orbit because Pages caches files
 and the world checks for changes periodically.
 
