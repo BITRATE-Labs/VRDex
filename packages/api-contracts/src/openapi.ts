@@ -1,6 +1,6 @@
 import { createDocument, type ZodOpenApiObject, type ZodOpenApiResponsesObject } from "zod-openapi";
 import { stringify as stringifyYaml } from "yaml";
-import { worldDisplayKeyPattern, WorldDisplayDirectorySchema, WorldDisplayLineupSchema } from "./world-displays";
+import { worldDisplayKeyPattern, WorldDisplayDirectorySchema, WorldDisplayLineupSchema, WorldDisplayObservationSchema } from "./world-displays";
 import { z } from "zod";
 import { eventIntakeOperations, ReportEventSchema } from "./event-intake";
 
@@ -192,10 +192,13 @@ eventIntakePaths["/api/v0/event-intake/{draftId}"]!.patch = {
 };
 
 function displayFiles(mirror: boolean) {
-  const file = /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
+  const shared = /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
+  const file = mirror ? shared : new RegExp(shared.source + "|^observed-0[1-8]\\.json$");
+  const json = mirror ? z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema])
+    : z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema, WorldDisplayObservationSchema]);
   return {
     operationId: mirror ? "getWorldDisplayMirror" : "getWorldDisplayFile",
-    summary: mirror ? "Read approved display data for GitHub Pages" : "Read a world display directory, lineup or poster sheet",
+    summary: mirror ? "Read approved display data for GitHub Pages" : "Read a world display directory, lineup, current set or poster sheet",
     tags: ["Worlds"], security: optionalPublicReadSecurity,
     parameters: [
       { name: "display", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: worldDisplayKeyPattern.source } },
@@ -209,8 +212,9 @@ function displayFiles(mirror: boolean) {
     responses: {
       ...publicReadProblemResponses,
       "200": {
-        description: "Use display.json to find the current bank for each club. Revalidate on every read.",
-        content: { ...jsonContent(z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema])),
+        description: mirror ? "Use display.json to find the current bank for each club. Revalidate on every read."
+          : "Use the directory bank for lineups and posters. Read observed-NN.json by slot and clear the current set on expiry.",
+        content: { ...jsonContent(json),
           ...binaryContent("image/png") },
       },
       "304": { description: "The selected file still matches If-None-Match." },

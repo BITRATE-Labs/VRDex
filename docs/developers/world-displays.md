@@ -55,15 +55,42 @@ support GET and HEAD and count toward [public read limits](./api-rate-limits.md)
 | --- | --- |
 | `display.json` | Version 1 directory of channels with current material. |
 | `lineup-NN.json` | One club's public events and sets for native UI. |
+| `observed-NN.json` | Direct current set for one lineup channel. NN is its slot (01 through 08). |
 | `featured-NN.png` | One selected organizer poster, up to 1536 pixels on the longer side. |
 | `gallery-NN.png` | A sheet of up to 12 prints within 2048 by 2048 pixels. |
 | `pages/display.json`, `pages/lineup-NN.json` | Directory and schedules approved for mirroring. |
 | `pages/featured-NN.png`, `pages/gallery-NN.png` | Only the poster layouts approved for mirroring. |
 
-Preconfigure 01 through 16 for each file type. Channel slot *s* owns bank
+Preconfigure 01 through 16 for lineups and images. Channel slot *s* owns bank
 *2s − 1* and *2s*. For example, slot 1 can use 01 or 02. Choose a URL by the
 bank in the directory. Never use an old bank as a substitute. Multiple edits may
 reuse a URL, so check the revision even if the bank stays the same.
+
+### Showing the current DJ
+
+Only request `observed-01.json` through `observed-08.json` on the direct
+origin. The number is the group's permanent slot. This optional read uses
+the same club permission as the public lineup. The static mirror carries no
+current set. It can still display a schedule.
+
+Each response contains `version: 1`, `display`, `code`, `slot`, `communitySlug`
+and `current`. A null current means there is no single confirmed public
+program for the club. A missing or withdrawn channel returns 404.
+
+1. Match the display, group, slot, community and chosen event. Ignore a late response after a change.
+2. Read `current.eventId`, `current.setId` and the ordered public `current.labels`.
+   Keep a B2B together. The two IDs refer to the [event sets API](./public-api.md#dj-sets-and-recordings).
+3. Check `observedAt <= now < expiresAt` using UTC milliseconds. The older
+   program or output observation can be at most 15 seconds old. A lease or
+   event end can shorten that time.
+4. Clear the indicator on expiry, read failure, mismatch, withdrawal or null.
+   Leave the schedule in place. Never infer a live performer from scheduled time.
+
+Responses are at most 8 KiB and contain up to eight labels of 128 UTF-16
+units each. Render plain text. Keep an expiry timer even for a manual refresh.
+An observation read neither starts a broadcast nor contacts a stream provider.
+
+### Directory and lineup
 
 A directory contains `version`, `display` and up to eight `groups`. Each group has
 a public `code`, the club’s `name` (up to 48 UTF-16 units), a permanent `slot`, artwork `revision`, `featured`, `gallery`

@@ -33,7 +33,7 @@ const bankFor = (slot: number, rev: string) => 2 * slot - 1 + parseInt(rev[0], 1
 const filename = (kind: string, bank: number) =>
   kind + "-" + String(bank).padStart(2, "0") + (kind === "lineup" ? ".json" : ".png");
 
-function groupName(raw: string, maxUnits: number) {
+export function groupName(raw: string, maxUnits: number) {
   return displayText(raw.replace(/[<>]/g, " "), maxUnits);
 }
 

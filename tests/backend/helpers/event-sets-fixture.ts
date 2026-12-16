@@ -9,6 +9,7 @@ const modules = {
   "../../../convex/_generated/api.ts": () => import("../../../convex/_generated/api"),
   "../../../convex/profiles.ts": () => import("../../../convex/profiles"),
   "../../../convex/eventSets.ts": () => import("../../../convex/eventSets"),
+  "../../../convex/worldDisplays.ts": () => import("../../../convex/worldDisplays"),
   "../../../convex/eventCorrections.ts": () => import("../../../convex/eventCorrections"),
   "../../../convex/events.ts": () => import("../../../convex/events"),
 };
