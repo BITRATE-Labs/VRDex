@@ -96,9 +96,9 @@ export const ensurePublicSearchFixture = internalMutation({
 });
 
 // Operator-only B2B for the shared preview. This never attaches to a supplied profile,
-// changes an existing event, or writes recordings. The artists use the normal UI.
+// modifies a real event, or writes recordings. The artists use the normal UI.
 export const tracklistRehearsal = internalMutation({
-  args: { run: v.string(), expectedDeploymentUrl: v.string(), action: v.union(v.literal("create"), v.literal("clean")) },
+  args: { run: v.string(), expectedDeploymentUrl: v.string(), action: v.union(v.literal("create"), v.literal("upcoming"), v.literal("finish"), v.literal("clean")) },
   handler: async (ctx, { run, expectedDeploymentUrl, action }) => {
     requireHostedSmokeFixture();
     await rejectBrowserIdentityForDeploymentOperation(ctx);
@@ -119,7 +119,7 @@ export const tracklistRehearsal = internalMutation({
       return { name, slug, user, grants };
     }));
     const event = await db.query("events").withIndex("by_slug", q => q.eq("slug", marker)).unique();
-    if (action === "create") {
+    if (action === "create" || action === "upcoming") {
       if (event || actors.some(a => a.grants.length || a.user._creationTime < Date.now() - 3_600_000) ||
           (await Promise.all([clubSlug, ...actors.map(a => a.slug)].map(slug => findSlugOwner(db, slug)))).some(Boolean)) {
         throw new Error("Use a fresh tracklist fixture.");
@@ -142,11 +142,11 @@ export const tracklistRehearsal = internalMutation({
         await grantProfileOwner(db, { profileId, userId: user._id, now });
         return { label: name, personProfileId: profileId };
       }));
-      const startAt = now - 3_600_000;
-      const endAt = now - 900_000;
+      const startAt = now + (action === "upcoming" ? 3_600_000 : -3_600_000);
+      const endAt = startAt + 2_700_000;
       const times = { startAt, endAt, updatedAt: now, sourceType: "manual" as const, sourceLabel: marker };
       const eventId = await db.insert("events", {
-        ...times, slug: marker, communityProfileId: clubId, communityName: "Tracklist test",
+        ...times, sortAt: startAt, slug: marker, communityProfileId: clubId, communityName: "Tracklist test",
         title: "DJ Studio tracklist test", sortTitle: "dj studio tracklist test", eventStatus: "scheduled",
         publishedAt: now, publicationState: "published",
       });
@@ -154,34 +154,67 @@ export const tracklistRehearsal = internalMutation({
         ...times, eventId, position: 0, roleLabel: "DJ", confidence: 1, clientKey: marker,
         performers, personProfileId: performers[0].personProfileId, displayLabel: "Noa b2b Ellis", reviewState: "confirmed",
       });
+      // Public gig lookup and performer history use the confirmed participant index.
+      for (const { personProfileId } of performers) {
+        await db.insert("eventParticipants", {
+          eventId, personProfileId, eventStartAt: startAt, eventSortAt: startAt, eventEndAt: endAt, eventSortEndAt: endAt,
+          eventPublicationState: "published", eventStatus: "scheduled", roleLabel: "DJ",
+          sourceType: "community", sourceLabel: marker, confirmationState: "confirmed", confirmedAt: now, updatedAt: now,
+        });
+      }
       return { created: true, slug: marker, clubSlug };
     }
 
     // Refuse to sweep edits or recordings. The operator first withdraws each
     // recording as its actual artist, then closes the two browser sessions.
-    if (!event?.communityProfileId || event.sourceLabel !== marker || event.publishedAt !== event.updatedAt) {
+    if (!event?.communityProfileId || event.sourceLabel !== marker || !event.publishedAt ||
+        event.title !== "DJ Studio tracklist test" || event.publicationState !== "published" ||
+        event.eventStatus !== "scheduled" || event.startAt === undefined || event.startAt !== event.sortAt ||
+        event.endAt !== event.startAt + 2_700_000 || Math.abs(event.startAt - event.publishedAt) !== 3_600_000 ||
+        (event.updatedAt !== event.publishedAt && (event.startAt > event.publishedAt || event.updatedAt !== event.publishedAt + 1))) {
       throw new Error("Unrecognized tracklist event.");
     }
     const club = await db.get(event.communityProfileId);
     const slots = await db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(2);
     const [slot] = slots;
-    if (club?.slug !== clubSlug || club.publicSurfacingReason !== marker || club.updatedAt !== event.updatedAt ||
+    const credits = await db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(3);
+    if (club?.slug !== clubSlug || club.publicSurfacingReason !== marker || club.updatedAt !== event.publishedAt ||
         await getActiveProfileOwner(db, club._id) || slots.length !== 1 || slot.sourceLabel !== marker ||
-        slot.updatedAt !== event.updatedAt || slot.performers?.length !== 2) throw new Error("Changed fixture.");
+        slot.updatedAt !== event.updatedAt || slot.performers?.length !== 2 || slot.startAt !== event.startAt ||
+        slot.endAt !== event.endAt || slot.clientKey !== marker || credits.length !== 2 ||
+        credits.some(c => c.sourceLabel !== marker || c.updatedAt !== event.updatedAt || c.confirmationState !== "confirmed" ||
+          c.eventStartAt !== slot.startAt || c.eventEndAt !== slot.endAt)) throw new Error("Changed fixture.");
     const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist", q => q.eq("eventId", event._id)).take(3);
     if (links.length > 2 || links.some(l => l.slotId !== slot._id || l.url !== undefined || l.timelineId !== undefined ||
         !actors.some(a => a.grants[0]?._id === l.ownershipId && a.grants[0].profileId === l.artistId))) {
       throw new Error("Withdraw test recordings first.");
     }
-    for (const [i, { slug, user, grants }] of actors.entries()) {
+    for (const [i, { slug, grants }] of actors.entries()) {
       const [grant] = grants;
       if (grants.length !== 1 || grant.profileId !== slot.performers[i].personProfileId ||
           grant.roleKey !== "owner" || grant.state !== "active") throw new Error("Changed owner.");
       const profile = await db.get(grant.profileId);
-      if (profile?.publicSurfacingReason !== marker || profile.slug !== slug || profile.updatedAt !== event.updatedAt ||
+      if (profile?.publicSurfacingReason !== marker || profile.slug !== slug || profile.updatedAt !== event.publishedAt ||
+          !credits.some(c => c.personProfileId === profile._id) ||
           (await getActiveProfileOwner(db, profile._id))?._id !== grant._id) throw new Error("Changed artist.");
+    }
+    if (action === "finish") {
+      // Replay the same IDs as a finished set without starting a stream or waiting for the clock.
+      if (links.length || event.startAt < event.publishedAt) throw new Error("Expected an untouched upcoming test.");
+      const startAt = event.publishedAt - 3_600_000;
+      const endAt = startAt + 2_700_000;
+      const updatedAt = event.publishedAt + 1;
+      await db.patch(event._id, { startAt, sortAt: startAt, endAt, updatedAt });
+      await db.patch(slot._id, { startAt, endAt, updatedAt });
+      for (const credit of credits) {
+        await db.patch(credit._id, { eventStartAt: startAt, eventSortAt: startAt, eventEndAt: endAt, eventSortEndAt: endAt, updatedAt });
+      }
+      return { finished: true, slug: marker, clubSlug };
+    }
+    for (const credit of credits) await db.delete(credit._id);
+    for (const { user, grants: [grant] } of actors) {
       await db.delete(grant._id);
-      await db.delete(profile._id);
+      await db.delete(grant.profileId);
       await db.delete(user._id);
     }
     for (const link of links) await db.delete(link._id);
