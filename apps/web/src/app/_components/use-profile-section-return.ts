@@ -15,6 +15,7 @@ const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home"
 type SectionVisit = {
   profile: string;
   destination: string;
+  setLink: boolean;
   top: number;
   width: number;
   keyboard: boolean;
@@ -70,11 +71,14 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       if (nav.current?.contains(link) && link.hash === hash && location.hash !== hash) {
         visits.delete((position ?? 0) + 1);
       }
-      if (position === undefined || location.hash !== hash || !link.matches(linkSelector)) return;
+      // A recording visitor may open the set directly without taking the section shortcut.
+      const setLink = link.hasAttribute("data-profile-set");
+      if (position === undefined || (!setLink && (location.hash !== hash || !link.matches(linkSelector)))) return;
 
       const visit = {
         profile: location.href,
         destination: link.href,
+        setLink,
         top: link.getBoundingClientRect().top,
         width: innerWidth,
         keyboard: event.detail === 0,
@@ -101,7 +105,7 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
           }
 
           const link = nav.current?.isConnected
-            ? Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
+            ? Array.from(main.querySelectorAll<HTMLAnchorElement>(visit.setLink ? "a[data-profile-set]" : linkSelector))
               .find((candidate) => candidate.href === visit.destination)
             : undefined;
           // A cached transition can run the previous callback before this profile mounts.
@@ -113,7 +117,9 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
 
           const focused = document.activeElement;
           const needsFocus = focused === document.body || focused?.id === "main-content";
-          if (section === "events" && (needsFocus || focused?.id === headingId)) {
+          if (visit.setLink) {
+            if (visit.keyboard && (needsFocus || focused?.id === "profile-events")) link.focus({ preventScroll: true });
+          } else if (section === "events" && (needsFocus || focused?.id === headingId)) {
             const heading = main.querySelector<HTMLElement>("#" + headingId);
             const headingBounds = heading?.getBoundingClientRect();
             const header = document.querySelector('[aria-label="Primary navigation"]')?.closest("header");

@@ -256,7 +256,9 @@ flowchart LR
   Discovery[Search or community events] --> Event
   Event --> Lineup[Lineup]
   Lineup --> Person[Person profile]
-  Person --> Event
+  Person -->|Recent sets| Set[Exact lineup row]
+  Set --> Lineup
+  Person -->|Listen| Recording[Artist's public recording]
   Event --> Host[Host view]
   Host --> Provider[Twitch or VRCDN copy targets]
   Host --> Event
@@ -287,6 +289,20 @@ old save cannot restore it. Moving the same artists preserves recordings.
 Replacing the billed artists or deleting a slot removes its recordings in the
 lineup transaction. A new profile owner never inherits a previous owner's link.
 See the [public set format](../developers/public-api.md#dj-sets-and-recordings).
+
+Public person pages request `includeRecentSets` on `profiles.getPublicBySlug`.
+They reuse the confirmed participant scan, checking up to eight distinct started
+events. Only completed, confirmed timed rows with a current credit for that
+person and a public community route qualify. Unknown ends fall back to the
+event's runtime window. The query checks the newest 16 eligible rows and
+returns up to four, prioritizing the artist's visible recordings and sorting
+each group newest first. These bounds make the list a preview of recent sets.
+
+The title opens `/<community>/events/<code>#set-<slotId>`. Each credited artist
+in a B2B reaches the same row. **Listen** links only to the profiled artist's
+own public recording, using the same billing and ownership checks as the set.
+After withdrawal the confirmed credit remains, with no listening link. History
+does not read tracklists, media workers or unrelated artists' profiles.
 
 ## Participant associations
 

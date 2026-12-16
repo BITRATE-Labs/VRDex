@@ -48,7 +48,7 @@ const fixtureYearReferenceAt = Date.UTC(2026, 0, 2, 12);
 export async function fetchPublicProfileBySlug(
   slug: string,
   profileType?: PublicProfileType,
-  options: { includeLiveState?: boolean } = {},
+  options: { includeLiveState?: boolean; includeRecentSets?: boolean } = {},
 ) {
   const fixtureProfile =
     profileType === undefined
@@ -76,6 +76,7 @@ export async function fetchPublicProfileBySlug(
       ...(profileType === undefined ? {} : { profileType }),
       now: yearReferenceAt,
       includeShareCard: true,
+      ...(options.includeRecentSets ? { includeRecentSets: true } : {}),
     });
 
     const { publicProfile, shareCard } = profile === null
@@ -479,7 +480,7 @@ async function fetchPublicEntityBySlugUncached(
   | { kind: "live"; entity: PublicEntity | null }
 > {
   const [profileResult, worldResult] = await Promise.all([
-    fetchPublicProfileBySlug(slug),
+    fetchPublicProfileBySlug(slug, undefined, { includeRecentSets: true }),
     fetchPublicWorldBySlug(slug),
   ]);
 
