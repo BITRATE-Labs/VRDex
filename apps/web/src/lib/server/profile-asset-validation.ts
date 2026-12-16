@@ -51,7 +51,7 @@ export type PreparedProfileAsset = {
   display: SafeProfileAsset;
 };
 
-function detectedRasterMimeType(body: Uint8Array): SafeProfileAsset["mimeType"] | null {
+export function detectedRasterMimeType(body: Uint8Array): SafeProfileAsset["mimeType"] | null {
   if (
     body.length >= 8 &&
     body[0] === 0x89 &&

@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
-import { requireClubPermission, resolveBrowserClubAuthority } from "./_clubAccess";
+import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
+import { manager, reservationWindow, selectedPoster } from "./worldDisplayPosters";
 import { getDisplayLineup, getPublishedCommunity } from "./_eventPublic";
 import { dateOnlyEventsEnabled, eventSortEndAt } from "./_eventSchedule";
 import { artworkGrant, print, printCount, slotCount } from "./_worldDisplayModel";
@@ -9,11 +9,24 @@ import { artworkGrant, print, printCount, slotCount } from "./_worldDisplayModel
 type Channel = Doc<"worldDisplayConnections">;
 type Grant = Channel["grants"][number];
 
-async function manager(ctx: QueryCtx, communityProfileId: Id<"profiles">) {
-  const { actor, adminModeActivationId } = await resolveBrowserClubAuthority(ctx, communityProfileId);
-  requireClubPermission(actor, "manage_integrations");
-  if (!actor.subject) throw new Error("Signed-in user required");
-  return { subject: actor.subject, adminModeActivationId };
+type PrintId = NonNullable<Channel["prints"][number]>;
+
+async function updateSelections(ctx: Pick<MutationCtx, "db">, channel: Channel, prints: Channel["prints"]) {
+  const selected = new Set(prints);
+  for (const id of new Set([...channel.prints, ...prints])) {
+    const posterId = id && ctx.db.normalizeId("worldDisplayPosters", id);
+    if (!posterId) continue;
+    if (selected.has(id)) {
+      if (!channel.prints.includes(id))
+        await ctx.db.patch(posterId, { state: "selected", cleanupAt: undefined });
+    } else {
+      // Revoke immediately, but keep the reservation for the full hourly quota.
+      const old = await ctx.db.get(posterId);
+      if (old?.channelId === channel._id) {
+        await ctx.db.patch(posterId, { state: "retired", cleanupAt: Math.max(Date.now(), old._creationTime + reservationWindow) });
+      }
+    }
+  }
 }
 
 async function channels(db: DatabaseReader, display: string) {
@@ -32,8 +45,14 @@ async function publicPoster(db: DatabaseReader, communityProfileId: Id<"profiles
   return { ...grant, eventId: art.eventId, title: event.title, path };
 }
 
-// Only the venue operator can provision channels and authorize a specific
-// version of a poster. No browser action can create or transfer these grants.
+async function resolvePoster(db: DatabaseReader, channel: Channel, id: PrintId, subject?: string) {
+  const posterId = db.normalizeId("worldDisplayPosters", id);
+  if (posterId) return selectedPoster(db, channel, posterId, subject);
+  const grant = channel.grants.find(g => g.artworkId === id);
+  return grant ? publicPoster(db, channel.communityProfileId, grant) : null;
+}
+
+// Provisioning is operator-only. Existing native grants remain valid by digest.
 export const configure = internalMutation({
   args: {
     display: v.string(), name: v.string(), slot: v.number(), code: v.string(),
@@ -69,25 +88,36 @@ export const configure = internalMutation({
       lineups: enabled && (old?.lineups ?? args.initialLineups),
       // Enabling or restoring venue approval cannot opt an existing club in.
       shareOnPages: enabled && mirrorApproved && (old ? old.shareOnPages === true : args.initialPages === true),
-      prints: old ? old.prints.map(id => grants.some(g => g.artworkId === id &&
-        old.grants.some(prior => prior.artworkId === id && prior.sha256 === g.sha256)) ? id : null)
-        : Array<Id<"eventPosterArtwork"> | null>(printCount).fill(null),
+      sharePostersOnPages: enabled && mirrorApproved && old?.sharePostersOnPages === true,
+      prints: old && enabled ? old.prints.map(id => id && (db.normalizeId("worldDisplayPosters", id) ||
+        grants.some(g => g.artworkId === id && old.grants.some(prior =>
+          prior.artworkId === id && prior.sha256 === g.sha256))) ? id : null)
+        : Array<PrintId | null>(printCount).fill(null),
       updatedAt: Date.now(),
     };
-    if (old) await db.replace(old._id, state);
+    if (old) {
+      await updateSelections({ db }, old, state.prints);
+      await db.replace(old._id, state);
+    }
     else await db.insert("worldDisplayConnections", state);
     return { display, slot, version };
   },
 });
 
 async function editorState(db: DatabaseReader, channel: Channel) {
-  const grants = await getPublishedCommunity(db, channel) ? channel.grants : [];
-  const assets = (await Promise.all(grants.map(g => publicPoster(db, channel.communityProfileId, g))))
-    .flatMap(p => p ? [{ id: p.artworkId, title: p.title, url: p.path }] : []);
+  const ids = new Set<PrintId>(channel.grants.map(g => g.artworkId));
+  for (const id of channel.prints) if (id) ids.add(id);
+  const current = await Promise.all([...ids].map(id => resolvePoster(db, channel, id)));
+  const assets = current.flatMap(p => p ? [{
+    id: p.artworkId, title: p.title,
+    url: "path" in p ? p.path : `/api/account/world-displays/posters/${p.artworkId}`,
+  }] : []);
+  const prints = channel.prints.map(id => assets.some(p => p.id === id) ? id : null);
   return {
+    display: channel.display, sharePostersOnPages: channel.sharePostersOnPages === true && prints.some(Boolean),
     id: channel._id, version: channel.version, name: channel.name, code: channel.code,
     lineups: channel.lineups, mirrorApproved: channel.mirrorApproved, shareOnPages: channel.shareOnPages === true, assets,
-    prints: channel.prints.map(id => assets.some(p => p.id === id) ? id : null),
+    prints, unavailable: channel.prints.flatMap((id, i) => id && !prints[i] ? [i] : []),
   };
 }
 
@@ -95,6 +125,8 @@ export const forCommunity = query({
   args: { communityProfileId: v.id("profiles") },
   handler: async (ctx, { communityProfileId }) => {
     await manager(ctx, communityProfileId);
+    // Never offer a blank, saveable layout in place of a temporarily hidden one.
+    if (!await getPublishedCommunity(ctx.db, { communityProfileId })) return [];
     const rows = await ctx.db.query("worldDisplayConnections")
       .withIndex("by_community_enabled", q => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
       .take(16);
@@ -105,7 +137,7 @@ export const forCommunity = query({
 export const save = mutation({
   args: {
     channelId: v.id("worldDisplayConnections"), expectedVersion: v.number(),
-    lineups: v.boolean(), shareOnPages: v.boolean(), prints: v.array(print),
+    lineups: v.boolean(), shareOnPages: v.boolean(), sharePostersOnPages: v.optional(v.boolean()), prints: v.array(print),
   },
   handler: async (ctx, args) => {
     const channel = await ctx.db.get(args.channelId);
@@ -115,16 +147,22 @@ export const save = mutation({
     if (args.shareOnPages && (!args.lineups || !channel.mirrorApproved))
       throw new Error("Pages requires approved public lineups");
     if (args.prints.length !== printCount) throw new Error("Invalid print count");
-    const published = await getPublishedCommunity(ctx.db, channel);
-    if (!published && (args.lineups || args.prints.some(Boolean))) throw new Error("Community unavailable");
+    if (!await getPublishedCommunity(ctx.db, channel)) throw new Error("Community unavailable");
+    const sharePostersOnPages = args.sharePostersOnPages === true;
+    if (sharePostersOnPages && (!channel.mirrorApproved || !args.prints.some(Boolean)))
+      throw new Error("Pages requires selected posters");
     for (const id of new Set(args.prints)) {
-      if (!id) continue;
-      const grant = channel.grants.find(g => g.artworkId === id);
-      if (!grant || !await publicPoster(ctx.db, channel.communityProfileId, grant)) throw new Error("Unavailable poster");
+      if (!id || await resolvePoster(ctx.db, channel, id, actor.subject.tokenIdentifier)) continue;
+      const staged = ctx.db.normalizeId("worldDisplayPosters", id);
+      const record = staged && await ctx.db.get(staged);
+      if (record && record.channelId === channel._id && record.state === "ready" &&
+          record.subject === actor.subject.tokenIdentifier) return { saved: false as const, unavailable: id };
+      throw new Error("Unavailable poster");
     }
+    await updateSelections(ctx, channel, args.prints);
     const version = channel.version + 1;
     const now = Date.now();
-    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, shareOnPages: args.shareOnPages, version, updatedAt: now });
+    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, shareOnPages: args.shareOnPages, sharePostersOnPages, version, updatedAt: now });
     await ctx.db.insert("communityActionLog", {
       communityProfileId: channel.communityProfileId, actorSubject: actor.subject,
       action: "world_display_updated", createdAt: now,
@@ -169,7 +207,7 @@ export const publicSlots = query({
   args: { display: v.string(), mirror: v.boolean() },
   handler: async ({ db }, { display, mirror }) => {
     const rows = await channels(db, display);
-    return rows.length ? rows.filter(row => row.enabled && (!mirror || (row.mirrorApproved && row.shareOnPages))).map(row => row.slot) : null;
+    return rows.length ? rows.filter(row => row.enabled && (!mirror || (row.mirrorApproved && (row.shareOnPages || row.sharePostersOnPages)))).map(row => row.slot) : null;
   },
 });
 
@@ -182,20 +220,19 @@ export const publicChannel = query({
   handler: async ({ db }, { display, slot, mirror, part, scheduleMinute }) => {
     const row = await db.query("worldDisplayConnections")
       .withIndex("by_display_slot", q => q.eq("display", display).eq("slot", slot)).unique();
-    if (!row?.enabled || (mirror && (!row.mirrorApproved || !row.shareOnPages))) return null;
+    if (!row?.enabled || (mirror && (!row.mirrorApproved || (!row.shareOnPages && !row.sharePostersOnPages)))) return null;
     const club = await getPublishedCommunity(db, row);
     if (!club) return null;
-    const events = row.lineups && part !== "artwork" ? await publicPrograms(db, club._id, scheduleMinute) : [];
-    // Mirror rights for artwork are intentionally separate. None are granted.
+    const events = row.lineups && (!mirror || row.shareOnPages) && part !== "artwork" ? await publicPrograms(db, club._id, scheduleMinute) : [];
+    const mirrorArt = row.mirrorApproved && row.sharePostersOnPages === true;
     const prints = await Promise.all(row.prints.map(async id => {
-      if (!id || mirror || part === "lineup") return null;
-      const grant = row.grants.find(g => g.artworkId === id);
-      if (!grant) return null;
-      const poster = await publicPoster(db, club._id, grant);
+      if (!id || (mirror && !mirrorArt) || part === "lineup") return null;
+      const poster = await resolvePoster(db, row, id);
       if (!poster) return null;
-      return { ...grant, eventId: poster.eventId };
+      const { artworkId, eventId, sha256, width, height } = poster;
+      return { artworkId, eventId, sha256, width, height };
     }));
     if (!events.length && !prints.some(Boolean)) return null;
-    return { code: row.code, name: club.displayName, slot, communitySlug: club.slug, events, prints };
+    return { code: row.code, name: club.displayName, slot, communitySlug: club.slug, events, prints, ...(mirror && mirrorArt ? { mirrorArt: true as const } : {}) };
   },
 });

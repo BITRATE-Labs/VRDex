@@ -1,139 +1,238 @@
 "use client";
+
 import Image from "next/image";
 import { useState } from "react";
-import { Check, ImageIcon, MonitorPlay, X } from "lucide-react";
+import { ArrowLeftRight, Check, ExternalLink, ImageOff, MonitorPlay, Plus, Star } from "lucide-react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { CheckboxField, Select } from "@/components/ui/field";
+import { CheckboxField } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/cn";
+import { PosterPicker, type Asset, type Channel, type EventChoice } from "./world-display-picker";
 
-type Channel = FunctionReturnType<typeof api.worldDisplays.forCommunity>[number];
 type Save = (input: FunctionArgs<typeof api.worldDisplays.save>) =>
   Promise<FunctionReturnType<typeof api.worldDisplays.save>>;
-type Draft = Pick<Channel, "version" | "prints" | "lineups" | "shareOnPages">;
+type Draft = Pick<Channel, "version" | "lineups" | "shareOnPages"> & {
+  pagesPrints: Channel["prints"] | null;
+  changes: Map<number, Channel["prints"][number]>;
+};
+type Props = { onSave: Save; sampleEvents?: EventChoice[] };
+const label = (i: number) => i === 0 ? "Featured poster" : "Print " + i;
 
-function ChannelEditor({ channel, onSave }: { channel: Channel; onSave: Save }) {
+// Facing each wall, left to right. The numbers are the original receiver
+// positions, independent of the order in which we show them in the editor.
+const orbit = [
+  { wall: "Front wall", positions: [2, 0], span: "@[34rem]:col-span-3", columns: "grid-cols-[1fr_1.4fr]" },
+  { wall: "Right wall", positions: [3, 6, 12], span: "@[34rem]:col-span-5", columns: "grid-cols-3" },
+  { wall: "Back wall", positions: [1, 10, 5, 8, 4, 7], span: "@[34rem]:col-span-6", columns: "grid-cols-3 @[34rem]:grid-cols-6" },
+  { wall: "Left wall", positions: [9, 11], span: "@[34rem]:col-span-2", columns: "grid-cols-2" },
+];
+const generic = [
+  { wall: "Featured poster", positions: [0], span: "@[34rem]:col-span-2", columns: "grid-cols-1" },
+  { wall: "Gallery", positions: Array.from({ length: 12 }, (_, i) => i + 1),
+    span: "@[34rem]:col-span-6", columns: "grid-cols-3 @[34rem]:grid-cols-6" },
+];
+
+function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Channel }) {
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [selection, setSelection] = useState(0);
-  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed" | "conflict">("idle");
+  const [pending, setPending] = useState<Asset[]>([]);
+  const [sharingReset, setSharingReset] = useState(false);
+  const [picker, setPicker] = useState<{ index: number; wall: string; version: number } | null>(null);
+  const [move, setMoving] = useState<{ index: number; version: number } | null>(null);
+  const moving = move?.index ?? null;
+  const [dragging, setDragging] = useState<{ index: number; version: number; id: Asset["id"] } | null>(null);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "pagesChanged" | "failed" | "unavailable" | "conflict">("idle");
   const current = draft ?? channel;
+  // Keep the last approved set through temporary gaps in the draft. Rechecking
+  // Posters approves only the images visible at that point.
+  const pagesPrints = draft ? draft.pagesPrints : channel.sharePostersOnPages ? channel.prints : null;
   const saving = status === "saving";
-  const stale = !saving && ((draft && draft.version !== channel.version) || status === "conflict");
-  const label = (i: number) => i === 0 ? "Featured poster" : "Print " + i;
-  const selected = current.prints[selection];
-  const selectedAsset = channel.assets.find(a => a.id === selected);
-  const hasArt = channel.assets.length > 0 || current.prints.some(Boolean);
-  function edit(patch: Partial<Omit<Draft, "version">>) {
+  const stale = !saving && ((draft && draft.version !== channel.version) ||
+    (picker && picker.version !== channel.version) || (move && move.version !== channel.version) || status === "conflict");
+  const assets = [...channel.assets, ...pending.filter(p => !channel.assets.some(a => a.id === p.id))];
+  // Untouched positions follow the live source, including a withdrawal or
+  // restoration during an edit. An explicit clear is different from no edit.
+  const changes = draft?.changes ?? new Map<number, Channel["prints"][number]>();
+  const positions = channel.prints.map((id, i) => changes.has(i) ? changes.get(i)! : id);
+  const assetAt = (i: number) => assets.find(a => a.id === positions[i]);
+  const unavailableAt = (i: number) => (!changes.has(i) && channel.unavailable?.includes(i)) ||
+    (Boolean(positions[i]) && !assetAt(i));
+  const visiblePrints = positions.map((id, i) => assetAt(i) ? id : null);
+  const count = visiblePrints.filter(Boolean).length;
+  const sharePostersOnPages = pagesPrints !== null && count > 0 &&
+    visiblePrints.every(id => !id || pagesPrints.includes(id));
+
+  function edit(patch: Partial<Draft>) {
     setStatus("idle");
-    setDraft({ version: current.version, lineups: current.lineups, prints: current.prints, shareOnPages: current.shareOnPages, ...patch });
+    setDraft({ version: current.version, lineups: current.lineups, changes,
+      shareOnPages: current.shareOnPages, pagesPrints, ...patch });
   }
-  function assign(value: string) {
-    const id = channel.assets.find(a => a.id === value)?.id ?? null;
-    edit({ prints: current.prints.map((p, i) => i === selection ? id : p) });
+
+  function assign(asset: Asset | null) {
+    if (!picker || stale) return;
+    const id = asset?.id ?? null;
+    if (asset && !assets.some(a => a.id === id)) setPending([...pending, asset]);
+    const added = id && pagesPrints && !pagesPrints.includes(id);
+    if (added) setSharingReset(true);
+    edit({ changes: new Map(changes).set(picker.index, id), pagesPrints: added ? null : pagesPrints });
+    setPicker(null);
   }
+
+  function swap(from: number, to: number) {
+    setMoving(null);
+    setDragging(null);
+    if (from === to || stale || saving || !assetAt(from)) return;
+    edit({ changes: new Map(changes).set(from, positions[to]).set(to, positions[from]) });
+  }
+
   function reset() {
     setDraft(null);
+    setMoving(null);
+    setDragging(null);
+    setPicker(null);
+    setPending([]);
+    setSharingReset(false);
     setStatus("idle");
   }
+
   async function save() {
     if (!draft || stale || saving) return;
     setStatus("saving");
     try {
-      const result = await onSave({ channelId: channel.id, expectedVersion: draft.version, prints: draft.prints, lineups: draft.lineups, shareOnPages: draft.shareOnPages });
+      const { version, lineups, shareOnPages } = draft;
+      const pagesChanged = channel.shareOnPages !== shareOnPages || channel.sharePostersOnPages !== sharePostersOnPages ||
+        (sharePostersOnPages && visiblePrints.some((id, i) => id !== channel.prints[i]));
+      const result = await onSave({ channelId: channel.id, expectedVersion: version, lineups, shareOnPages,
+        prints: visiblePrints, sharePostersOnPages });
       if (result.saved) {
-        setDraft(null);
-        setStatus("saved");
+        reset();
+        setStatus(pagesChanged && channel.display === "orbit-spawn" && window.location.origin === "https://vrdex.net"
+          ? "pagesChanged" : "saved");
+      } else if ("unavailable" in result && result.unavailable) {
+        setPending(items => items.filter(asset => asset.id !== result.unavailable));
+        setStatus("unavailable");
       } else setStatus("conflict");
     } catch {
       setStatus("failed");
     }
   }
-  function tile(i: number) {
-    const asset = channel.assets.find(a => a.id === current.prints[i]);
+
+  function tile(i: number, wall: string) {
+    const asset = assetAt(i);
+    const missing = unavailableAt(i);
+    const action = moving === null ? label(i) + ", " + (asset?.title ?? (missing ? "Unavailable" : "Empty"))
+      : i === moving ? "Cancel move" : asset ? `Swap ${label(moving)} with ${label(i)}` : `Move ${label(moving)} to ${label(i)}`;
     return (
-      <button key={i} type="button" aria-pressed={selection === i}
-        aria-label={label(i) + (asset ? ", " + asset.title : ", Empty")}
-        onClick={() => setSelection(i)}
-        className={cn("relative flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-control border text-sm text-muted hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-          i === 0 ? "min-h-[160px]" : "aspect-[4/5]",
-          selection === i ? "border-accent bg-accent-muted text-foreground" : "border-border bg-surface-strong")}>
-        {asset ? <Image src={asset.url} alt="" fill unoptimized className="object-contain" /> :
-          i === 0 ? <ImageIcon size={24} aria-hidden /> : i}
+      <button key={i} type="button" aria-label={action} title={missing ? "Poster unavailable" : undefined}
+        onClick={() => moving !== null ? swap(moving, i) : setPicker({ index: i, wall, version: channel.version })}
+        draggable={!!asset && moving === null && !stale && !saving}
+        onDragStart={event => {
+          if (!asset || stale || saving) { event.preventDefault(); return; }
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", label(i));
+          setDragging({ index: i, version: channel.version, id: asset.id });
+        }}
+        onDragEnd={() => setDragging(null)}
+        onDragOver={event => { if (dragging !== null) event.preventDefault(); }}
+        onDrop={event => {
+          if (!dragging) return;
+          event.preventDefault();
+          if (channel.version !== dragging.version || assetAt(dragging.index)?.id !== dragging.id) {
+            setDragging(null);
+            setStatus("conflict");
+            return;
+          }
+          swap(dragging.index, i);
+        }}
+        className={cn("group flex min-h-[44px] @max-[15.5rem]:flex-row @max-[15.5rem]:gap-2 min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-control text-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+          (moving === i || dragging?.index === i) && "text-accent")}>
+        <span className={cn("relative flex min-h-[76px] w-full flex-1 @max-[15.5rem]:h-[80px] @max-[15.5rem]:flex-[0_0_64px] items-center justify-center overflow-hidden rounded-control border bg-surface-strong transition-colors group-hover:border-accent group-hover:bg-accent-muted",
+          !asset && "border-dashed", moving === i || dragging?.index === i ? "border-accent bg-accent-muted" : "border-border-strong")}>
+          {asset ? <Image alt="" unoptimized draggable={false} fill className="object-contain" src={asset.url} />
+            : missing ? <ImageOff size={22} aria-hidden /> : <Plus size={22} aria-hidden />}
+        </span>
+        <span className="flex min-w-0 max-w-full items-center gap-1 text-center @max-[15.5rem]:text-left">
+          {i === 0 && <Star className="shrink-0 text-accent @max-[15.5rem]:hidden" size={14} aria-hidden />}
+          <span className="min-w-0">{i === 0 ? "Featured" : label(i)}</span>
+        </span>
       </button>
     );
   }
   return (
-    <Card className="grid min-w-0 grid-cols-1 gap-5 px-[min(1rem,16px)] sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex min-w-0 items-center gap-2 text-xl font-semibold">
-          <MonitorPlay className="shrink-0 text-muted" size={20} aria-hidden />
-          <span className="break-words">{channel.name}</span>
-        </h3>
-        <code className="text-sm text-muted">{channel.code}</code>
-      </div>
-      <fieldset className="grid min-w-0 grid-cols-1 gap-5" disabled={saving || Boolean(stale)}>
-        <div className="flex flex-wrap gap-2 [&_input]:shrink-0">
+    <Card data-ph-no-capture className="ph-no-capture grid min-w-0 grid-cols-1 gap-5 px-[min(1rem,16px)] sm:px-6">
+      <fieldset className="@container grid min-w-0 grid-cols-1 gap-4 [&_input]:shrink-0" disabled={saving || Boolean(stale)}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+          <h3 className="flex min-w-0 flex-wrap items-center gap-2 text-xl font-semibold">
+            <MonitorPlay className="shrink-0 text-muted" size={20} aria-hidden />
+            <span className="min-w-0">{channel.name}</span>
+            <code className="text-sm font-normal text-muted">{channel.code}</code>
+          </h3>
           <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]" checked={current.lineups}
             onChange={e => edit({ lineups: e.target.checked, shareOnPages: false })}>
             Public lineups
           </CheckboxField>
-          {channel.mirrorApproved ? (
-            <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]" checked={current.shareOnPages}
-              disabled={!current.lineups} aria-label="Share public lineups on GitHub Pages"
-              onChange={e => edit({ shareOnPages: e.target.checked })}>
-              GitHub Pages
-            </CheckboxField>
-          ) : null}
         </div>
-        {hasArt ? <>
-          <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]">
-            <div className="grid min-w-0 grid-rows-[auto_1fr] gap-2">
-              <p className="text-sm font-medium">Featured poster</p>
-              {tile(0)}
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <p className="text-sm font-medium">Gallery</p>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,64px),1fr))] gap-2 sm:grid-cols-6">
-                {current.prints.slice(1).map((_, i) => tile(i + 1))}
+        <h4 className="text-lg font-semibold">Public posters <span className="text-sm font-normal text-muted">{count} / 13</span></h4>
+        {moving !== null ? <div className="flex flex-wrap items-center gap-2 text-accent">
+          <ArrowLeftRight size={16} aria-hidden /><span role="status">Move {label(moving)}</span>
+          <Button type="button" className="ml-auto min-h-11" onClick={() => setMoving(null)}>Cancel</Button>
+        </div> : null}
+        <div className="grid min-w-0 grid-cols-1 gap-5 @[34rem]:grid-cols-8 @[34rem]:gap-x-6">
+          {(channel.display === "orbit-spawn" ? orbit : generic).map(({ wall, positions, span, columns }) =>
+            <div role="group" aria-label={wall} key={wall} className={cn("grid min-w-0 grid-cols-1 grid-rows-[auto_1fr] gap-2", span)}>
+              <h5 className="font-semibold">{wall}</h5>
+              <div className={cn("grid min-w-0 auto-rows-[minmax(138px,auto)] gap-2 @[34rem]:auto-rows-[minmax(clamp(132px,21cqw,210px),auto)] @max-[15.5rem]:grid-cols-1 @max-[15.5rem]:auto-rows-auto", columns)}>
+                {positions.map(i => tile(i, wall))}
               </div>
-            </div>
+            </div>)}
+        </div>
+        {channel.mirrorApproved && (
+          <div role="group" aria-label="GitHub Pages" className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            <h4 className="mr-auto w-full font-semibold @[30rem]:w-auto">GitHub Pages</h4>
+            <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]"
+            checked={current.shareOnPages} disabled={!current.lineups} aria-label="Share public lineups on GitHub Pages"
+            onChange={e => edit({ shareOnPages: e.target.checked })}>Lineups</CheckboxField>
+            <CheckboxField className="min-h-11 max-w-full px-[min(0.75rem,12px)]"
+            checked={sharePostersOnPages} disabled={!count} aria-label="Share posters on GitHub Pages"
+            onChange={e => { setSharingReset(false); edit({ pagesPrints: e.target.checked ? visiblePrints : null }); }}>Posters</CheckboxField>
+            {(sharingReset || (pagesPrints && !sharePostersOnPages)) && count > 0 && !stale &&
+              <Notice className="w-full" variant="warning" role="status">GitHub Pages · All posters off</Notice>}
           </div>
-          <div className="flex min-w-0 flex-wrap items-end gap-2">
-            <label className="grid min-w-0 flex-[1_1_11rem] grid-cols-1 gap-1 text-sm font-medium">
-              {label(selection)}
-              <Select className="min-h-11 w-full min-w-0 pl-[min(0.875rem,14px)] pr-10" value={selectedAsset?.id ?? ""} onChange={e => assign(e.target.value)}>
-                <option value="">Empty</option>
-                {channel.assets.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
-              </Select>
-            </label>
-            {selected ? <Button className="min-h-11 min-w-11" type="button" aria-label={"Clear " + label(selection)} onClick={() => assign("")}>
-              <X aria-hidden size={18} />
-            </Button> : null}
-          </div>
-        </> : <p className="text-sm text-muted">Posters · 0</p>}
+        )}
       </fieldset>
       {stale ? <Notice variant="warning" role="alert">Display changed</Notice> : null}
+      {status === "unavailable" ? <Notice variant="warning" role="alert">Poster unavailable</Notice> : null}
       {status === "failed" ? <Notice variant="error" role="alert">Try again.</Notice> : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button className="min-h-11 min-w-0" type="button" variant="primary" disabled={!draft || saving || Boolean(stale)} onClick={save}>
+      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <Button className="min-h-11 min-w-0" type="button" variant="primary" disabled={!draft || saving || Boolean(stale) || moving !== null} onClick={save}>
           {saving ? "Saving…" : "Save display"}
         </Button>
-        {draft ? <Button className="min-h-11 min-w-0" type="button" disabled={saving} onClick={reset}>{stale ? "Reload" : "Cancel"}</Button> : null}
-        {status === "saved" ? <span role="status" className="flex items-center gap-1 text-sm"><Check size={16} aria-hidden /> Saved</span> : null}
+        {(draft || stale) && (moving === null || stale) ? <Button className="min-h-11 min-w-0" type="button" disabled={saving} onClick={reset}>{stale ? "Reload" : "Cancel"}</Button> : null}
+        {(status === "saved" || status === "pagesChanged") &&
+          <span role="status" className="flex items-center gap-1 text-sm"><Check size={16} aria-hidden /> Saved</span>}
+        {status === "pagesChanged" &&
+          <a className="inline-flex min-h-11 min-w-0 items-center gap-1 text-sm underline underline-offset-4 hover:text-accent"
+             href="https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml" rel="noreferrer" target="_blank"
+             aria-label="GitHub Pages publishing history (opens in a new tab)">
+            Pages status <ExternalLink className="shrink-0" size={15} aria-hidden />
+          </a>}
       </div>
+      {picker && !stale && <PosterPicker title={picker.wall + " · " + label(picker.index)} assets={assets}
+        channel={channel} selected={assetAt(picker.index)} unavailable={unavailableAt(picker.index)} sampleEvents={sampleEvents} assign={assign}
+        close={() => setPicker(null)} move={() => { setMoving(picker); setPicker(null); }} />}
     </Card>
   );
 }
 
-export function WorldDisplays({ channels, onSave }: { channels: Channel[]; onSave: Save }) {
+export function WorldDisplays({ channels, ...props }: Props & { channels: Channel[] }) {
   if (!channels.length) return null;
   return (
     <section aria-labelledby="world-displays" className="grid min-w-0 grid-cols-1 gap-4 [overflow-wrap:anywhere]">
       <h2 id="world-displays" className="text-2xl font-semibold">World displays</h2>
-      {channels.map(channel => <ChannelEditor key={channel.id} channel={channel} onSave={onSave} />)}
+      {channels.map(channel => channel.display ? <ChannelEditor key={channel.id} channel={channel} {...props} />
+        : <span role="status" key={channel.id}>Loading…</span>)}
     </section>
   );
 }
