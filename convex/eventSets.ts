@@ -44,6 +44,20 @@ export const getPublic = query({
   },
 });
 
+// Only watchable event pages need this subscription. Keep broadcast heartbeats
+// separate from recordings, artist ownership and the public playback links.
+export const publicOnAir = query({
+  args: { slug: v.string() },
+  handler: async ({ db }, { slug }) => {
+    const source = await findEventSets(db, slug);
+    if (!source) return null;
+    const onAir = await observedPublicSet(db, source.event, source.rows, Date.now());
+    if (!onAir) return null;
+    const { setId, observedAt, expiresAt } = onAir;
+    return { eventId: source.event._id, setId, observedAt, expiresAt };
+  },
+});
+
 // One subscription per event. Do not subscribe ordinary page visits to broadcast heartbeats.
 export const forLineup = query({
   args: { slug: v.string() },

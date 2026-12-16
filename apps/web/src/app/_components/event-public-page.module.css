@@ -168,11 +168,11 @@
   border-radius: var(--radius-control);
 }
 
-.lineup li[aria-current="time"] {
+.lineup li[aria-current] {
   position: relative;
 }
 
-.lineup li[aria-current="time"]::before {
+.lineup li[aria-current]::before {
   content: "";
   position: absolute;
   inset-block: 0.75rem;
