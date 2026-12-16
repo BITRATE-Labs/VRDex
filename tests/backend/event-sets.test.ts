@@ -109,9 +109,28 @@ test("unpublished, cancelled, discarded and moderated events disclose no sets", 
   }
 });
 
+test("the lineup subscription returns only public identity and the server's evidence window", async () => {
+  const f = await fixture();
+  const current = () => f.t.query(api.eventSets.publicOnAir, { slug });
+  assert.equal(await f.t.query(api.eventSets.publicOnAir, { slug: "wrong" }), null);
+  assert.deepEqual(await current(), {
+    eventId: f.eventId, setId: f.duoId, observedAt: f.now - 1_000, expiresAt: f.now + 14_000,
+  });
+  await f.t.run(({ db }) => db.patch(f.sessionId, { outputHealthObservedAt: f.now - 15_000 }));
+  assert.equal(await current(), null);
+  await f.t.run(({ db }) => db.patch(f.sessionId, { outputHealthObservedAt: f.now }));
+  await f.t.run(({ db }) => db.patch(f.eventId, { watchMode: "performer_sequence" }));
+  assert.equal(await current(), null);
+  await f.t.run(({ db }) => db.patch(f.eventId, { watchMode: "event_stream" }));
+  assert.equal((await current())?.setId, f.duoId);
+  await f.t.run(({ db }) => db.patch(f.club.id, { publicSurfacingState: "opted_out" }));
+  assert.equal(await current(), null);
+});
+
 test("a prepared next feed needs a new rendered frame before its set can replace the B2B", async () => {
   const { coherentEvidence, writeControlObservation } = await import("../../convex/_eventBroadcastControl");
   const f = await fixture();
+  const current = () => f.t.query(api.eventSets.publicOnAir, { slug });
   const next = await f.t.run(async ({ db }) => {
     await db.patch(f.sessionId, { committedIntent: { kind: "automatic" }, intentSequence: 1 });
     const sourceId = await db.insert("eventMediaSources", {
@@ -124,6 +143,7 @@ test("a prepared next feed needs a new rendered frame before its set can replace
     assert.equal(await coherentEvidence(db, session, { ...ready, outputMs: session.observedOutputMs }), false);
     return ready;
   });
+  assert.equal((await current())?.setId, f.duoId);
   assert.equal((await f.list())?.onAir?.setId, f.duoId);
   await f.t.run(async ({ db }) => {
     const session = (await db.get(f.sessionId))!;
@@ -134,6 +154,7 @@ test("a prepared next feed needs a new rendered frame before its set can replace
   const after = PublicEventSetsSchema.parse(await f.list());
   const billed = after.sets.find(set => set.id === after.onAir?.setId);
   assert.equal(billed?.id, f.soloId);
+  assert.equal((await current())?.setId, f.soloId);
   assert.deepEqual(billed.artists.map(artist => artist.profile?.id), [f.solo.id]);
   assert.ok(!JSON.stringify(after).includes("next_fixture"));
   await f.t.run(async ({ db }) => {
@@ -142,6 +163,7 @@ test("a prepared next feed needs a new rendered frame before its set can replace
     assert.ok(await coherentEvidence(db, session, slate));
     await writeControlObservation(db, session, slate);
   });
+  assert.equal(await current(), null);
   assert.equal((await f.list())?.onAir, undefined);
 });
 

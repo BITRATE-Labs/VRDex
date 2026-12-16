@@ -39,6 +39,78 @@ for (const timeZone of ["UTC", "America/Los_Angeles"]) test.describe(`standalone
 });
 
 
+test("public lineup follows the observed set through handoff, expiry and disconnect @flow @fixture", async ({ page }, info) => {
+  const startAt = Date.UTC(2029, 4, 20, 20);
+  const hour = 3_600_000;
+  const now = startAt + hour + 120_000;
+  const lineup = ["Noa b2b Ellis", "Lumen", "Nova", "River", "Echo"].map((displayLabel, position) => ({
+    key: "slot-" + position, position, displayLabel, roleLabel: "DJ", startAt: startAt + position * hour,
+    endAt: startAt + (position + 1) * hour, authoredEndAt: startAt + (position + 1) * hour,
+    performers: position === 0 ? [{ label: "Noa", personSlug: "noa" }, { label: "Ellis", personSlug: "ellis" }]
+      : [{ label: displayLabel, personSlug: displayLabel.toLowerCase() }],
+  }));
+  await page.clock.install({ time: now - 60_000 });
+  await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
+    id: "night", slug: "night", title: "Harbor Sessions", startAt, endAt: startAt + 5 * hour,
+    status: "scheduled", watchSurfaceEnabled: true, watchMode: "event_stream",
+    source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [], lineup,
+  });
+  await page.goto("/playwright/event-lineup");
+  const current = page.locator("[data-lineup-row][aria-current]");
+  const summary = page.getByRole("status").filter({ hasText: /On air|Scheduled now/ });
+  const scheduled = async () => {
+    await expect(page.getByText("On air", { exact: true })).toHaveCount(0);
+    await expect(current).toHaveAttribute("aria-current", "time");
+    await expect(current).toContainText("Lumen");
+    await expect(summary).toContainText("Scheduled now");
+    await expect(summary.locator("time")).toHaveCount(2);
+  };
+  const signal = (detail: object) => page.evaluate(update => {
+    window.dispatchEvent(new CustomEvent("event-lineup-fixture-signal", { detail: update }));
+  }, detail);
+  await expect(page.locator("#event-lineup")).toBeVisible({ timeout: 20_000 });
+  await scheduled();
+  await page.clock.pauseAt(now);
+  const duo = { eventId: "night", setId: "slot-0", observedAt: now - 1_000, expiresAt: now + 6_000 };
+  await signal({ observation: duo });
+  await expect(current).toHaveAttribute("aria-current", "true");
+  await expect(current).toContainText("On air");
+  await expect(current.getByRole("link")).toHaveCount(2);
+  for (const name of ["Noa", "Ellis"]) {
+    const credit = current.getByRole("link", { name, exact: true });
+    await expect(credit).toHaveAttribute("href", "/" + name.toLowerCase());
+    await expect(credit).toHaveAccessibleDescription(/^On air DJ /);
+  }
+  await expect(summary).toContainText("Noa b2b Ellis");
+  await expect(summary.locator("time")).toHaveCount(0);
+  await expect(page.getByText("Scheduled now", { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("observed-lineup.png"), fullPage: true });
+
+  // A newer observation replaces the old deadline. A set may also start early.
+  await page.clock.runFor(5_000);
+  const next = { ...duo, setId: "slot-2", observedAt: now + 4_000, expiresAt: now + 12_000 };
+  await signal({ observation: next });
+  await expect(current).toContainText("Nova");
+  await page.clock.runFor(6_999);
+  await expect(current).toContainText("Nova");
+  await page.clock.runFor(1);
+  await scheduled();
+  const fresh = { ...duo, observedAt: now + 11_000, expiresAt: now + 26_000 };
+  await signal({ observation: fresh });
+  await expect(current).toContainText("On air");
+  await signal({ connected: false });
+  await scheduled();
+  await signal({ connected: true });
+  await scheduled();
+  for (const observation of [null, "error", duo, { ...fresh, eventId: "elsewhere" }, { ...fresh, setId: "removed" }]) {
+    await signal({ observation: fresh });
+    await expect(current).toContainText("On air");
+    await signal({ observation });
+    await scheduled();
+  }
+});
+
 test("public lineup follows the unique authored set window while open @flow @fixture", async ({ page }) => {
   const startAt = Date.UTC(2029, 4, 20, 22);
   const lineup = [

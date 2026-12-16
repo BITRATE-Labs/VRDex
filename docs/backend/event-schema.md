@@ -991,9 +991,17 @@ The viewer's local set time appears before the billing on every timed row.
 Distinct roles stay visible. If all DJ rows have times, repeated DJ labels remain
 available to screen readers.
 
-Only a single active, explicitly timed set gets the `Scheduled now` cue. Lineups
-with more than four rows also summarize it above the list. The cue follows the
-published schedule independently of the broadcast source.
+During the event stream's watch window, the public lineup uses
+`eventSets.publicOnAir` to mark the observed set `On air`. It matches the event
+ID and timed slot key, so a shared set keeps both credits and a pending switch
+leaves the observed performer in place. The [same checks as the public sets
+API](../developers/public-api.md#dj-sets-and-recordings) apply. The mark clears
+on withdrawal, on a failed read or disconnect, or at the server's expiry, even
+if no further update arrives.
+
+Without a current observation, only a single active set with an explicit start
+and end gets the `Scheduled now` cue. Lineups with more than four rows summarize
+the highlighted set above the list. Row times always show the published schedule.
 
 ## Performer streams and roster links
 
