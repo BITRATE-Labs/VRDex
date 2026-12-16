@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, planFlowRuns, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
@@ -109,8 +109,9 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
   needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
-  const artifacts = full.jobs.map(name => ({ name, expired: false }));
+  const flowPlan = planFlowRuns(full);
+  needs["browser-job-plan"] = { result: "success", outputs: { "flow-plan": JSON.stringify(flowPlan), jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
+  const artifacts = [...full.jobs, ...flowPlan.parts.map(part => part.artifact)].map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["visual-selection"].outputs.flowPattern = "only-one-test";
   assert.match(evaluateVerification({ needs, artifacts }).errors.join(" "), /selection/i);
@@ -141,8 +142,9 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
   needs["verify-script-contracts"].outputs = { "broad-scripts-result": coverage.scripts ? "success" : "skipped", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
-  const artifacts = coverage.jobs.map(name => ({ name, expired: false }));
+  const flowPlan = planFlowRuns(coverage);
+  needs["browser-job-plan"] = { result: "success", outputs: { "flow-plan": JSON.stringify(flowPlan), jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
+  const artifacts = [...coverage.jobs, ...flowPlan.parts.map(part => part.artifact)].map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["playwright-data-flow"].result = "skipped";
   assert.match(evaluateVerification({ needs, artifacts }).errors.join(" "), /playwright-data-flow/);
@@ -250,7 +252,7 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
     ["apps/web/e2e/public-routes.visual.spec.ts", ["ci:visuals"]],
   ]) {
     const coverage = select([file], labels);
-    assert.deepEqual(coverage.narrowable, [], file);
+    assert.deepEqual(coverage.narrowable.filter(group => Object.hasOwn(SELECTOR_GROUPS, group)), [], file);
     assert.deepEqual(selectBrowserJobs(coverage, skips), coverage.jobs, file);
   }
 
@@ -295,12 +297,74 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   }
   for (const protectedPlan of [
     select(["docs/readme.md"], ["ci:full"]),
-    select(["convex/schema.ts"]),
-    select(["apps/web/src/lib/timeline/geometry.ts", "infra/terraform/example/notes.md"]),
+    select(["apps/web/playwright.config.mjs"]),
+    select(["apps/web/e2e/shared-fixture.ts"]),
+    select(["pnpm-lock.yaml"]),
+    select([]),
     select(["apps/web/src/lib/timeline/geometry.ts"]),
   ]) {
     assert.deepEqual(selectFlowSpecs(protectedPlan, all), { pattern: protectedPlan.flowPattern, skipped: [] });
   }
+});
+
+const skipEveryFlow = "," + Object.keys(FLOW_AREA_SPECS).join(",") + ",";
+
+test("broad product edits retain direct coverage and allow unrelated flow areas to skip", () => {
+  const scenarios = [
+    {
+      paths: ["apps/web/e2e/event-lineup.flow.spec.ts", "apps/web/src/app/_components/lineup-billing.tsx"],
+      keep: ["event-lineup.flow.spec.ts", "event-intake-source.flow.spec.ts"],
+      skip: "homepage-search.flow.spec.ts",
+    },
+    {
+      paths: ["apps/web/e2e/world-displays.flow.spec.ts", "convex/schema.ts", "apps/web/src/app/account/communities/[slug]/world-displays.tsx"],
+      keep: ["world-displays.flow.spec.ts", "club-analytics.flow.spec.ts"],
+      skip: "home-discovery.flow.spec.ts",
+    },
+    {
+      paths: ["apps/web/src/lib/timeline/geometry.ts", "infra/terraform/example/notes.md"],
+      keep: ["home-timeline.flow.spec.ts", "homepage-search.flow.spec.ts"],
+      skip: "event-intake-source.flow.spec.ts",
+    },
+    {
+      paths: ["convex/profileClaims.ts", "apps/web/src/app/_components/profile-role-editor.tsx"],
+      keep: ["profile-submission.flow.spec.ts", "public-media-details.flow.spec.ts"],
+      skip: "home-timeline.flow.spec.ts",
+    },
+  ];
+  for (const { paths, keep, skip } of scenarios) {
+    const coverage = select(paths, ["ci:visuals"]);
+    assert.equal(coverage.flowPattern, ".*");
+    assert.deepEqual(selectBrowserJobs(coverage, ",storybook,public-preview,public-smoke,"), coverage.jobs);
+    assert.deepEqual(selectFlowSpecs(coverage, ""), { pattern: ".*", skipped: [] });
+    const plan = selectFlowSpecs(coverage, skipEveryFlow);
+    assert.ok(plan.skipped.includes(skip), paths.join(", "));
+    for (const name of keep) assert.match("/e2e/" + name, new RegExp(plan.pattern));
+    assert.equal(coverage.media, true);
+    assert.equal(coverage.claimAuth, true);
+    assert.deepEqual(selectFlowSpecs(select(paths, ["ci:full"]), skipEveryFlow).skipped, []);
+  }
+});
+
+test("an edited flow spec cannot be waived, including when shared across areas", () => {
+  for (const spec of new Set(Object.values(FLOW_AREA_SPECS).flat())) {
+    const coverage = select(["apps/web/e2e/" + spec, "convex/other.ts"]);
+    assert.match("/e2e/" + spec, new RegExp(selectFlowSpecs(coverage, skipEveryFlow).pattern), spec);
+  }
+});
+
+test("flow planning keeps media independent and only splits substantial selections", () => {
+  const plan = (paths, skips, labels) => planFlowRuns(select(paths, labels), skips);
+  const full = plan(["README.md"], skipEveryFlow, ["ci:full"]);
+  assert.deepEqual(full.parts.map(p => p.part), ["1/3", "2/3", "3/3", "media"]);
+  assert.equal(new Set(full.parts.map(p => p.artifact)).size, 4);
+  assert.equal(full.pattern, ".*");
+  assert.deepEqual(plan(["workers/restream/index.ts"], skipEveryFlow).parts.map(p => p.part), ["1/1", "media"]);
+  assert.deepEqual(plan(["apps/web/src/lib/timeline/geometry.ts"]).parts.map(p => p.part), ["1/2", "2/2"]);
+  assert.deepEqual(plan(["apps/web/src/app/profile/page.tsx"]).parts.map(p => p.part), ["1/1"]);
+  assert.deepEqual(plan(["apps/web/src/lib/now-playing.ts"]).parts.map(p => p.part), ["media"]);
+  assert.deepEqual(plan(["docs/help.md"]).parts, []);
+  assert.deepEqual(plan(["convex/schema.ts"], "malformed"), full);
 });
 
 test("all four script areas run unless every assigned area is eligible and explicitly skipped", () => {

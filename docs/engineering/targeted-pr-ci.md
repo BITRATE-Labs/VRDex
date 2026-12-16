@@ -44,9 +44,7 @@ to newer compatible releases. GitHub logs the resolved commit in each run.
 Luna can narrow the broad fallback for the Storybook group, the public preview
 and image comparison group, or public smoke. Changes under `apps/web/`,
 `convex/`, shared `packages/`, CI `scripts/`, and direct CI or analytics
-inputs retain their path-selected coverage, as does `ci:full`. Luna is only
-considered for the broad path fallback outside those paths, such as changes
-confined to Terraform outside the PostHog module.
+inputs preserve those groups. Flow specs use the area rules below.
 Run `ci:full` when complete coverage is required.
 
 The selector uses the base branch's `.github/ci-context.md`. Configure a
@@ -101,12 +99,33 @@ contracts, and the separate media relay package tests keep their existing
 rules. Main pushes, full runs, forks, retries, and unavailable decisions keep
 the path plan. The PR report lists the script test files actually omitted.
 
-The same call can narrow mutation-backed Playwright Data Flow specs by area:
-Home & Discovery, Search, Profiles & Contributions, Events & Club Management,
-and Broadcasting & Playback. A spec skips only when Luna explicitly skips
-every area assigned to it. Unmapped specs still run. Existing path selections,
-signed-in claim and host regressions, and isolated media acceptance keep their
-own rules. The PR verification report lists the specs Luna skipped.
+### Playwright Data Flow
+
+When a change selects the broad flow suite, the same call can narrow Home &
+Discovery, Search, Profiles & Contributions, Events & Club Management, and
+Broadcasting & Playback. This includes broad application and backend changes.
+When `convex/schema.ts` changes, Luna also sees the changed schema hunks.
+An incomplete patch or a combined patch over 24,000 bytes keeps all selected tests.
+For example, an event edit mixed with an unfamiliar component keeps its event
+tests while Luna can still decide whether Home and Search are relevant.
+
+A file skips only if every area that owns it is eligible and explicitly skipped.
+Directly edited tests, matching surface coverage and unmapped tests stay in the
+suite. A focused filename filter stays intact. Shared runner inputs such as
+Playwright configuration, common test helpers and the lockfile keep the full
+path selection. The selector cannot waive signed-in tests or media playback.
+
+The planner counts distinct mapped files after selection. Fewer than five use
+one runner, five to eleven use two and twelve or more use three. This sets the
+number of runners only. Playwright partitions the complete filtered `@flow`
+list with `--shard`, including unmapped tests. Each runner has an isolated
+local backend and one worker. The first shard runs any signed-in regressions
+once. Media playback runs independently when selected.
+
+The PR report checks the plan against the selection and requires evidence
+from every shard and the media runner. A failed runner's diagnostic files
+cannot satisfy that requirement. The report links the artifacts and lists
+any skipped specs.
 
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require
 success and current artifacts. Checks waived by the selector appear as

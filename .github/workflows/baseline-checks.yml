@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: read
     with:
-      patch-paths: '[".github/workflows/baseline-checks.yml",".github/scripts/ci-scopes.cjs","tests/scripts/workflow-definitions.test.ts"]'
+      patch-paths: '[".github/workflows/baseline-checks.yml",".github/scripts/ci-scopes.cjs","tests/scripts/workflow-definitions.test.ts","convex/schema.ts"]'
       checks: |
         {
           "storybook": "Builds and runs VRDex's Storybook component assertions and screenshots. Run for changes to components, shared presentation logic, fixtures, assets, Storybook or build configuration and screenshot baselines.",
@@ -104,6 +104,7 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       skips: ${{ steps.plan.outputs.skips }}
+      flow-plan: ${{ steps.plan.outputs.flow-plan }}
       restream-waived: ${{ steps.plan.outputs.restream-waived }}
       scripts-waived: ${{ steps.plan.outputs.scripts-waived }}
     steps:
@@ -115,6 +116,8 @@ jobs:
         env:
           JOBS: ${{ needs.visual-selection.outputs.jobs }}
           NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
+          FLOW_PATTERN: ${{ needs.visual-selection.outputs.flowPattern }}
+          MEDIA: ${{ needs.visual-selection.outputs.media }}
           RESTREAM: ${{ needs.visual-selection.outputs.restream }}
           SCRIPTS: ${{ needs.visual-selection.outputs.scripts }}
           RESTREAM_WAIVABLE: ${{ needs.visual-selection.outputs.restreamWaivable }}
@@ -125,11 +128,18 @@ jobs:
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
-          const { selectBrowserJobs, waiveCoreCheck, waiveScriptContracts } = require("./.github/scripts/ci-scopes.cjs");
+          const { planFlowRuns, selectBrowserJobs, waiveCoreCheck, waiveScriptContracts } = require("./.github/scripts/ci-scopes.cjs");
           const jobs = JSON.parse(process.env.JOBS);
           const narrowable = JSON.parse(process.env.NARROWABLE);
           const skips = process.env.LUNA_SKIPS;
           const selected = selectBrowserJobs({ jobs, narrowable }, skips);
+          const flowPlan = planFlowRuns({
+            flowPattern: process.env.FLOW_PATTERN,
+            media: process.env.MEDIA === "true",
+            narrowable,
+          }, skips);
+          appendFileSync(process.env.GITHUB_OUTPUT, "flow-plan=" + JSON.stringify(flowPlan) + "\n");
+          console.log("Playwright data flow:", flowPlan);
           appendFileSync(process.env.GITHUB_OUTPUT, "jobs=" + JSON.stringify(selected) + "\n");
           appendFileSync(process.env.GITHUB_OUTPUT, "skips=" + JSON.stringify(skips) + "\n");
           const full = process.env.FULL !== "false";
@@ -669,9 +679,9 @@ jobs:
           needs.visual-selection.result == 'success' &&
           needs.visual-selection.outputs.browsers == 'true' &&
           needs.browser-job-plan.result == 'success' &&
-          needs.build-web.result == 'success' &&
           contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-public-smoke') }}
-    needs: [build-web, visual-selection, browser-job-plan]
+    # Smoke starts its own local servers. The PR report still requires Build Web.
+    needs: [visual-selection, browser-job-plan]
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
@@ -737,20 +747,24 @@ jobs:
             apps/web/playwright-artifacts
 
   playwright-data-flow:
-    name: Playwright Data Flow
+    name: Playwright Data Flow (${{ matrix.part }})
     if: >-
       ${{ !cancelled() &&
           github.event_name == 'pull_request' &&
           needs.build-web.result == 'success' &&
           needs.visual-selection.result == 'success' &&
           needs.visual-selection.outputs.browsers == 'true' &&
-          contains(fromJSON(needs.visual-selection.outputs.jobs || '[]'), 'playwright-data-flow') }}
-    needs: [build-web, visual-selection, ci-selector]
+          needs.browser-job-plan.result == 'success' &&
+          contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-data-flow') }}
+    needs: [build-web, visual-selection, browser-job-plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.browser-job-plan.outputs.flow-plan).parts }}
     # Pinned: ubuntu-latest moved to 26.04, where this Playwright version cannot install chromium.
     # Revert to ubuntu-latest once Playwright is upgraded to a release that supports 26.04.
     runs-on: ubuntu-24.04
-    # The full serial flow suite and composed-media playback share this job budget.
-    timeout-minutes: ${{ needs.visual-selection.outputs.flowPattern == '.*' && needs.visual-selection.outputs.media == 'true' && 70 || 45 }}
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -780,7 +794,7 @@ jobs:
 
       - name: Run current-branch signed-in claim and host regressions
         id: claim-auth
-        if: needs.visual-selection.outputs.claimAuth == 'true' && github.event.pull_request.head.repo.fork == false
+        if: startsWith(matrix.part, '1/') && needs.visual-selection.outputs.claimAuth == 'true' && github.event.pull_request.head.repo.fork == false
         env:
           PLAYWRIGHT_RECORD_VIDEO: "true"
           PLAYWRIGHT_OUTPUT_DIR: test-results-claim-auth
@@ -816,54 +830,36 @@ jobs:
           console.log("Current-branch signed-in claim and host coverage:", stats);
           NODE
 
-      - name: Select mutation-backed flow specs
-        id: flow-plan
-        if: needs.visual-selection.outputs.flows == 'true'
-        env:
-          FLOW_PATTERN: ${{ needs.visual-selection.outputs.flowPattern }}
-          NARROWABLE: ${{ needs.visual-selection.outputs.narrowable }}
-          LUNA_SKIPS: ${{ needs.ci-selector.result == 'success' && needs.ci-selector.outputs.skip-list || '' }}
-        run: |
-          node <<'NODE'
-          const { appendFileSync } = require("node:fs");
-          const { selectFlowSpecs } = require("./.github/scripts/ci-scopes.cjs");
-          const { pattern, skipped } = selectFlowSpecs({
-            flowPattern: process.env.FLOW_PATTERN,
-            narrowable: JSON.parse(process.env.NARROWABLE),
-          }, process.env.LUNA_SKIPS);
-          appendFileSync(process.env.GITHUB_OUTPUT, "pattern=" + pattern + "\n");
-          appendFileSync(process.env.GITHUB_OUTPUT, "skipped=" + skipped.join(", ") + "\n");
-          console.log("Luna skipped flow specs:", skipped.join(", ") || "none");
-          NODE
-
       - name: Run selected mutation-backed flows
         id: flow
-        if: needs.visual-selection.outputs.flows == 'true'
+        if: matrix.part != 'media'
         env:
           PLAYWRIGHT_RECORD_VIDEO: "true"
-          CI_FLOW_PATTERN: ${{ steps.flow-plan.outputs.pattern }}
+          CI_FLOW_PATTERN: ${{ fromJSON(needs.browser-job-plan.outputs.flow-plan).pattern }}
+          CI_SHARD: ${{ matrix.part }}
           VRDEX_ENABLE_E2E_HELPERS: "true"
           VRDEX_E2E_BROWSER_TOKEN: local-playwright-token
           VRDEX_E2E_CONVEX_SECRET: local-convex-e2e-secret
-        run: pnpm --filter web exec playwright test "$CI_FLOW_PATTERN" --grep @flow --project=desktop-chromium --workers=1
+        run: pnpm --filter web exec playwright test "$CI_FLOW_PATTERN" --grep @flow --project=desktop-chromium --workers=1 --shard="$CI_SHARD"
 
       - name: Install synthetic media tools
-        if: needs.visual-selection.outputs.media == 'true'
+        if: matrix.part == 'media'
         # The Firefox helper reserves the last minute for package installation.
         timeout-minutes: 9
         run: bash .github/scripts/install-browser-deps.sh firefox
       - name: Install Playwright Firefox
-        if: needs.visual-selection.outputs.media == 'true'
+        if: matrix.part == 'media'
         working-directory: apps/web
         timeout-minutes: 4
         run: pnpm exec playwright install firefox
 
       - name: Prepare local browser audio backend
-        if: needs.visual-selection.outputs.media == 'true'
+        if: matrix.part == 'media'
         run: node scripts/playwright-audio-backend.mjs prepare
 
       - name: Run isolated composed media acceptance
-        if: needs.visual-selection.outputs.media == 'true'
+        id: media
+        if: matrix.part == 'media'
         env:
           MOBILE_MEDIA_ACCEPTANCE: "true"
           EVENT_PLAYBACK_PROOF: "true"
@@ -876,21 +872,37 @@ jobs:
         run: pnpm --filter web exec playwright test mobile-hls-playback.spec.ts event-lineup-live.spec.ts native-trial-routing.spec.ts --project=desktop-chromium --workers=1
 
       - name: Stop job-owned browser audio backend
-        if: always() && needs.visual-selection.outputs.media == 'true'
+        if: always() && matrix.part == 'media'
         run: node scripts/playwright-audio-backend.mjs cleanup
+
+      - name: Verify Playwright execution
+        id: evidence
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          node <<'NODE'
+          const { readFileSync } = require("node:fs");
+          const folder = process.env.PART === "media" ? "mobile-media/" : "";
+          const { stats, errors } = JSON.parse(readFileSync("apps/web/playwright-artifacts/" + folder + "results.json", "utf8"));
+          if (!(stats.expected + stats.flaky > 0) || stats.unexpected !== 0 || errors.length) {
+            throw new Error("The selected Playwright group did not complete with passing tests.");
+          }
+          console.log(process.env.PART, stats);
+          NODE
 
       - name: Write data-flow summary
         if: always()
         env:
-          FLOW_OUTCOME: ${{ steps.flow.outcome }}
-          FLOW_PATTERN: ${{ steps.flow-plan.outputs.pattern }}
-          SKIPPED_FLOW_SPECS: ${{ steps.flow-plan.outputs.skipped }}
+          PART: ${{ matrix.part }}
+          FLOW_OUTCOME: ${{ matrix.part == 'media' && steps.media.outcome || steps.flow.outcome }}
+          FLOW_PATTERN: ${{ fromJSON(needs.browser-job-plan.outputs.flow-plan).pattern }}
+          SKIPPED_FLOW_SPECS: ${{ join(fromJSON(needs.browser-job-plan.outputs.flow-plan).skipped, ', ') }}
           CLAIM_AUTH_OUTCOME: ${{ steps.claim-auth.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p apps/web/playwright-artifacts
           cat > apps/web/playwright-artifacts/data-flow-summary.md <<EOF
-          ## Playwright data-flow preview
+          ## Playwright data flow (${PART})
 
           Outcome: ${FLOW_OUTCOME}
 
@@ -909,7 +921,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-data-flow
+          name: ${{ matrix.artifact }}${{ steps.evidence.outcome != 'success' && '-diagnostics' || '' }}
           if-no-files-found: error
           retention-days: 7
           path: |

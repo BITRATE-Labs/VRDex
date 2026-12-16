@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { LEGACY_MARKERS, REPORT_MARKER, buildReport, updatePrVerificationReport } = require("./pr-verification-report.cjs");
+const { planFlowRuns } = require("./ci-scopes.cjs");
 const coreJobs = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const browserJobs = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
 function fixture(browsers = true, visuals = true) {
@@ -12,7 +13,10 @@ function fixture(browsers = true, visuals = true) {
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of ["playwright-image-diff", "storybook-image-diff"]) needs[job] = { result: visuals ? "success" : "skipped" };
-  const artifacts = [...(browsers ? browserJobs : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])].map((name, id) => ({ name, id, expired: false }));
+  const flowPlan = planFlowRuns({ flowPattern: browsers ? ".*" : "", media: browsers, narrowable: [] });
+  needs["browser-job-plan"].outputs["flow-plan"] = JSON.stringify(flowPlan);
+  const browserArtifacts = browserJobs.flatMap(job => job === "playwright-data-flow" ? flowPlan.parts.map(p => p.artifact) : [job]);
+  const artifacts = [...(browsers ? browserArtifacts : []), ...(visuals ? ["playwright-image-diff", "storybook-image-diff"] : [])].map((name, id) => ({ name, id, expired: false }));
   return { needs, artifacts, headSha: "0123456789abcdef", owner: "BASIC-BIT", repo: "VRDex", runId: 456 };
 }
 
@@ -81,6 +85,7 @@ test("the report distinguishes Luna skips and reflects effective analytics selec
   const selection = input.needs["visual-selection"].outputs;
   selection.narrowable = '["storybook","public-preview","public-smoke"]';
   input.needs["browser-job-plan"].outputs = {
+    ...input.needs["browser-job-plan"].outputs,
     jobs: JSON.stringify(JSON.parse(selection.jobs).filter(job => !waived.includes(job))),
     skips: JSON.stringify(",storybook,public-preview,public-smoke,"),
     "restream-waived": "false",
@@ -102,6 +107,9 @@ test("the report lists skipped flow specs while retaining the mutation data-flow
   const input = fixture();
   input.needs["visual-selection"].outputs.narrowable = '["flow-home-discovery","flow-search"]';
   input.needs["browser-job-plan"].outputs.skips = JSON.stringify(",flow-home-discovery,");
+  input.needs["browser-job-plan"].outputs["flow-plan"] = JSON.stringify(planFlowRuns({
+    flowPattern: ".*", media: true, narrowable: ["flow-home-discovery", "flow-search"],
+  }, ",flow-home-discovery,"));
 
   const report = buildReport(input);
   assert.match(report, /All required checks and retained coverage passed/);
@@ -110,6 +118,8 @@ test("the report lists skipped flow specs while retaining the mutation data-flow
   assert.match(report, /home-timeline\.flow\.spec\.ts/);
   assert.doesNotMatch(report, /homepage-search\.flow\.spec\.ts/);
   const selection = JSON.parse(report.match(/<!-- vrdex-test-selection:(\{.*?\}) -->/)[1]);
+  assert.deepEqual(selection.flowParts, ["1/3", "2/3", "3/3", "media"]);
+  for (const part of selection.flowParts) assert.ok(report.includes("[" + part + "](https://github.com/"));
   assert.deepEqual(selection.waivedFlowSpecs, [
     "home-timeline-review.flow.spec.ts",
     "home-timeline-time-regressions.flow.spec.ts",

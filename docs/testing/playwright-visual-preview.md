@@ -362,11 +362,11 @@ It also requires Clerk credentials in the runner, which are repository settings 
 
 These must be the **development** instance backing the hosted target, not production. `clerkSetup()` rejects a production secret key outright, and `apps/web/scripts/check-vercel-env.mjs` already requires `pk_test`/`sk_test` on every non-production Vercel build, so the correct pair is the one the target itself runs on.
 
-The `Playwright Data Flow` job also runs the dated-connection claim regression
-and the host-only staff grant/revocation flow
-against the current PR's local Next and Convex servers for same-repository PRs.
-It runs before the broad flow suite so that the auth startup and test receive
-the available job budget. Local Next and Playwright both use `localhost`; Next
+When selected, the first `Playwright Data Flow` shard runs the dated-connection
+claim regression and the host-only staff grant and revocation flow once on a
+same-repository PR. These run against the PR's local Next and Convex servers
+before that shard starts its ordinary flows.
+Local Next and Playwright both use `localhost`. Next
 normalizes loopback IP URLs to that host, and Clerk preserves it in its middleware
 rewrite. Mixing `127.0.0.1` as the browser origin with that rewrite causes Next
 to proxy the request back to itself. The isolated Convex URL remains unchanged.
@@ -470,8 +470,8 @@ Media allows six minutes for FFmpeg and Restream allows eight.
 The native transport gate still uses its packaged runtime.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Chromium jobs allow six minutes for Ubuntu packages. The data-flow job allows
-nine minutes for Firefox and audio packages when synthetic media is selected.
+Chromium jobs allow six minutes for Ubuntu packages. The independent media
+runner allows nine minutes for Firefox and audio packages.
 The first audio download gets 75 seconds. After a mirror switch, the retry
 can use the time left in the first eight minutes of the step. This leaves
 a minute for installing the packages. Playwright has four minutes to download
@@ -512,9 +512,9 @@ The selector snapshots changed paths and labels. Timeline changes select home/ti
 
 Selected candidate preview acceptance requires a same-repository PR and nonempty passing browser/backend evidence, including full commit and both Convex URLs. Select Visual Evidence, Build Web and Verify Media and Script Contracts must all pass. If the optional Evaluate CI coverage job fails or skips, the selected preview still runs. Cancelling the workflow blocks the preview. It never uses shared staging as PR evidence. Forks do not receive private browser credentials and cannot claim this acceptance. See [candidate preview acceptance](../deployment/vercel-preview.md).
 
-Only selected jobs run. Storybook is not built for an unrelated timeline fix. Auth and media steps inside the data-flow job are selected independently; its ordinary flow invocation receives a quoted filename pattern. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
+Each selected flow shard runs one Playwright worker on a fresh runner with its own Next and Convex servers. A separate runner handles composed media playback, including Firefox and the audio backend. A player-only change can run media without any flow shards. Each runner has 45 minutes. A failure leaves the other runners collecting evidence.
 
-The local data-flow job allows 70 minutes when it runs the full serial flow suite and composed-media acceptance together. Other selections have 45 minutes. A run of the combined suite reached the 45-minute limit after the serial flows and the first four playback tests passed.
+Public smoke starts its own local servers as soon as the browser plan is available. The verification report still requires Build Web and every selected browser result. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
 
 In browsers-only mode, selected Storybook component assertions run with `PLAYWRIGHT_CAPTURE_SCREENSHOTS=false`. Affected public-route assertions also run without review captures. Review captures and image-diff jobs require `ci:visuals` or `ci:full`. Functional flows keep their existing failure screenshots, traces, and videos; those do not establish that review screenshots were collected.
 

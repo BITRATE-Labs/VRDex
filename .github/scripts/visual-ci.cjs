@@ -1,5 +1,5 @@
 "use strict";
-const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, selectFlowSpecs, selectScriptTests, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, selectBrowserJobs, selectCoverage, planFlowRuns, selectScriptTests, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 
 const CORE_JOBS = ["lint-web", "verify-docs", "verify-api-mcp", "verify-script-contracts", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web"];
 const BROWSER_JOBS = ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow", "playwright-public-preview", "storybook-component-preview"];
@@ -44,7 +44,7 @@ function evaluateVerification({ needs, artifacts }) {
     }
   }
   let plannedJobs = jobs;
-  let waivedFlowSpecs = [];
+  let flowPlan;
   if (planUnavailable) {
     plannedJobs = null;
   } else if (outputs?.browsers === "true") {
@@ -58,7 +58,11 @@ function evaluateVerification({ needs, artifacts }) {
           typeof skips !== "string") throw new Error("Invalid browser plan");
       plannedJobs = selectBrowserJobs({ jobs, narrowable }, skips);
       if (JSON.stringify(plannedJobs) !== plan.outputs.jobs) throw new Error("Inconsistent browser plan");
-      waivedFlowSpecs = selectFlowSpecs({ flowPattern: outputs.flowPattern, narrowable }, skips).skipped;
+      flowPlan = planFlowRuns({ flowPattern: outputs.flowPattern, media: outputs.media === "true", narrowable }, skips);
+      if ((outputs.flows === "true") !== Boolean(outputs.flowPattern) ||
+          (outputs.claimAuth === "true" && outputs.flows !== "true") ||
+          plannedJobs.includes("playwright-data-flow") !== (flowPlan.parts.length > 0) ||
+          JSON.stringify(flowPlan) !== plan.outputs["flow-plan"]) throw new Error("Inconsistent flow plan");
     } catch { plannedJobs = null; }
   }
   const validSelection = selection?.result === "success"
@@ -109,8 +113,13 @@ function evaluateVerification({ needs, artifacts }) {
     }
   }
   if (validSelection) for (const job of OPTIONAL_JOBS) {
-    if (plannedJobs.includes(job)) requireSuccess(job, job !== "build-storybook");
-    else requireSkip(job, "relevant changes");
+    if (!plannedJobs.includes(job)) requireSkip(job, "relevant changes");
+    else if (job === "playwright-data-flow") {
+      requireSuccess(job);
+      for (const { artifact } of flowPlan.parts) {
+        if (!available.has(artifact)) errors.push(`${job} has no current run artifact for ${artifact}.`);
+      }
+    } else requireSuccess(job, job !== "build-storybook");
   }
   return {
     browsers, visuals, errors,
@@ -119,7 +128,8 @@ function evaluateVerification({ needs, artifacts }) {
       ...(validSelection ? jobs.filter(job => !plannedJobs.includes(job)) : []),
       ...(restreamWaived ? ["restream-local-checks"] : []),
     ],
-    waivedFlowSpecs: validSelection ? waivedFlowSpecs : [],
+    flowParts: validSelection && flowPlan ? flowPlan.parts : [],
+    waivedFlowSpecs: validSelection && flowPlan ? flowPlan.skipped : [],
     waivedScriptTests,
     scriptsWaived,
   };
