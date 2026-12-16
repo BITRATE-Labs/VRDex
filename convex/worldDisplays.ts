@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
+import { queuePagesRefresh } from "./worldDisplayPages";
 import { manager, reservationWindow, selectedPoster } from "./worldDisplayPosters";
 import { getDisplayLineup, getPublishedCommunity } from "./_eventPublic";
 import { dateOnlyEventsEnabled, eventSortEndAt } from "./_eventSchedule";
@@ -60,7 +61,8 @@ export const configure = internalMutation({
     mirrorApproved: v.boolean(), grants: v.array(artworkGrant),
     initialLineups: v.boolean(), initialPages: v.optional(v.boolean()), expectedVersion: v.number(),
   },
-  handler: async ({ db }, args) => {
+  handler: async (ctx, args) => {
+    const { db } = ctx;
     const { display, name, slot, code, communityProfileId, enabled, grants, mirrorApproved } = args;
     if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(display) || !/^[A-Z0-9]{4,10}$/.test(code) ||
         !name.trim() || name.length > 64 || !Number.isInteger(slot) || slot < 1 || slot > slotCount ||
@@ -83,7 +85,7 @@ export const configure = internalMutation({
           !await publicPoster(db, communityProfileId, g)) throw new Error("Unavailable poster");
     }
     const version = args.expectedVersion + 1;
-    const state = {
+    const state: Omit<Channel, "_id" | "_creationTime"> = {
       display, name, slot, code, communityProfileId, enabled, mirrorApproved, grants, version,
       lineups: enabled && (old?.lineups ?? args.initialLineups),
       // Enabling or restoring venue approval cannot opt an existing club in.
@@ -95,6 +97,7 @@ export const configure = internalMutation({
         : Array<PrintId | null>(printCount).fill(null),
       updatedAt: Date.now(),
     };
+    state.pagesRefreshJob = await queuePagesRefresh(ctx, old, state);
     if (old) {
       await updateSelections({ db }, old, state.prints);
       await db.replace(old._id, state);
@@ -162,7 +165,9 @@ export const save = mutation({
     await updateSelections(ctx, channel, args.prints);
     const version = channel.version + 1;
     const now = Date.now();
-    await ctx.db.patch(channel._id, { prints: args.prints, lineups: args.lineups, shareOnPages: args.shareOnPages, sharePostersOnPages, version, updatedAt: now });
+    const selection = { prints: args.prints, shareOnPages: args.shareOnPages, sharePostersOnPages };
+    const pagesRefreshJob = await queuePagesRefresh(ctx, channel, { display: channel.display, ...selection });
+    await ctx.db.patch(channel._id, { ...selection, lineups: args.lineups, pagesRefreshJob, version, updatedAt: now });
     await ctx.db.insert("communityActionLog", {
       communityProfileId: channel.communityProfileId, actorSubject: actor.subject,
       action: "world_display_updated", createdAt: now,

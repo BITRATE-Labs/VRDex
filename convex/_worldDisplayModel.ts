@@ -38,6 +38,7 @@ export const worldDisplayConnections = defineTable({
   mirrorApproved: v.boolean(),
   shareOnPages: v.optional(v.boolean()),
   sharePostersOnPages: v.optional(v.boolean()),
+  pagesRefreshJob: v.optional(v.id("_scheduled_functions")),
   grants: v.array(artworkGrant),
   lineups: v.boolean(),
   prints: v.array(print),

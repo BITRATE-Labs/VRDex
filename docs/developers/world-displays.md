@@ -145,6 +145,29 @@ publishing, retry a changed release and replace the previous selection in full,
 including when the new directory is empty. Avoid copying files from the direct
 display. Caches and a failed refresh can delay withdrawals on a mirror.
 
+### Automatic refresh for Orbit
+
+With the [production connection](../deployment/convex-environments.md#orbit-pages-refresh)
+enabled, VRDex requests a [publisher run](https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml)
+when a club changes its mirror choices, moves a shared print or disconnects.
+Changes to a public club’s name or slug also refresh its display, as do
+archiving, restoring or suppressing the club.
+Public event changes request a refresh for participating clubs. An event
+can supply lineup data or artwork. A private draft edit alone triggers neither.
+
+The first change queues a request for 15 seconds later. Further edits by the
+same club share that request until it starts. Across clubs the [publisher workflow](https://github.com/BITRATE-Labs/vrdex-displays/blob/de611e13db171e06d323d29e7564a92a124c7e10/.github/workflows/pages.yml)
+uses one concurrency group, `public-displays`. GitHub keeps the current run
+and at most one pending run. Each reads the current approved export after
+acquiring the lock and skips an unchanged site.
+
+A failed request leaves the saved display intact. Convex retries a connection
+failure, timeout, rate limit or server error once after a minute, or later
+if GitHub asks it to wait. The scheduled check and **Run workflow** can
+also pick up changes.
+A successful run can precede the update in Orbit because Pages caches files
+and the world checks for changes periodically.
+
 ## Provisioning and withdrawal
 
 Operators use the [named Convex target](../deployment/convex-environments.md#targeting-a-deployment-from-the-cli).
@@ -198,5 +221,5 @@ reference is removed.
 To end a connection, reconfigure the same binding with `enabled` and
 `mirrorApproved` false and empty `grants`. Its slot stays reserved. Verify the
 directory, the old files and the next successful mirror refresh separately.
-The route uses the existing web runtime, Convex and artwork storage. It requires
-no new recurring job or additional deployment variable in VRDex.
+The route uses the existing web runtime, Convex and artwork storage. The direct
+feed works without the optional publisher connection.
