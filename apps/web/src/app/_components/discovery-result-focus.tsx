@@ -122,7 +122,16 @@ export function DiscoveryResultFocus() {
 
     let scrollFrame = 0;
     let settling: AbortController | undefined;
+    let pending: MutationObserver | undefined;
     const restore = () => {
+      // Back may reload a filtered schedule before browser preferences are available.
+      // Keep the saved result and offset until the matching cards are in the DOM.
+      if (container.querySelector("[data-discovery-pending]")) {
+        pending ??= new MutationObserver(restore);
+        pending.observe(container, { childList: true, subtree: true });
+        return;
+      }
+      pending?.disconnect();
       const state = { ...history.state };
       const captured = pendingDiscoveryReturn && matchesEntry(pendingDiscoveryReturn) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
@@ -170,6 +179,7 @@ export function DiscoveryResultFocus() {
     window.addEventListener("pageshow", restore);
     return () => {
       if (restoreMountedDiscovery === restore) restoreMountedDiscovery = undefined;
+      pending?.disconnect();
       cancelAnimationFrame(scrollFrame);
       settling?.abort();
       container.removeEventListener("click", save, true);

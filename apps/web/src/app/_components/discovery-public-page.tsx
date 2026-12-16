@@ -12,6 +12,7 @@ import { PublicSearchResultDetails } from "./public-search-result-details";
 import { DiscoveryResultFocus } from "./discovery-result-focus";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
 import { DiscoveryScheduledEvent } from "./discovery-scheduled-event";
+import { DiscoveryEventsHeading, DiscoveryUpcomingEvents } from "./discovery-upcoming-events";
 import { SearchResultsHistory } from "./search-results-history";
 import styles from "./discovery-public-page.module.css";
 import type { PublicEventPreview } from "./event-public-page";
@@ -20,7 +21,6 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { EntityImage } from "@/components/ui/entity-image";
 import { Notice } from "@/components/ui/notice";
-import { EventSchedule } from "@/components/ui/event-schedule";
 import { ProfileAvatarImage } from "@/components/ui/profile-avatar-image";
 import { searchProfileNote, type PublicSearchResult } from "@/lib/public-search";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
@@ -32,6 +32,8 @@ import { FEATURED_DISCOVERY_UI_FLAG, type DiscoveryAnalyticsSurface } from "@/li
 
 export type { SearchResultFilter } from "./search-view-state";
 export type { PublicSearchResult } from "@/lib/public-search";
+
+type DiscoveryEventPreview = PublicEventPreview & { discoveryProfileIds?: string[] };
 
 export type PublicDiscoveryData = {
   featured: PublicSearchResult[];
@@ -45,7 +47,7 @@ export type PublicDiscoveryData = {
     label: string;
     usageCount: number;
   }>;
-  eventSchedule?: PublicEventPreview[];
+  eventSchedule?: DiscoveryEventPreview[];
 };
 
 type DiscoveryStatus = "live" | "missing-url" | "error";
@@ -191,16 +193,7 @@ function AddEventLink() {
   );
 }
 
-function DiscoveryEventsHeading({ title }: { title: string }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <SectionTitle className={cn(styles.sectionTitle, "wrap-anywhere")}>{title}</SectionTitle>
-      <AddEventLink />
-    </div>
-  );
-}
-
-function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[]; now: number }) {
+function DiscoveryEventSchedule({ events, now }: { events: DiscoveryEventPreview[]; now: number }) {
   const rows = events.map((event) => {
     const { startAt } = event;
     const hasStart = event.scheduleKind !== "date_only" && event.status !== "cancelled"
@@ -224,18 +217,22 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
   return (
     <section className="min-w-0 border-t border-border pt-3 sm:pt-6">
       {Number.isFinite(nextTransition) ? <EventScheduleRefresh nextTransition={nextTransition} serverNow={now} /> : null}
-      <DiscoveryEventsHeading title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"} />
-      <EventSchedule className={cn(styles.schedule, "mt-2 sm:mt-5")} empty="No events">
-        {rows.map(({ event, eventKey, scheduledNow, status }) => (
-          <DiscoveryScheduledEvent
-            event={event}
-            key={eventKey}
-            resultKey={`upcoming_events:${eventKey}`}
-            scheduledNow={scheduledNow}
-            status={status}
-          />
-        ))}
-      </EventSchedule>
+      <DiscoveryUpcomingEvents
+        title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"}
+        addEvent={<AddEventLink />}
+        rows={rows.map(({ event, eventKey, scheduledNow, status }) => ({
+          profileIds: event.discoveryProfileIds,
+          card: (
+            <DiscoveryScheduledEvent
+              event={event}
+              key={eventKey}
+              resultKey={`upcoming_events:${eventKey}`}
+              scheduledNow={scheduledNow}
+              status={status}
+            />
+          ),
+        }))}
+      />
     </section>
   );
 }
@@ -479,7 +476,7 @@ function DiscoverySection({
   return (
     <section className={cn(styles.directory, "min-w-0")}>
       {surface === "upcoming_events" ? (
-        <DiscoveryEventsHeading title={title} />
+        <DiscoveryEventsHeading title={title} addEvent={<AddEventLink />} />
       ) : (
         <SectionTitle
           className={cn(styles.sectionTitle, "wrap-anywhere", headingId && "scroll-mt-24 focus-visible:rounded-control focus-visible:outline-2 focus-visible:outline-accent")}

@@ -34,6 +34,31 @@ The [approved first-slice scope](../superpowers/specs/2026-10-26-homepage-search
 defers exact genre filtering, timeline and favorites. Genre keyword search
 remains supported; there is no client-side exact genre filter.
 
+## Discovery upcoming events
+
+```mermaid
+flowchart LR
+  H[Home, Browse] --> D[Discovery]
+  L[Direct Discovery link] --> D
+  D -->|Favorites only| F[Current and upcoming matches]
+  F -->|Event, host or performer| P[Public page]
+  P -->|Back| F
+  F -->|Clear filter or toggle off| D
+```
+
+Discovery filters the existing schedule of up to 12 public events. A favorite
+host or any publicly credited performer qualifies the event once, including
+untimed credits and either DJ in a shared set beyond the three-slot preview.
+The button appears when the browser has favorites or the link requests the
+filter. With no matches, **Clear filter** restores all listed events.
+
+The web request opts into `includeDiscoveryCredits` on
+`events.listPublicUpcoming`. It reuses the public roster and its profile cache
+for shared credits. The default API and MCP previews keep their existing fields.
+A schedule without complete credit data keeps its ordinary unfiltered view.
+The browser matches up to 500 locally saved profile IDs without a sign-in or
+another lookup. Only the filter flag (`?favorites=1`) goes into the URL.
+
 ## Home recommendation reads
 
 Home discovery uses `homeDiscovery` public queries, independently of Schedule
