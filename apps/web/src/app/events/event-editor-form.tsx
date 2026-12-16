@@ -1,4 +1,5 @@
 "use client";
+import { CopyLineup } from "./copy-lineup";
 import { SlotBroadcastInputSelect } from "./slot-broadcast-input-select";
 
 import type { BroadcastInputRef, BroadcastInputChoice } from "../../../../../convex/_eventBroadcastSources";
@@ -119,6 +120,9 @@ function sharedBillingChange(row: { personSlug: string }, people: LineupPerforme
   const tracked = people.map(person => person.editorKey || person.previousCreditKey ? person : { ...person, editorKey: crypto.randomUUID() });
   return { performers: tracked, ...(row.personSlug && !people.some(person => person.personSlug === row.personSlug) ? sharedFeedChange("") : {}) };
 }
+
+// Keep native selects within a narrow column even when their options have long labels in WebKit.
+const lineupCardClassName = "grid min-w-0 scroll-mt-20 grid-cols-1 gap-3 px-[min(1rem,16px)] [overflow-wrap:anywhere] [&_select]:truncate [&_select]:pl-[min(0.875rem,14px)] [&_select]:pr-[min(2.5rem,40px)]";
 
 function SharedFeedPerson({ people, value, edited, onChange }: { people: LineupPerformer[]; value: string; edited?: boolean; onChange(slug: string): void }) {
   const linked = [...new Map(people.flatMap(person => person.personSlug ? [[person.personSlug, person] as const] : [])).values()];
@@ -1046,7 +1050,7 @@ function ConnectedEventEditorForm({
   }} />;
   const conflictNotice = endConflict && previewEndAt !== undefined ? <EventLineupConflict {...endConflict} eventEndAt={previewEndAt} timezone={editingTimezone} onExtend={endAt => { setEndAtOverride(endAt); setEndLocal(formatZonedDateTimeInput(endAt, timezone || editingTimezone)); setEndOccurrence(storedTimeOccurrence(endAt, timezone || editingTimezone)); setEndEdited(true); setEndOpen(true); }} /> : null;
   function renderUntimed(row: (typeof untimedRows)[number]) {
-    return <Card data-lineup-row={row.clientKey} key={row.clientKey} className="grid gap-3" padding="sm" surface="dashed">
+    return <Card data-lineup-row={row.clientKey} key={row.clientKey} tabIndex={-1} className={lineupCardClassName} padding="sm" surface="dashed">
       <LineupPerformerFields rowKey={row.clientKey} people={row.performers} initial={{ label: row.performerLabel, personSlug: row.personSlug || undefined, previousCreditKey: row.previousCreditKey }} editor={performers} onChange={people => {
         updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, ...sharedBillingChange(item, people), performerLabel: lineupPerformerLabel(people) } : item));
       }}>
@@ -1181,7 +1185,23 @@ function ConnectedEventEditorForm({
       <div hidden={activeStep !== "Lineup"} data-editor-step="Lineup">
       <EditorSection title="Lineup">
 
-        {slotRows.length + untimedRows.length === 0 ? <EventLineupSetup onAddPerformer={() => addUntimed()} onGenerate={(count, durationMinutes) => { setTimeTba(false); applyTimingEdit(generateLineupTimings({ startAt: previewStart ?? 0, count, durationMinutes, keys: Array.from({ length: count }, () => crypto.randomUUID()) })); }} /> : null}
+        {displayRows.length === 0 ? <EventLineupSetup
+          onAddPerformer={() => addUntimed()}
+          onGenerate={(count, durationMinutes) => {
+            setTimeTba(false);
+            applyTimingEdit(generateLineupTimings({ startAt: previewStart ?? 0, count, durationMinutes, keys: Array.from({ length: count }, () => crypto.randomUUID()) }));
+          }}
+        >
+          {!demoMode && !isSubmitting && !event?.lineup?.length && !event?.slots.length &&
+            !associationSnapshot.preservedSlotAssociationIds.length && !associationSnapshot.preservedParticipantAssociationIds.length ?
+            <CopyLineup communitySlug={communitySlug} currentSlug={currentSlug} startAt={previewStart}
+              dateOnly={timeTba} timezone={editingTimezone} onAccept={({ slots, untimed }) => {
+                updateSlotRows(() => slots);
+                updateUntimedRows(() => untimed);
+                setScheduleChanged(true);
+                requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[data-lineup-row]')?.focus());
+              }} /> : null}
+        </EventLineupSetup> : null}
         <div className="grid gap-3">
           {slotRows.length + untimedRows.length > 0 ? insertion(0) : null}
           {displayRows.map((item, index) => {
@@ -1191,7 +1211,7 @@ function ConnectedEventEditorForm({
             const previousEnd = timings[index - 1]?.endAt;
             const gap = timing.startAt !== undefined && previousEnd !== undefined ? (timing.startAt - previousEnd) / 60_000 : 0;
             const duration = timing.startAt !== undefined && timing.endAt !== undefined && timing.endAt > timing.startAt ? (timing.endAt - timing.startAt) / 60_000 : undefined;
-            return <Fragment key={slot.id}>{gap !== 0 ? <p className={gap < 0 ? "text-sm text-danger" : "text-sm text-muted"}>{gap < 0 ? "Overlap" : "Break"}: {Math.abs(gap)} min</p> : null}<Card data-lineup-row={slot.id} className="grid gap-3" padding="sm" surface="dashed">
+            return <Fragment key={slot.id}>{gap !== 0 ? <p className={gap < 0 ? "text-sm text-danger" : "text-sm text-muted"}>{gap < 0 ? "Overlap" : "Break"}: {Math.abs(gap)} min</p> : null}<Card data-lineup-row={slot.id} tabIndex={-1} className={lineupCardClassName} padding="sm" surface="dashed">
               <div className={duration !== undefined && !Number.isInteger(duration) ? "grid gap-3" : "grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem] sm:items-end"}>
                 <div className={duration !== undefined && !Number.isInteger(duration) ? undefined : "sm:col-span-2"}>
                   <h4 className="font-semibold">{slot.displayLabel || `Slot ${index + 1}`}</h4>

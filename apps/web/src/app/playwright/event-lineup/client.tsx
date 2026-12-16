@@ -112,6 +112,18 @@ function fixtureClient() {
     }
     if (name === "profiles:getPublicBySlug") return { slug: args.slug, displayName: "Afterglow", avatarImageUrl: "/seed/fixture-avatar-velvet-circuit.svg", mediaKit: { primaryLogo: { imageUrl: "/seed/fixture-avatar-velvet-circuit.svg" } } };
     if (name === "worlds:getPublicBySlug") return event.worlds.find(world => world.slug === args.slug) ?? null;
+    if (name === "events:listLineupSources" || name === "events:previewLineupSource") {
+      const sources = JSON.parse(localStorage.getItem("fixture-lineup-sources") ?? "[]") as Array<
+        FunctionReturnType<typeof api.events.listLineupSources>[number] & {
+          rows: FunctionReturnType<typeof api.events.previewLineupSource>;
+        }
+      >;
+      if (args.communitySlug !== event.communitySlug || localStorage.getItem("fixture-lineup-revoked")) throw new Error("Edit access ended.");
+      const available = sources.filter(source => source.slug !== args.currentSlug);
+      return name === "events:listLineupSources"
+        ? available.map(({ slug, title, eventDate }) => ({ slug, title, eventDate }))
+        : available.find(source => source.slug === args.sourceSlug)?.rows ?? null;
+    }
     if (name === "events:getEditableBySlug") return event;
     if (name === "events:getPublicBySlug") return publicEvent ?? event;
     if (name === "events:getPersonBroadcastInputChoices") return typeof args.personSlug === "string" ? broadcastChoices[args.personSlug] ?? empty : empty;

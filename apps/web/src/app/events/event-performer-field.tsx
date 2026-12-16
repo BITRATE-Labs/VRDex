@@ -108,7 +108,7 @@ export function LineupPerformerFields({ rowKey, people, initial, editor, onChang
         }} />
       </div>;
     })}
-    {count < 8 ? <Button type="button" variant="secondary" className="w-fit" onClick={() => {
+    {count < 8 ? <Button type="button" variant="secondary" className="w-fit max-w-full px-[min(1rem,16px)]" onClick={() => {
       const existing = people ?? (initial.label.trim() || initial.personSlug || initial.previousCreditKey ? [initial] : []);
       setKeys([...keysFor(existing.length), crypto.randomUUID()]);
       onChange([...existing, { label: "" }]);
