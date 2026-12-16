@@ -31,7 +31,7 @@ The site checks the public event, current lineup and profile ownership again at 
 
 ## DJ Studio handoff
 
-The [set endpoints and tracklist example](../developers/public-api.md#dj-sets-and-recordings) are implemented in this candidate. The desktop app can read them without a signed-in session and open the exact row on the website. The app does not yet export a public tracklist. The website accepts either a link alone or a link with a separate, reviewed JSON file.
+The [set endpoints and tracklist example](../developers/public-api.md#dj-sets-and-recordings) are implemented in this candidate. The desktop app can read them without a signed-in session and open the exact row on the website. The DJ Studio development build exports the reviewed timeline as JSON. On VRDex, publish a listening link alone or choose **Add tracklist** for the file or **Paste JSON** for the same export. The paste field only handles text the user pastes there. Both paths show the public labels and times before publication. Cancelling the paste keeps the previous tracklist.
 
 Use the event ID and timed slot ID together. Check the artist IDs before applying a saved selection. A room code, display code, copied playback link or scheduled time grants no authority.
 

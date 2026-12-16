@@ -8,7 +8,7 @@ import {
   MAX_TIMELINE_BYTES, SetTimelineSchema, listeningPage, type SetTimeline,
 } from "@vrdex/api-contracts";
 import { Button } from "@/components/ui/button";
-import { Field, FieldText, Input } from "@/components/ui/field";
+import { Field, FieldText, Input, Textarea } from "@/components/ui/field";
 import type { RecordingAction, RecordingRow } from "./set-recordings";
 
 function clock(frame: number, rate: number) {
@@ -36,12 +36,13 @@ type Props = { slug: string; row: RecordingRow; action: RecordingAction; close: 
 export default function RecordingDialog({ slug, row, action, close }: Props) {
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const fileRead = useRef(0);
+  const importSequence = useRef(0);
+  const pasteButtonId = useId();
   const publish = useMutation(api.eventSets.publish);
   const remove = useMutation(api.eventSets.remove);
   const [input, setInput] = useState(action.recording?.url ?? "");
   const [replacement, setReplacement] = useState<SetTimeline | null>();
-  const [fileState, setFileState] = useState<"idle" | "reading" | "invalid">("idle");
+  const [importState, setImportState] = useState<"idle" | "reading" | "invalid" | "paste" | "retryPaste">("idle");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const editor = action.kind === "edit" ? action.editor : undefined;
@@ -62,9 +63,10 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
   const label = editor?.label ?? existing?.label;
   const title = action.kind === "tracks" ? "Tracklist" : action.kind === "remove" ? "Remove recording?"
     : existing ? "Edit recording" : "Link recording";
-  const invalid = fileState === "invalid";
-  const busy = saving || fileState === "reading" || waiting;
-  const disabled = unavailable || invalid || busy || (action.kind === "edit" && !url);
+  const pasting = importState === "paste" || importState === "retryPaste";
+  const invalid = importState === "invalid" || importState === "retryPaste";
+  const busy = saving || importState === "reading" || waiting;
+  const disabled = unavailable || invalid || pasting || busy || (action.kind === "edit" && !url);
 
   useEffect(() => {
     const element = dialog.current!;
@@ -76,17 +78,22 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
     };
   }, []);
 
-  async function importTracklist(file: File) {
-    const sequence = ++fileRead.current;
-    setFileState("reading");
+  async function importTracklist(source: File | string) {
+    const sequence = ++importSequence.current;
+    const pasted = typeof source === "string";
+    setFailed(false);
+    if (!pasted) setImportState("reading");
     try {
-      if (file.size > MAX_TIMELINE_BYTES) throw Error();
-      const parsed = SetTimelineSchema.parse(JSON.parse(await file.text()));
-      if (fileRead.current !== sequence) return;
+      // Limit the raw payload too. Even a tiny timeline can arrive padded with whitespace.
+      if (pasted ? source.length > MAX_TIMELINE_BYTES || new TextEncoder().encode(source).length > MAX_TIMELINE_BYTES
+        : source.size > MAX_TIMELINE_BYTES) throw Error();
+      const parsed = SetTimelineSchema.parse(JSON.parse(pasted ? source : await source.text()));
+      if (importSequence.current !== sequence) return;
       setReplacement(parsed);
-      setFileState("idle");
+      setImportState("idle");
+      if (pasted) document.getElementById(pasteButtonId)?.focus({ preventScroll: true });
     } catch {
-      if (fileRead.current === sequence) setFileState("invalid");
+      if (importSequence.current === sequence) setImportState(pasted ? "retryPaste" : "invalid");
     }
   }
 
@@ -146,13 +153,34 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
                     if (file) void importTracklist(file);
                   }} />
               </label>
-              {timeline || invalid ? <Button type="button" size="sm" variant="ghost" className="min-h-11" disabled={saving}
+              <Button id={pasteButtonId} type="button" size="sm" variant="secondary" className="min-h-11"
+                aria-expanded={pasting} disabled={saving || waiting}
                 onClick={() => {
-                  fileRead.current++;
+                  importSequence.current++;
+                  setImportState(pasting ? "idle" : "paste");
+                }}>{pasting ? "Cancel paste" : "Paste JSON"}</Button>
+              {!pasting && (timeline || invalid ? <Button type="button" size="sm" variant="ghost" className="min-h-11" disabled={saving}
+                onClick={() => {
+                  importSequence.current++;
                   if (!invalid) setReplacement(null);
-                  setFileState("idle");
-                }}>{invalid ? "Dismiss" : "Clear tracklist"}</Button> : <FieldText>JSON · Optional</FieldText>}
+                  setImportState("idle");
+                }}>{invalid ? "Dismiss" : "Clear tracklist"}</Button> : <FieldText>JSON · Optional</FieldText>)}
             </div>
+            {pasting ? (
+              <Textarea autoFocus aria-label="Paste tracklist JSON" placeholder="Paste JSON" rows={2}
+                autoComplete="off" data-lpignore="true" spellCheck={false} aria-invalid={invalid}
+                onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest" })}
+                value=""
+                onChange={event => {
+                  // Some mobile keyboards insert the whole selection as text without a paste event.
+                  if (event.currentTarget.value) void importTracklist(event.currentTarget.value);
+                }}
+                onPaste={event => {
+                  // Never read a clipboard in the background or keep a raw export in the form.
+                  event.preventDefault();
+                  void importTracklist(event.clipboardData.getData("text/plain"));
+                }} />
+            ) : null}
             {invalid ? <span role="alert" className="text-danger">Invalid tracklist</span> : null}
           </>
         ) : null}
