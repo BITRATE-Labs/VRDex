@@ -467,7 +467,10 @@ APT HTTP and HTTPS connection/data inactivity timeouts are 15 seconds with one
 retry. These are acquisition bounds, not total transaction deadlines. Ubuntu
 package-signature verification and existing job time limits remain in place.
 Media allows six minutes for FFmpeg and Restream allows eight.
-The native transport gate still uses its packaged runtime.
+The native transport gate and broadcast acceptance build the packaged worker
+with BuildKit’s bundled Dockerfile parser. The base image comes from Docker’s
+public ECR repository at the same pinned digest, so neither build needs a
+Docker Hub pull.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
 Chromium jobs allow six minutes for Ubuntu packages. The independent media
@@ -514,7 +517,12 @@ Selected candidate preview acceptance requires a same-repository PR and nonempty
 
 Each selected flow shard runs one Playwright worker on a fresh runner with its own Next and Convex servers. A separate runner handles composed media playback, including Firefox and the audio backend. A player-only change can run media without any flow shards. Each runner has 45 minutes. A failure leaves the other runners collecting evidence.
 
-Public smoke starts its own local servers as soon as the browser plan is available. The verification report still requires Build Web and every selected browser result. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
+Public smoke starts its own local servers as soon as the browser plan is available.
+Data Flow and media playback also use their own servers. They wait for web lint,
+Verify API and MCP, and the local backend check before starting. These tests can
+run while Build Web is pending. The verification report still requires Build Web
+and every selected browser result. Main pushes skip PR-only browser jobs.
+Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
 
 In browsers-only mode, selected Storybook component assertions run with `PLAYWRIGHT_CAPTURE_SCREENSHOTS=false`. Affected public-route assertions also run without review captures. Review captures and image-diff jobs require `ci:visuals` or `ci:full`. Functional flows keep their existing failure screenshots, traces, and videos; those do not establish that review screenshots were collected.
 

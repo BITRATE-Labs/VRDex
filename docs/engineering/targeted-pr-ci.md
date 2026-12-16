@@ -111,7 +111,8 @@ tests while Luna can still decide whether Home and Search are relevant.
 
 A file skips only if every area that owns it is eligible and explicitly skipped.
 Directly edited tests, matching surface coverage and unmapped tests stay in the
-suite. A focused filename filter stays intact. Shared runner inputs such as
+suite. A focused filename filter stays intact. On broad runs, identity and
+permission changes keep both club and profile flows. Shared sign-in modules,
 Playwright configuration, common test helpers and the lockfile keep the full
 path selection. The selector cannot waive signed-in tests or media playback.
 

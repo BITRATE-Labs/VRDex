@@ -456,9 +456,12 @@ describe("optional browser and visual evidence contract", () => {
     assert.match(upload.with.name, /steps\.evidence\.outcome/);
     assert.ok(workflow.jobs["pr-verification-report"].needs.includes("playwright-data-flow"));
   });
-  it("overlaps local public smoke with the web build and still requires both results", () => {
+  it("overlaps local browser checks with the web build and still requires all results", () => {
     assert.ok(!workflow.jobs["playwright-public-smoke"].needs.includes("build-web"));
-    for (const job of ["build-web", "playwright-public-smoke"]) {
+    const flow = workflow.jobs["playwright-data-flow"];
+    assert.deepEqual(flow.needs, ["lint-web", "verify-api-mcp", "verify-backend-local", "visual-selection", "browser-job-plan"]);
+    assert.ok(!flow.if.includes("needs.build-web"));
+    for (const job of ["build-web", "playwright-public-smoke", "playwright-data-flow"]) {
       assert.ok(workflow.jobs["pr-verification-report"].needs.includes(job));
     }
   });

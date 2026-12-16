@@ -283,7 +283,7 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   for (const spec of allSkipped.skipped) {
     assert.match(readFileSync(join("apps/web/e2e", spec), "utf8"), /@flow/, spec);
   }
-  for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
+  for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "handoff.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
     assert.ok(new RegExp(allSkipped.pattern).test(`/runner/vrdex/apps/web/e2e/${spec}`), spec);
   }
   const retainedPattern = new RegExp(allSkipped.pattern);
@@ -343,6 +343,27 @@ test("broad product edits retain direct coverage and allow unrelated flow areas 
     assert.equal(coverage.media, true);
     assert.equal(coverage.claimAuth, true);
     assert.deepEqual(selectFlowSpecs(select(paths, ["ci:full"]), skipEveryFlow).skipped, []);
+  }
+});
+
+test("identity and permissions keep both club and profile coverage despite unanimous skips", () => {
+  for (const path of [
+    "convex/_clubMembership.ts", "convex/_communityAuthority.ts", "convex/_profilePermissions.ts",
+    "convex/_claimSession.ts", "convex/_profileOwnership.ts", "convex/clubInvitations.ts",
+    "convex/_contributionAuth.ts", "convex/_vrchatIdentity.ts", "convex/_clubAccess.ts",
+    "apps/web/src/app/_components/profile-role-editor.tsx", "apps/web/src/lib/member-invite.ts",
+  ]) {
+    const coverage = select([path]);
+    const plan = planFlowRuns(coverage, skipEveryFlow);
+    for (const area of ["flow-events-clubs", "flow-profiles-contributions"]) {
+      assert.ok(!coverage.narrowable.includes(area), path);
+      for (const spec of FLOW_AREA_SPECS[area]) assert.match("/e2e/" + spec, new RegExp(plan.pattern), path);
+    }
+    assert.ok(plan.skipped.includes("home-timeline.flow.spec.ts"), path);
+    assert.equal(coverage.claimAuth, true, path);
+  }
+  for (const file of ["convex/_identity.ts", "convex/auth.config.ts", "convex/users.ts", "convex/_browserSessionAuthority.ts"]) {
+    assert.deepEqual(planFlowRuns(select([file]), skipEveryFlow).skipped, [], file);
   }
 });
 

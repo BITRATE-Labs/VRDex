@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1
-FROM node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS worker
+# Use BuildKit's bundled frontend and the same pinned image without Docker Hub pulls.
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS worker
 
 RUN --mount=type=secret,id=proxy_ca,target=/run/secrets/proxy_ca \
   if [ -f /run/secrets/proxy_ca ]; then printf 'Acquire::https::CaInfo "/run/secrets/proxy_ca";\n' > /etc/apt/apt.conf.d/99build-ca; fi \

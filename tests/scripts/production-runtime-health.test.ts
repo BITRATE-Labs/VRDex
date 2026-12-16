@@ -197,8 +197,11 @@ test("fixture-backed handoff coverage runs in the flow lane and stays out of pro
   }
   checkTags(suite);
   assert.ok(definitions >= 8, "Keep the existing handoff coverage");
-  assert.match(workflow, /playwright test "\$CI_FLOW_PATTERN" --grep @flow --project=desktop-chromium/);
-  assert.match(workflow, /if: needs\.visual-selection\.outputs\.flows == 'true'/);
+  const dataFlow = parseYaml(workflow).jobs["playwright-data-flow"];
+  const flow = dataFlow.steps.find((step: { id?: string }) => step.id === "flow");
+  assert.equal(flow.if, "matrix.part != 'media'");
+  assert.match(flow.run, /playwright test "\$CI_FLOW_PATTERN" --grep @flow --project=desktop-chromium/);
+  assert.doesNotMatch(flow.run, /--grep-invert/);
   const hostedScript = webPackage.scripts?.["test:e2e:hosted"] ?? "";
   assert.match(hostedScript, /--grep @flow/);
 

@@ -748,15 +748,19 @@ jobs:
 
   playwright-data-flow:
     name: Playwright Data Flow (${{ matrix.part }})
+    # Each runner starts its own Next and Convex servers. Check their contracts
+    # before starting the matrix. The PR report and preview still require Build Web.
     if: >-
       ${{ !cancelled() &&
           github.event_name == 'pull_request' &&
-          needs.build-web.result == 'success' &&
+          needs.lint-web.result == 'success' &&
+          needs.verify-api-mcp.result == 'success' &&
+          needs.verify-backend-local.result == 'success' &&
           needs.visual-selection.result == 'success' &&
           needs.visual-selection.outputs.browsers == 'true' &&
           needs.browser-job-plan.result == 'success' &&
           contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), 'playwright-data-flow') }}
-    needs: [build-web, visual-selection, browser-job-plan]
+    needs: [lint-web, verify-api-mcp, verify-backend-local, visual-selection, browser-job-plan]
     strategy:
       fail-fast: false
       matrix:

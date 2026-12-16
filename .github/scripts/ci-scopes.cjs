@@ -86,6 +86,7 @@ const SURFACES = [
 // and shared test infrastructure independent of the model's answer.
 function narrowableFlowAreas(files, flows, media) {
   const sharedInputs = [
+    /^convex\/(?:_identity|auth\.config|users|accounts|_browserSessionAuthority)\.ts$/,
     /(?:^|\/)(?:package\.json|pnpm-(?:lock|workspace)\.yaml|tsconfig[^/]*\.json|\.nvmrc)$/,
     /^apps\/web\/(?:playwright\.|next\.config\.|src\/(?:middleware\.|app\/(?:layout\.|globals\.css|auth\/)))/,
     /^apps\/web\/e2e\/(?!__screenshots__\/|[^/]+\.spec\.ts$)/,
@@ -101,6 +102,10 @@ function narrowableFlowAreas(files, flows, media) {
   }
   // These backend and account paths do not have a focused browser job.
   for (const file of files) {
+    if (/^(?:convex|apps\/web\/src)\/.*(?:access|auth|claim|identity|invit|member|operator|ownership|permission|role|verification)/i.test(file)) {
+      retained.add("flow-events-clubs");
+      retained.add("flow-profiles-contributions");
+    }
     if (/^convex\/_?(?:event|club)|^apps\/web\/src\/app\/(?:api\/)?account\/communities\//i.test(file)) retained.add("flow-events-clubs");
     if (/^convex\/_?(?:profile|contribution)/i.test(file)) retained.add("flow-profiles-contributions");
     if (/^convex\/_?(?:home|timeline|discovery)/i.test(file)) retained.add("flow-home-discovery");
