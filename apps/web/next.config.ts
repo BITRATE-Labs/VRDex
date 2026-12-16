@@ -40,13 +40,8 @@ const nextConfig: NextConfig = {
     ];
   },
   outputFileTracingRoot: workspaceRoot,
-  serverExternalPackages: ["@napi-rs/canvas"],
   outputFileTracingIncludes: {
     "/api/v0/profiles/*/assets/*/file": ["../../docs/brand/wordmark/vrdex-wordmark.png"],
-    "/api/v0/world-displays/orbit-spawn/*": [
-      "./node_modules/@expo-google-fonts/space-grotesk/700Bold/SpaceGrotesk_700Bold.ttf",
-      "./node_modules/@expo-google-fonts/ibm-plex-mono/500Medium/IBMPlexMono_500Medium.ttf",
-    ],
   },
   transpilePackages: ["@vrdex/api-contracts", "@vrdex/event-intake-agent", "@vrdex/media-relay"],
   skipTrailingSlashRedirect: true,

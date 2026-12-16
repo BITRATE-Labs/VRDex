@@ -15,6 +15,7 @@
 export type BoundedResponse = {
   ok: boolean;
   status: number;
+  headers: Headers;
   /** Parsed JSON body, or `undefined` when the body was absent or unparseable. */
   body: unknown;
 };
@@ -44,7 +45,7 @@ export async function boundedFetch(
       return undefined;
     });
 
-    return { ok: response.ok, status: response.status, body };
+    return { ok: response.ok, status: response.status, headers: response.headers, body };
   } finally {
     clearTimeout(deadline);
   }

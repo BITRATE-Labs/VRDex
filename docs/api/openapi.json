@@ -5969,6 +5969,222 @@
         }
       }
     },
+    "/api/v0/world-displays/{display}/{file}": {
+      "get": {
+        "operationId": "getWorldDisplayFile",
+        "summary": "Read a world display directory, lineup or poster sheet",
+        "tags": [
+          "Worlds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": [
+              "public:read"
+            ]
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "display",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(display\\.json|lineup-(0[1-9]|1[0-6])\\.json|(featured|gallery)-(0[1-9]|1[0-6])\\.png)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Use display.json to find the current bank for each club. Revalidate on every read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorldDisplayDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WorldDisplayLineup"
+                    }
+                  ]
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The selected file still matches If-None-Match."
+          },
+          "400": {
+            "description": "The request was malformed or used an unsupported bearer-token location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown display, unassigned bank or withdrawn file."
+          },
+          "429": {
+            "description": "The request exceeded a rate limit.",
+            "headers": {
+              "Retry-After": {
+                "description": "Delay in seconds before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Display data temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/api/v0/world-displays/{display}/pages/{file}": {
+      "get": {
+        "operationId": "getWorldDisplayMirror",
+        "summary": "Read approved display data for GitHub Pages",
+        "tags": [
+          "Worlds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": [
+              "public:read"
+            ]
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "display",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(display\\.json|lineup-(0[1-9]|1[0-6])\\.json|(featured|gallery)-(0[1-9]|1[0-6])\\.png)$"
+            }
+          },
+          {
+            "name": "X-VRDex-Release",
+            "in": "header",
+            "required": false,
+            "description": "Optional Pages PNG hint. Send the SHA-256 of display.json and check the returned release.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Use display.json to find the current bank for each club. Revalidate on every read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorldDisplayDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WorldDisplayLineup"
+                    }
+                  ]
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The selected file still matches If-None-Match."
+          },
+          "400": {
+            "description": "The request was malformed or used an unsupported bearer-token location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown display, unassigned bank or withdrawn file."
+          },
+          "429": {
+            "description": "The request exceeded a rate limit.",
+            "headers": {
+              "Retry-After": {
+                "description": "Delay in seconds before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Display data temporarily unavailable."
+          }
+        }
+      }
+    },
     "/api/v0/events/{slug}/report": {
       "post": {
         "operationId": "reportEvent",
@@ -9231,62 +9447,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/api/v0/world-displays/orbit-spawn/{file}": {
-      "get": {
-        "operationId": "getSandboxOrbitPilotFile",
-        "tags": [
-          "Events"
-        ],
-        "summary": "Read a sandbox-only Orbit pilot file",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "file",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "display.json",
-                "featured-01.png",
-                "featured-02.png"
-              ]
-            },
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Preview directory or active pilot image on the sandbox host.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": {}
-                }
-              },
-              "image/png": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "304": {
-            "description": "File has not changed."
-          },
-          "404": {
-            "description": "File unavailable."
-          },
-          "429": {
-            "description": "Rate limit exceeded."
-          },
-          "503": {
-            "description": "Pilot unavailable."
           }
         }
       }
@@ -13294,6 +13454,331 @@
         ],
         "additionalProperties": false,
         "description": "RFC 9457 problem details error response."
+      },
+      "WorldDisplayDirectory": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "const": 1
+          },
+          "display": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+          },
+          "groups": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slot": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                },
+                "code": {
+                  "type": "string",
+                  "pattern": "^[A-Z0-9]{4,10}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 48,
+                  "pattern": "^[^\\p{Cc}]+$"
+                },
+                "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9A-F]{24}$"
+                },
+                "featured": {
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2048
+                  },
+                  "description": "Bank, width and height. All zero when empty."
+                },
+                "gallery": {
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2048
+                  },
+                  "description": "Bank, width and height. All zero when empty."
+                },
+                "prints": {
+                  "minItems": 48,
+                  "maxItems": 48,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2048
+                  },
+                  "description": "Twelve bottom-left x, y, width, height rectangles in gallery pixels."
+                },
+                "lineup": {
+                  "type": "object",
+                  "properties": {
+                    "bank": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 16
+                    },
+                    "communitySlug": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[0-9A-F]{24}$"
+                    }
+                  },
+                  "required": [
+                    "bank",
+                    "communitySlug",
+                    "revision"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "slot",
+                "code",
+                "name",
+                "revision",
+                "featured",
+                "gallery",
+                "prints"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "version",
+          "display",
+          "groups"
+        ],
+        "additionalProperties": false
+      },
+      "WorldDisplayLineup": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "const": 1
+          },
+          "display": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{4,10}$"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "communitySlug": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "displayRevision": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{24}$"
+          },
+          "events": {
+            "minItems": 1,
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorldDisplayEvent"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "display",
+          "code",
+          "slot",
+          "communitySlug",
+          "displayRevision",
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "WorldDisplayEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "slug": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "communitySlug": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "communityName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "status": {
+                "type": "string",
+                "const": "scheduled"
+              },
+              "lineup": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorldDisplaySet"
+                }
+              },
+              "scheduleKind": {
+                "type": "string",
+                "const": "timed"
+              },
+              "startAt": {
+                "type": "integer",
+                "minimum": 946684800000,
+                "maximum": 4102444799999
+              },
+              "endAt": {
+                "type": "integer",
+                "minimum": 946684800000,
+                "maximum": 4102444799999
+              }
+            },
+            "required": [
+              "id",
+              "slug",
+              "communitySlug",
+              "communityName",
+              "title",
+              "status",
+              "lineup",
+              "scheduleKind",
+              "startAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "slug": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "communitySlug": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "communityName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "status": {
+                "type": "string",
+                "const": "scheduled"
+              },
+              "lineup": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorldDisplaySet"
+                }
+              },
+              "scheduleKind": {
+                "type": "string",
+                "const": "date_only"
+              },
+              "eventDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              }
+            },
+            "required": [
+              "id",
+              "slug",
+              "communitySlug",
+              "communityName",
+              "title",
+              "status",
+              "lineup",
+              "scheduleKind",
+              "eventDate"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "type": "object"
+      },
+      "WorldDisplaySet": {
+        "type": "object",
+        "properties": {
+          "displayLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\p{Cc}]+$"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "startAt": {
+            "type": "integer",
+            "minimum": 946684800000,
+            "maximum": 4102444799999
+          },
+          "endAt": {
+            "type": "integer",
+            "minimum": 946684800000,
+            "maximum": 4102444799999
+          }
+        },
+        "required": [
+          "displayLabel",
+          "position"
+        ],
+        "additionalProperties": false
       },
       "ApiMeResponse": {
         "type": "object",

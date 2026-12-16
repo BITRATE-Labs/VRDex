@@ -866,6 +866,27 @@ export async function getPublicSetRows(db: DatabaseReader, event: Doc<"events">)
   });
 }
 
+// Use the same confirmed slots, shared billing and participant fallbacks as the
+// public event page. No playback, media kit, world or outbound link is exported.
+export async function getDisplayLineup(db: DatabaseReader, event: Doc<"events">) {
+  if (!event.slug || event.moderationRemovedAt !== undefined || event.eventStatus !== "scheduled") return null;
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true,
+  });
+  if (!record?.community) return null;
+  const lineup = publicLineup(record).map(({ displayLabel, position, startAt, endAt }) => ({
+    displayLabel, position, ...(startAt === undefined ? {} : { startAt }), ...(endAt === undefined ? {} : { endAt }),
+  }));
+  return {
+    id: event._id, slug: event.slug, communitySlug: record.community.slug,
+    communityName: record.community.displayName, title: event.title, status: event.eventStatus,
+    ...(event.scheduleKind === "date_only"
+      ? { scheduleKind: "date_only" as const, eventDate: event.eventDate }
+      : { scheduleKind: "timed" as const, startAt: event.startAt, ...(event.endAt === undefined ? {} : { endAt: event.endAt }) }),
+    lineup,
+  };
+}
+
 export async function getPublicEventBySlug(
   db: DatabaseReader,
   event: Doc<"events"> | null,

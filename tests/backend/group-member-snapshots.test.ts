@@ -101,7 +101,7 @@ it("restoring a public community makes its first group read due immediately", as
   assert.equal(await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW }), null);
   await t.run(async (ctx) => {
     const profile = (await ctx.db.get(profileId))!;
-    await setProfileSurfacing(ctx.db, profile, { state: "public", reason: "restored", now: NOW + 60_000 });
+    await setProfileSurfacing(ctx, profile, { state: "public", reason: "restored", now: NOW + 60_000 });
   });
   const claim = await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW + 60_000 });
   assert.equal(claim?.vrchatGroupId, GROUP);

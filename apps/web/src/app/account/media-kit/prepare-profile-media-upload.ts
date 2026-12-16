@@ -358,6 +358,7 @@ export async function prepareProfileMediaUpload(file: File): Promise<PreparedPro
 
 export async function prepareProfileMediaMultipartFallback(
   file: File,
+  maxDimension = PROFILE_MEDIA_MAX_STORED_DIMENSION,
 ): Promise<PreparedProfileMediaUpload> {
   if (file.size <= PROFILE_MEDIA_BROWSER_UPLOAD_MAX_BYTES) {
     return { changed: false, file };
@@ -382,7 +383,7 @@ export async function prepareProfileMediaMultipartFallback(
   const orientedHeight = swapsAxes ? dimensions.width : dimensions.height;
   const preparedScale = Math.min(
     1,
-    PROFILE_MEDIA_MAX_STORED_DIMENSION / Math.max(orientedWidth, orientedHeight),
+    Math.min(maxDimension, PROFILE_MEDIA_MAX_STORED_DIMENSION) / Math.max(orientedWidth, orientedHeight),
     Math.sqrt(PROFILE_MEDIA_MAX_PREPARED_PIXELS / (orientedWidth * orientedHeight)),
   );
   const preparedWidth = Math.max(1, Math.round(orientedWidth * preparedScale));
@@ -424,8 +425,9 @@ export async function prepareProfileMediaMultipartFallback(
       if (blob.size <= PROFILE_MEDIA_BROWSER_UPLOAD_MAX_BYTES) {
         return {
           changed: true,
-          file: new File([blob], webpFileName(file.name), {
-            type: "image/webp",
+          // Browsers without a WebP encoder can return a PNG from toBlob.
+          file: new File([blob], blob.type === "image/png" ? file.name.replace(/\.[^.]+$/, "") + ".png" : webpFileName(file.name), {
+            type: blob.type || "image/webp",
             lastModified: file.lastModified,
           }),
           width: canvas.width,

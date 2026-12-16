@@ -1,5 +1,6 @@
 import { createDocument, type ZodOpenApiObject, type ZodOpenApiResponsesObject } from "zod-openapi";
 import { stringify as stringifyYaml } from "yaml";
+import { worldDisplayKeyPattern, WorldDisplayDirectorySchema, WorldDisplayLineupSchema } from "./world-displays";
 import { z } from "zod";
 import { eventIntakeOperations, ReportEventSchema } from "./event-intake";
 
@@ -190,6 +191,35 @@ eventIntakePaths["/api/v0/event-intake/{draftId}"]!.patch = {
   requestBody: { required: true, content: jsonContent(z.strictObject({ expectedVersion: z.number().int().positive(), patch: eventIntakeOperations.draft_save.input.shape.patch })) },
 };
 
+function displayFiles(mirror: boolean) {
+  const file = /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
+  return {
+    operationId: mirror ? "getWorldDisplayMirror" : "getWorldDisplayFile",
+    summary: mirror ? "Read approved display data for GitHub Pages" : "Read a world display directory, lineup or poster sheet",
+    tags: ["Worlds"], security: optionalPublicReadSecurity,
+    parameters: [
+      { name: "display", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: worldDisplayKeyPattern.source } },
+      { name: "file", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: file.source } },
+      ...(mirror ? [{
+        name: "X-VRDex-Release", in: "header" as const, required: false,
+        description: "Optional Pages PNG hint. Send the SHA-256 of display.json and check the returned release.",
+        schema: { type: "string" as const, pattern: "^[0-9a-f]{64}$" },
+      }] : []),
+    ],
+    responses: {
+      ...publicReadProblemResponses,
+      "200": {
+        description: "Use display.json to find the current bank for each club. Revalidate on every read.",
+        content: { ...jsonContent(z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema])),
+          ...binaryContent("image/png") },
+      },
+      "304": { description: "The selected file still matches If-None-Match." },
+      "404": { description: "Unknown display, unassigned bank or withdrawn file." },
+      "503": { description: "Display data temporarily unavailable." },
+    },
+  };
+}
+
 export const openApiSource = {
   openapi: "3.1.0",
   info: {
@@ -223,6 +253,8 @@ export const openApiSource = {
   ],
   paths: {
     ...eventIntakePaths,
+    "/api/v0/world-displays/{display}/{file}": { get: displayFiles(false) },
+    "/api/v0/world-displays/{display}/pages/{file}": { get: displayFiles(true) },
     "/api/v0/events/{slug}/report": {
       post: { operationId: "reportEvent", tags: ["Events"], summary: "Report an event", security: [],
         parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
@@ -1107,23 +1139,6 @@ export const openApiSource = {
             content: jsonContent(PublicEventsResponseSchema),
           },
           ...publicReadProblemResponses,
-        },
-      },
-    },
-    "/api/v0/world-displays/orbit-spawn/{file}": {
-      get: {
-        operationId: "getSandboxOrbitPilotFile",
-        tags: ["Events"],
-        summary: "Read a sandbox-only Orbit pilot file",
-        requestParams: { path: z.object({ file: z.enum(["display.json", "featured-01.png", "featured-02.png"]) }) },
-        responses: {
-          "200": { description: "Preview directory or active pilot image on the sandbox host.", content: {
-            ...jsonContent(z.object({}).passthrough()), ...binaryContent("image/png"),
-          } },
-          "304": { description: "File has not changed." },
-          "404": { description: "File unavailable." },
-          "429": { description: "Rate limit exceeded." },
-          "503": { description: "Pilot unavailable." },
         },
       },
     },

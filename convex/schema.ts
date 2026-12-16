@@ -2,6 +2,7 @@ import { membershipRecoveryTables } from "./_clubMembershipRecoveryTables";
 import { peopleSource, peopleReferenceSource, peopleStatus } from "./_clubPeople";
 import {managedConnectionValidator,connectionProvider} from "./_eventBroadcastConnections";
 import { mediaRelayTables } from "./_mediaRelayTables";
+import { worldDisplayConnections, worldDisplayPosters } from "./_worldDisplayModel";
 import { statisticsAdmissionValidator } from "./_groupAdmission";
 import { admissionDiagnosticsValidator } from "./_groupObservationMonitoring";
 import { analyticsPreference, deploymentCategory } from "./_analyticsPreference";
@@ -729,6 +730,8 @@ const sharedProfileFields = {
 export default defineSchema({
   ...membershipRecoveryTables,
   ...mediaRelayTables,
+  worldDisplayConnections,
+  worldDisplayPosters,
   clubPeopleViews: defineTable({
     communityProfileId: v.id("profiles"), integrationId: v.id("communityVrchatIntegrations"), epochStartedAt: v.number(),
     subject: clubSubject, source: peopleSource, sourceKey: v.string(), expiresAt: v.number(),

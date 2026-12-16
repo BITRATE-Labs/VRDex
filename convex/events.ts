@@ -1526,7 +1526,7 @@ async function updateCommunityEventRecord(
     { community, world: indexedWorld, roleLabels },
     now,
   );
-  await enqueueEventSync(db, ctx.scheduler, event._id, "upsert");
+  await enqueueEventSync(db, ctx.scheduler, event._id, "upsert", event);
 
   return {
     eventId: event._id,
@@ -3876,7 +3876,7 @@ export async function applyEventPublicationState(
     changedFields: ["publicationState"],
     now,
   });
-  await enqueueEventSync(ctx.db, ctx.scheduler, event._id, "upsert");
+  await enqueueEventSync(ctx.db, ctx.scheduler, event._id, "upsert", event);
 }
 
 export const setCommunityEventPublished = mutation({

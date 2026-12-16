@@ -3,6 +3,7 @@ export * from "./http";
 export * from "./profile-media-source";
 export * from "./mcp-json-schema";
 export * from "./openapi";
+export * from "./world-displays";
 export * from "./oauth";
 export * from "./schemas";
 export * from "./tokens";

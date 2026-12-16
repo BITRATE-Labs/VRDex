@@ -169,6 +169,7 @@ const workspaceReturn = v.union(
     connectionState: v.union(v.null(), v.string()),
     readableCategories: v.array(clubCategory),
     eventConnectorsEnabled: v.optional(v.boolean()),
+    worldDisplaysEnabled: v.optional(v.boolean()),
   }),
 );
 const staffInvitationView = v.object({
@@ -362,6 +363,10 @@ export const getWorkspace = query({
         canReadCategory(actor, visibility, c),
       ),
       eventConnectorsEnabled: connectorsEnabled(),
+      ...((actor.kind === "owner" || actor.permissions.includes("manage_integrations")) &&
+        !!(await ctx.db.query("worldDisplayConnections")
+          .withIndex("by_community_enabled", q => q.eq("communityProfileId", community._id).eq("enabled", true))
+          .first()) ? { worldDisplaysEnabled: true } : {}),
     };
   },
 });

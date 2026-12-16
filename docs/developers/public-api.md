@@ -1,5 +1,7 @@
 # Public API Posture
 
+[World displays](./world-displays.md) offer fixed URLs for enrolled clubs’ public schedules and approved posters.
+
 ## Event contribution intake
 
 User-owned personal tokens and user-delegated API-resource OAuth tokens can
