@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { api } from "@convex-generated-api";
 import {
   MAX_TIMELINE_BYTES, SetTimelineSchema, listeningPage, type SetTimeline,
@@ -34,6 +35,7 @@ function Tracklist({ timeline }: { timeline: SetTimeline }) {
 type Props = { slug: string; row: RecordingRow; action: RecordingAction; close: (changedArtist?: string) => void };
 
 export default function RecordingDialog({ slug, row, action, close }: Props) {
+  const router = useRouter();
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const importSequence = useRef(0);
@@ -112,6 +114,8 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
         });
       } else return;
       close(editor?.artistId ?? existing?.artistId);
+      // Back to Recent sets must reflect the new or withdrawn Listen link.
+      router.refresh();
     } catch {
       setFailed(true);
     } finally {

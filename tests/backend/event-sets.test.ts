@@ -127,6 +127,34 @@ test("the lineup subscription returns only public identity and the server's evid
   assert.equal(await current(), null);
 });
 
+test("a replacement on the same public channel waits for its own observed revision", async () => {
+  const { broadcastInputPublicUrl } = await import("../../convex/_eventBroadcastSources");
+  const f = await fixture();
+  const current = () => f.t.query(api.eventSets.publicOnAir, { slug });
+  const input = { kind: "vrcdn" as const, streamId: "showdemo" };
+  await f.t.run(async ({ db }) => {
+    for (const profileId of [f.noa.id, f.solo.id]) {
+      await db.patch(profileId, { outboundLinks: [
+        { source: "owner_authored", type: "vrcdn", label: "VRCDN", url: "vrcdn:showdemo" },
+      ] });
+    }
+    await db.patch(f.sourceId, { key: "slot-" + f.duoId, profileProjection: true, projectionAvailable: true,
+      sourceProfileId: f.noa.id, input, publicUrl: broadcastInputPublicUrl(input) });
+  });
+  assert.equal((await current())?.setId, f.duoId);
+  // A new observation can arrive for the old source just after the roster changes.
+  await f.t.run(({ db }) => db.patch(f.duoId, {
+    personProfileId: f.solo.id, displayLabel: "Solo b2b Ellis", updatedAt: f.now - 500,
+    performers: [{ label: "Solo", personProfileId: f.solo.id }, { label: "Ellis", personProfileId: f.ellis.id }],
+  }));
+  assert.equal(await current(), null);
+  assert.equal((await f.list())?.onAir, undefined);
+  await f.t.run(({ db }) => db.patch(f.sourceId, { sourceProfileId: f.solo.id, revision: 2 }));
+  assert.equal(await current(), null);
+  await f.t.run(({ db }) => db.patch(f.sessionId, { observedSourceRevision: 2 }));
+  assert.equal((await current())?.setId, f.duoId);
+});
+
 test("a prepared next feed needs a new rendered frame before its set can replace the B2B", async () => {
   const { coherentEvidence, writeControlObservation } = await import("../../convex/_eventBroadcastControl");
   const f = await fixture();

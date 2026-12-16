@@ -1033,7 +1033,9 @@ available to screen readers.
 During the event stream's watch window, the public lineup uses
 `eventSets.publicOnAir` to mark the observed set `On air`. It matches the event
 ID and timed slot key, so a shared set keeps both credits and a pending switch
-leaves the observed performer in place. The [same checks as the public sets
+leaves the observed performer in place. If a replacement uses the same feed,
+VRDex also checks the performer ID on the worker source before showing the
+new name. The [same checks as the public sets
 API](../developers/public-api.md#dj-sets-and-recordings) apply. The mark clears
 on withdrawal, on a failed read or disconnect, or at the server's expiry, even
 if no further update arrives.
