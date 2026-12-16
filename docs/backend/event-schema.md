@@ -229,6 +229,12 @@ flowchart LR
   Auth --> Details[Details]
   Details --> Source[Source disclosure]
   Details --> Lineup[Lineup]
+  Lineup -->|Empty staff lineup| Copy[Copy lineup]
+  Copy --> Show[Choose a published show from this club]
+  Show --> Preview[Preview the new times]
+  Preview -->|Change| Show
+  Preview -->|Cancel| Lineup
+  Preview -->|Use lineup| Lineup
   Lineup --> Review[Review]
   Review -->|Edit details| Details
   Review -->|Edit lineup| Lineup
@@ -238,6 +244,23 @@ flowchart LR
   Lineup -->|Save draft| Draft
   Review -->|Save draft| Draft
 ```
+
+The staff picker calls `events.listLineupSources` on open, then
+`events.previewLineupSource` for the selected show. Both require current
+event management authority on the public community. The list scans up to
+16 started and eight future published, scheduled shows. Both reads exclude
+the target, discarded drafts and moderation removals. The preview returns
+public billing in order, roles and elapsed offsets from the source start.
+Only confirmed, visible participants retain profile links. An unconfirmed
+match stays as the billed text.
+The preview uses authored ends, so a gap or the previous show's
+closing time cannot supply a missing duration. A date-only destination
+receives untimed rows.
+
+Accepting creates fresh editor keys in the current draft. No source associations,
+media choices, private notes or recording keys travel with the copy. The
+ordinary event save rechecks authority, public profile links and the target
+revision. Each night in a series still owns its lineup.
 
 The event banner retains the start date/time and compact authored Doors open
 and End values in the viewer's local timezone, including events without a poster

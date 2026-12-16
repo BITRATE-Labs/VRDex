@@ -901,6 +901,35 @@ export async function getDisplayLineup(db: DatabaseReader, event: Doc<"events">)
   };
 }
 
+export type ReusableLineupRow = Pick<PublicEventLineupEntry, "displayLabel" | "roleLabel" | "performers"> & {
+  personSlug?: string;
+  offsetMs?: number;
+  durationMs?: number;
+};
+
+/** Reuse only public billing and authored timings. Inferred ends belong to the old event. */
+export async function getReusableLineup(db: DatabaseReader, event: Doc<"events">): Promise<ReusableLineupRow[] | null> {
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true,
+  });
+  if (!record?.community) return null;
+
+  // Public billing may mention a contributed match that staff have never confirmed.
+  const confirmed = new Set(record.participants.map(({ profile }) => profile.slug));
+  const credit = (slug?: string) => slug && confirmed.has(slug) ? { personSlug: slug } : {};
+  return publicLineup(record, false).map(row => ({
+    displayLabel: row.displayLabel,
+    ...optionalField("roleLabel", row.roleLabel),
+    ...(row.performers === undefined
+      ? credit(row.performer?.slug)
+      : { performers: row.performers.map(({ label, personSlug }) => ({ label, ...credit(personSlug) })) }),
+    ...(row.startAt === undefined || event.startAt === undefined ? {} : {
+      offsetMs: row.startAt - event.startAt,
+      ...(row.endAt === undefined ? {} : { durationMs: row.endAt - row.startAt }),
+    }),
+  }));
+}
+
 export async function getPublicEventBySlug(
   db: DatabaseReader,
   event: Doc<"events"> | null,
