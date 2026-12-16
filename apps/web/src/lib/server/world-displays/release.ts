@@ -103,11 +103,11 @@ function gallery(artwork: Channel["prints"], prints: number[]): Sheet | null {
   return { tiles, width: columns * w, height: rows * h };
 }
 
-export function release(display: string, channels: Channel[], mirror: boolean) {
+export function release(display: string, channels: Channel[], mirror: boolean, options?: { observed: boolean }) {
   const files = new Map<string, Buffer | Sheet>();
   const groups: Array<{ code: string; slot: number; name: string; revision: string;
     featured: FileRef; gallery: FileRef; prints: number[];
-    lineup?: { bank: number; communitySlug: string; revision: string } }> = [];
+    lineup?: { bank: number; communitySlug: string; revision: string; observed?: true } }> = [];
   for (const c of [...channels].sort((a, b) => a.slot - b.slot)) {
     const { slot, code, communitySlug } = c;
     if (!safeId(communitySlug) || !/^[A-Z0-9]{4,10}$/.test(code) || !Number.isInteger(slot) ||
@@ -131,7 +131,10 @@ export function release(display: string, channels: Channel[], mirror: boolean) {
       code, name, slot, revision: artRevision,
       featured: image("featured", posters[0] ? featured(posters[0]) : null),
       gallery: image("gallery", gallery(posters.slice(1), prints)), prints,
-      ...(lineup ? { lineup: lineup.reference } : {}),
+      ...(lineup ? { lineup: {
+        ...lineup.reference,
+        ...(!mirror && options?.observed ? { observed: true } : {}),
+      } } : {}),
     });
   }
   const directory = Buffer.from(JSON.stringify({ version: 1, display, groups }));

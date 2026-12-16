@@ -61,7 +61,9 @@ async function readDirectory(source: Source, args: DirectoryArgs) {
     const slots = await source.slots({ display, mirror });
     if (!slots) return null;
     const channels = await Promise.all(slots.map(slot => source.channel({ ...args, slot })));
-    const result = release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    const result = release(display, channels.filter((c): c is Channel => c !== null), mirror, {
+      observed: Boolean(source.observed),
+    });
     // Keep only a bounded index of snapshot labels, never grants, source IDs or bytes.
     const cache = source.mirrorDigests;
     if (mirror && cache) {

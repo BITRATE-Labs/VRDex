@@ -68,8 +68,12 @@ reuse a URL, so check the revision even if the bank stays the same.
 
 ### Showing the current DJ
 
-Only request `observed-01.json` through `observed-08.json` on the direct
-origin. The number is the group's permanent slot. This optional read uses
+Request `observed-01.json` through `observed-08.json` only on the direct
+origin when `groups[i].lineup.observed` is true and the selected event is
+eligible. The flag means the origin offers current-set reads. It stays the
+same across handoffs, even when nobody is on air. Older deployments and the
+mirror omit it. Treat a missing or false flag as disabled. The file number
+is the group's permanent slot. This optional read uses
 the same club permission as the public lineup. The static mirror carries no
 current set. It can still display a schedule.
 

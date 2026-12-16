@@ -48,7 +48,9 @@ const group = z.strictObject({
   slot, code, name: label(48), revision, featured: image, gallery: image,
   prints: z.array(z.int().min(0).max(2048)).length(48)
     .describe("Twelve bottom-left x, y, width, height rectangles in gallery pixels."),
-  lineup: z.strictObject({ bank: z.int().min(1).max(16), communitySlug: id, revision }).optional(),
+  lineup: z.strictObject({
+    bank: z.int().min(1).max(16), communitySlug: id, revision, observed: z.literal(true).optional(),
+  }).optional(),
 });
 export const WorldDisplayDirectorySchema = z.strictObject({
   ...header, groups: z.array(group).max(8),
