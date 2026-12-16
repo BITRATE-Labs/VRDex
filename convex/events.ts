@@ -2392,6 +2392,7 @@ export const listPublicUpcoming = query({
   args: {
     now: v.number(),
     limit: v.optional(v.number()),
+    includeDiscoveryCredits: v.optional(v.literal(true)),
   },
   handler: async (ctx, args) => {
     const limit = boundedLimit(args.limit, 8, 24);
@@ -2428,7 +2429,9 @@ export const listPublicUpcoming = query({
       );
     const events = [...ongoing, ...upcoming];
 
-    return await getPublicEventPreviews(ctx.db, events, { now: args.now, limit, order: "input" });
+    return await getPublicEventPreviews(ctx.db, events, {
+      now: args.now, limit, order: "input", includeDiscoveryCredits: args.includeDiscoveryCredits,
+    });
   },
 });
 

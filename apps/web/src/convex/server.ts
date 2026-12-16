@@ -604,7 +604,7 @@ export async function fetchDiscovery() {
 
   try {
     const data = await fetchQuery(api.search.listDiscovery, { now });
-    const eventSchedule = await fetchQuery(api.events.listPublicUpcoming, { now, limit: 12 })
+    const eventSchedule = await fetchQuery(api.events.listPublicUpcoming, { now, limit: 12, includeDiscoveryCredits: true })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`Server-side Convex event schedule fetch failed: ${message}`);

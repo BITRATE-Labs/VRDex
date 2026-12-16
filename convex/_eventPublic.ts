@@ -1040,11 +1040,27 @@ export async function getEventForEditor(
       };
 }
 
+/** Match the full public lineup, including shared billing outside the three preview slots. */
+function discoveryProfileIds(record: PublicEventRecord): string[] {
+  const ids = new Set(record.participants.map(({ profile }) => profile._id));
+  if (record.community) ids.add(record.community._id);
+  const rows = [
+    ...(record.event.scheduleKind === "date_only" ? [] : record.slots.map(({ slot, profile }) => ({ entry: slot, profile }))),
+    ...(record.lineupEntries ?? []),
+  ];
+  for (const { entry, profile } of rows) {
+    for (const id of eventLineupPersonIds(entry)) {
+      if (profile?._id === id || record.visibleLineupPeople?.has(id)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
-  options: { now?: number; limit?: number; order?: "start" | "input" } = {},
-): Promise<PublicEventPreview[]> {
+  options: { now?: number; limit?: number; order?: "start" | "input"; includeDiscoveryCredits?: boolean } = {},
+): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
   const now = options.now;
   const limit = Math.max(
     1,
@@ -1075,12 +1091,18 @@ export async function getPublicEventPreviews(
   const records = (
     await Promise.all(
       selectedEvents.map((event) =>
-        getPublicEventRecord(db, event, { includeAssociationMediaKits: false }),
+        getPublicEventRecord(db, event, {
+          includeAssociationMediaKits: false,
+          includeLineupPeople: options.includeDiscoveryCredits,
+        }),
       ),
     )
   ).filter((record): record is PublicEventRecord => record !== null);
 
-  return records.map((record) => toPublicEventPreviewFromRecord(record, { now }));
+  return records.map((record) => ({
+    ...toPublicEventPreviewFromRecord(record, { now }),
+    ...(options.includeDiscoveryCredits ? { discoveryProfileIds: discoveryProfileIds(record) } : {}),
+  }));
 }
 
 export async function getPublicCommunityHostedEvents(
