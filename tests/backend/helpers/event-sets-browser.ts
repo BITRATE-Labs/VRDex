@@ -8,10 +8,11 @@ async function main() {
   const f = await fixture();
   await f.t.run(({ db }) => db.patch(f.eventId, { watchSurfaceEnabled: false, endAt: f.now - 1_000 }));
   const artist = f.as(f.noa);
-  const queries = new Set(["eventSets:forLineup", "eventSets:getPublic", "events:getPublicBySlug", "events:getHostAccess",
+  const queries = new Set(["eventSets:forLineup", "eventSets:getPublic", "eventSets:publicOnAir", "events:getPublicBySlug", "events:getHostAccess",
     "eventCorrections:getEventContributionAccess", "eventCorrections:getEventReportAccess"]);
   const mutations = new Set(["eventSets:publish", "eventSets:remove"]);
   const lines = createInterface({ input: process.stdin });
+  console.log(JSON.stringify({ id: 0, ok: true }));
   for await (const line of lines) {
     const { id, type, name, args } = JSON.parse(line);
     try {

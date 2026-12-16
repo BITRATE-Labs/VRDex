@@ -40,6 +40,19 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     });
   };
   try {
+    // A cold Convex fixture can take longer to boot than an individual query.
+    // Do not expose the bridge until its isolated database is ready.
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("Fixture startup timed out " + stderr)), 45_000);
+      const exit = () => { clearTimeout(timeout); reject(Error("Fixture stopped " + stderr)); };
+      child.once("exit", exit);
+      pending.set(0, () => {
+        child.off("exit", exit);
+        clearTimeout(timeout);
+        pending.delete(0);
+        resolve();
+      });
+    });
     let visitor = false;
     await page.exposeBinding("organizerCheckpoint", (_source, request) => send(
       visitor && request.type === "query" ? { ...request, type: "visitor" } : request,
