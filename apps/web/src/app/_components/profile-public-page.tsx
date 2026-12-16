@@ -23,6 +23,7 @@ import { ProfileVrcdnStreams } from "./profile-vrcdn-streams";
 import streamStyles from "./profile-vrcdn-streams.module.css";
 import { ProfilePrivateRecord } from "./profile-private-record";
 import { ProfileSectionNavigation, RecentClubEventsSection } from "./profile-section-navigation";
+import { ProfileRecentSets, type ProfileSet } from "./profile-recent-sets";
 import { PublicGroupMembershipChart, type GroupMembership } from "./public-group-membership-chart";
 import { FreshClubPopulation } from "./fresh-club-population";
 import type { PopulationSeries } from "@/lib/public-group-statistics";
@@ -179,6 +180,7 @@ type PublicProfileBase = {
 
 type PublicPersonProfile = PublicProfileBase & {
   profileType: "person";
+  recentSets?: ProfileSet[];
   person: {
     pronouns?: string;
     roleTags: string[];
@@ -458,6 +460,7 @@ export function ProfilePublicPage({
   );
   const eventPreviews = isPerson ? profile.upcomingEvents : profile.hostedEvents;
   const recentEventsOnly = !isPerson && !embedded && eventPreviews.length === 0 && Boolean(profile.recentEvents?.length);
+  const recentSets = isPerson && !embedded ? profile.recentSets ?? [] : [];
   const scheduleNow = embedded ? undefined : yearReferenceAt;
   const eventSchedules = new Map(eventPreviews.map((event) => {
     if (scheduleNow === undefined) return [event, undefined] as const;
@@ -471,7 +474,8 @@ export function ProfilePublicPage({
       nextTransition: authored.nextTransition ?? (hasTimedStart && startAt > scheduleNow ? startAt : Infinity),
     }] as const;
   }));
-  const eventSectionLabel = [...eventSchedules.values()].some((schedule) => schedule?.started) ? "Events" : "Upcoming events";
+  const eventSectionLabel = recentSets.length && !eventPreviews.length ? "Recent sets"
+    : recentSets.length || [...eventSchedules.values()].some((schedule) => schedule?.started) ? "Events" : "Upcoming events";
   const nextEventTransition = Math.min(...[...eventSchedules.values()].map((schedule) => schedule?.nextTransition ?? Infinity));
   const canClaim = profile.trustLabel === "community_submitted" || profile.trustLabel === "unclaimed";
   const showCommunityActions = !isPerson && !embedded;
@@ -561,7 +565,7 @@ export function ProfilePublicPage({
     && aliases.length === 0 && focusItems.length === 0 && metadata.length === 0 && profile.genres.length === 0
     && !profile.verifiedConnections?.length
     && !hasMediaKit && !mediaKit.featuredAsset && mediaKit.assets.length === 0 && galleryAssets.length === 0
-    && eventPreviews.length === 0 && profile.worldCredits.length === 0;
+    && eventPreviews.length === 0 && recentSets.length === 0 && profile.worldCredits.length === 0;
   const groupDestination = creatorLinks.length === 1 ? parseProfileLinkDestination(creatorLinks[0].link) : null;
   const hasPrimaryGroupLink = groupDestination?.kind === "vrchat_group";
   const useCompactCommunity = !isPerson && hasSparseIdentity && !profile.telemetry && !profile.groupMembership
@@ -603,7 +607,7 @@ export function ProfilePublicPage({
   const visitorDestinations = {
     links: { id: "profile-links", label: "Links", available: creatorLinks.length > 0 || discordHandles.length > 0 },
     streams: { id: "profile-streams", label: "VRCDN", available: vrcdnStreams.length > 0 },
-    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 },
+    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 || recentSets.length > 0 },
     media_kit: { id: "profile-media-kit", label: "Media kit", available: hasMediaKit },
     worlds: { id: "profile-worlds", label: "Worlds", available: profile.worldCredits.length > 0 },
   };
@@ -630,7 +634,7 @@ export function ProfilePublicPage({
   const quietContributionStyle = "!text-muted underline decoration-border-strong underline-offset-4 hover:decoration-current";
   const ownershipActionClassName = cn("shrink-0 whitespace-nowrap max-sm:min-h-11", useCompactCommunity && quietContributionStyle);
   const secondarySections: Partial<Record<ProfilePublicSectionKey, ReactNode>> = {
-    events: eventPreviews.length > 0 || (!isPerson && !recentEventsOnly) ? (
+    events: visitorDestinations.events.available || (!isPerson && !recentEventsOnly) ? (
       <section className={cn(
         "border-t border-border",
         useCompactCommunity ? "pb-4 pt-5 lg:pt-3" : "py-8",
@@ -675,7 +679,13 @@ export function ProfilePublicPage({
               <EventPreviewCard event={event} key={`${event.slug ?? event.title}-${event.startAt}`} variant={isRichPublicCommunity ? "community" : undefined} scheduledNow={eventSchedules.get(event)?.scheduledNow} yearReferenceAt={yearReferenceAt} />
             ))}
           </div>
-        ) : <p className="mt-2 text-sm font-medium text-foreground">No events</p>}
+        ) : !isPerson ? <p className="mt-2 text-sm font-medium text-foreground">No events</p> : null}
+        {recentSets.length > 0 ? (
+          <>
+            {eventPreviews.length > 0 ? <h3 className="mt-6 text-lg font-semibold">Recent sets</h3> : null}
+            <ProfileRecentSets sets={recentSets} artist={profile.displayName} yearReferenceAt={yearReferenceAt} />
+          </>
+        ) : null}
       </section>
     ) : null,
     media_kit: hasMediaKit ? (

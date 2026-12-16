@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import { availableSource } from "./_eventBroadcastControl";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
-import { createOutputEventMediaLinks, getPublicEventMediaRecord, getPublicSetRows, isPublicEventPerformer } from "./_eventPublic";
+import { createOutputEventMediaLinks, getPublicEventMediaRecord, getPublicSetContext, getPublicSetRows, isPublicEventPerformer } from "./_eventPublic";
 import { isInScheduledWatchWindow, timedEventRuntimeEndAt } from "./_eventRuntime";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import { setBilling } from "./_eventSetBilling";
@@ -35,12 +35,17 @@ export async function artistOwner(db: DatabaseReader, id: Id<"profiles">) {
   return getActiveProfileOwner(db, id);
 }
 
-export async function visibleRecordings(db: DatabaseReader, eventId: Id<"events">, rows: SetRow[], only?: Id<"eventSlots">) {
+export async function visibleRecordings(
+  db: DatabaseReader, eventId: Id<"events">, rows: SetRow[], only?: Id<"eventSlots">, artistId?: Id<"profiles">,
+) {
   const slots = new Map(rows.map(row => [row.slot._id, row]));
   const owners = new Map<Id<"profiles">, ReturnType<typeof artistOwner>>();
-  const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist",
-    q => only ? q.eq("eventId", eventId).eq("slotId", only) : q.eq("eventId", eventId)
-  ).take(only ? 8 : EVENT_PARTICIPANT_MAX_COUNT * 8);
+  const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist", q => {
+    const eventLinks = q.eq("eventId", eventId);
+    if (!only) return eventLinks;
+    const setLinks = eventLinks.eq("slotId", only);
+    return artistId ? setLinks.eq("artistId", artistId) : setLinks;
+  }).take(only ? 8 : EVENT_PARTICIPANT_MAX_COUNT * 8);
   const visible = await Promise.all(links.map(async link => {
     const row = slots.get(link.slotId);
     if (!row || !link.url || listeningPage(link.url) !== link.url ||
@@ -55,6 +60,39 @@ export async function visibleRecordings(db: DatabaseReader, eventId: Id<"events"
     return { summary, link };
   }));
   return visible.filter(item => item !== null);
+}
+
+/** Reuse the profile's indexed participant scan. A second B2B credit need
+ * not be the slot's primary person, and an event-wide credit isn't a set. */
+export async function recentPerformerSets(
+  db: DatabaseReader, artistId: Id<"profiles">, candidates: Doc<"eventParticipants">[], now: number,
+) {
+  const ids = [...new Set(candidates.map(link => link.eventId))].slice(0, 8);
+  const events = await Promise.all(ids.map(async id => {
+    const event = await db.get(id);
+    if (!event?.slug || !event.communityProfileId || event.scheduleKind === "date_only" ||
+        event.startAt === undefined || event.startAt >= now) return [];
+    const source = await getPublicSetContext(db, event, artistId);
+    if (!source?.community) return [];
+    const { community, rows } = source;
+    const { slug, title } = event;
+    const eventEnd = timedEventRuntimeEndAt({ startAt: event.startAt, endAt: event.endAt });
+    return rows.filter(({ summary }) =>
+      summary.startAt < now && (summary.endAt ?? eventEnd) < now &&
+      summary.artists.some(artist => artist.profile?.id === artistId)
+    ).map(row => ({ row, community, slug, title }));
+  }));
+
+  const recent = events.flat().sort((a, b) => b.row.summary.startAt - a.row.summary.startAt).slice(0, 16);
+  const sets = await Promise.all(recent.map(async ({ row, community, slug, title }) => {
+    const { id, displayLabel, startAt } = row.summary;
+    const [recording] = await visibleRecordings(db, row.slot.eventId, [row], id, artistId);
+    return {
+      slug, title, communitySlug: community.slug, communityName: community.name,
+      setId: id, displayLabel, startAt, ...(recording ? { recordingUrl: recording.summary.url } : {}),
+    };
+  }));
+  return sets.sort((a, b) => Number(Boolean(b.recordingUrl)) - Number(Boolean(a.recordingUrl))).slice(0, 4);
 }
 
 export async function readTimeline(db: DatabaseReader, link: Link) {

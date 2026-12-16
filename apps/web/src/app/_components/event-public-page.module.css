@@ -160,9 +160,12 @@
   font-weight: 600;
 }
 
-/* A link from a DJ app lands on the exact public slot without triggering an edit. */
-.lineup [data-lineup-row]:target {
+/* Client-side profile links can scroll to the row without setting :target. */
+.lineup [data-lineup-row] {
   scroll-margin-block-start: 8rem;
+}
+
+.lineup [data-lineup-row]:target {
   outline: 1px solid var(--border-strong);
   outline-offset: 6px;
   border-radius: var(--radius-control);

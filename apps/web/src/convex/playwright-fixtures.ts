@@ -1388,6 +1388,13 @@ function lookupFixtureSourceLabel(profile: PublicProfile): string {
   return profile.trustLabel === "claimed_verified" ? "Owner-authored" : "Community submitted";
 }
 
+const nightShift = { slug: "playwright-night-shift", title: "Night Shift", communitySlug, communityName: "Afterglow Social" };
+const ellisSets = [
+  { ...nightShift, setId: "duo", displayLabel: "Noa b2b Ellis", startAt: eventStartAt,
+    recordingUrl: "https://soundcloud.com/ellis/night-shift" },
+  { ...nightShift, setId: "solo", displayLabel: "Ellis", startAt: secondSlotStartAt },
+];
+
 function toPublicFixturePersonProfile(profile: FixturePersonProfile): Extract<PublicProfile, { profileType: "person" }> {
   const publicProfile = { ...profile };
   delete publicProfile.searchAliases;
@@ -1408,6 +1415,14 @@ export function getPlaywrightPublicProfileFixture(
   }
 
   if (profileType === "person") {
+    if (slug === "playwright-ellis" || slug === "playwright-ellis-upcoming") {
+      return {
+        slug, displayName: "Ellis", profileType: "person", person: { roleTags: ["DJ"] },
+        trustLabel: "claimed_verified", aliases: [], tags: [], genres: [], outboundLinks: [],
+        worldCredits: [], hostedEvents: [], recentSets: ellisSets,
+        upcomingEvents: slug === "playwright-ellis" ? [] : [eventPreview],
+      };
+    }
     if (slug === "playwright-person-open-end-event") {
       return { ...toPublicFixturePersonProfile(personProfile), slug, upcomingEvents: profileScheduleEventFixtures.slice(2) };
     }
@@ -1967,6 +1982,16 @@ export function getPlaywrightPublicEventFixture(slug: string): PublicEvent | nul
       slots,
       nextSlots: slots.slice(0, 3),
       slotCount: slots.length,
+    };
+  }
+
+  if (slug === nightShift.slug) {
+    return {
+      ...publicEvent, ...nightShift, id: "event-" + slug,
+      lineup: ellisSets.map(({ setId, displayLabel, startAt }, position) => ({
+        key: setId, position, displayLabel, startAt, endAt: position === 0 ? firstSlotEndAt : secondSlotEndAt,
+        performers: [...(position ? [] : [{ label: "Noa" }]), { label: "Ellis", personSlug: "playwright-ellis" }],
+      })),
     };
   }
 

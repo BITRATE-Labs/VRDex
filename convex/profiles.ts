@@ -18,7 +18,8 @@ import {
   requireSha256Hex,
 } from "./_mcpWriteReceipts";
 import { normalizeOAuthClientId } from "./_oauth";
-import { getPublicCommunityHostedEvents, getPublicCommunityRecentEvents, getPublicPersonUpcomingEvents } from "./_eventPublic";
+import { getPublicCommunityHostedEvents, getPublicCommunityRecentEvents, getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "./_eventPublic";
+import { recentPerformerSets } from "./_eventSets";
 import type { AuthSubject } from "./_communityAuthority";
 import {
   activeBrowserSessionOrNull,
@@ -466,6 +467,7 @@ export const getPublicBySlug = query({
     includeTelemetry: v.optional(v.boolean()),
     includeShareCard: v.optional(v.boolean()),
     includeClubPage: v.optional(v.boolean()),
+    includeRecentSets: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const validation = validateProfileSlug(args.slug);
@@ -493,11 +495,17 @@ export const getPublicBySlug = query({
     const range = args.statisticsStartAt !== undefined && args.statisticsEndAt !== undefined
       ? { startAt: args.statisticsStartAt, endAt: args.statisticsEndAt } : undefined;
     const now = args.now ?? Date.now();
+    const personEvents = profile.profileType === "person"
+      ? await getPublicPersonEventContext(ctx.db, profile._id, now)
+      : null;
     const eventContext =
-      profile.profileType === "person"
+      personEvents
         ? {
-            upcomingEvents: await getPublicPersonUpcomingEvents(ctx.db, profile._id, now),
+            upcomingEvents: personEvents.upcomingEvents,
             hostedEvents: [],
+            ...(args.includeRecentSets ? {
+              recentSets: await recentPerformerSets(ctx.db, profile._id, personEvents.startedCandidates, now),
+            } : {}),
           }
         : {
             upcomingEvents: [],

@@ -18,6 +18,7 @@ type SectionVisit = {
   destination: string;
   section: ProfileReturnSection;
   credit?: string;
+  setLink: boolean;
   top: number;
   width: number;
   keyboard: boolean;
@@ -74,8 +75,10 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       if (nav.current?.contains(link) && link.hash === hash && location.hash !== hash) {
         visits.delete((position ?? 0) + 1);
       }
-      if (position === undefined || !link.matches(linkSelector)) return;
-      if (section === "recent" ? !nav.current?.contains(link) : location.hash !== hash) return;
+      if (position === undefined) return;
+      const setLink = section === "events" && link.hasAttribute("data-profile-set");
+      if (!setLink && (!link.matches(linkSelector) ||
+        (section === "recent" ? !nav.current?.contains(link) : location.hash !== hash))) return;
 
       const visit = {
         profile: location.href,
@@ -83,6 +86,7 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
         section,
         // The same performer can appear in several events or twice on one bill.
         credit: link.dataset.recentEvent,
+        setLink,
         top: link.getBoundingClientRect().top,
         width: innerWidth,
         keyboard: event.detail === 0,
@@ -99,22 +103,30 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           if (pending !== returned) return;
-          pending = undefined;
-          const canceled = returned.input.signal.aborted;
-          returned.input.abort();
           const { visit, position } = returned;
-          if (canceled || !main.isConnected || visit.profile !== location.href
-            || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) return;
+          if (returned.input.signal.aborted || visit.profile !== location.href
+            || position !== eventEditorHistoryPosition(history.state) || visit.width !== innerWidth) {
+            pending = undefined;
+            returned.input.abort();
+            return;
+          }
 
-          const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(linkSelector))
+          // A cached traversal can run the previous callback before this profile mounts.
+          if (!nav.current?.isConnected || !main.isConnected) return;
+          const selector = visit.setLink ? "a[data-profile-set]" : linkSelector;
+          const link = Array.from(main.querySelectorAll<HTMLAnchorElement>(selector))
             .find((candidate) => candidate.href === visit.destination && candidate.dataset.recentEvent === visit.credit);
           if (!link) return;
+          pending = undefined;
+          returned.input.abort();
           const shift = link.getBoundingClientRect().top - visit.top;
           if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
 
           const focused = document.activeElement;
           const needsFocus = focused === document.body || focused?.id === "main-content";
-          if (section === "recent" && (needsFocus || focused?.id === headingId)) {
+          if (visit.setLink) {
+            if (visit.keyboard && (needsFocus || focused?.id === headingId)) link.focus({ preventScroll: true });
+          } else if (section === "recent" && (needsFocus || focused?.id === headingId)) {
             link.focus({ preventScroll: true });
           } else if (section === "events" && (needsFocus || focused?.id === headingId)) {
             const heading = main.querySelector<HTMLElement>("#" + headingId);
