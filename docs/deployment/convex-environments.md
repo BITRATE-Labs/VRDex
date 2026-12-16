@@ -50,6 +50,31 @@ no new PostHog variable is needed.
 No hosted write, deployment, migration, model call, or production storage test
 is implied by the local adapter tests.
 
+## Orbit Pages refresh
+
+`VRDEX_ORBIT_PAGES_TOKEN` is optional. BASIC manages this secret on the
+production Convex deployment only (`superb-pig-954`). Leave it unset on every
+other deployment. Never put it in the web app or in a workflow input.
+
+1. Create a [fine-grained GitHub token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+   for the resource owner `BITRATE-Labs`. Select **Only select repositories**
+   and just `vrdex-displays`. Grant **Actions** read and write, with the default
+   read-only metadata. This permission covers all workflows in that repository.
+2. Store it directly in the production Convex dashboard under Environment Variables.
+   To rotate, replace the value, verify the new connection, then revoke the old token.
+3. Run `pnpm cx prod run worldDisplayPages:refresh` once. A true result means
+   GitHub accepted a request for `pages.yml` on `main`. Check the
+   [publisher](https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml)
+   and compare the [approved export](https://vrdex.net/api/v0/world-displays/orbit-spawn/pages/display.json)
+   with the [mirror](https://bitrate-labs.github.io/vrdex-displays/orbit-spawn/display.json).
+   This check can publish pending approved changes. It leaves the club settings alone.
+
+Removing the variable disables new requests and makes pending ones skip delivery.
+This does not revoke existing sharing or cancel a run already accepted by GitHub.
+Check failed `worldDisplayPages:refresh` actions in Convex and use **Run workflow**
+for an immediate retry. See [World displays](../developers/world-displays.md#automatic-refresh-for-orbit)
+for the separate lineup and artwork choices.
+
 ## Event intake staged release checks
 
 1. Deploy the widened schedule schema/indexes and same-branch web/backend adapters
