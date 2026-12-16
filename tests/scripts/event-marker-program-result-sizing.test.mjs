@@ -31,7 +31,7 @@ import { writeFile } from 'node:fs/promises';
 import { readBounded,inspectAcquiredDependencies,createAcquisitionDeadline } from '../../scripts/event-marker-native-binding.mjs';
 import { validateProgramDependencies } from '../../scripts/event-marker-program-guards.mjs';
 import { programResultLimits,isProgramResultReference,LEGACY_POLICY,NATIVE_POLICY } from '../../scripts/event-marker-evidence-policy.mjs';
-import { positiveProgram,simulatedOuter } from './event-marker-positive-program.test.mjs';
+import { positiveProgram,simulatedOuter } from '../fixtures/marker-positive-program-helpers.mjs';
 import { verifyNativeOuterJoins } from '../../scripts/event-marker-native-controller.mjs';
 const json=v=>Buffer.from(JSON.stringify(v)+'\n');
 const boundary=(v,o,budget)=>verifyNativeOuterJoins({binding:v.producer.producerEvidence.encoder.binding,manifest:o.manifest,budget:budget??{...o.manifest.budget,numericBytes:o.manifest.budget.numericBytes+v.result.programProof.replayRef.bytes,artifactBytes:o.manifest.budget.artifactBytes+v.result.programProof.replayRef.bytes},serialized:v.result,invocations:[v.producer.producerEvidence.encoder.runtime,v.result.material?.decoder.runtime],outerResolver:o.options.outerResolver,rootLedger:o.options.rootLedger});

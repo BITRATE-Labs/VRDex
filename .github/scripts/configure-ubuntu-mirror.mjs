@@ -8,10 +8,12 @@ async function readOptional(file) {
   try { return await readFile(file,"utf8"); }
   catch(error) { if(error.code==="ENOENT") return null; throw error; }
 }
-export async function configureUbuntuMirror(root, { browser = false } = {}) {
-  // The standalone FFmpeg jobs already retry on Ubuntu. Playwright handles
-  // downloads and installation together, so prefer Ubuntu from the start.
-  const mirror = browser ? ubuntu : mit;
+export async function configureUbuntuMirror(root, { browser = false, fallback = false } = {}) {
+  // Keep the browser jobs on Ubuntu first and standalone FFmpeg on MIT first.
+  const preferred = browser ? ubuntu : mit;
+  // Browser mirror lists already offer MIT. Use a different host for the retry.
+  const alternate = browser ? "https://archive.ubuntu.com/ubuntu/" : ubuntu;
+  const mirror = fallback ? alternate : preferred;
   await mkdir(path.join(root,"apt.conf.d"),{recursive:true});
   await writeFile(path.join(root,"apt.conf.d/99-vrdex-ci-acquire"),'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAcquire::Retries "1";\n');
   const mirrorFile=path.join(root,"apt-mirrors.txt");
@@ -22,12 +24,12 @@ export async function configureUbuntuMirror(root, { browser = false } = {}) {
         const url=new URL(line.trim().split(/\s+/)[0]);
         const regionalUbuntu=["http:","https:"].includes(url.protocol)&&/^[a-z0-9-]+\.ec2\.archive\.ubuntu\.com$/.test(url.hostname)&&["/ubuntu","/ubuntu/"].includes(url.pathname);
         const base = url.href.replace(/\/$/,"");
-        const ubuntuMirror = browser && /^https?:\/\/security\.ubuntu\.com\/ubuntu$/.test(base);
+        const ubuntuMirror = (browser || fallback) && /^https?:\/\/security\.ubuntu\.com\/ubuntu$/.test(base);
         return !replacedMirrors.has(base) && !regionalUbuntu && !ubuntuMirror;
       } catch { return true; }
     }).join("\n");
-    const fallback=browser ? `${mit}\tpriority:2\n` : "";
-    await writeFile(mirrorFile,`${mirror}\tpriority:1\n${fallback}${remaining}`);
+    const secondary=browser && !fallback ? `${mit}\tpriority:2\n` : "";
+    await writeFile(mirrorFile,`${mirror}\tpriority:1\n${secondary}${remaining}`);
   }
   let entries=[];
   try { entries=await readdir(path.join(root,"sources.list.d")); }
@@ -51,7 +53,10 @@ export async function configureUbuntuMirror(root, { browser = false } = {}) {
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-  await configureUbuntuMirror("/etc/apt", { browser: process.argv[2] === "--browser" });
+  await configureUbuntuMirror("/etc/apt", {
+    browser: process.argv.includes("--browser"),
+    fallback: process.argv.includes("--fallback"),
+  });
   console.log("Ubuntu mirror configured; signature and suite settings retained.");
   console.log(await readOptional("/etc/apt/apt-mirrors.txt") ?? "No mirror list; configured source files remain in use.");
 }

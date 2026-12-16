@@ -734,12 +734,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Verify candidate identity before mutations
         run: node scripts/candidate-preview-acceptance.mjs preflight
+      - name: Install Chromium system dependencies
+        timeout-minutes: 6
+        run: |
+          # A manually selected preview head can predate the helper.
+          if [[ -f .github/scripts/install-browser-deps.sh ]]; then
+            bash .github/scripts/install-browser-deps.sh chromium
+          else
+            sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
+            pnpm --dir apps/web exec playwright install-deps chromium
+          fi
       - name: Install Chromium
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 4
+        run: pnpm exec playwright install chromium
       - name: Profile mutation, public readback and owned cleanup
         working-directory: apps/web
         env:
