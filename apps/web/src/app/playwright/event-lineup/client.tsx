@@ -83,6 +83,7 @@ function fixtureClient() {
   const viewer = { user: { defaultEventTimezone: "UTC" } };
   const mediaStatus = { outputConfigurationLocked: localStorage.getItem("fixture-output-locked") === "true", program: null, outputs: [], sessions: [], queuedCommandCount: 0 };
   const read = (name: string, args: Record<string, unknown>) => {
+    if (name === "eventSets:forLineup") return [];
     if (name === "events:getHostAccess") return localStorage.getItem("fixture-host-access") !== "denied";
     if (name === "accounts:viewer") return viewer;
     if (name === "events:listVrcdnOutputAccounts") return accountsPending ? undefined : outputAccounts;
@@ -141,9 +142,12 @@ function fixtureClient() {
       } as EditableEvent;
       // Real editor readback omits cleared optional timing fields.
       for (const key of ["startAt", "endAt", "doorsOpenAt", "timezone"] as const) if (event[key] === null) delete event[key];
+      const savedCreditKeys = event.lineup?.flatMap(row => row.performers?.length ? [{
+        clientKey: row.key, creditKeys: row.performers.map(person => ("previousCreditKey" in person && typeof person.previousCreditKey === "string") ? person.previousCreditKey : crypto.randomUUID()),
+      }] : []);
       localStorage.setItem(storageKey, JSON.stringify(event));
       listeners.forEach(listener => listener());
-      return { slug: event.slug, eventPath: "/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions", preservedParticipantAssociationIds: args.preservedParticipantAssociationIds ?? [], preservedSlotAssociationIds: [...new Set([...slots.map(slot => slot.playbackKey), ...((args.lineup === undefined ? event.retainedLineupAssociations : args.retainedLineupAssociations as { slotIds?: string[] } | undefined)?.slotIds ?? [])])], preservedWorldAssociationIds: args.preservedWorldAssociationIds ?? [], editableWorldAssociation: args.worldSlug === null ? null : event.editableWorldAssociation ?? null,
+      return { savedCreditKeys, slug: event.slug, eventPath: "/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions", preservedParticipantAssociationIds: args.preservedParticipantAssociationIds ?? [], preservedSlotAssociationIds: [...new Set([...slots.map(slot => slot.playbackKey), ...((args.lineup === undefined ? event.retainedLineupAssociations : args.retainedLineupAssociations as { slotIds?: string[] } | undefined)?.slotIds ?? [])])], preservedWorldAssociationIds: args.preservedWorldAssociationIds ?? [], editableWorldAssociation: args.worldSlug === null ? null : event.editableWorldAssociation ?? null,
         ...(storedSlotAssociations === undefined ? {} : { storedSlotAssociations: slots.map((slot, position) => ({ position, slotId: slot.playbackKey })) }),
       };
     },

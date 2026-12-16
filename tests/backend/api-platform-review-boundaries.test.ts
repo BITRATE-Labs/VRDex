@@ -56,9 +56,9 @@ describe("API platform review boundaries", () => {
     assert.match(events, /canUpdateEvent\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
     assert.match(events, /import\s*\{[^}]*\bcanManageEventMedia\b[^}]*\}\s*from\s*"\.\/_eventBroadcastAuthority"/);
     assert.match(broadcastAuthority, /canManageEventMedia\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
-    assert.match(events, /canManageEventMedia\(ctx\.db, event, subject, \(await requireUser\(ctx\)\)\.userId\)/);
+    assert.match(events, /canManageEventMedia\(ctx\.db, event, subject, userId, Boolean\(await getBrowserAdminMode\(ctx, userId\)\)\)/);
     assert.match(events, /canViewEventOperations\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
-    assert.match(events, /canUpdateEvent\(ctx\.db, event, subject, userId\)/);
+    assert.match(events, /canUpdateEvent\(ctx\.db, event, subject, userId, Boolean\(await getBrowserAdminMode\(ctx, userId\)\)\)/);
   });
 
   it("creates and returns refresh tokens only for clients that allow refresh", () => {

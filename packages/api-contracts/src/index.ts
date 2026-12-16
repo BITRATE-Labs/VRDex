@@ -14,3 +14,5 @@ export * from "./contribution-batches";
 export * from "./event-intake";
 export * from "./public-media-details";
 export * from "./lineup-timing";
+export * from "./event-sets";
+export * from "./set-timeline";

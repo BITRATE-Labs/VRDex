@@ -40,6 +40,19 @@ it("staff browser and API corrections preserve date-only events and canonical li
   }
 });
 
+it("lets a contributor explicitly remove shared billing in a versioned correction", async () => {
+  const { t, contributor, event } = await fixture();
+  const created = await contributor.mutation(command("updateOwnContributedEvent"), {
+    eventId: event._id, expectedUpdatedAt: event.updatedAt,
+    patch: { lineup: [{ clientKey: "dj", position: 0, performerLabel: "Two DJs", performers: [{ label: "One" }, { label: "Two" }] }] },
+  });
+  const current = { eventId: event._id, expectedUpdatedAt: created.updatedAt };
+  await assert.rejects(contributor.mutation(command("updateOwnContributedEvent"), { ...current, patch: { lineup: [] } }), /reload the lineup/i);
+  await contributor.mutation(command("updateOwnContributedEvent"), { ...current, patch: { lineup: [], sharedLineup: true } });
+  const published = await t.query(api.events.getPublicBySlug, { slug: event.slug! });
+  assert.deepEqual(published?.lineup, []);
+});
+
 it("owner corrections refresh duplicate identity after title, date and community changes", async () => {
   const { t, contributor, event, users, communityId } = await fixture();
   const elsewhere = await t.run(async ({ db }) => {

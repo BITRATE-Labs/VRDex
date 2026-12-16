@@ -200,6 +200,9 @@ paths:
                             - sha256
                           additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                     lineup:
                       anyOf:
                         - maxItems: 80
@@ -230,6 +233,31 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                    previousCreditKey:
+                                      type: string
+                                      format: uuid
+                                      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                  required:
+                                    - label
+                                  additionalProperties: false
+                              previousCreditKey:
+                                type: string
+                                format: uuid
+                                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                               start:
                                 anyOf:
                                   - type: object
@@ -432,6 +460,9 @@ paths:
                                     - sha256
                                   additionalProperties: false
                                 - type: "null"
+                            sharedLineup:
+                              type: boolean
+                              const: true
                             lineup:
                               anyOf:
                                 - maxItems: 80
@@ -462,6 +493,31 @@ paths:
                                           - type: string
                                             maxLength: 48
                                           - type: "null"
+                                      performers:
+                                        maxItems: 8
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            label:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 120
+                                            personSlug:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 64
+                                            previousCreditKey:
+                                              type: string
+                                              format: uuid
+                                              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                          required:
+                                            - label
+                                          additionalProperties: false
+                                      previousCreditKey:
+                                        type: string
+                                        format: uuid
+                                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                                       start:
                                         anyOf:
                                           - type: object
@@ -823,6 +879,9 @@ paths:
                               - sha256
                             additionalProperties: false
                           - type: "null"
+                      sharedLineup:
+                        type: boolean
+                        const: true
                       lineup:
                         anyOf:
                           - maxItems: 80
@@ -853,6 +912,31 @@ paths:
                                     - type: string
                                       maxLength: 48
                                     - type: "null"
+                                performers:
+                                  maxItems: 8
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      label:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 120
+                                      personSlug:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 64
+                                      previousCreditKey:
+                                        type: string
+                                        format: uuid
+                                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                    required:
+                                      - label
+                                    additionalProperties: false
+                                previousCreditKey:
+                                  type: string
+                                  format: uuid
+                                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                                 start:
                                   anyOf:
                                     - type: object
@@ -1055,6 +1139,9 @@ paths:
                                       - sha256
                                     additionalProperties: false
                                   - type: "null"
+                              sharedLineup:
+                                type: boolean
+                                const: true
                               lineup:
                                 anyOf:
                                   - maxItems: 80
@@ -1085,6 +1172,31 @@ paths:
                                             - type: string
                                               maxLength: 48
                                             - type: "null"
+                                        performers:
+                                          maxItems: 8
+                                          type: array
+                                          items:
+                                            type: object
+                                            properties:
+                                              label:
+                                                type: string
+                                                minLength: 1
+                                                maxLength: 120
+                                              personSlug:
+                                                type: string
+                                                minLength: 1
+                                                maxLength: 64
+                                              previousCreditKey:
+                                                type: string
+                                                format: uuid
+                                                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                            required:
+                                              - label
+                                            additionalProperties: false
+                                        previousCreditKey:
+                                          type: string
+                                          format: uuid
+                                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                                         start:
                                           anyOf:
                                             - type: object
@@ -1409,6 +1521,9 @@ paths:
                             - sha256
                           additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                     lineup:
                       anyOf:
                         - maxItems: 80
@@ -1439,6 +1554,31 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                    previousCreditKey:
+                                      type: string
+                                      format: uuid
+                                      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                  required:
+                                    - label
+                                  additionalProperties: false
+                              previousCreditKey:
+                                type: string
+                                format: uuid
+                                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                               start:
                                 anyOf:
                                   - type: object
@@ -1641,6 +1781,9 @@ paths:
                                     - sha256
                                   additionalProperties: false
                                 - type: "null"
+                            sharedLineup:
+                              type: boolean
+                              const: true
                             lineup:
                               anyOf:
                                 - maxItems: 80
@@ -1671,6 +1814,31 @@ paths:
                                           - type: string
                                             maxLength: 48
                                           - type: "null"
+                                      performers:
+                                        maxItems: 8
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            label:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 120
+                                            personSlug:
+                                              type: string
+                                              minLength: 1
+                                              maxLength: 64
+                                            previousCreditKey:
+                                              type: string
+                                              format: uuid
+                                              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                          required:
+                                            - label
+                                          additionalProperties: false
+                                      previousCreditKey:
+                                        type: string
+                                        format: uuid
+                                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                                       start:
                                         anyOf:
                                           - type: object
@@ -2636,6 +2804,9 @@ paths:
                               - sha256
                             additionalProperties: false
                           - type: "null"
+                      sharedLineup:
+                        type: boolean
+                        const: true
                       lineup:
                         anyOf:
                           - maxItems: 80
@@ -2666,6 +2837,31 @@ paths:
                                     - type: string
                                       maxLength: 48
                                     - type: "null"
+                                performers:
+                                  maxItems: 8
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      label:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 120
+                                      personSlug:
+                                        type: string
+                                        minLength: 1
+                                        maxLength: 64
+                                      previousCreditKey:
+                                        type: string
+                                        format: uuid
+                                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                    required:
+                                      - label
+                                    additionalProperties: false
+                                previousCreditKey:
+                                  type: string
+                                  format: uuid
+                                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                                 start:
                                   anyOf:
                                     - type: object
@@ -2916,6 +3112,31 @@ paths:
                                   - type: string
                                     maxLength: 48
                                   - type: "null"
+                              performers:
+                                maxItems: 8
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    label:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 120
+                                    personSlug:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 64
+                                    previousCreditKey:
+                                      type: string
+                                      format: uuid
+                                      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                                  required:
+                                    - label
+                                  additionalProperties: false
+                              previousCreditKey:
+                                type: string
+                                format: uuid
+                                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
                               start:
                                 anyOf:
                                   - type: object
@@ -2976,6 +3197,9 @@ paths:
                               - position
                             additionalProperties: false
                         - type: "null"
+                    sharedLineup:
+                      type: boolean
+                      const: true
                   additionalProperties: false
                 duplicateAcknowledgements:
                   maxItems: 100
@@ -4618,6 +4842,112 @@ paths:
         "400": *a1
         "404": *a2
         "429": *a3
+  /api/v0/world-displays/orbit-spawn/{file}:
+    get:
+      operationId: getSandboxOrbitPilotFile
+      tags:
+        - Events
+      summary: Read a sandbox-only Orbit pilot file
+      parameters:
+        - in: path
+          name: file
+          schema:
+            type: string
+            enum:
+              - display.json
+              - featured-01.png
+              - featured-02.png
+          required: true
+      responses:
+        "200":
+          description: Preview directory or active pilot image on the sandbox host.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {}
+                additionalProperties: {}
+            image/png:
+              schema: *a13
+        "304":
+          description: File has not changed.
+        "404":
+          description: File unavailable.
+        "429":
+          description: Rate limit exceeded.
+        "503":
+          description: Pilot unavailable.
+  /api/v0/events/{slug}/sets:
+    get:
+      operationId: listPublicEventSets
+      tags:
+        - Events
+      summary: List timed sets and the observed public program
+      parameters:
+        - in: path
+          name: slug
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+            description: Public slug.
+          required: true
+          description: Public slug.
+      responses:
+        "200":
+          description: Confirmed timed sets for the event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicEventSets"
+        "400": *a1
+        "404": *a2
+        "429": *a3
+        "503":
+          description: Set data temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+  /api/v0/events/{slug}/sets/{setId}:
+    get:
+      operationId: getPublicEventSet
+      tags:
+        - Events
+      summary: Get a set with public recordings and tracklists
+      parameters:
+        - in: path
+          name: slug
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+            description: Public slug.
+          required: true
+          description: Public slug.
+        - in: path
+          name: setId
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          required: true
+      responses:
+        "200":
+          description: The requested set in this event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicEventSet"
+        "400": *a1
+        "404": *a2
+        "429": *a3
+        "503":
+          description: Set data temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /api/v0/events/{slug}:
     get:
       operationId: getPublicEventBySlug
@@ -6701,6 +7031,9 @@ components:
         venueLabel:
           type: string
           maxLength: 160
+        sharedLineup:
+          type: boolean
+          const: true
         lineup:
           maxItems: 80
           type: array
@@ -6719,6 +7052,33 @@ components:
                 type: string
                 minLength: 1
                 maxLength: 120
+              performers:
+                maxItems: 8
+                type: array
+                items:
+                  type: object
+                  properties:
+                    label:
+                      type: string
+                      minLength: 1
+                      maxLength: 120
+                    personSlug:
+                      type: string
+                      minLength: 1
+                      maxLength: 64
+                    previousCreditKey:
+                      type: string
+                      format: uuid
+                      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  required:
+                    - label
+                  additionalProperties: false
+              feedPersonSlug:
+                anyOf:
+                  - type: string
+                    minLength: 1
+                    maxLength: 160
+                  - type: "null"
               personSlug:
                 type: string
                 minLength: 1
@@ -10506,6 +10866,310 @@ components:
             - title
           additionalProperties: {}
       description: Compact public event card with a timed or date-only schedule.
+    PublicEventSets:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        slug:
+          type: string
+          minLength: 1
+        title:
+          type: string
+        sets:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 128
+              position:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              displayLabel:
+                type: string
+              roleLabel:
+                type: string
+              startAt:
+                type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
+              endAt:
+                type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
+              artists:
+                maxItems: 8
+                type: array
+                items:
+                  type: object
+                  properties:
+                    label:
+                      type: string
+                    profile:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          minLength: 1
+                          maxLength: 128
+                        slug:
+                          type: string
+                          minLength: 1
+                      required:
+                        - id
+                        - slug
+                      additionalProperties: false
+                  required:
+                    - label
+                  additionalProperties: false
+              recordings:
+                maxItems: 8
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    artistId:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    url:
+                      type: string
+                    entryCount:
+                      type: integer
+                      minimum: 0
+                      maximum: 512
+                  required:
+                    - id
+                    - artistId
+                    - url
+                    - entryCount
+                  additionalProperties: false
+            required:
+              - id
+              - position
+              - displayLabel
+              - startAt
+              - artists
+              - recordings
+            additionalProperties: false
+        onAir:
+          type: object
+          properties:
+            setId:
+              type: string
+              minLength: 1
+              maxLength: 128
+            observedAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            expiresAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            playbackLinks:
+              minItems: 1
+              type: array
+              items:
+                type: object
+                properties:
+                  label:
+                    type: string
+                    minLength: 1
+                  presentation:
+                    type: string
+                    enum:
+                      - open
+                      - copy
+                  type:
+                    type: string
+                    enum:
+                      - event_page
+                      - watch
+                      - stream
+                      - vrcdn
+                      - discord
+                      - ticket
+                      - other
+                  url:
+                    type: string
+                    format: uri
+                required:
+                  - label
+                  - presentation
+                  - type
+                  - url
+                additionalProperties: false
+          required:
+            - setId
+            - observedAt
+            - expiresAt
+            - playbackLinks
+          additionalProperties: false
+      required:
+        - eventId
+        - slug
+        - title
+        - sets
+      additionalProperties: false
+      description: Confirmed timed lineup rows. The optional program observation expires even if the client cannot refresh.
+    PublicEventSet:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        slug:
+          type: string
+          minLength: 1
+        title:
+          type: string
+        set:
+          type: object
+          properties:
+            id:
+              type: string
+              minLength: 1
+              maxLength: 128
+            position:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            displayLabel:
+              type: string
+            roleLabel:
+              type: string
+            startAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            endAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            artists:
+              maxItems: 8
+              type: array
+              items:
+                type: object
+                properties:
+                  label:
+                    type: string
+                  profile:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        minLength: 1
+                        maxLength: 128
+                      slug:
+                        type: string
+                        minLength: 1
+                    required:
+                      - id
+                      - slug
+                    additionalProperties: false
+                required:
+                  - label
+                additionalProperties: false
+            recordings:
+              maxItems: 8
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                  artistId:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                  url:
+                    type: string
+                  entryCount:
+                    type: integer
+                    minimum: 0
+                    maximum: 512
+                  timeline:
+                    $ref: "#/components/schemas/SetTimeline"
+                required:
+                  - id
+                  - artistId
+                  - url
+                  - entryCount
+                additionalProperties: false
+          required:
+            - id
+            - position
+            - displayLabel
+            - startAt
+            - artists
+            - recordings
+          additionalProperties: false
+      required:
+        - eventId
+        - slug
+        - title
+        - set
+      additionalProperties: false
+      description: One confirmed timed set, with any public recordings and selected audible spans.
+    SetTimeline:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 1
+        sampleRate:
+          type: number
+          const: 48000
+        frames:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 4147200000
+        entries:
+          minItems: 1
+          maxItems: 512
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 160
+              start:
+                type: integer
+                minimum: 0
+                maximum: 4147200000
+              end:
+                type: integer
+                minimum: 0
+                maximum: 4147200000
+            required:
+              - label
+              - start
+              - end
+            additionalProperties: false
+      required:
+        - version
+        - sampleRate
+        - frames
+        - entries
+      additionalProperties: false
+      description: Selected public labels in audible [start, end) intervals at 48 kHz, relative to the shared recording. Entries can overlap or repeat.
     PublicEvent:
       anyOf:
         - type: object
@@ -11046,6 +11710,23 @@ components:
                       - trustLabel
                       - outboundLinks
                     additionalProperties: false
+                  performers:
+                    maxItems: 8
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label:
+                          type: string
+                          minLength: 1
+                          maxLength: 120
+                        personSlug:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - label
+                      additionalProperties: false
                 required:
                   - key
                   - position
@@ -11812,6 +12493,23 @@ components:
                       - trustLabel
                       - outboundLinks
                     additionalProperties: false
+                  performers:
+                    maxItems: 8
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label:
+                          type: string
+                          minLength: 1
+                          maxLength: 120
+                        personSlug:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - label
+                      additionalProperties: false
                 required:
                   - key
                   - position

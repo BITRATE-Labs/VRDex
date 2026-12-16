@@ -97,11 +97,15 @@ export async function timelinePerformer(db: DatabaseReader, personId: Doc<"event
   if (!isPublicEventPerformer(profile)) return undefined;
   return { id: profile._id, slug: profile.slug, displayName: profile.displayName };
 }
-export async function timelineSlot(db: DatabaseReader, slot: Doc<"eventSlots">): Promise<TimelineSlot | null> {
+export async function timelineSlot(
+  db: DatabaseReader,
+  slot: Doc<"eventSlots">,
+  resolve = (id: Doc<"eventSlots">["personProfileId"]) => timelinePerformer(db, id),
+): Promise<TimelineSlot | null> {
   if (slot.reviewState !== "confirmed") return null;
   const schedule = authoredTimedSchedule(slot);
   if (schedule === null) return null;
-  const performer = await timelinePerformer(db, slot.personProfileId);
+  const performer = await resolve(slot.personProfileId);
   return {
     id: slot._id, eventId: slot.eventId, schedule,
     displayLabel: /^Session \d+$/.test(slot.displayLabel) ? performer?.displayName ?? `Slot ${slot.position + 1}` : slot.displayLabel,

@@ -567,6 +567,24 @@ without a dedicated sandbox project can still request manual PR sandbox mode
 with `sandbox=true` and the exact PR head. That mode recreates its
 `sandbox-pr-<number>` backend, clearing its test data and OAuth grants.
 
+#### Rehearse a DJ Studio tracklist
+
+Use the test Clerk tenant and two new verified test accounts. For a random
+16-character lowercase hex run ID, use the suffixes `tracklist-<run>-noa`
+and `tracklist-<run>-ellis` with `createClerkTestAccount`. Sign both in once.
+On the named sandbox preview, the internal operator mutation
+`hostedSmokeFixtures:tracklistRehearsal` accepts `run`, the verified
+`expectedDeploymentUrl` and `action` set to `create`. It creates an ended
+synthetic event with one shared set, without changing an existing profile.
+Keep the general E2E helpers disabled.
+
+Upload only the synthetic DJ Studio export in the recording dialog. Compare
+anonymous set detail with the original file and check each artist's controls.
+Withdraw both recordings through the website and close the browsers before
+calling the same mutation with `clean`. It refuses to remove linked recordings.
+Remove the two disposable accounts from test Clerk. The local Playwright test
+also accepts `VRDEX_SET_TRACKLIST_FIXTURE` pointing to the same example JSON.
+
 #### Bootstrap or recover the shared sandbox
 
 1. Check the Convex dashboard for the named `sandbox-shared` preview. If it

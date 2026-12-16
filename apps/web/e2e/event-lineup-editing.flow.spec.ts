@@ -100,15 +100,19 @@ test("Starts edits after removal and reset never restore deleted intake rows @fi
   await expect(page.locator('[data-lineup-row]')).toHaveCount(0);
 });
 
-async function canonicalStaff(page: Page, partial = false) {
-  await page.addInitScript(partial => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
-    id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true,
+async function canonicalStaff(page: Page, partial = false, generatedLabel = false, untimedSingleton = false) {
+  await page.addInitScript(({ partial, generatedLabel, untimedSingleton }) => localStorage.setItem("event-lineup-fixture-v1", JSON.stringify({
+    id: "precise", slug: "precise", title: "Precise night", usesCanonicalLineup: true, updatedAt: 42,
     startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: Date.UTC(2027,9,15,21), timezone: "UTC", scheduleKind: "timed", status: "scheduled", communitySlug: "afterglow", publicationState: "published",
     source: { sourceType: "contributor", label: "Afterglow" }, watchSurfaceEnabled: true, watchMode: "performer_sequence",
     mediaLinks: [], authoredMediaLinks: [], worlds: [], participants: [],
-    slots: [{ clientKey: "exact-row", position: 0, startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: partial ? undefined : Date.UTC(2027,9,15,21,0,30,456), displayLabel: "Aurora", roleLabel: "DJ", performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" }, source: { sourceType: "contributor", label: "Original source" }, selectedStreamId: "vrcdn:aurora" }],
-    lineup: [], preservedParticipantAssociationIds: ["protected-person"], preservedSlotAssociationIds: ["protected-slot"], preservedWorldAssociationIds: ["protected-world"],
-  })), partial);
+    slots: [{ clientKey: "exact-row", position: 0, startAt: Date.UTC(2027,9,15,20,0,10,123), endAt: partial ? undefined : Date.UTC(2027,9,15,21,0,30,456), displayLabel: generatedLabel ? "Session 1" : "Aurora", roleLabel: "DJ", performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" }, source: { sourceType: "contributor", label: "Original source" }, selectedStreamId: "vrcdn:aurora" }],
+    lineup: untimedSingleton ? [{
+      key: "unset-feed", position: 1, displayLabel: "Aurora (untimed)",
+      performer: { slug: "aurora", displayName: "Aurora", trustLabel: "claimed_verified" },
+      performers: [{ label: "Aurora (untimed)", personSlug: "aurora" }],
+    }] : [], preservedParticipantAssociationIds: ["protected-person"], preservedSlotAssociationIds: ["protected-slot"], preservedWorldAssociationIds: ["protected-world"],
+  })), { partial, generatedLabel, untimedSingleton });
   await page.goto("/playwright/event-lineup?editor");
 }
 
@@ -124,6 +128,7 @@ test("canonical staff extends to the exact subminute end and retains assignments
   const payload = await page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!));
   expect(payload.endAt).toBe(Date.UTC(2027,9,15,21,0,30,456));
   expect(payload.lineup).toBeUndefined();
+  expect(payload.expectedUpdatedAt).toBe(42);
   expect(payload.preservedSlotAssociationIds).toEqual(["protected-slot"]);
   expect(payload.preservedParticipantAssociationIds).toEqual(["protected-person"]);
 });
@@ -577,5 +582,48 @@ for (const editor of ["staff", "intake"]) for (const detailed of editor === "sta
     await expect(page.locator('[data-pending-event-input="true"]')).toHaveCount(0);
     await save();
     expect(await storedSchedule()).toEqual(restoredBaseline);
+  });
+}
+
+for (const editor of ["staff", "intake"]) {
+  test(`${editor} saves an ordered shared set without duplicating its timing @fixture`, async ({ page }, info) => {
+    if (editor === "staff") await canonicalStaff(page, true, true, true);
+    else await intake(page, { lineup: [{ clientKey: "shared", position: 0, performerLabel: "Aurora", personSlug: "aurora", start: { time: "20:00" } }] });
+    await nav(page, "Lineup");
+    const rows = page.locator("[data-lineup-row]");
+    const row = rows.first();
+    await expect(rows).toHaveCount(editor === "staff" ? 2 : 1);
+    if (editor === "staff") await expect(rows.nth(1).getByLabel("Feed from").locator("option:checked")).toHaveText("No change");
+    await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
+    await nav(page, "Review");
+    const save = page.getByRole("button", { name: editor === "staff" ? "Unpublish and save draft" : "Save draft", exact: true });
+    await save.click();
+    await expect(row.locator('input[data-pending-event-input="true"]')).toBeFocused();
+    await choosePerformer(row.locator("[data-performer-field]").nth(1), "Guest DJ", true);
+    await row.getByRole("button", { name: "Move performer 2 up", exact: true }).click();
+    await row.screenshot({ path: info.outputPath("shared-set-editor.png") });
+    await nav(page, "Review");
+    if (editor === "staff") page.once("dialog", dialog => dialog.accept());
+    await save.click();
+    await expect.poll(() => page.evaluate(editor => {
+      const stored = editor === "staff"
+        ? localStorage.getItem("event-lineup-fixture-v1-submission") : sessionStorage.getItem("event-intake-fixture");
+      return stored ? JSON.parse(stored)?.lineup?.[0]?.performers : undefined;
+    }, editor)).toEqual([{ label: "Guest DJ" }, { label: "Aurora", personSlug: "aurora" }]);
+    if (editor === "staff") {
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!));
+      expect(saved.lineup).toHaveLength(2);
+      expect(saved.lineup[1].feedPersonSlug).toBeUndefined();
+      expect(saved.lineup[0].feedPersonSlug).toBe("aurora");
+      expect(saved.lineup[0].selectedStreamId).toBe("vrcdn:aurora");
+      await expect(page.locator("form[data-event-dirty]")).toHaveAttribute("data-event-dirty", "false");
+      await nav(page, "Lineup");
+      await row.getByRole("textbox", { name: "Performer", exact: true }).fill("Renamed Guest");
+      await nav(page, "Review");
+      await page.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("event-lineup-fixture-v1-submission")!).lineup[0].performers[0])).toEqual({
+        label: "Renamed Guest", previousCreditKey: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      });
+    }
   });
 }

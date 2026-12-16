@@ -20,7 +20,7 @@ export function detailRows(
 ): TimelineDetailRow[] {
   const represented = new Set(
     rows.flatMap((row) =>
-      row.kind !== "participant" && row.performer ? [row.performer.id] : [],
+      row.kind === "participant" ? [] : row.performers?.flatMap(entry => entry.person ? [entry.person.id] : []) ?? (row.performer ? [row.performer.id] : []),
     ),
   );
   return [...new Map(rows.map((row) => [row.key, row])).values()]

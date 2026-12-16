@@ -32,6 +32,7 @@ export type TimelineEventIdentity = Omit<TimelineEvent, "slots" | "performers" |
 export type TimelinePage = { items: TimelineEvent[]; cursor: string | null; complete: boolean };
 export type TimelineDetailRow = Pick<PublicEvent["lineup"][number], "key" | "position" | "displayLabel" | "roleLabel" | "startAt" | "endAt"> & {
   kind: "slot" | "lineup" | "participant";
+  performers?: Array<{ label: string; person?: TimelinePerson }>;
   performer?: TimelinePerson;
 };
 export type TimelineRosterPage = { detail?: { kind: "unavailable" } | { kind: "available"; host?: TimelineEventIdentity["host"]; rows: TimelineDetailRow[] }; items: TimelineSlot[]; performers: TimelinePerson[]; cursor: string | null; complete: boolean };

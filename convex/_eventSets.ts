@@ -1,0 +1,108 @@
+import type { PublicEventSets, SetRecordingSummary } from "../packages/api-contracts/src/event-sets";
+import { listeningPage } from "../packages/api-contracts/src/set-timeline";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
+import { availableSource } from "./_eventBroadcastControl";
+import { eventOutputIsAuthorized } from "./_eventOutputSetup";
+import { createOutputEventMediaLinks, getPublicEventMediaRecord, getPublicSetRows, isPublicEventPerformer } from "./_eventPublic";
+import { isInScheduledWatchWindow, timedEventRuntimeEndAt } from "./_eventRuntime";
+import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
+import { setBilling } from "./_eventSetBilling";
+import { getActiveProfileOwner } from "./_profileOwnership";
+import { EVENT_PARTICIPANT_MAX_COUNT } from "./_eventInputs";
+
+export type SetRow = NonNullable<Awaited<ReturnType<typeof getPublicSetRows>>>[number];
+type Link = Doc<"eventSetRecordings">;
+
+export async function findEventSets(db: DatabaseReader, slug: string) {
+  const valid = validateEventSlug(slug);
+  if (!valid.ok) return null;
+  const event = await getEventBySlug(db, valid.slug);
+  if (!event?.slug) return null;
+  return projectEventSets(db, event);
+}
+
+export async function projectEventSets(db: DatabaseReader, event: Doc<"events">) {
+  if (!event.slug) return null;
+  const rows = await getPublicSetRows(db, event);
+  if (!rows) return null;
+  return { event, rows, header: { eventId: event._id, slug: event.slug, title: event.title } };
+}
+
+export async function artistOwner(db: DatabaseReader, id: Id<"profiles">) {
+  const artist = await db.get(id);
+  if (!isPublicEventPerformer(artist) || artist.claimState === "unclaimed") return null;
+  return getActiveProfileOwner(db, id);
+}
+
+export async function visibleRecordings(db: DatabaseReader, eventId: Id<"events">, rows: SetRow[], only?: Id<"eventSlots">) {
+  const slots = new Map(rows.map(row => [row.slot._id, row]));
+  const owners = new Map<Id<"profiles">, ReturnType<typeof artistOwner>>();
+  const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist",
+    q => only ? q.eq("eventId", eventId).eq("slotId", only) : q.eq("eventId", eventId)
+  ).take(only ? 8 : EVENT_PARTICIPANT_MAX_COUNT * 8);
+  const visible = await Promise.all(links.map(async link => {
+    const row = slots.get(link.slotId);
+    if (!row || !link.url || listeningPage(link.url) !== link.url ||
+        link.billing !== setBilling(row.slot) ||
+        !row.summary.artists.some(person => person.profile?.id === link.artistId)) return null;
+    let owner = owners.get(link.artistId);
+    if (!owner) owners.set(link.artistId, owner = artistOwner(db, link.artistId));
+    if ((await owner)?._id !== link.ownershipId) return null;
+    const summary: SetRecordingSummary = {
+      id: link._id, artistId: link.artistId, url: link.url, entryCount: link.entryCount,
+    };
+    return { summary, link };
+  }));
+  return visible.filter(item => item !== null);
+}
+
+export async function readTimeline(db: DatabaseReader, link: Link) {
+  if (!link.timelineId) return undefined;
+  const stored = await db.get(link.timelineId);
+  if (!stored) return undefined;
+  const { version, sampleRate, frames, entries } = stored;
+  return { version, sampleRate, frames, entries };
+}
+
+/** A clock, a pending take and a healthy DJ input are all insufficient.
+ * Require independent recent evidence for the encoded set and its public destination. */
+export async function observedPublicSet(
+  db: DatabaseReader, event: Doc<"events">, rows: SetRow[], now: number,
+): Promise<PublicEventSets["onAir"]> {
+  if (!event.watchSurfaceEnabled || event.watchMode === "performer_sequence" ||
+      event.scheduleKind === "date_only" || event.startAt === undefined ||
+      !isInScheduledWatchWindow({ ...event, startAt: event.startAt, now })) return;
+  const { mediaProgram: program, mediaOutputs } = await getPublicEventMediaRecord(db, event);
+  if (program?.state !== "live" || !program.activeSessionId || !program.currentSourceId) return;
+  const output = mediaOutputs.find(item => item._id === program.currentOutputId);
+  if (output?.state !== "active" || !eventOutputIsAuthorized(event, output)) return;
+  const playbackLinks = createOutputEventMediaLinks(output);
+  if (playbackLinks.length === 0) return;
+  const session = await db.get(program.activeSessionId);
+  if (!session || session.eventId !== event._id || session.programId !== program._id ||
+      session.connectionTest || session.controlProtocolVersion !== 2 || session.status !== "live" ||
+      session.stopRequestedAt !== undefined || session.outputId !== output._id ||
+      session.currentSourceId !== program.currentSourceId || !session.observedSlotKey ||
+      session.observedSourceRevision === undefined || !(Number(session.observedOutputMs) > 0) ||
+      session.programObservedAt === undefined) return;
+  const observed = rows.find(row => row.slot._id === session.observedSlotKey);
+  // A new credit must not inherit an earlier observation while a replacement is being prepared.
+  if (!observed || observed.slot.updatedAt > session.programObservedAt) return;
+
+  const health = session.outputHealth?.filter(item => item.outputId === output._id);
+  if (health?.length !== 1 || !health[0]?.publishing || health[0].status !== "publishing" || !(health[0].outputMs > 0)) return;
+  const { programObservedAt, outputHealthObservedAt, leaseExpiresAt } = session;
+  if (outputHealthObservedAt === undefined || leaseExpiresAt === undefined ||
+      programObservedAt > now || outputHealthObservedAt > now) return;
+  const observedAt = Math.min(programObservedAt, outputHealthObservedAt);
+  const expiresAt = Math.min(observedAt + 15_000, leaseExpiresAt, session.runtimeDeadlineAt ?? Infinity,
+    timedEventRuntimeEndAt({ startAt: event.startAt, endAt: event.endAt }));
+  if (!Number.isSafeInteger(observedAt) || !Number.isSafeInteger(expiresAt) || expiresAt <= now) return;
+  if (!(await availableSource(db, session, {
+    kind: "source", mode: "automatic", source: {
+      sourceId: program.currentSourceId, revision: session.observedSourceRevision, slotKey: session.observedSlotKey,
+    },
+  }))) return;
+  return { setId: session.observedSlotKey, observedAt, expiresAt, playbackLinks };
+}

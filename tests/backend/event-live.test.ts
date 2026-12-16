@@ -49,6 +49,19 @@ test("multiple events sharing a current source require one provider observation"
   assert.equal(entries[0].performer?.slug, "aurora");
   assert.equal((await t.query(api.eventLive.listPublic, {})).complete, true);
 });
+test("live discovery keeps a shared set's billing and does not link only the feed DJ", async () => {
+  const { t, profileId, events } = await fixture();
+  await t.run(ctx => ctx.db.patch(events[0].slotId, {
+    displayLabel: "Aurora & Guest",
+    performers: [{ label: "Aurora", personProfileId: profileId }, { label: "Guest" }],
+  }));
+  await recordLive(t);
+  const [entry] = await publicRows(t);
+  assert.equal(entry?.sourceKey, "vrcdn:aurora");
+  assert.equal(entry?.performerLabel, "Aurora & Guest");
+  assert.equal(entry?.performer, undefined);
+});
+
 test("source changes, hidden performers and unpublished events invalidate fresh cached entries", async () => {
   const { t, profileId, events } = await fixture();
   await recordLive(t);

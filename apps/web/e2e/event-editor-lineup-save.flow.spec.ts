@@ -86,6 +86,31 @@ for (const mode of ["create", "edit"] as const) {
     expect((await submission(page)).lineup[0].roleLabel).toBe("Newer role");
   });
 
+  test(`${mode} keeps renamed manual credits during a pending lineup save @flow @fixture`, async ({ page }) => {
+    await openEditor(page, mode);
+    const row = page.locator("[data-lineup-row]").first();
+    await row.getByRole("button", { name: "Add performer to set", exact: true }).click();
+    const guest = row.locator("[data-performer-field]").nth(1);
+    await guest.getByRole("combobox", { name: "Performer", exact: true }).fill("Guest before save");
+    await guest.getByRole("button", { name: "Add manual entry", exact: true }).click();
+    await page.evaluate(() => localStorage.setItem("event-lineup-fixture-defer-save", "true"));
+    await saveButton(page).click();
+    await expect.poll(() => submission(page)).toMatchObject({ lineup: [{ performers: [{ label: "Original guest" }, { label: "Guest before save" }] }] });
+    await guest.getByRole("textbox", { name: "Performer", exact: true }).fill("Guest after save");
+    await row.getByRole("button", { name: "Move performer 2 up", exact: true }).click();
+    await page.evaluate(() => {
+      localStorage.removeItem("event-lineup-fixture-defer-save");
+      window.dispatchEvent(new Event("event-lineup-fixture-release-save"));
+    });
+    await expect(saveButton(page)).toBeEnabled();
+    await expect(page.locator("form[data-event-dirty]")).toHaveAttribute("data-event-dirty", "true");
+    await save(page);
+    expect((await submission(page)).lineup[0].performers).toEqual([
+      { label: "Guest after save", previousCreditKey: expect.stringMatching(/^[a-f0-9-]{36}$/) },
+      { label: "Original guest", previousCreditKey: expect.stringMatching(/^[a-f0-9-]{36}$/) },
+    ]);
+  });
+
   test(`${mode} failed lineup save keeps the submitted changes for retry @flow @fixture`, async ({ page }) => {
     await openEditor(page, mode);
     await page.evaluate(() => localStorage.setItem("event-lineup-fixture-save-error", "Fixture lineup failure"));

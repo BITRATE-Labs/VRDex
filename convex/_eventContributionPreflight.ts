@@ -49,6 +49,7 @@ export function normalizeIntakePublication(raw: EventIntakePatch) {
       }
     }
     return { clientKey: entry.clientKey, position: entry.position, performerLabel: entry.performerLabel,
+      ...(entry.performers === undefined ? {} : { performers: entry.performers }),
       ...(entry.personSlug ? { personSlug: entry.personSlug } : {}), ...(entry.roleLabel ? { roleLabel: entry.roleLabel } : {}),
       ...(relativeStart !== undefined && entry.relativeTiming ? { startAt: relativeStart, endAt: relativeStart + entry.relativeTiming.durationMinutes * 60_000 } : { ...(entry.start ? { startAt: at(entry.start) } : {}), ...(entry.end ? { endAt: at(entry.end) } : {}) }) };
   });

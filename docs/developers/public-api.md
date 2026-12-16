@@ -118,6 +118,8 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/communities/:slug` | Read a public community profile. |
 | `GET /api/v0/communities/:slug/events` | Read public upcoming hosted events for a community profile. |
 | `GET /api/v0/events/:slug` | Read a public event. |
+| `GET /api/v0/events/:slug/sets` | List confirmed timed sets, linked performers, published recordings and the observed public program. |
+| `GET /api/v0/events/:slug/sets/:setId` | Read one confirmed timed set and its published tracklists. |
 | `GET /api/v0/events/upcoming` | List upcoming public events from discovery data. |
 | `GET /api/v0/worlds/:slug` | Read a public world. |
 | `GET /api/v0/worlds/:slug/events` | Read recent and upcoming public events linked to a world. |
@@ -356,6 +358,73 @@ Current token validation behavior:
 - OAuth access tokens must be issued for the API resource to count as authenticated API traffic
 - OAuth access tokens issued for the MCP resource and carrying `mcp:read` count as authenticated MCP traffic
 - anonymous public reads still work without credentials
+
+## DJ sets and recordings
+
+Choose an event through `GET /api/v0/events/:slug`. For set selection, use
+`GET /api/v0/events/:slug/sets` and keep `eventId` with the selected `sets[].id`.
+That ID matches the timed row's `lineup[].key`, even after a time change.
+Check the artist IDs again before reusing a selection. A replacement can keep the
+same time and slot. A public event without confirmed timed rows returns an empty
+list. A missing, removed or private set returns 404 on the detail route.
+
+- A shared set has one time range and an ordered `artists` list. Use the supplied
+  label for each credit. If `profile` is missing, keep the name unlinked. To show
+  a picture on request, read `GET /api/v0/people/:slug` using `profile.slug`,
+  verify the returned `id` matches `profile.id` and respect the current image and
+  visibility settings. Don't guess a match from a name.
+- The optional `onAir` field identifies the observed source on a live public
+  program. The operator can switch earlier or later than the schedule.
+  Resolve `onAir.setId` against this response and use only its `playbackLinks`.
+  Follow each link's `presentation`. Managed VRCDN copy targets keep their
+  selected platform. Use the supplied RTSPT address for PC and the supplied
+  HTTPS transport stream for Quest. Leave an absent target unavailable.
+  Browser links remain HTTPS. A scheduled time, a standalone stream URL
+  or a pending switch cannot identify who is on air.
+- Drop the live indication and its links at `expiresAt` (Unix milliseconds),
+  when a response omits `onAir` or when a refresh fails. Both observations must
+  be less than 15 seconds old. A 503 means the current read was unavailable.
+  Respect rate limits. A client that doesn't need live updates can read once.
+- When the event has a public community path, append `#set-<setId>` to
+  `/<communitySlug>/events/<slug>` to open that row. A link never starts a stream
+  or publishes a recording.
+
+Each recording has one `artistId`, a public listening URL and an `entryCount`.
+Open `GET /api/v0/events/:slug/sets/:setId` for each recording's optional
+`timeline`. A performer who owns a credited profile can sign in on the event
+page, review a link and publish it. The web form accepts a SoundCloud track,
+Mixcloud show, YouTube video or Internet Archive item. The performer should
+choose a public page. VRDex validates the link format without fetching the
+remote recording or checking its visibility.
+
+An optional JSON file contains the selected track names and audible intervals
+for just that recording. For example, a track fades in over the first one,
+leaves, then returns.
+
+```json
+{
+  "version": 1,
+  "sampleRate": 48000,
+  "frames": 3177931,
+  "entries": [
+    { "label": "Night Tide", "start": 0, "end": 3177931 },
+    { "label": "Signal Blue", "start": 2118621, "end": 2648276 },
+    { "label": "Signal Blue", "start": 2913103, "end": 3177931 }
+  ]
+}
+```
+
+Frame zero is the start of the shared recording. Use integer frames at 48 kHz
+with inclusive starts and exclusive ends. Keep the original overlaps, gaps and
+repeated plays, sorted by start. Each recording can start at a different time.
+For a trim, clip entries to the retained audio and subtract its first frame.
+The local `trimSetTimeline` helper in `@vrdex/api-contracts` does this for
+already selected public labels. Omit the tracklist if no entries remain.
+
+The file can contain up to 512 entries, 160 characters per label, 24 hours of
+audio timing and 192 KiB of JSON. Export only public labels and their times.
+Keep cue, deck state, private titles, project files, local identifiers and audio
+on the device. Both set routes are read-only and return `Cache-Control: no-store`.
 
 ## Locked Direction
 

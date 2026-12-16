@@ -263,6 +263,31 @@ flowchart LR
   Event --> Watch[Contextual live watch]
 ```
 
+## Set recordings
+
+`eventSets.listPublic` and `eventSets.getPublic` reuse the public lineup's
+visibility checks and inferred ends. Only confirmed timed `eventSlots` have
+set IDs. Untimed credits and participant rows remain on the event page.
+The list exposes the observed set only while a published output, its worker
+lease, the source revision, slot and watch window agree. A new slot revision
+needs another observation. The web lineup reads recording controls separately
+so a visitor does not subscribe to media worker heartbeats.
+
+A verified browser user who owns a credited public person profile can publish
+one listening link per slot and profile. A B2B can have two independent links.
+The recording references the current ownership grant and the full artist
+list. The slot timestamp and recording version protect edits against stale
+previews. An identical retry returns the stored version. An event manager can
+take down a link, with an audit entry, but cannot publish on an artist's behalf.
+
+`eventSetRecordings` holds the summary. `eventSetTimelines` holds only the
+opted-in intervals and labels, read when the listener opens that set. A
+withdrawal deletes the timeline, clears the URL and advances the version so an
+old save cannot restore it. Moving the same artists preserves recordings.
+Replacing the billed artists or deleting a slot removes its recordings in the
+lineup transaction. A new profile owner never inherits a previous owner's link.
+See the [public set format](../developers/public-api.md#dj-sets-and-recordings).
+
 ## Participant associations
 
 `eventParticipants` links person profiles to events. This keeps profile-facing event views derived from a canonical event record rather than making `appearance` the core object.

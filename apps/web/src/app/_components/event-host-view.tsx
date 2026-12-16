@@ -156,7 +156,7 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
           <Card padding="sm" aria-label="Up next" className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <h2 className="text-sm text-muted">Up next</h2>
-              <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{next.performer ? <Link className="hover:underline focus-visible:underline" href={`/${next.performer.slug}`}>{next.performer.displayName}</Link> : next.displayLabel}</p>
+              <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{next.performer && !next.performers ? <Link className="hover:underline focus-visible:underline" href={`/${next.performer.slug}`}>{next.performer.displayName}</Link> : next.displayLabel}</p>
               <div className="mt-1 text-sm text-muted"><ViewerLocalEventTimeRange startAt={next.startAt!} endAt={next.endAt} /></div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -202,19 +202,20 @@ export function EventHostContent({ event }: { event: PublicEvent }) {
             };
 
             return (
-              <section key={row.key} aria-label={row.performer?.displayName ?? row.displayLabel} className="grid min-w-0 gap-4 border-b border-border p-4 last:border-b-0 sm:p-5 lg:grid-cols-[9rem_14rem_minmax(0,1fr)] lg:gap-5">
+              <section key={row.key} aria-label={row.performers ? row.displayLabel : row.performer?.displayName ?? row.displayLabel} className="grid min-w-0 gap-4 border-b border-border p-4 last:border-b-0 sm:p-5 lg:grid-cols-[9rem_14rem_minmax(0,1fr)] lg:gap-5">
                 <div className="text-sm">
                   {row.startAt !== undefined ? <ViewerLocalEventTimeRange startAt={row.startAt} endAt={row.endAt} /> : <span className="text-muted">Time TBA</span>}
                   {scheduled ? <p className="mt-1 text-xs text-accent">Scheduled now</p> : null}
                 </div>
                 <div className="flex min-w-0 items-start gap-3">
-                  <EntityImage label={row.performer?.displayName ?? row.displayLabel} src={row.performer?.imageUrl} className="size-10 rounded-control" sizes="40px" />
+                  <EntityImage label={row.performers ? row.displayLabel : row.performer?.displayName ?? row.displayLabel} src={row.performer?.imageUrl} className="size-10 rounded-control" sizes="40px" />
                   <div className="min-w-0">
-                    <h2 className="font-semibold [overflow-wrap:anywhere]">{row.performer ? <Link className="hover:underline focus-visible:underline" href={`/${row.performer.slug}`}>{row.performer.displayName}</Link> : row.displayLabel}</h2>
+                    <h2 className="font-semibold [overflow-wrap:anywhere]">{row.performer && !row.performers ? <Link className="hover:underline focus-visible:underline" href={`/${row.performer.slug}`}>{row.performer.displayName}</Link> : row.displayLabel}</h2>
                     {row.roleLabel ? <p className="mt-1 text-xs text-muted">{row.roleLabel}</p> : null}
                   </div>
                 </div>
                 <div className="min-w-0">
+                  {primary && row.performers && row.performer ? <p className="mb-2 text-sm text-muted">{row.performer.displayName}</p> : null}
                   {primary ? renderSource(primary) : <span className="text-sm text-muted">No links</span>}
                   {alternatives.length ? (
                     <details className="mt-3 border-t border-border pt-3" onToggle={event => {

@@ -18,6 +18,7 @@ import { EventTimezonePicker } from "../_components/event-timezone-picker";
 import { resolveEventLocalTime, selectEventLocalTime } from "../../../../../packages/api-contracts/src/event-intake";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { ConvexError } from "convex/values";
 import { useConvex, useConvexAuth, useMutation, useQueries, useQuery } from "convex/react";
 import { api } from "@convex-generated-api";
 import type { FunctionReturnType } from "convex/server";
@@ -45,7 +46,8 @@ import { seriesCreateArgs, seriesNoteActions, seriesRepeatAvailable, type Editab
 import { EventLocationField } from "./event-location-field";
 import type { EventIdentityOption } from "@/lib/event-editor-identity";
 import { EventEditorPreview, EventCommunitySummary, useEventCommunity } from "./event-editor-preview";
-import { EventPerformerField, useEventPerformerEditor } from "./event-performer-field";
+import { lineupPerformerLabel } from "@/lib/calendar/lineup-billing";
+import { EventPerformerField, LineupPerformerFields, useEventPerformerEditor, type LineupPerformer } from "./event-performer-field";
 
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -72,10 +74,11 @@ type VrcdnOutputFormState = {
 };
 
 export type EditableEvent = Omit<PublicEvent, "slots" | "lineup"> & {
-  lineup?: Array<NonNullable<PublicEvent["lineup"]>[number] & { broadcastInput?: BroadcastInputRef; broadcastInputChoices?: BroadcastInputChoice[] }>;
+  lineup?: Array<NonNullable<PublicEvent["lineup"]>[number] & { broadcastInput?: BroadcastInputRef; broadcastInputChoices?: BroadcastInputChoice[]; feedPersonSlug?: string; previousCreditKey?: string }>;
   usesCanonicalLineup?: boolean;
+  updatedAt?: number;
   retainedLineupAssociations?: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] };
-  slots: Array<PublicEvent["slots"][number] & { clientKey?: string; broadcastInput?: BroadcastInputRef; broadcastInputChoices?: BroadcastInputChoice[]; selectedStreamId?: string; streamChoices?: PlaybackStream[] }>;
+  slots: Array<PublicEvent["slots"][number] & { clientKey?: string; performers?: LineupPerformer[]; previousCreditKey?: string; broadcastInput?: BroadcastInputRef; broadcastInputChoices?: BroadcastInputChoice[]; selectedStreamId?: string; streamChoices?: PlaybackStream[] }>;
   notes?: string;
   preservedCommunityProfileId?: Id<"profiles">;
   preservedParticipantAssociationIds: Id<"eventParticipants">[];
@@ -103,6 +106,29 @@ type VrcdnOutputAccountOption = {
     url: string;
   }>;
 };
+
+function authoredBilling(people: LineupPerformer[] | undefined) {
+  return people?.map(({ label, personSlug }) => ({ label, personSlug }));
+}
+
+function sharedFeedChange(personSlug: string) {
+  return { personSlug, feedPersonEdited: true, selectedStreamId: undefined, streamChoices: undefined, broadcastInput: null, broadcastInputChoices: undefined };
+}
+
+function sharedBillingChange(row: { personSlug: string }, people: LineupPerformer[]) {
+  const tracked = people.map(person => person.editorKey || person.previousCreditKey ? person : { ...person, editorKey: crypto.randomUUID() });
+  return { performers: tracked, ...(row.personSlug && !people.some(person => person.personSlug === row.personSlug) ? sharedFeedChange("") : {}) };
+}
+
+function SharedFeedPerson({ people, value, edited, onChange }: { people: LineupPerformer[]; value: string; edited?: boolean; onChange(slug: string): void }) {
+  const linked = [...new Map(people.flatMap(person => person.personSlug ? [[person.personSlug, person] as const] : [])).values()];
+  if (!people.length && !value) return null;
+  return <Field>Feed from<Select value={value || (edited ? "" : ":keep-current")} onChange={event => onChange(event.target.value)}>
+    {!value && !edited ? <option value=":keep-current" disabled>No change</option> : null}
+    <option value="">Choose in Broadcast</option>
+    {linked.map(person => <option key={person.personSlug} value={person.personSlug}>{person.label}</option>)}
+  </Select></Field>;
+}
 
 function SlotBroadcastInput({personSlug,value,choices,onChange}:{personSlug:string;value:BroadcastInputRef|null|undefined;choices?:BroadcastInputChoice[];onChange:(value:BroadcastInputRef|null)=>void}) {
   const slug=personSlug.trim();
@@ -160,6 +186,11 @@ const userSafeErrorPatterns = [
   /Output account is required\./,
   /Output account is not configured\./,
   /Output label is required\./,
+  /Enter a performer name\./,
+  /Lineup can include at most \d+ linked performers\./,
+  /A performer can only appear once in a set\./,
+  /Reload the lineup before editing a shared set\./,
+  /Choose a feed from a performer in this set\./,
   /Output label must be \d+ characters or fewer\./,
   /Watch preview URL is required\./,
   /Confirm you are authorized to publish this output\./,
@@ -172,6 +203,9 @@ function isUnavailableStreamError(error: unknown): boolean {
 }
 
 function eventEditorErrorMessage(error: unknown): string {
+  if (error instanceof ConvexError && error.data?.code === "VERSION_CONFLICT") {
+    return "This event changed elsewhere. Reload before saving.";
+  }
   if (isUnavailableStreamError(error)) return "Stream unavailable";
   const message = error instanceof Error ? error.message : String(error);
 
@@ -289,6 +323,7 @@ function initialSlotRows(event: EditableEvent | undefined): SlotFormRow[] {
         ? ""
         : String(Math.round((slot.endAt - slot.startAt) / 60_000)),
     personSlug: slot.performer?.slug ?? "",
+    performers: slot.performers, previousCreditKey: slot.previousCreditKey,
     selectedStreamId: slot.selectedStreamId,
     broadcastInput: slot.broadcastInput,
     broadcastInputChoices: slot.broadcastInputChoices,
@@ -429,7 +464,7 @@ function ConnectedEventEditorForm({
   const resetOverride = useMutation(api.eventSeries.resetOverride);
   const performers = useEventPerformerEditor([...(event?.slots.flatMap(row => row.performer ? [row.performer] : []) ?? []), ...(event?.participants ?? []), ...(event?.lineup?.flatMap(row => row.performer ? [row.performer] : []) ?? [])].map(person => ({ kind: "person", slug: person.slug, title: person.displayName, href: `/${person.slug}`, imageUrl: person.imageUrl, imageKind: "profile", trustLabel: person.trustLabel })));
   const [untimedRows, setUntimedRows] = useState<UntimedFormRow[]>(() => (event?.lineup ?? []).filter(row => row.startAt === undefined).map(row => ({
-    clientKey: row.key, position: row.position, performerLabel: row.displayLabel, personSlug: row.performer?.slug ?? "", roleLabel: row.roleLabel ?? "", broadcastInput: row.broadcastInput, broadcastInputChoices: row.broadcastInputChoices,
+    clientKey: row.key, position: row.position, performerLabel: row.displayLabel, personSlug: (row.performers === undefined ? row.performer?.slug : row.feedPersonSlug) ?? "", performers: row.performers, previousCreditKey: row.previousCreditKey, roleLabel: row.roleLabel ?? "", broadcastInput: row.broadcastInput, broadcastInputChoices: row.broadcastInputChoices,
   })));
   // A known instant does not need a canonical source zone to remain exact.
   const [startInstantOverride, setStartInstantOverride] = useState<number | undefined>(event?.timezone ? undefined : event?.startAt);
@@ -491,6 +526,7 @@ function ConnectedEventEditorForm({
   const [slotRows, setSlotRows] = useState(() => initialSlotRows(event));
   const lineupEditRevision = useRef(0);
   const savedLineupRevision = useRef(0);
+  const savedEventVersion = useRef(event?.updatedAt);
   const savedLineupStartAt = useRef(event?.startAt);
   const [scheduleChanged, setScheduleChanged] = useState(false);
   const startAnchor = useRef(event?.startAt);
@@ -509,7 +545,7 @@ function ConnectedEventEditorForm({
   const [, startTransition] = useTransition();
   const pendingInputs = useEventEditorPending();
   const snapshot = authoredSnapshot({ ...authored, repeat, location, timeTba, eventDate, startLocal, occurrence, endLocal, endOccurrence, startInstantOverride, endAtOverride, doorsAtOverride, doorsOpenMinutes, timezone, watchSurfaceEnabled, watchMode, mediaLinksText,
-    slots: slotRows.map(row => ({ position: row.position, offsetMinutes: row.offsetMinutes, durationMinutes: row.durationMinutes, startAtOverride: row.startAtOverride, offsetMsOverride: row.offsetMsOverride, endAtOverride: row.endAtOverride, durationMsOverride: row.durationMsOverride, personSlug: row.personSlug, displayLabel: row.displayLabel, roleLabel: row.roleLabel, selectedStreamId: row.selectedStreamId, broadcastInput: row.broadcastInput })), untimed: untimedRows.map(row => ({ position: row.position, performerLabel: row.performerLabel, personSlug: row.personSlug, roleLabel: row.roleLabel, broadcastInput: row.broadcastInput })) });
+    slots: slotRows.map(row => ({ position: row.position, offsetMinutes: row.offsetMinutes, durationMinutes: row.durationMinutes, startAtOverride: row.startAtOverride, offsetMsOverride: row.offsetMsOverride, endAtOverride: row.endAtOverride, durationMsOverride: row.durationMsOverride, personSlug: row.personSlug, performers: authoredBilling(row.performers), feedPersonEdited: row.feedPersonEdited, displayLabel: row.displayLabel, roleLabel: row.roleLabel, selectedStreamId: row.selectedStreamId, broadcastInput: row.broadcastInput })), untimed: untimedRows.map(row => ({ position: row.position, performerLabel: row.performerLabel || "Open set", personSlug: row.personSlug, performers: authoredBilling(row.performers), feedPersonEdited: row.feedPersonEdited, roleLabel: row.roleLabel, broadcastInput: row.broadcastInput })) });
   const [persisted, setPersisted] = useState(snapshot);
   const dirty = hasUnsavedEventChanges({ current: snapshot, persisted, pendingInput: pendingInputs.pending })
     || authoredSnapshot(vrcdnOutput) !== authoredSnapshot(persistedVrcdnOutput);
@@ -622,7 +658,8 @@ function ConnectedEventEditorForm({
       requestAnimationFrame(() => { field.focus(); field.reportValidity(); });
     }
     const invalidStart = slotRows.length ? form.querySelector<HTMLInputElement>('[name="startAt"]:invalid') : null;
-    const invalid = invalidStart ?? form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:invalid, select:invalid, textarea:invalid");
+    const pending = form.querySelector<HTMLInputElement>('input[data-pending-event-input="true"]');
+    const invalid = invalidStart ?? pending ?? form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:invalid, select:invalid, textarea:invalid");
     if (invalid && (intent === "publish" || invalid === invalidStart || invalid.dataset.timePending === "true" || invalid.dataset.pendingEventInput === "true")) {
       if (invalid.dataset.timePending === "true") setStatus({ kind: "error", message: invalid.validationMessage });
       revealField(invalid);
@@ -691,13 +728,17 @@ function ConnectedEventEditorForm({
         mediaLinks: parseMediaLinks(mediaLinksText),
         ...((!currentSlug || lineupEditRevision.current !== savedLineupRevision.current || startAt !== savedLineupStartAt.current) ? { lineup: [
           ...slotRows.map((row, index) => ({
-            clientKey: row.id, position: row.position ?? index, ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }), performerLabel: row.displayLabel || performers.person(row.personSlug)?.title || `Session ${index + 1}`, personSlug: optionalString(row.personSlug), roleLabel: optionalString(row.roleLabel),
+            clientKey: row.id, position: row.position ?? index, ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }), performerLabel: row.displayLabel || performers.person(row.personSlug)?.title || `Session ${index + 1}`, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers.map(({ label, personSlug, previousCreditKey }) => ({ label, personSlug, previousCreditKey })), ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel),
             ...(!timeTba ? { startAt: slotLinks[index]!.startAt, endAt: slotLinks[index]!.endAt, selectedStreamId: slotLinks[index]!.selectedStreamId, broadcastInput: slotLinks[index]!.broadcastInput } : {}),
           })),
-          ...untimedRows.map(row => ({ clientKey: row.clientKey, position: row.position, performerLabel: row.performerLabel, personSlug: optionalString(row.personSlug), roleLabel: optionalString(row.roleLabel), ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }) })),
+          ...untimedRows.map(row => ({ clientKey: row.clientKey, position: row.position, performerLabel: row.performers?.length === 0 ? "Open set" : row.performerLabel, ...(row.performers === undefined ? { personSlug: optionalString(row.personSlug) } : { performers: row.performers.map(({ label, personSlug, previousCreditKey }) => ({ label, personSlug, previousCreditKey })), ...((row.personSlug || row.feedPersonEdited) ? { feedPersonSlug: row.personSlug || null } : {}) }), roleLabel: optionalString(row.roleLabel), ...(row.broadcastInput === undefined ? {} : { broadcastInput: row.broadcastInput }) })),
         ].sort((a, b) => a.position - b.position).map((row, position) => ({ ...row, position })) } : {}),
       };
       const submittedSlotKeys = slotRows.map(row => row.id);
+      const submittedCredits = new Map([
+        ...slotRows.map(row => [row.id, row.performers] as const),
+        ...untimedRows.map(row => [row.clientKey, row.performers] as const),
+      ]);
       const submittedLineupRevision = lineupEditRevision.current;
       const submittedWorldRevision = worldEditRevision.current;
       // A retained creation has no loaded edit-page snapshot. Read its scoped
@@ -705,9 +746,11 @@ function ConnectedEventEditorForm({
       const retainedEvent = currentSlug && !event ? await convex.query(api.events.getEditableBySlug, { slug: currentSlug }) : undefined;
       if (currentSlug && !event && !retainedEvent) throw new Error("You do not have permission to update this event.");
       const authorizedAssociations = retainedEvent ?? associationSnapshot;
+      const eventVersion = savedEventVersion.current;
       const result = currentSlug
           ? await updateEvent({
             currentSlug: currentSlug!,
+            ...(eventVersion !== undefined ? { expectedUpdatedAt: eventVersion, ...(payload.lineup ? { sharedLineup: true as const } : {}) } : {}),
             preservedCommunityProfileId: retainedEvent?.preservedCommunityProfileId ?? event?.preservedCommunityProfileId,
             preservedParticipantAssociationIds: authorizedAssociations.preservedParticipantAssociationIds,
             preservedSlotAssociationIds: authorizedAssociations.preservedSlotAssociationIds,
@@ -760,13 +803,34 @@ function ConnectedEventEditorForm({
         }
       }
 
+      if ("updatedAt" in result && typeof result.updatedAt === "number") savedEventVersion.current = result.updatedAt;
+      if (result.savedCreditKeys) {
+        const keysByRow = new Map(result.savedCreditKeys.map(row => [row.clientKey, row.creditKeys]));
+        function hydrate<T extends { performers?: LineupPerformer[] }>(row: T, key: string): T {
+          const submitted = submittedCredits.get(key);
+          const keys = keysByRow.get(key);
+          if (!row.performers || !submitted || !keys || submitted.length !== keys.length) return row;
+          // Reconcile only identities from the submitted snapshot. Names and order may have changed while saving.
+          const creditIdentity = (person: LineupPerformer) => person.editorKey ?? person.previousCreditKey ?? person;
+          const savedByIdentity = new Map(submitted.map((person, index) => [creditIdentity(person), keys[index]]));
+          return { ...row, performers: row.performers.map(person => {
+            const saved = savedByIdentity.get(creditIdentity(person));
+            return saved === undefined ? person : { ...person, previousCreditKey: saved };
+          }) };
+        }
+        setSlotRows(rows => rows.map(row => hydrate(row, row.id)));
+        setUntimedRows(rows => rows.map(row => hydrate(row, row.clientKey)));
+      }
       if (payload.lineup) {
         savedLineupRevision.current = submittedLineupRevision;
         savedLineupStartAt.current = startAt;
       }
       // The flag query is skipped in demoMode, so a demo save never creates a series.
       const seriesArgs = seriesCreateArgs({ ...repeatGate, intent, eventSlug: result.slug, repeat, enabled: recurringEnabled === true });
-      if (seriesArgs) await createSeries(seriesArgs);
+      if (seriesArgs) {
+        const series = await createSeries(seriesArgs);
+        if (savedEventVersion.current === series.previousUpdatedAt) savedEventVersion.current = series.updatedAt;
+      }
       setPersisted(submittedSnapshot);
       if (intent === "publish") setReturnPath(result.eventPath ?? `/${communitySlug}/events/${result.slug}`);
       startTransition(() =>
@@ -805,7 +869,11 @@ function ConnectedEventEditorForm({
   // A reset remounts this form with the night's new values (EventEditorPage keys it on overrides), so it counts as leaving.
   async function onResetOverride(fields: string[]) {
     if (!requestLeave(() => {}) || demoMode) return;
-    for (const field of fields) await resetOverride({ eventId: event!.id as Id<"events">, field });
+    for (const field of fields) {
+      const result = await resetOverride({ eventId: event!.id as Id<"events">, field });
+      if (savedEventVersion.current === result.previousUpdatedAt) savedEventVersion.current = result.updatedAt;
+    }
+    router.refresh();
   }
 
   async function onSetCancelled(cancelled: boolean) {
@@ -821,6 +889,7 @@ function ConnectedEventEditorForm({
         cancelled,
         ...(cancelled ? { reason: cancellationReason } : {}),
       });
+      if (savedEventVersion.current === result.previousUpdatedAt) savedEventVersion.current = result.updatedAt;
       setEventStatus(result.eventStatus);
       startTransition(() =>
         setStatus({
@@ -978,10 +1047,15 @@ function ConnectedEventEditorForm({
   const conflictNotice = endConflict && previewEndAt !== undefined ? <EventLineupConflict {...endConflict} eventEndAt={previewEndAt} timezone={editingTimezone} onExtend={endAt => { setEndAtOverride(endAt); setEndLocal(formatZonedDateTimeInput(endAt, timezone || editingTimezone)); setEndOccurrence(storedTimeOccurrence(endAt, timezone || editingTimezone)); setEndEdited(true); setEndOpen(true); }} /> : null;
   function renderUntimed(row: (typeof untimedRows)[number]) {
     return <Card data-lineup-row={row.clientKey} key={row.clientKey} className="grid gap-3" padding="sm" surface="dashed">
+      <LineupPerformerFields rowKey={row.clientKey} people={row.performers} initial={{ label: row.performerLabel, personSlug: row.personSlug || undefined, previousCreditKey: row.previousCreditKey }} editor={performers} onChange={people => {
+        updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, ...sharedBillingChange(item, people), performerLabel: lineupPerformerLabel(people) } : item));
+      }}>
       <EventPerformerField value={performers.value({ key: row.clientKey, label: row.performerLabel, personSlug: row.personSlug })} selectedPerson={performers.person(row.personSlug)} onResolve={performers.resolve} onChange={value => {
         const next = performers.change({ key: row.clientKey, label: row.performerLabel, personSlug: row.personSlug }, value);
         updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, performerLabel: next.label, personSlug: next.personSlug, ...(item.personSlug === next.personSlug ? {} : { broadcastInput: null, broadcastInputChoices: undefined }) } : item));
       }} />
+      </LineupPerformerFields>
+      {row.performers ? <SharedFeedPerson people={row.performers} value={row.personSlug} edited={row.feedPersonEdited} onChange={slug => updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, ...sharedFeedChange(slug) } : item))} /> : null}
       <SlotBroadcastInput personSlug={row.personSlug} value={row.broadcastInput} choices={row.broadcastInputChoices} onChange={value=>updateUntimedRows(rows=>rows.map(item=>item.clientKey===row.clientKey?{...item,broadcastInput:value}:item))}/>
       <Field>Role<Input value={row.roleLabel} onChange={change => updateUntimedRows(rows => rows.map(item => item.clientKey === row.clientKey ? { ...item, roleLabel: change.target.value } : item))} /></Field>
       {!timeTba ? <details><summary className="cursor-pointer text-sm font-medium">Details</summary><Field className="mt-3">Slot offset minutes<Input inputMode="numeric" disabled={previewStart === undefined} onKeyDown={change => { if (change.key === "Enter") { change.preventDefault(); change.currentTarget.blur(); } }} onBlur={change => {
@@ -1123,16 +1197,21 @@ function ConnectedEventEditorForm({
                   <h4 className="font-semibold">{slot.displayLabel || `Slot ${index + 1}`}</h4>
                   <span className="text-xs text-muted">{timeTba ? "Untimed" : formatLineupTimeRange({ ...timing, relative: previewStart === undefined, timezone: editingTimezone, eventDate: displayedStart.slice(0, 10) })}</span>
                 </div>
+                <LineupPerformerFields rowKey={slot.id} people={slot.performers} initial={{ label: /^Session [0-9]+$/.test(slot.displayLabel) ? performers.person(slot.personSlug)?.title ?? (slot.previousCreditKey ? slot.displayLabel : "") : slot.displayLabel, personSlug: slot.personSlug || undefined, previousCreditKey: slot.previousCreditKey }} editor={performers} onChange={people => {
+                  updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedBillingChange(row, people), displayLabel: lineupPerformerLabel(people) } : row));
+                }}>
                 <EventPerformerField value={performers.value({ key: slot.id, label: slot.displayLabel, personSlug: slot.personSlug })} selectedPerson={performers.person(slot.personSlug)} onResolve={performers.resolve} onChange={value => {
                   const next = performers.change({ key: slot.id, label: slot.displayLabel, personSlug: slot.personSlug }, value);
                   updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, displayLabel: next.label, personSlug: next.personSlug, ...(row.personSlug === next.personSlug ? {} : { selectedStreamId: undefined, streamChoices: undefined, broadcastInput: null, broadcastInputChoices: undefined }) } : row));
                 }} />
+                </LineupPerformerFields>
                 {!timeTba ? <EventSlotDuration value={duration} onCommit={minutes => applyTimingEdit(changeLineupDuration(timings, slot.id, minutes))} /> : null}
               </div>
-              {!dirty && currentSlug && !slot.personSlug && slot.displayLabel ? (() => {
+              {!slot.performers && !dirty && currentSlug && !slot.personSlug && slot.displayLabel ? (() => {
                 const stored = event?.slots.find(row => (row.clientKey ?? row.playbackKey) === slot.id);
                 return stored?.playbackKey ? <LinkExistingSlotPerformer currentSlug={currentSlug} slotKey={stored.playbackKey} label={slot.displayLabel} /> : null;
               })() : null}
+              {slot.performers ? <SharedFeedPerson people={slot.performers} value={slot.personSlug} edited={slot.feedPersonEdited} onChange={slug => updateSlotRows(rows => rows.map(row => row.id === slot.id ? { ...row, ...sharedFeedChange(slug) } : row))} /> : null}
               <SlotBroadcastInput personSlug={slot.personSlug} value={slot.broadcastInput} choices={slot.broadcastInputChoices} onChange={value=>updateSlotRows(rows=>rows.map(row=>row.id===slot.id?{...row,broadcastInput:value}:row))}/>
               {(watchMode === "performer_sequence" || !watchSurfaceEnabled) && (slot.personSlug.trim() || slot.selectedStreamId) ? <SlotStreamSelect
                 row={slot}
