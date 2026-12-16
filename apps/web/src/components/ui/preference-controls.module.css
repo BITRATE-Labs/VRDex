@@ -1,25 +1,36 @@
 .control {
+  --preference-icon: min(var(--bl-icon-lg), calc(var(--bl-target-touch) - 6px));
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 40px;
-  min-height: 40px;
-  padding: 8px;
-  border: 1px solid transparent;
+  min-width: min(var(--bl-control-md), var(--bl-target-touch));
+  min-height: min(var(--bl-control-md), var(--bl-target-touch));
+  padding: 2px;
+  border: var(--bl-control-border-width) solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--bl-duration-fast) var(--bl-ease-standard), color var(--bl-duration-fast) var(--bl-ease-standard);
 }
 .compact {
+  /* The schedule reserves fixed space for these shortcuts inside a bar. */
+  --preference-icon: min(var(--bl-icon-lg), 20px);
   min-width: 24px;
   min-height: 24px;
-  padding: 2px;
+}
+@media (pointer: coarse) {
+  .control:not(.compact) {
+    min-width: var(--bl-target-touch);
+    min-height: var(--bl-target-touch);
+  }
 }
 .control:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent-strong);
+  outline-offset: var(--focus-ring-offset);
+}
+@media (forced-colors: active) {
+  .control:focus-visible { outline-color: Highlight; }
 }
 .favorite {
   --control-color: var(--warning);
@@ -38,11 +49,11 @@
 }
 .control:disabled {
   cursor: default;
-  opacity: 0.65;
+  opacity: var(--bl-control-disabled-opacity);
 }
 .icon {
-  width: 20px;
-  height: 20px;
+  width: var(--preference-icon);
+  height: var(--preference-icon);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -53,7 +64,7 @@
   fill: currentColor;
 }
 .plus, .check, .remove {
-  transition: opacity 140ms ease;
+  transition: opacity var(--bl-duration-fast) var(--bl-ease-standard);
 }
 .check, .remove,
 .interest[aria-pressed="true"] .plus {

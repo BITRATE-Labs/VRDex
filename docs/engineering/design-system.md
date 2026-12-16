@@ -22,8 +22,33 @@ calm, data-forward VRDex identity. It should make common surfaces boring to
 implement: page shells, calm cards, clear actions, compact labels, readable
 forms, status displays, and schedule rows.
 
+## Shared controls and themes
+
+VRDex imports `@bitrate-labs/design-system/foundations.css` and
+`@bitrate-labs/design-system/palettes/vrdex.css` once in `globals.css`.
+Tailwind and the component styles use the same text, spacing, shadow, motion
+and control scales. The shared package also supplies the search result
+`ItemGroup`. VRDex owns its React primitives, route behavior and theme switch.
+
+Use `Button` or `buttonVariants` for actions and the field primitives for forms.
+Default buttons and single-line fields share the 2.75rem minimum. Dense
+buttons use 2.25rem and keep a 44px minimum on coarse pointers. Enlarged
+labels can wrap. The header and schedule keep their more compact desktop
+layout, and event bars reserve fixed space for their inline shortcuts.
+
+Map shared palette roles in the theme layer. VRDex uses `muted` for secondary
+text and `accent` for actions. Use `border-field-border` for input edges and
+`border-border` for dividers. The invitation shell keeps its own light colors.
+The `control-focus` class supplies the keyboard outline, including forced
+colors. Keep the outline inset when the parent clips overflow.
+
+The club post Storybook tests exercise a live token change, keyboard focus
+and the 320px layout at 200% text. The Home rail and public search tests
+cover the linked and touch controls in their own layouts.
+
 ## Source Files
 
+- `apps/web/src/app/basic-brand.css`: input, notice and search palette mappings.
 - `apps/web/src/app/globals.css`: semantic color, type, spacing, layout, density, radius, focus, and elevation tokens.
 - `apps/web/src/components/ui/button.tsx`: action variants and shared sizing.
 - `apps/web/src/components/ui/card.tsx`: panels, section headings, and eyebrow labels.

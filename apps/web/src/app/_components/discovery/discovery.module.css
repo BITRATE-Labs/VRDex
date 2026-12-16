@@ -1,7 +1,7 @@
 .discovery {
   --group-gap: 1.5rem;
   --card-gap: 1rem;
-  --rail-control-size: 44px;
+  --rail-control-size: var(--bl-target-touch);
   --club-artwork-ratio: 1;
   position: relative;
   border-top: 1px solid var(--border);
@@ -17,21 +17,29 @@
   margin-bottom: 1.1rem;
 }
 .heading h2 {
-  font-size: 1.5rem;
+  font-size: var(--bl-text-2xl);
   font-weight: 600;
   letter-spacing: -0.035em;
   margin-right: auto;
 }
 .browse {
   display: inline-flex;
+  min-height: var(--bl-control-sm);
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--bl-control-gap);
   color: var(--foreground);
   font-size: 0.8rem;
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   border-radius: var(--radius-control);
+}
+.browse:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent-strong);
+  outline-offset: var(--focus-ring-offset);
+}
+@media (pointer: coarse) {
+  .browse { min-height: var(--bl-target-touch); }
 }
 .browse:hover {
   color: var(--foreground);
@@ -50,7 +58,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    min-height: 44px;
+    min-height: var(--bl-target-touch);
     padding-inline: 0.35rem;
     color: var(--foreground);
     font-size: 0.8rem;
@@ -65,8 +73,8 @@
   }
   .clubsShortcut:focus-visible,
   .groupHeading[id="discovery-clubs-heading"]:focus-visible {
-    outline: 2px solid var(--accent-strong);
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--accent-strong);
+    outline-offset: var(--focus-ring-offset);
   }
   @media (forced-colors: active) {
     .clubsShortcut:focus-visible,
@@ -160,8 +168,8 @@
   background: var(--surface-elevated);
 }
 .railControls button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--focus-ring-offset);
 }
 .cards {
   display: grid;
@@ -187,7 +195,7 @@
   min-width: 0;
 }
 .card {
-  animation: arrive 140ms ease-out;
+  animation: arrive var(--bl-duration-fast) var(--bl-ease-standard);
   container-type: inline-size;
 }
 .artwork,
@@ -218,20 +226,20 @@
 }
 .artwork:has(a:focus-visible),
 .clubCard:has(.clubLink:focus-visible) .clubArtwork {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--accent);
   outline-offset: 3px;
 }
 .card :is(.save, .favorite) {
   justify-self: end;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--bl-target-touch);
+  min-height: var(--bl-target-touch);
   gap: 0.3rem;
   padding-inline: 0.4rem;
   border-color: var(--border);
 }
 .preferenceLabel {
   color: var(--foreground);
-  font-size: 0.75rem;
+  font-size: var(--bl-text-xs);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -333,19 +341,19 @@
   padding-top: 0.75rem;
 }
 .name {
-  font-size: 1rem;
+  font-size: var(--bl-text-base);
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .eventMetadata > .name {
-  font-size: 1rem;
+  font-size: var(--bl-text-base);
   font-weight: 650;
   line-height: 1.35;
 }
 @media (width > 760px) {
   .eventMetadata > .name {
-    font-size: 1.125rem;
+    font-size: var(--bl-text-lg);
   }
 }
 .name a:hover,
@@ -377,8 +385,8 @@
   text-underline-offset: 0.16em;
 }
 .host:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent-strong);
+  outline-offset: var(--focus-ring-offset);
 }
 .eventTime {
   color: var(--foreground);
@@ -422,7 +430,7 @@
   align-items: center;
   gap: 0.45rem;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--bl-text-xs);
   line-height: 1.5;
   margin-top: auto;
   padding-top: 0.25rem;
@@ -503,8 +511,9 @@
   align-items: center;
   gap: 0.375rem;
   color: var(--accent-strong);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-control-weight);
+  letter-spacing: normal;
 }
 .clubCard:has(.clubArtworkFallback) .clubMetadata {
   display: grid;
@@ -575,14 +584,14 @@
 }
 .groups[data-empty-group] .railHeading .groupHeading {
   margin: 0 auto 0 0;
-  font-size: 1.5rem;
+  font-size: var(--bl-text-2xl);
   letter-spacing: -0.035em;
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
 .railHeading .browse {
   order: 1;
-  min-height: 44px;
+  min-height: var(--bl-target-touch);
   background: var(--surface-elevated);
   font-weight: 600;
 }
@@ -590,7 +599,7 @@
   align-self: center;
   padding-inline-end: 0.375rem;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--bl-text-sm);
   font-variant-numeric: tabular-nums;
 }
 .emptyGroup {
@@ -630,7 +639,7 @@
   border-radius: var(--radius-card);
 }
 .clubCover:has(.clubLink:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--accent);
   outline-offset: 1px;
 }
 .clubCover .clubMetadata {
@@ -717,7 +726,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.75rem;
+  font-size: var(--bl-text-xs);
   color: var(--muted);
 }
 .loading svg {
@@ -791,7 +800,7 @@
   }
   .heading .browse {
     margin-inline-start: auto;
-    min-height: 44px;
+    min-height: var(--bl-target-touch);
     background: var(--surface-elevated);
     color: var(--foreground);
     font-weight: 600;

@@ -320,10 +320,10 @@ export function EventPreviewCard({
           {eventPath ? (
             <Link
               className={cn(
-                "rounded-sm underline decoration-1 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current",
+                "control-focus rounded-sm underline decoration-1 hover:decoration-2 focus-visible:outline-offset-4 focus-visible:outline-current",
                 compactWithoutArtwork ? "underline-offset-[6px]" : "underline-offset-4",
                 variant === "default" && "sm:block",
-                !isSeries && "max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:[overflow-wrap:anywhere]",
+                !isSeries && "max-sm:flex max-sm:min-h-(--bl-control-lg) max-sm:min-w-(--bl-control-lg) max-sm:items-center max-sm:[overflow-wrap:anywhere]",
               )}
               href={eventPath}
               data-profile-event={variant === "community" || undefined}
@@ -348,9 +348,9 @@ export function EventPreviewCard({
           {sourceUrl ? (
             <a
               className={cn(
-                "inline-flex min-w-0 items-center gap-1 font-medium text-accent-strong underline decoration-accent/35 underline-offset-4 [overflow-wrap:anywhere]",
+                "control-focus inline-flex min-w-0 items-center gap-1 font-medium text-accent-strong underline decoration-accent/35 underline-offset-4 [overflow-wrap:anywhere]",
                 compactWithoutArtwork && "min-h-6 text-sm",
-                variant === "community" && "max-sm:min-h-11 max-sm:min-w-11",
+                variant === "community" && "max-sm:min-h-(--bl-control-lg) max-sm:min-w-(--bl-control-lg)",
               )}
               href={sourceUrl}
               rel="noreferrer"
@@ -458,7 +458,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
           Lineup
         </h2>
         <Link
-          className={cn(styles.watchReturn, buttonVariants({ variant: "secondary", size: "sm" }), "min-h-11 min-w-11 shrink-0 gap-1.5 border-border-strong py-0 sm:min-h-7")}
+          className={cn(styles.watchReturn, buttonVariants({ variant: "secondary", size: "sm" }), "min-h-(--bl-control-lg) min-w-(--bl-control-lg) shrink-0 gap-1.5 border-border-strong py-0 sm:min-h-7")}
           href="#event-watch"
           data-managed-fragment
         >
@@ -579,7 +579,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
     && !seriesPath && !sourceUrl && event.mediaLinks.length === 0;
   const locationLinkClassName = cn(
     actionCardVariants({ padding: "sm" }),
-    "min-h-11 min-w-0 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-sm:flex-1 max-sm:basis-32 max-sm:px-2 max-sm:py-1.5 max-sm:leading-4",
+    "min-h-(--bl-control-lg) min-w-0 [overflow-wrap:anywhere] max-sm:flex-1 max-sm:basis-32 max-sm:px-2 max-sm:py-1.5 max-sm:leading-4",
   );
 
   const hostDetails = event.communitySlug ? (
@@ -588,7 +588,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
         actionCardVariants({ variant: standaloneHost ? "surface" : "accent" }),
         "flex items-center gap-3",
         showHostBeforePoster && "max-sm:border-accent/50",
-        standaloneHost && "max-w-full justify-self-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+        standaloneHost && "max-w-full justify-self-start",
       )}
       href={`/${event.communitySlug}`}
     >
@@ -633,7 +633,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
             <div className={styles.lead}>
               <div
                 aria-label="Watch"
-                className={cn(styles.watch, "scroll-mt-24 focus-visible:rounded-card focus-visible:outline-2 focus-visible:outline-accent max-sm:scroll-mt-[4.5rem]")}
+                className={cn(styles.watch, "control-focus scroll-mt-24 focus-visible:rounded-card focus-visible:outline-accent max-sm:scroll-mt-[4.5rem]")}
                 id="event-watch"
                 role="region"
                 tabIndex={-1}
@@ -708,7 +708,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
         {linksHeading ? (
           <Card aria-labelledby="event-links" surface="white">
             <h2
-              className="w-fit scroll-mt-24 text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current max-sm:scroll-mt-[4.5rem]"
+              className="control-focus w-fit scroll-mt-24 text-xl font-semibold tracking-tight focus-visible:outline-offset-4 focus-visible:outline-current max-sm:scroll-mt-[4.5rem]"
               id="event-links"
               tabIndex={-1}
             >

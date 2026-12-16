@@ -142,7 +142,7 @@ importers:
         version: 3.1068.0
       '@bitrate-labs/design-system':
         specifier: git+https://github.com/BITRATE-Labs/basic-design-system.git#semver:0.x
-        version: https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/0796087401d324dab8af90a01bfc9c373b5c74d5(class-variance-authority@0.7.1)(cn@0.5.2)(eslint@9.39.4(jiti@2.7.0))(lucide-react@1.24.0(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(tailwindcss@4.2.1)(typescript@5.9.3)
+        version: https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/4d5449a7a8c31b3e532e2d1b72630c7fbebcb97e(class-variance-authority@0.7.1)(cn@0.5.2)(eslint@9.39.4(jiti@2.7.0))(lucide-react@1.24.0(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(tailwindcss@4.2.1)(typescript@5.9.3)
       '@clerk/nextjs':
         specifier: ^7.6.3
         version: 7.6.3(next@16.1.6(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -1366,9 +1366,9 @@ packages:
     resolution: {integrity: sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA==}
     engines: {node: '>=6.9.0'}
 
-  '@bitrate-labs/design-system@https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/0796087401d324dab8af90a01bfc9c373b5c74d5':
-    resolution: {tarball: https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/0796087401d324dab8af90a01bfc9c373b5c74d5}
-    version: 0.2.0
+  '@bitrate-labs/design-system@https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/4d5449a7a8c31b3e532e2d1b72630c7fbebcb97e':
+    resolution: {tarball: https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/4d5449a7a8c31b3e532e2d1b72630c7fbebcb97e}
+    version: 0.3.0
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -11270,7 +11270,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@bitrate-labs/design-system@https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/0796087401d324dab8af90a01bfc9c373b5c74d5(class-variance-authority@0.7.1)(cn@0.5.2)(eslint@9.39.4(jiti@2.7.0))(lucide-react@1.24.0(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(tailwindcss@4.2.1)(typescript@5.9.3)':
+  '@bitrate-labs/design-system@https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/4d5449a7a8c31b3e532e2d1b72630c7fbebcb97e(class-variance-authority@0.7.1)(cn@0.5.2)(eslint@9.39.4(jiti@2.7.0))(lucide-react@1.24.0(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(tailwindcss@4.2.1)(typescript@5.9.3)':
     dependencies:
       eslint-plugin-better-tailwindcss: 4.11.0(eslint@9.39.4(jiti@2.7.0))(tailwindcss@4.2.1)(typescript@5.9.3)
     optionalDependencies:

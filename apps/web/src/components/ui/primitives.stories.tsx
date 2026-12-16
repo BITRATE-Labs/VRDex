@@ -29,7 +29,7 @@ function StoryFrame({ children, tone = "light" }: { children: ReactNode; tone?: 
   return (
     <div
       className={cn(
-        "min-h-screen px-6 py-8 sm:px-10",
+        "min-h-screen px-[min(1.5rem,7.5vw)] py-8 sm:px-10",
         tone === "dark"
           ? "bg-[linear-gradient(135deg,var(--background),var(--surface-raised))] text-white"
           : "bg-background text-foreground",
@@ -100,7 +100,7 @@ export const Buttons: Story = {
           <Button variant="danger">Danger</Button>
           <Button disabled variant="primary">Disabled</Button>
         </div>
-        <div className="rounded-panel bg-media p-5">
+        <div className="rounded-panel bg-media p-[min(1.25rem,6.25vw)]">
           <div className="flex flex-wrap gap-3">
             <Button variant="inversePrimary">Inverse primary</Button>
             <Button variant="inverse">Inverse</Button>
@@ -133,7 +133,7 @@ export const Badges: Story = {
         <Badge mono>Mono label</Badge>
         <Badge shape="pill">Pill only when intentional</Badge>
       </Card>
-      <div className="rounded-panel bg-media p-5">
+      <div className="rounded-panel bg-media p-[min(1.25rem,6.25vw)]">
         <div className="flex flex-wrap gap-3">
           <Badge variant="inverse">Inverse</Badge>
           <Badge mono variant="inverseMuted">Inverse muted</Badge>
@@ -169,7 +169,7 @@ export const CardsAndNotices: Story = {
           <SectionDescription className="mt-2">Useful for setup, missing data, and placeholders.</SectionDescription>
         </Card>
       </div>
-      <div className="rounded-panel bg-media p-5">
+      <div className="rounded-panel bg-media p-[min(1.25rem,6.25vw)]">
         <Card surface="dark">
           <Eyebrow tone="inverse">Dark card</Eyebrow>
           <SectionTitle className="mt-3 text-2xl text-white">Tonight and soon</SectionTitle>

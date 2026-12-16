@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import type { PublicSearchPerson } from "@/lib/public-search";
 import { orderedPublicSearchGenres, publicSearchGenreLabel } from "@/lib/public-search-genres";
 
-const summaryClassName = "inline-flex min-h-11 min-w-11 w-fit cursor-pointer list-none items-center justify-center gap-1 rounded-control leading-6 font-medium text-accent-strong underline decoration-accent/55 underline-offset-2 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring max-sm:border max-sm:border-border max-sm:px-2.5 max-sm:no-underline max-sm:hover:bg-surface-strong sm:pointer-fine:min-h-6 sm:pointer-fine:min-w-6 [&::-webkit-details-marker]:hidden";
+const summaryClassName = "control-focus inline-flex min-h-(--bl-control-lg) min-w-(--bl-control-lg) w-fit cursor-pointer list-none items-center justify-center gap-1 rounded-control leading-6 font-medium text-accent-strong underline decoration-accent/55 underline-offset-2 hover:decoration-current max-sm:border max-sm:border-border max-sm:px-2.5 max-sm:no-underline max-sm:hover:bg-surface-strong sm:pointer-fine:min-h-6 sm:pointer-fine:min-w-6 [&::-webkit-details-marker]:hidden";
 const disclosureClassName = cn("min-w-0 open:basis-full", styles.disclosure);
 const detailPanelClassName = "order-last min-w-0 flex-[1_0_100%]";
 

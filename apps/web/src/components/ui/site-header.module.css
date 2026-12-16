@@ -3,6 +3,10 @@
 :global(html[data-theme="light"]) .light { display: block; }
 :global(body:has(#standard-search-query)) .quickSearch { display: none; }
 
+@media (width >= 40rem) and (pointer: fine) {
+  .discoveryLinks > a { min-height: var(--bl-control-md); }
+}
+
 @media (width < 40rem) {
   .header { padding-inline: 16px; }
 
@@ -12,7 +16,7 @@
     gap: 12px 6px;
   }
 
-  .homeLink { min-height: 44px; }
+  .homeLink { min-height: var(--bl-target-touch); }
   .wordmark { width: 96px; }
 
   @media (width >= 360px) {
@@ -23,14 +27,14 @@
   .utilities { gap: 4px 8px; }
 
   .searchToggle {
-    width: 44px;
-    height: 44px;
+    width: var(--bl-target-touch);
+    height: var(--bl-target-touch);
   }
 
   .accountControl,
   .menuToggle {
     width: max-content;
-    min-height: 44px;
+    min-height: var(--bl-target-touch);
     height: auto;
   }
 
@@ -40,13 +44,13 @@
   }
 
   .navigation:has([data-admin-mode-exit]) .accountControl {
-    width: 44px;
-    min-width: 44px;
+    width: var(--bl-target-touch);
+    min-width: var(--bl-target-touch);
     padding-inline: 4px;
   }
 
   .menuToggle {
-    min-width: 44px;
+    min-width: var(--bl-target-touch);
     padding-inline: 3px;
   }
 
@@ -77,7 +81,7 @@
   }
 
   .menu .mobilePanel > :is(a, button) {
-    min-height: 44px;
+    min-height: var(--bl-target-touch);
     padding-block: 10px;
     padding-inline: 16px;
   }
