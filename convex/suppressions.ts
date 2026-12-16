@@ -424,7 +424,7 @@ export const retractProfilesForSuppression = internalMutation({
       const alreadyHidden = priorState === "suppressed";
 
       if (!alreadyHidden) {
-        const reindexKey = await setProfileSurfacing(ctx.db, profile, {
+        const reindexKey = await setProfileSurfacing(ctx, profile, {
           state: "opted_out",
           reason:
             request.requestType === "owner_opt_out"

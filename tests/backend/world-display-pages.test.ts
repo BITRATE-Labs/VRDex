@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { api, internal } from "../../convex/_generated/api";
+import { setProfileSurfacing } from "../../convex/_profileSurfacing";
 import { displayFixture } from "./_worldDisplayFixture";
 
 const production = "https://superb-pig-954.convex.cloud";
@@ -73,7 +74,9 @@ it("batches mirrored poster edits and publishes withdrawals without sending the 
     assert.equal(url, "https://api.github.com/repos/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml/dispatches");
     assert.equal(init?.method, "POST");
     assert.equal(init?.redirect, "error");
-    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-only");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer test-only");
+    assert.equal(headers.get("x-github-api-version"), "2026-03-10");
     assert.equal(init?.body, JSON.stringify({ ref: "main" }));
   }
 });
@@ -99,7 +102,7 @@ it("never asks GitHub to run for local, unconfigured, unrelated, stale or unauth
   delete process.env.VRDEX_ORBIT_PAGES_TOKEN;
   assert.equal((await save("owner", 1)).saved, true);
   assert.deepEqual(await jobs(), []);
-  assert.equal(await f.t.action(internal.worldDisplayPages.refresh, {}), false);
+  assert.equal(await f.t.action(internal.worldDisplayPages.refresh, {}), "disabled");
   assert.equal(http.mock.callCount(), 0);
 });
 
@@ -124,20 +127,68 @@ it("coalesces lineup changes, checks the switch again at delivery and keeps the 
   assert.equal((await save(2, true)).saved, true);
   assert.ok((await f.read(true))?.events.length);
   assert.equal(http.mock.callCount(), 0);
+  t.mock.timers.tick(15_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.equal(http.mock.callCount(), 1);
+  assert.deepEqual((await jobs()).map(j => j.state.kind), ["success", "success", "pending"]);
+  const [retry] = (await jobs()).filter(j => j.state.kind === "pending");
+  assert.deepEqual(retry.args, [{ retry: true }]);
+  assert.equal(retry.scheduledTime, Date.now() + 60_000);
   const errors = t.mock.method(console, "error", () => {});
-  t.mock.timers.tick(30_000);
+  t.mock.timers.tick(60_000);
   await f.t.finishInProgressScheduledFunctions();
   errors.mock.restore();
   assert.equal(errors.mock.callCount(), 1);
   assert.match(String(errors.mock.calls[0].arguments[1]), /HTTP 503/);
-  assert.equal(http.mock.callCount(), 1);
-  assert.deepEqual((await jobs()).map(j => j.state.kind), ["success", "failed"]);
+  assert.equal(http.mock.callCount(), 2);
+  assert.deepEqual((await jobs()).map(j => j.state.kind), ["success", "success", "failed"]);
   assert.ok((await f.read(true))?.events.length);
   assert.doesNotMatch(JSON.stringify(await jobs()), /test-only|private diagnostic/);
   http.mock.mockImplementation(async () => { throw new Error("sensitive transport details"); });
-  await assert.rejects(f.t.action(internal.worldDisplayPages.refresh, {}), {
+  await assert.rejects(f.t.action(internal.worldDisplayPages.refresh, { retry: true }), {
     message: "Orbit Pages refresh request failed",
   });
+});
+
+it("retries a transport error once, rechecking configuration, and skips retries for a bad grant", async t => {
+  const http = publisher(t);
+  const f = await displayFixture();
+  const request = () => f.t.action(internal.worldDisplayPages.refresh, {});
+  http.mock.mockImplementation(async () => Response.json({}, { status: 401 }));
+  await assert.rejects(request(), { message: "Orbit Pages refresh returned HTTP 401" });
+  http.mock.mockImplementation(async () => { throw new Error("offline"); });
+  assert.equal(await request(), "retry_scheduled");
+  delete process.env.VRDEX_ORBIT_PAGES_TOKEN;
+  t.mock.timers.tick(60_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.equal(http.mock.callCount(), 2);
+  process.env.VRDEX_ORBIT_PAGES_TOKEN = "test-only";
+  http.mock.mockImplementation(async () => new Response(null, { status: 204 }));
+  assert.equal(await request(), "requested");
+  assert.equal((await f.t.run(({ db }) => db.system.query("_scheduled_functions").collect())).length, 1);
+});
+
+it("withdraws an archived or suppressed club and picks up restoration without changing consent", async t => {
+  const http = publisher(t);
+  const f = await displayFixture();
+  await f.approve();
+  const flush = async () => {
+    t.mock.timers.tick(15_000);
+    await f.t.finishInProgressScheduledFunctions();
+    return http.mock.callCount();
+  };
+  assert.equal(await flush(), 1);
+  for (const [i, state] of (["archived", "public", "opted_out"] as const).entries()) {
+    await f.t.run(async ctx => {
+      const club = (await ctx.db.get(f.communityProfileId))!;
+      await setProfileSurfacing(ctx, club, { state, reason: "fixture change", now: Date.now() });
+    });
+    assert.equal(await flush(), i + 2);
+    assert.equal(Boolean(await f.read(true)), state === "public");
+  }
+  const [channel] = await f.t.run(({ db }) => db.query("worldDisplayConnections").collect());
+  assert.equal(channel.shareOnPages, true);
+  assert.equal(channel.version, 1);
 });
 
 it("refreshes public lineup edits and removal with calendar connectors off, but ignores drafts and opt-outs", async t => {

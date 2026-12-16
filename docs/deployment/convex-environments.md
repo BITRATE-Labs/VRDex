@@ -62,14 +62,18 @@ other deployment. Never put it in the web app or in a workflow input.
    read-only metadata. This permission covers all workflows in that repository.
 2. Store it directly in the production Convex dashboard under Environment Variables.
    To rotate, replace the value, verify the new connection, then revoke the old token.
-3. Run `pnpm cx prod run worldDisplayPages:refresh` once. A true result means
+3. Run `pnpm cx prod run worldDisplayPages:refresh` once. `requested` means
    GitHub accepted a request for `pages.yml` on `main`. Check the
    [publisher](https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml)
    and compare the [approved export](https://vrdex.net/api/v0/world-displays/orbit-spawn/pages/display.json)
    with the [mirror](https://bitrate-labs.github.io/vrdex-displays/orbit-spawn/display.json).
    This check can publish pending approved changes. It leaves the club settings alone.
 
-Removing the variable disables new requests and makes pending ones skip delivery.
+A missing token or any deployment other than production returns `disabled`.
+For transport failures, HTTP 408 or a server error, `retry_scheduled` means
+Convex will try once more in a minute. Other client errors and failed retries
+appear as failed actions. Removing the variable disables new requests and makes
+pending ones skip delivery.
 This does not revoke existing sharing or cancel a run already accepted by GitHub.
 Check failed `worldDisplayPages:refresh` actions in Convex and use **Run workflow**
 for an immediate retry. See [World displays](../developers/world-displays.md#automatic-refresh-for-orbit)

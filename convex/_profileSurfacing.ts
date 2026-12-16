@@ -1,5 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
-import type { DatabaseWriter } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
+import { refreshClubPages } from "./worldDisplayPages";
 import {
   createProfileSearchDocument,
   upsertSearchDocument,
@@ -38,18 +39,15 @@ export function isPubliclySurfaced(
 /**
  * Take a profile off every public surface, or put it back.
  *
- * Hiding a profile is four things, not one: the state, the search document, the
- * vocabulary terms it contributed to discovery, and the worlds whose stored
- * search text still carries its display name. Suppression did all four; archival
- * needs the identical four, and the fourth is the one that looks
- * optional and leaves a retracted name searchable through its world credits
- * when skipped.
+ * Both suppression and archival update the profile, its search document and
+ * its vocabulary terms. Also refresh connected club displays and reindex world
+ * credits so a hidden name cannot remain searchable through a world.
  *
  * Returns the reindex key when the caller has work to schedule, so a page of
  * profiles can be covered by one world scan instead of one per profile.
  */
 export async function setProfileSurfacing(
-  db: DatabaseWriter,
+  ctx: Pick<MutationCtx, "db" | "scheduler">,
   profile: Doc<"profiles">,
   next: {
     state: Doc<"profiles">["publicSurfacingState"];
@@ -57,6 +55,7 @@ export async function setProfileSurfacing(
     now: number;
   },
 ): Promise<ProfileReindexKey | null> {
+  const { db } = ctx;
   // Snapshotted before the patch: `vocabularyForProfile` reads the visible
   // fields, and after the state change there are none to read. Empty when the
   // profile was already hidden, because it contributed nothing to release.
@@ -79,6 +78,10 @@ export async function setProfileSurfacing(
 
   if (updated === null) {
     return null;
+  }
+
+  if (updated.profileType === "community" && isPubliclySurfaced(profile) !== isPubliclySurfaced(updated)) {
+    await refreshClubPages(ctx, updated._id);
   }
 
   if (!isPubliclySurfaced(profile) && isPubliclySurfaced(updated) && updated.profileType === "community") {

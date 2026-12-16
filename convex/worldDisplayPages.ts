@@ -40,6 +40,7 @@ async function requestRefresh(ctx: QueueContext, pending: Channel["pagesRefreshJ
 // A public event edit can change the lineup or invalidate a selected poster.
 // Only one of the eight permanent Orbit slots can belong to a given club.
 export async function refreshClubPages(ctx: QueueContext, communityProfileId: Id<"profiles">) {
+  if (!orbitPagesEnabled()) return;
   const channel = await ctx.db.query("worldDisplayConnections")
     .withIndex("by_community_enabled", q => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
     .filter(q => q.eq(q.field("display"), "orbit-spawn")).first();
@@ -49,11 +50,11 @@ export async function refreshClubPages(ctx: QueueContext, communityProfileId: Id
 }
 
 export const refresh = internalAction({
-  args: {},
-  returns: v.boolean(),
-  handler: async () => {
+  args: { retry: v.optional(v.boolean()) },
+  returns: v.union(v.literal("disabled"), v.literal("requested"), v.literal("retry_scheduled")),
+  handler: async (ctx, { retry }): Promise<"disabled" | "requested" | "retry_scheduled"> => {
     const token = pagesToken();
-    if (!token) return false;
+    if (!token) return "disabled";
     // GitHub receives no display data. Only the publisher reads the public files.
     const result = await boundedFetch(
       "https://api.github.com/repos/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml/dispatches",
@@ -68,8 +69,15 @@ export const refresh = internalAction({
         },
         body: JSON.stringify({ ref: "main" }),
       },
-    ).catch(() => { throw new Error("Orbit Pages refresh request failed"); });
-    if (!result.ok) throw new Error(`Orbit Pages refresh returned HTTP ${result.status}`);
-    return true;
+    ).catch(() => null);
+    if (result?.ok) return "requested";
+    // A timeout can occur after GitHub has accepted the dispatch. Re-reading
+    // the current export and skipping unchanged files makes one retry safe.
+    if (!retry && (!result || result.status === 408 || result.status >= 500)) {
+      await ctx.scheduler.runAfter(60_000, internal.worldDisplayPages.refresh, { retry: true });
+      return "retry_scheduled";
+    }
+    if (!result) throw new Error("Orbit Pages refresh request failed");
+    throw new Error(`Orbit Pages refresh returned HTTP ${result.status}`);
   },
 });
