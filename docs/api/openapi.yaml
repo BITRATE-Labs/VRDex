@@ -7510,6 +7510,9 @@ components:
                   revision:
                     type: string
                     pattern: ^[0-9A-F]{24}$
+                  observed:
+                    type: boolean
+                    const: true
                 required:
                   - bank
                   - communitySlug
