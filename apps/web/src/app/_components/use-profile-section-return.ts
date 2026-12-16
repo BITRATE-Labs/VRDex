@@ -76,7 +76,8 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
         visits.delete((position ?? 0) + 1);
       }
       if (position === undefined) return;
-      const setLink = section === "events" && link.hasAttribute("data-profile-set");
+      // Person profiles use the same navigation for world and set links.
+      const setLink = link.hasAttribute("data-profile-set");
       if (!setLink && (!link.matches(linkSelector) ||
         (section === "recent" ? !nav.current?.contains(link) : location.hash !== hash))) return;
 
@@ -125,7 +126,7 @@ export function useProfileSectionReturn(nav: RefObject<HTMLElement | null>, sect
           const focused = document.activeElement;
           const needsFocus = focused === document.body || focused?.id === "main-content";
           if (visit.setLink) {
-            if (visit.keyboard && (needsFocus || focused?.id === headingId)) link.focus({ preventScroll: true });
+            if (visit.keyboard && (needsFocus || focused?.id === "profile-events")) link.focus({ preventScroll: true });
           } else if (section === "recent" && (needsFocus || focused?.id === headingId)) {
             link.focus({ preventScroll: true });
           } else if (section === "events" && (needsFocus || focused?.id === headingId)) {
