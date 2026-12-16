@@ -6,6 +6,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "./_generated/server";
 import { getProfileFieldVisibility } from "./_profileFieldVisibility";
+import { refreshClubPages } from "./worldDisplayPages";
 import {
   canEditProfileField,
   canReadProfile,
@@ -873,6 +874,10 @@ async function persistProfileUpdate(
     // save. Barely visible while only the API could reach it; the profile editor
     // makes this the ordinary way a tag changes.
     await reindexProfileSearchDocument(db, updatedProfile, options.now);
+    if (updatedProfile.profileType === "community" && canReadProfile("public", updatedProfile) &&
+        updatedProfile.displayName !== options.profile.displayName) {
+      await refreshClubPages(ctx, updatedProfile._id);
+    }
     await queueProfileLinkDestinations(ctx, updatedProfile, options.now, { previousProfile: options.profile });
   }
 

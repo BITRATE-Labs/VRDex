@@ -14,6 +14,12 @@ const PROFILE_ASSET_MIME_TYPES = new Set([
 const SOURCE_URL_MAX_REDIRECTS = 5;
 const SOURCE_URL_TOTAL_TIMEOUT_MS = 30_000;
 
+export class ProfileAssetSourceHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Source URL returned HTTP ${status}.`);
+  }
+}
+
 export type ProfileAssetSourceUpload = {
   body: Uint8Array;
   mimeType: string;
@@ -364,7 +370,7 @@ export async function fetchProfileAssetSourceUrl(
       }
       if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
         response.destroy();
-        throw new Error(`Source URL returned HTTP ${response.statusCode ?? 0}.`);
+        throw new ProfileAssetSourceHttpError(response.statusCode ?? 0);
       }
 
       let mimeType: string;

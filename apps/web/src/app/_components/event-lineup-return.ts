@@ -66,6 +66,21 @@ function lineupRow(list: HTMLOListElement | null, key: string) {
   return list?.querySelector<HTMLLIElement>(`li[data-lineup-row="${CSS.escape(key)}"]`);
 }
 
+function revealLineupFocus(target: HTMLElement) {
+  const viewport = window.visualViewport;
+  const offset = viewport?.offsetTop ?? 0;
+  const header = document.querySelector('[aria-label="Primary navigation"]')?.closest("header");
+  const top = Math.max(offset, header?.getBoundingClientRect().bottom ?? 0);
+  const bottom = offset + (viewport?.height ?? innerHeight);
+  const bounds = target.getBoundingClientRect();
+  if (bounds.top >= top && bounds.bottom <= bottom) return;
+  // A very long label or fallback row can already fill the visible area.
+  if (bounds.top <= top && bounds.bottom >= bottom) return;
+  // Keep a hidden credit in the same readable spot across poster layout changes.
+  const targetTop = top + Math.max(0, (bottom - top - bounds.height) / 2);
+  window.scrollBy({ top: bounds.top - targetTop, behavior: "instant" });
+}
+
 function updateLineupReturn(entry?: LineupReturn) {
   const nextState = { ...history.state };
   if (entry) nextState[historyKey] = entry;
@@ -103,7 +118,9 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
       }
 
       const row = lineupRow(listRef.current, entry.rowKey);
-      if (!row || (!poster && !fromLineup)) return;
+      // Keyboard visitors can tab straight to a credit without the Lineup shortcut.
+      const restoreFocus = entry.keyboard && (Boolean(captured) || fromCache);
+      if (!row || (!poster && !fromLineup && !restoreFocus)) return;
 
       const removeListeners = new AbortController();
       const { signal } = removeListeners;
@@ -134,6 +151,38 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         return;
       }
 
+      // The profile link can regain keyboard focus before the poster finishes loading.
+      const focusCredit = () => {
+        if (!restoreFocus) return;
+        if (captured) captured.visit.entry = { ...entry, keyboard: false };
+        const links = Array.from(row.querySelectorAll("a"));
+        const selected = entry.performerHref ? links.find(link => link.href === entry.performerHref) : links[0];
+        // The organizer may have changed the credits. Keep the visitor on the same set.
+        const target = selected ?? row;
+        const focused = document.activeElement;
+        // A late poster can move the credit that received focus on the first pass.
+        if (focused === target) return revealLineupFocus(target);
+        if (focused !== document.body && focused?.id !== "event-lineup" && focused?.id !== "main-content") return;
+        if (!selected) row.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        // WebKit can omit :focus-visible after a keyboard trip through a profile.
+        if (document.activeElement !== target) {
+          if (!selected) row.removeAttribute("tabindex");
+          return;
+        }
+        if (!selected || !target.matches(":focus-visible")) {
+          target.setAttribute("data-lineup-return", "");
+          const clearReturnFocus = () => {
+            // Switching windows can blur the row without moving focus in this document.
+            if (document.activeElement === target) return;
+            target.removeEventListener("blur", clearReturnFocus);
+            target.removeAttribute("data-lineup-return");
+            if (!selected) row.removeAttribute("tabindex");
+          };
+          target.addEventListener("blur", clearReturnFocus);
+        }
+        revealLineupFocus(target);
+      };
       const initialHeight = poster?.getBoundingClientRect().height ?? 0;
       const settle = () => {
         frame = requestAnimationFrame(() => {
@@ -142,26 +191,20 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
               && captured.visit.position === eventEditorHistoryPosition(history.state));
             finish();
             if (!canRestore || !row.isConnected || (poster && !poster.isConnected) || location.href !== entry.href
-              || innerWidth !== entry.viewportWidth || (!fromLineup && poster?.naturalWidth === 0)) return;
+              || innerWidth !== entry.viewportWidth) return;
+            if (!fromLineup && !restoreFocus && poster?.naturalWidth === 0) return;
 
             const height = poster?.getBoundingClientRect().height ?? 0;
             const bounds = row.getBoundingClientRect();
             const viewportHeight = window.visualViewport?.height ?? innerHeight;
-            if (entry.top >= viewportHeight || entry.top + bounds.height <= 0 || bounds.height > viewportHeight) return;
+            const canAlignRow = entry.top < viewportHeight && entry.top + bounds.height > 0 && bounds.height <= viewportHeight;
             const posterChanged = Math.abs(height - entry.posterHeight) >= 2 || Math.abs(height - initialHeight) >= 2;
             // The browser can clamp the scroll against the shorter profile or land on the heading.
             const shift = bounds.top - entry.top;
-            if ((fromLineup || posterChanged) && Math.abs(shift) >= 2) {
+            if (canAlignRow && (fromLineup || restoreFocus || posterChanged) && Math.abs(shift) >= 2) {
               window.scrollBy({ top: shift, behavior: "instant" });
             }
-            const focused = document.activeElement;
-            if (fromLineup && entry.keyboard) {
-              if (captured) captured.visit.entry = { ...entry, keyboard: false };
-              if (focused === document.body || focused?.id === "event-lineup" || focused?.id === "main-content") {
-                const links = Array.from(row.querySelectorAll("a"));
-                (links.find(link => link.href === entry.performerHref) ?? links[0])?.focus({ preventScroll: true });
-              }
-            }
+            focusCredit();
           });
         });
       };
@@ -170,14 +213,16 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
         // Restore the row at its current height before the cold poster arrives.
         if (captured) {
           frame = requestAnimationFrame(() => {
-            if (signal.aborted || pendingReturn !== captured || !row.isConnected
+            if (signal.aborted || pendingReturn !== captured || captured.input.signal.aborted || !row.isConnected
+              || captured.visit.position !== eventEditorHistoryPosition(history.state)
               || location.href !== entry.href || innerWidth !== entry.viewportWidth) return;
             const shift = row.getBoundingClientRect().top - entry.top;
             if (Math.abs(shift) >= 2) window.scrollBy({ top: shift, behavior: "instant" });
+            focusCredit();
           });
         }
         poster.addEventListener("load", settle, { once: true, signal });
-        poster.addEventListener("error", fromLineup ? settle : finish, { once: true, signal });
+        poster.addEventListener("error", fromLineup || restoreFocus ? settle : finish, { once: true, signal });
       }
     };
 
@@ -220,7 +265,8 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
     if (!isPlainClick(event)) return;
     const row = lineupRow(listRef.current, rowKey);
     const poster = posterRef.current;
-    if (!row || (!poster && location.hash !== "#event-lineup")) return;
+    const keyboard = event.detail === 0;
+    if (!row || (!poster && location.hash !== "#event-lineup" && !keyboard)) return;
     const entry: LineupReturn = {
       href: location.href,
       performerHref: event.currentTarget.href,
@@ -228,7 +274,7 @@ export function useEventLineupReturn(eventSlug: string, posterUrl: string | unde
       top: row.getBoundingClientRect().top,
       posterHeight: poster?.getBoundingClientRect().height ?? 0,
       posterUrl,
-      keyboard: event.detail === 0,
+      keyboard,
       viewportWidth: innerWidth,
       timeOrigin: performance.timeOrigin,
     };

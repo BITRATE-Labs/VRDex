@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter, MutationCtx } from "./_generated/server";
 import { connectorsEnabled, type SyncJobKind } from "./_eventConnectors";
 import { resolveOps } from "./_opsAlerts";
+import { orbitPagesEnabled, refreshClubPages } from "./worldDisplayPages";
 
 export async function cancelPendingSchedule(db: DatabaseReader, scheduler: Scheduler, id: Id<"_scheduled_functions"> | undefined) {
   if (id && (await db.system.get(id))?.state.kind === "pending") await scheduler.cancel(id);
@@ -44,12 +45,25 @@ export const eventIsPublic = (event: Doc<"events"> | null) => event?.publication
 export const eventIsSyncable = (event: Doc<"events">) => eventIsPublic(event) && event.eventStatus === "scheduled";
 
 /** The single hook every event write path calls. Cancel is an upsert; unpublish, retraction, and moderation removal are deletes. */
-export async function enqueueEventSync(db: DatabaseWriter, scheduler: Scheduler, eventId: Id<"events">, change: "upsert" | "delete"): Promise<void> {
-  if (!connectorsEnabled()) return;
+export async function enqueueEventSync(
+  db: DatabaseWriter, scheduler: Scheduler, eventId: Id<"events">,
+  change: "upsert" | "delete", previous?: Doc<"events">,
+): Promise<void> {
+  const connectorsOn = connectorsEnabled();
+  const pagesOn = orbitPagesEnabled();
+  if (!connectorsOn && !pagesOn) return;
   const event = await db.get(eventId);
   const communityProfileId = event?.communityProfileId;
-  if (!communityProfileId) return;
   const upsert = change === "upsert" && eventIsPublic(event);
+  if (pagesOn) {
+    // Include the former host on a transfer and the last public version on withdrawal.
+    const before = previous && eventIsPublic(previous) ? previous.communityProfileId : undefined;
+    const after = upsert || change === "delete" ? communityProfileId : undefined;
+    for (const club of new Set([before, after])) {
+      if (club) await refreshClubPages({ db, scheduler }, club);
+    }
+  }
+  if (!connectorsOn || !communityProfileId) return;
   const connectors = (await db.query("eventConnectors").withIndex("by_communityProfileId", q => q.eq("communityProfileId", communityProfileId)).take(50))
     .filter(connector => connector.state === "active" && (connector.direction === "export" || connector.direction === "bidirectional"));
   if (upsert) {

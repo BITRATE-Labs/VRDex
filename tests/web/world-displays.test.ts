@@ -351,7 +351,7 @@ it("omits incompatible events individually and respects both Udon date boundarie
 it("rejects unknown filenames without reads and keeps temporary failures distinct from empty feeds", async () => {
   const down = async () => { throw new Error("Backend unavailable"); };
   const source: Source = { read: down, slots: down, channel: down };
-  for (const path of ["no.json", "lineup-0.json", "lineup-17.json", "pages/featured-02.png", "a/display.json"]) {
+  for (const path of ["no.json", "lineup-0.json", "lineup-17.json", "pages/featured-17.png", "pages/gallery-00.png", "a/display.json"]) {
     assert.equal((await request(source, path)).status, 404);
   }
   const outage = await request(source, "pages/display.json");

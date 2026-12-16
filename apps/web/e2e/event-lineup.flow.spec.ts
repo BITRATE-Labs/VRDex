@@ -92,8 +92,10 @@ test("public lineup follows the unique authored set window while open @flow @fix
   }
 });
 
-for (const userTakesOver of [false, true]) {
-  test(`Lineup Back ${userTakesOver ? "respects a new scroll" : "keeps the selected row"} when a cold poster loads @flow @fixture`, async ({ page }) => {
+for (const scenario of ["pointer", "scroll", "keyboard"] as const) {
+  const userTakesOver = scenario === "scroll";
+  const expected = scenario === "keyboard" ? "restores keyboard focus" : userTakesOver ? "respects a new scroll" : "keeps the selected row";
+  test(`Lineup Back ${expected} when a cold poster loads @flow @fixture`, async ({ page }) => {
     const startAt = Date.UTC(2026, 10, 28, 2);
     const posterPath = "/held-lineup-poster.svg";
     const performerPath = "/playwright-dj-aurora";
@@ -142,11 +144,13 @@ for (const userTakesOver of [false, true]) {
       const moved = () => row.evaluate((element, top) => Math.abs(element.getBoundingClientRect().top - top), rowTop);
       expect(await poster.evaluate((image) => image.getBoundingClientRect().height)).toBe(0);
 
-      await performer.click();
+      if (scenario === "keyboard") await performer.press("Enter");
+      else await performer.click();
       await expect(page).toHaveURL(performerPath, { timeout: 12_000 });
       await page.goBack({ waitUntil: "domcontentloaded" });
       await expect(page.locator("html")).toHaveAttribute("data-lineup-history-rewritten", "true");
       await expect.poll(moved).toBeLessThan(3);
+      if (scenario === "keyboard") await expect(performer).toBeFocused();
 
       if (userTakesOver) {
         await page.keyboard.press("ArrowDown");
@@ -168,6 +172,7 @@ for (const userTakesOver of [false, true]) {
       } else {
         await expect.poll(moved).toBeLessThan(3);
         await expect(performer).toBeInViewport({ ratio: 1 });
+        if (scenario === "keyboard") await expect(performer).toBeFocused();
         await page.goForward({ waitUntil: "domcontentloaded" });
         await expect(page).toHaveURL(performerPath);
         await page.goBack({ waitUntil: "domcontentloaded" });
@@ -519,4 +524,216 @@ test("shared set shows each profile link and one time range @flow @fixture", asy
   await expect(row.locator("time")).toHaveCount(2);
   await expect(page.locator('[data-lineup-row="long-set"]').getByText(longCredits.map(person => person.label).join(", "), { exact: true })).toBeVisible();
   await row.screenshot({ path: info.outputPath("shared-set.png") });
+
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const longCredit = row.getByRole("link", { name: "DJ Kite with a longer billing name", exact: true });
+  await expect(longCredit).toHaveText("DJ Kite with a longer billing name,");
+  const { width, lines, overflow } = await longCredit.evaluate(link => {
+    const box = link.getBoundingClientRect();
+    return {
+      width: box.width,
+      lines: Math.ceil(box.height / parseFloat(getComputedStyle(link).lineHeight)),
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(width).toBeGreaterThanOrEqual(190);
+  expect(lines).toBeLessThanOrEqual(6);
+  expect(overflow).toBe(0);
+  const start = await row.locator("time").first().boundingBox();
+  const billing = await row.getByRole("link").first().boundingBox();
+  if (!start || !billing) throw new Error("Missing enlarged set time or billing");
+  expect(start.y + start.height).toBeLessThanOrEqual(billing.y);
+});
+
+test("mixed timed and untimed DJ credits keep consistent role labels @flow @fixture", async ({ page }) => {
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
+    id: "roles", slug: "roles", title: "Mixed schedule", startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [
+      { key: "opening", position: 0, displayLabel: "Aurora", roleLabel: "DJ", startAt },
+      { key: "closing", position: 1, displayLabel: "Orbit", roleLabel: "DJ" },
+    ],
+  });
+  await page.goto("/playwright/event-lineup");
+  for (const key of ["opening", "closing"]) {
+    const label = page.locator(`li[data-lineup-row="${key}"]`).getByText("DJ", { exact: true });
+    await expect(label).toBeVisible();
+    expect((await label.boundingBox())?.height).toBeGreaterThan(1);
+  }
+});
+
+test("keyboard Back keeps a reordered artist clear of the header before and after a late poster @flow @fixture", async ({ page }) => {
+  const key = "event-lineup-fixture-public";
+  const posterImageUrl = "/late-lineup-poster.svg";
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  const aurora = { label: "DJ Aurora", personSlug: "playwright-dj-aurora" };
+  const guests = [
+    { label: "The Electronic Underground Sound Collective", personSlug: "playwright-dj-kite" },
+    { label: "Pacific Coast Bass Ensemble" }, { label: "Midnight Harbour Crew" },
+  ];
+  const event = (performers: { label: string; personSlug?: string }[]) => ({
+    id: "landscape", slug: "landscape", title: "Afterglow", posterImageUrl, startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [{ key: "shared", position: 0, displayLabel: performers.map(person => person.label).join(", "), startAt, performers }],
+  });
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data: event([...guests, aurora]) });
+  let releasePoster!: () => void;
+  const held = new Promise<void>(resolve => { releasePoster = resolve; });
+  await page.route(`**${posterImageUrl}`, async route => {
+    await held;
+    await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"/>' });
+  });
+  try {
+    await page.goto("/playwright/event-lineup", { waitUntil: "domcontentloaded" });
+    await page.addStyleTag({ content: "html { font-size: 200% !important; overflow-anchor: none }" });
+    const row = page.locator('li[data-lineup-row="shared"]');
+    const artist = row.getByRole("link", { name: aurora.label, exact: true });
+    const expectVisibleFocus = async () => {
+      await expect(artist).toBeFocused();
+      await expect(artist).toHaveCSS("outline-style", "solid");
+      await expect.poll(() => artist.evaluate(link => {
+        const bounds = link.getBoundingClientRect();
+        const header = document.querySelector("header")!.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+        return Math.min(bounds.top - header.bottom, bottom - bounds.bottom);
+      })).toBeGreaterThanOrEqual(0);
+    };
+    await artist.evaluate(link => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    expect((await row.boundingBox())?.height).toBeGreaterThan(320);
+    await artist.press("Enter");
+    await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+    await page.evaluate(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data: event([aurora, ...guests]) });
+    await page.goBack({ waitUntil: "domcontentloaded" });
+    await expect(row.getByRole("link").first()).toHaveAccessibleName(aurora.label);
+    await expectVisibleFocus();
+    releasePoster();
+    const poster = page.getByAltText("Afterglow poster");
+    await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expectVisibleFocus();
+  } finally {
+    releasePoster();
+  }
+});
+
+test("a changed credit returns keyboard focus to its original set @flow @fixture", async ({ page }) => {
+  const key = "event-lineup-fixture-public";
+  const guest = { label: "DJ Kite", personSlug: "playwright-dj-kite" };
+  const aurora = { label: "DJ Aurora", personSlug: "playwright-dj-aurora" };
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  const event = {
+    id: "revised", slug: "revised", title: "Updated lineup", startAt, endAt: startAt + 3_600_000,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [{ key: "duo", position: 0, displayLabel: "DJ Kite & DJ Aurora", startAt, performers: [guest, aurora] }],
+  };
+  await page.addInitScript(({ key, event }) => localStorage.setItem(key, JSON.stringify(event)), { key, event });
+  await page.goto("/playwright/event-lineup");
+  const row = page.locator('li[data-lineup-row="duo"]');
+  await row.getByRole("link", { name: aurora.label }).press("Enter");
+  await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+  const updated = { ...event, lineup: [{ ...event.lineup[0], performers: [guest, { label: aurora.label }] }] };
+  await page.evaluate(({ key, updated }) => localStorage.setItem(key, JSON.stringify(updated)), { key, updated });
+  await page.goBack();
+  await expect(row.getByRole("link")).toHaveCount(1);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveCSS("outline-style", "solid");
+  // A window blur can leave the row as the active element in this document.
+  await row.dispatchEvent("blur", { relatedTarget: null });
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("tabindex", "-1");
+  await expect(row).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("link", { name: guest.label })).toBeFocused();
+  await expect(row).not.toHaveAttribute("data-lineup-return");
+  await expect(row).not.toHaveAttribute("tabindex");
+});
+
+test("public lineup returns to the exact shared credit and keeps the whole solo row actionable @flow @fixture", async ({ page, isMobile }) => {
+  const startAt = Date.UTC(2027, 9, 15, 23);
+  const hour = 3_600_000;
+  const aurora = { label: "DJ Aurora", personSlug: "playwright-dj-aurora" };
+  const guest = { label: "PSIBO", personSlug: "playwright-princess-starlight-interstellar-bassline" };
+  await page.clock.setFixedTime(startAt + hour + 1);
+  await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
+    id: "mixed", slug: "mixed", title: "Shared lineup", startAt, endAt: startAt + 3 * hour,
+    status: "scheduled", source: { sourceType: "community", label: "Fixture" },
+    slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [],
+    lineup: [
+      { key: "solo", position: 0, displayLabel: aurora.label, roleLabel: "DJ", startAt,
+        performer: { slug: aurora.personSlug, displayName: aurora.label, imageUrl: "/seed/fixture-avatar-luma.svg" } },
+      { key: "duo", position: 1, displayLabel: "PSIBO & DJ Aurora, with Guest", roleLabel: "DJ & VJ",
+        startAt: startAt + hour, endAt: startAt + 2 * hour, authoredEndAt: startAt + 2 * hour, performers: [guest, aurora, { label: "Guest" }] },
+      { key: "plain", position: 2, displayLabel: "Orbit", roleLabel: "DJ", startAt: startAt + 2 * hour },
+      { key: "alias", position: 3, displayLabel: "Closing B2B", performers: [aurora, guest] },
+    ],
+  });
+  await page.goto("/playwright/event-lineup");
+  await page.getByRole("link", { name: "Lineup", exact: true }).press("Enter");
+  await expect(page.locator("#event-lineup")).toBeFocused();
+  const soloRow = page.locator('li[data-lineup-row="solo"]');
+  const solo = soloRow.getByRole("link", { name: aurora.label, exact: true });
+  const duo = page.locator('li[data-lineup-row="duo"]');
+  const first = duo.getByRole("link", { name: guest.label, exact: true });
+  const second = duo.getByRole("link", { name: aurora.label, exact: true });
+  await expect(duo).toHaveAttribute("aria-current", "time");
+  await expect(duo.getByRole("link")).toHaveCount(2);
+  await expect(duo).toContainText("PSIBO & DJ Aurora, with Guest");
+  await expect(page.getByText("Scheduled now", { exact: true })).toHaveCount(1);
+  await expect(page.locator('li[data-lineup-row="plain"] a')).toHaveCount(0);
+  await expect(page.locator('li[data-lineup-row="alias"]')).toHaveText("Closing B2B (DJ Aurora, PSIBO)");
+  await expect(solo).toHaveAccessibleDescription(/^DJ .+ - .+$/);
+  const rowBox = await soloRow.boundingBox();
+  if (!rowBox) throw new Error("Missing solo lineup row");
+  expect((await solo.boundingBox())?.width).toBe(rowBox.width);
+  for (const link of [first, second]) {
+    await expect(link).toHaveAccessibleDescription(/^Scheduled now DJ & VJ .+ - .+$/);
+    const box = await link.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(await link.evaluate(el => el.getClientRects().length)).toBe(1);
+  }
+
+  if (isMobile) {
+    const time = await duo.locator("time").first().boundingBox();
+    const name = await first.boundingBox();
+    if (!time || !name) throw new Error("Missing shared set time or link");
+    expect(time.y + time.height).toBeLessThanOrEqual(name.y);
+  }
+
+  const position = { x: 3, y: 3 };
+  if (isMobile) await first.tap({ position });
+  else await first.click({ position });
+  await expect(page).toHaveURL("/" + guest.personSlug, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Princess Starlight Interstellar Bassline Orchestra", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/playwright\/event-lineup#event-lineup$/);
+  await expect(first).toBeInViewport({ ratio: 1 });
+
+  await first.focus();
+  await page.keyboard.press("Tab");
+  await expect(second).toBeFocused();
+  await expect(second).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/" + aurora.personSlug, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/playwright\/event-lineup#event-lineup$/);
+  await expect(second).toBeFocused();
+  await expect(second).toHaveCSS("outline-style", "solid");
+  await expect(second).toBeInViewport({ ratio: 1 });
+
+  // A direct visit has neither a fragment nor a poster to trigger scroll restoration.
+  await page.goto("/playwright/event-lineup");
+  await second.press("Enter");
+  await expect(page.getByRole("heading", { name: aurora.label, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/playwright/event-lineup");
+  await expect(second).toBeFocused();
+  await expect(second).toBeInViewport({ ratio: 1 });
 });

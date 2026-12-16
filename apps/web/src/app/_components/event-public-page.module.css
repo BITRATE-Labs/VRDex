@@ -62,6 +62,221 @@
   border-inline-start: 0.25rem solid currentColor;
 }
 
+.lineup {
+  container-type: inline-size;
+  padding-inline: min(1rem, 16px);
+}
+
+@media (width >= 40rem) {
+  .lineup {
+    padding-inline: min(1.5rem, 24px);
+  }
+}
+
+.lineupEntry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  align-content: center;
+  gap: 0.25rem 0.75rem;
+  min-height: 4rem;
+  padding-block: 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+.billing {
+  grid-column: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+
+.portrait {
+  grid-area: 1 / 2 / 3;
+  display: flex;
+}
+
+.portrait > span {
+  width: 44px;
+  height: 44px;
+}
+
+.lineupMeta {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.lineupNotes {
+  display: contents;
+}
+
+.setTime {
+  order: -2;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryTime,
+.summaryTime time,
+.summaryTime > span,
+.setTime time,
+.setTime > span {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.setTime time {
+  display: inline-block;
+}
+
+.currentSlot {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.lineup li[aria-current="time"] {
+  position: relative;
+}
+
+.lineup li[aria-current="time"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.75rem;
+  inset-inline-start: -12px;
+  width: 3px;
+  background: var(--accent-strong);
+}
+
+.credit {
+  display: inline-block;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding-block: max(0px, 22px - 0.5lh);
+  padding-inline: 0.5em;
+}
+
+.credit:first-child {
+  padding-inline-start: 0;
+}
+
+.credit:last-child {
+  padding-inline-end: 0;
+}
+
+.lineupEntry:focus-visible,
+.credit:focus-visible,
+.lineup [data-lineup-return]:focus {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+a.lineupEntry:hover,
+.credit:hover {
+  background: var(--accent-muted);
+}
+
+.credit:hover > span,
+.lineupEntry:hover > .billing {
+  text-decoration-color: currentColor;
+}
+
+@container (width < 14rem) {
+  .lineupEntry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lineupMeta {
+    display: contents;
+  }
+
+  .portrait {
+    grid-area: auto / 1;
+    order: -1;
+  }
+
+  .credit {
+    padding-inline: 0;
+  }
+}
+
+@container (14rem <= width < 34rem) {
+  .lineupEntry:has(.lineupMeta) {
+    padding-block: 0.5rem 0.25rem;
+    row-gap: 0;
+  }
+
+  /* Match the height of a line of independent profile links. */
+  .lineupEntry:has(.lineupMeta) .billing:not(:has(.credit)) {
+    padding-block: max(0px, 22px - 0.5lh);
+  }
+
+  .lineupMeta {
+    line-height: 1.3;
+  }
+
+  .lineupMeta:has(.setTime) {
+    grid-row: 1;
+  }
+}
+
+@container (19rem <= width < 34rem) {
+  .lineup ol:has(.portrait) .lineupEntry {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .lineup ol:has(.portrait) :is(.billing, .lineupMeta) {
+    grid-column: 2;
+  }
+
+  .portrait {
+    grid-area: 1 / 1 / 3;
+  }
+}
+
+@container (width >= 34rem) {
+  .lineupEntry {
+    display: flex;
+    gap: 1rem;
+  }
+
+  .lineupMeta {
+    display: contents;
+  }
+
+  /* Keep names aligned when only some rows have times or artwork. */
+  .lineup:has(.setTime) .lineupEntry:not(:has(.setTime))::before,
+  .lineup:has(.portrait) .lineupEntry:not(:has(.portrait))::after {
+    content: "";
+  }
+
+  .lineup:has(.setTime) .lineupEntry:not(:has(.setTime))::before,
+  .setTime {
+    order: -2;
+    flex: 0 0 11rem;
+    font-size: 1rem;
+  }
+
+  .lineup:has(.portrait) .lineupEntry:not(:has(.portrait))::after,
+  .portrait {
+    order: -1;
+    flex: 0 0 44px;
+  }
+
+  .lineupNotes {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 0.125rem 0.75rem;
+    max-width: min(25%, 16rem);
+  }
+}
+
 .outboundIcon {
   display: none;
 }

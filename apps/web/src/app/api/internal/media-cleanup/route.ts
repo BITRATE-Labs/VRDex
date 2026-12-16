@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { internal } from "@convex-generated-api";
+import { deleteExpiredPosters } from "@/lib/server/world-displays/poster-storage";
 import { optionalConvexAdminHttpClient } from "@/lib/server/convex-http";
 import {
   deleteProfileAssetObjects,
@@ -62,8 +63,11 @@ export async function POST(request: Request) {
     uploads,
     proposals,
   });
+  const expired = await admin.mutation(internal.worldDisplayPosters.claimExpired, {});
+  const posters = await deleteExpiredPosters(expired);
+  if (posters.length) await admin.mutation(internal.worldDisplayPosters.confirmDeletion, { posterIds: posters });
   return Response.json(
-    { deleted: uploads.length + proposals.length },
+    { deleted: uploads.length + proposals.length + posters.length },
     { headers: { "cache-control": "no-store" } },
   );
 }

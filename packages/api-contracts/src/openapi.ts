@@ -191,8 +191,7 @@ eventIntakePaths["/api/v0/event-intake/{draftId}"]!.patch = {
 };
 
 function displayFiles(mirror: boolean) {
-  const file = mirror ? /^(display\.json|lineup-(0[1-9]|1[0-6])\.json)$/ :
-    /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
+  const file = /^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$/;
   return {
     operationId: mirror ? "getWorldDisplayMirror" : "getWorldDisplayFile",
     summary: mirror ? "Read approved display data for GitHub Pages" : "Read a world display directory, lineup or poster sheet",
@@ -200,13 +199,18 @@ function displayFiles(mirror: boolean) {
     parameters: [
       { name: "display", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: worldDisplayKeyPattern.source } },
       { name: "file", in: "path" as const, required: true as const, schema: { type: "string" as const, pattern: file.source } },
+      ...(mirror ? [{
+        name: "X-VRDex-Release", in: "header" as const, required: false,
+        description: "Optional Pages PNG hint. Send the SHA-256 of display.json and check the returned release.",
+        schema: { type: "string" as const, pattern: "^[0-9a-f]{64}$" },
+      }] : []),
     ],
     responses: {
       ...publicReadProblemResponses,
       "200": {
         description: "Use display.json to find the current bank for each club. Revalidate on every read.",
         content: { ...jsonContent(z.union([WorldDisplayDirectorySchema, WorldDisplayLineupSchema])),
-          ...(mirror ? {} : binaryContent("image/png")) },
+          ...binaryContent("image/png") },
       },
       "304": { description: "The selected file still matches If-None-Match." },
       "404": { description: "Unknown display, unassigned bank or withdrawn file." },

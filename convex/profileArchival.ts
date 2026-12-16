@@ -162,7 +162,7 @@ async function applyProfileArchival(
     };
   }
 
-  const reindexKey = await setProfileSurfacing(ctx.db, profile, {
+  const reindexKey = await setProfileSurfacing(ctx, profile, {
     state: nextState,
     reason,
     now: args.now,

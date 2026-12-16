@@ -1,11 +1,45 @@
 import { worldDisplayKeyPattern } from "@vrdex/api-contracts";
-import { release, sha256, type Channel } from "./release";
-import { render, type ReadPoster } from "./render";
+import { release, sha256, type Channel, type Sheet } from "./release";
+import { render, verifySources, type ReadPoster } from "./render";
 
 type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
 export type DirectoryReads = Map<string, Promise<ReturnType<typeof release> | null>>;
+type SheetDigest = {
+  fingerprint: string;
+  validator?: { etag: string; length: number };
+  rendering?: Promise<Buffer | null>;
+};
+export type MirrorDigests = Map<string, { scheduleMinute: number; digest: string; images: Map<string, SheetDigest> }>;
+// Two responses at most (8.6 MB). Only finished, public
+// Pages PNGs live here, never source images or a club's permission decision.
+export class RecentMirrorPngs {
+  private files = new Map<string, { bytes: Buffer; until: number; timer: ReturnType<typeof setTimeout> }>();
+
+  get(etag: string) {
+    const file = this.files.get(etag);
+    return file && Date.now() < file.until ? file.bytes : undefined;
+  }
+
+  keep(etag: string, bytes: Buffer) {
+    if (this.get(etag)) return;
+    this.remove(etag);
+    if (this.files.size >= 2) this.remove(this.files.keys().next().value!);
+    const timer = setTimeout(() => this.files.delete(etag), 30_000);
+    timer.unref?.();
+    this.files.set(etag, { bytes, until: Date.now() + 30_000, timer });
+  }
+
+  private remove(etag: string) {
+    const file = this.files.get(etag);
+    if (file) clearTimeout(file.timer);
+    this.files.delete(etag);
+  }
+}
+
 type Source = {
+  recentPngs?: RecentMirrorPngs;
   pendingDirectories?: DirectoryReads;
+  mirrorDigests?: MirrorDigests;
   slots: (args: { display: string; mirror: boolean }) => Promise<number[] | null>;
   channel: (args: { display: string; slot: number; mirror: boolean; part?: "artwork" | "lineup";
     scheduleMinute?: number }) => Promise<Channel | null>;
@@ -24,10 +58,66 @@ async function readDirectory(source: Source, args: DirectoryArgs) {
     const slots = await source.slots({ display, mirror });
     if (!slots) return null;
     const channels = await Promise.all(slots.map(slot => source.channel({ ...args, slot })));
-    return release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    const result = release(display, channels.filter((c): c is Channel => c !== null), mirror);
+    // Keep only a bounded index of snapshot labels, never grants, source IDs or bytes.
+    const cache = source.mirrorDigests;
+    if (mirror && cache) {
+      const previous = cache.get(display);
+      const images = new Map<string, SheetDigest>();
+      for (const [name, file] of result.files) {
+        if (Buffer.isBuffer(file)) continue;
+        const fingerprint = sha256(JSON.stringify(file));
+        // Lineup edits and clock ticks change the directory label but do not
+        // invalidate the PNG validator for an identical sheet.
+        const prior = previous?.images.get(name);
+        images.set(name, prior?.fingerprint === fingerprint ? prior : { fingerprint });
+      }
+      cache.delete(display);
+      if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+      cache.set(display, { scheduleMinute, digest: result.digest, images });
+    }
+    return result;
   })().finally(() => pending?.delete(key));
   pending?.set(key, read);
   return read;
+}
+
+type Single = Parameters<Source["channel"]>[0];
+async function lookup(source: Source, args: DirectoryArgs, name: string, single: Single | null, expected: string | null) {
+  const { display, mirror, scheduleMinute } = args;
+  const snapshot = mirror && single?.part === "artwork" ? source.mirrorDigests?.get(display) : undefined;
+  // Rule out inactive banks and withdrawn artwork before reading any schedules,
+  // even for ordinary requests with no publisher hint.
+  if (single && (!mirror || single.part === "artwork")) {
+    const channel = await source.channel(single);
+    const file = channel && release(display, [channel], mirror).files.get(name);
+    if (!file) return null;
+    if (!mirror) return { file, digest: "" };
+    // A Pages image can reuse a release label only if its current, opted-in
+    // sheet is identical. A new or changed sheet needs a new full snapshot.
+    if (snapshot?.scheduleMinute === scheduleMinute && snapshot.digest === expected &&
+        snapshot.images.get(name)?.fingerprint === sha256(JSON.stringify(file)))
+      return { file, digest: snapshot.digest };
+  }
+  const result = await readDirectory(source, args);
+  const file = result?.files.get(name);
+  return result && file ? { file, digest: result.digest } : null;
+}
+
+// Overlapping requests may share an encode, never an authorization decision.
+// Each reader still checks its source objects and the current club after I/O.
+async function renderOnce(entry: SheetDigest | undefined, file: Sheet, read: ReadPoster) {
+  if (!entry) return render(file, read);
+  if (entry.rendering) {
+    const bytes = await entry.rendering;
+    return bytes && await verifySources(file, read) ? bytes : null;
+  }
+  entry.rendering = render(file, read);
+  try {
+    return await entry.rendering;
+  } finally {
+    delete entry.rendering;
+  }
 }
 
 function unavailable(status: number) {
@@ -40,27 +130,58 @@ export async function serveDisplay(request: Request, display: string, path: stri
   const image = /^(?:featured|gallery)-(0[1-9]|1[0-6])\.png$/.exec(name);
   const lineup = /^lineup-(0[1-9]|1[0-6])\.json$/.exec(name);
   if (!worldDisplayKeyPattern.test(display) || (!mirror && path.length !== 1) ||
-      (name !== "display.json" && !lineup &&
-        (mirror || !image))) return unavailable(404);
+      (name !== "display.json" && !lineup && !image)) return unavailable(404);
   const args = { display, mirror };
   try {
     // Only a directory or the common Pages digest needs every club.
     const schedule = { ...args, scheduleMinute: Math.floor(Date.now() / 60_000) };
     const bank = image?.[1] ?? lineup?.[1];
-    const single = !mirror && bank ? {
+    const single = bank ? {
       ...(image ? args : schedule), slot: Math.ceil(Number(bank) / 2), part: image ? "artwork" as const : "lineup" as const,
     } : null;
-    const channel = single ? await source.channel(single) : null;
-    const result = single ? (channel && release(display, [channel], false)) : await readDirectory(source, schedule);
+    const result = await lookup(source, schedule, name, single, request.headers.get("X-VRDex-Release"));
     if (!result) return unavailable(404);
-    const { files, digest } = result;
-    const file = files.get(name);
-    if (!file) return unavailable(404);
-    // A PNG can be encoded differently from identical approved inputs. A weak
-    // validator covers the full layout, source hashes and rendering version.
-    // The current grant check above always precedes a conditional response.
-    const etag = Buffer.isBuffer(file) ? '"' + sha256(file) + '"'
-      : 'W/"' + sha256("png-v1:" + JSON.stringify(file)) + '"';
+    const { file, digest } = result;
+    const validators = request.headers.get("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
+    const matches = (tag: string) => validators?.includes(tag.replace(/^W\//, "")) || validators?.includes("*");
+    let bytes: Buffer | undefined;
+    let length: number | undefined;
+    let etag: string;
+    if (Buffer.isBuffer(file)) {
+      bytes = file;
+      etag = '"' + sha256(file) + '"';
+    } else {
+      if (!single || !image) return unavailable(404);
+      const serialized = JSON.stringify(file);
+      const weak = 'W/"' + sha256("png-v1:" + serialized) + '"';
+      if (!mirror && matches(weak)) {
+        etag = weak;
+      } else {
+        const snapshot = mirror ? source.mirrorDigests?.get(display) : undefined;
+        const entry = snapshot?.scheduleMinute === schedule.scheduleMinute ? snapshot.images.get(name) : undefined;
+        const sheet = entry?.fingerprint === sha256(serialized) ? entry : undefined;
+        const prior = sheet?.validator;
+        const cached = prior && source.recentPngs?.get(prior.etag);
+        if (prior && (cached || request.method === "HEAD" || matches(prior.etag))) {
+          if (!await verifySources(file, source.read)) return unavailable(404);
+          ({ etag, length } = prior);
+          bytes = cached;
+        } else {
+          const rendered = await renderOnce(sheet, file, source.read);
+          if (!rendered) return unavailable(404);
+          bytes = rendered;
+          etag = mirror ? '"' + sha256(bytes) + '"' : weak;
+        }
+        // A sharing or source change during a read also invalidates HEAD and 304.
+        const current = await source.channel(single);
+        const fresh = current && release(display, [current], mirror).files.get(name);
+        if (JSON.stringify(fresh) !== serialized) return unavailable(404);
+        if (sheet && bytes && !cached) {
+          sheet.validator = { etag, length: bytes.byteLength };
+          if (request.method === "GET" && !matches(etag)) source.recentPngs?.keep(etag, bytes);
+        }
+      }
+    }
     const headers = new Headers({
       "Content-Type": image ? "image/png" : "application/json; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
@@ -68,22 +189,13 @@ export async function serveDisplay(request: Request, display: string, path: stri
       ETag: etag,
     });
     if (mirror) {
+      if (image) headers.set("Vary", "X-VRDex-Release");
       headers.set("X-VRDex-Public-Mirror", "approved");
       headers.set("X-VRDex-Release", digest);
     }
-    const validators = request.headers.get("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
-    if (validators?.includes(etag.replace(/^W\//, "")) || validators?.includes("*"))
-      return new Response(null, { status: 304, headers });
-    const body = Buffer.isBuffer(file) ? file : await render(file, source.read);
-    if (!body) return unavailable(404);
-    if (image && single) {
-      // Recheck the exact print list after potentially slow storage reads.
-      const current = await source.channel(single);
-      if (!current || JSON.stringify(release(display, [current], false).files.get(name)) !== JSON.stringify(file))
-        return unavailable(404);
-    }
-    headers.set("Content-Length", String(body.byteLength));
-    return new Response(request.method === "HEAD" ? null : new Uint8Array(body), { headers });
+    if (matches(etag)) return new Response(null, { status: 304, headers });
+    headers.set("Content-Length", String(bytes?.byteLength ?? length));
+    return new Response(request.method === "HEAD" ? null : new Uint8Array(bytes!), { headers });
   } catch {
     // Readers distinguish a temporary outage from authoritative withdrawal.
     return unavailable(503);

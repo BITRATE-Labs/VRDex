@@ -288,6 +288,8 @@ import type * as temporalParsingActions from "../temporalParsingActions.js";
 import type * as users from "../users.js";
 import type * as vrchatCalendarConnector from "../vrchatCalendarConnector.js";
 import type * as vrclinkingCredentials from "../vrclinkingCredentials.js";
+import type * as worldDisplayPages from "../worldDisplayPages.js";
+import type * as worldDisplayPosters from "../worldDisplayPosters.js";
 import type * as worldDisplays from "../worldDisplays.js";
 import type * as worlds from "../worlds.js";
 
@@ -578,6 +580,8 @@ declare const fullApi: ApiFromModules<{
   users: typeof users;
   vrchatCalendarConnector: typeof vrchatCalendarConnector;
   vrclinkingCredentials: typeof vrclinkingCredentials;
+  worldDisplayPages: typeof worldDisplayPages;
+  worldDisplayPosters: typeof worldDisplayPosters;
   worldDisplays: typeof worldDisplays;
   worlds: typeof worlds;
 }>;

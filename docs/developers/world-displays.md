@@ -1,10 +1,49 @@
 # World displays
 
-An enrolled club can put its public lineup and approved posters on a VRChat
+An enrolled club can put its public lineup and its selected posters on a VRChat
 world's display. The instance host selects a club and an event in the world.
 A club manager controls what is available under **Club workspace → Integrations →
 World displays**. Saving there leaves the event, broadcast and other displays
 alone.
+
+## Artwork in Orbit
+
+Choose a position to upload a still image, reuse a print or select artwork from
+a published event the club hosts. The picker checks 12 events at a time, newest
+first. If a page has no eligible artwork, it checks up to two more pages on
+open. **Load more** continues through older events.
+
+The layout follows the view facing each wall.
+Move a print to an empty position or swap two occupied positions with **Move**
+or by dragging. **Save display** publishes the layout on VRDex. **Cancel**
+discards unsaved edits. Event choices in the world do not change the walls.
+
+| Wall | Positions from left to right |
+| --- | --- |
+| Front | 2, Featured |
+| Right | 3, 6, 12 |
+| Back | 1, 10, 5, 8, 4, 7 |
+| Left | 9, 11 |
+
+Featured is position zero on the website. The gallery uses positions 1 to 12
+in numerical order on the wire. Leaving print 2 empty gives the featured poster
+more horizontal space in Orbit.
+
+The editor accepts still PNG, JPEG and WebP files up to 32 MiB and 8192 pixels
+per side. It reduces files over 4 MiB in the browser. The server checks the
+image, applies its orientation and stores a private WebP up to 1536 pixels
+on the longer side. Only the resulting featured image and gallery sheet are public.
+
+Under **GitHub Pages**, the lineup and the whole poster layout have separate
+checkboxes. The poster choice starts off and adding new artwork clears it.
+Moving a print or clearing and reusing it before saving preserves that choice.
+Checking **Posters** again approves only the prints currently on the wall.
+Clearing **Posters** and saving withdraws the image files from the approved
+export while leaving the direct display alone. Clearing the positions and saving
+withdraws them from both. An existing mirror or client cache can take longer to clear.
+**Saved** confirms the VRDex change. On vrdex.net, **Pages status** opens the
+publisher's run history after an Orbit edit that affects the mirror, including
+a withdrawal. Confirm the mirrored file separately.
 
 ## Reading a display
 
@@ -18,7 +57,8 @@ support GET and HEAD and count toward [public read limits](./api-rate-limits.md)
 | `lineup-NN.json` | One club's public events and sets for native UI. |
 | `featured-NN.png` | One selected organizer poster, up to 1536 pixels on the longer side. |
 | `gallery-NN.png` | A sheet of up to 12 prints within 2048 by 2048 pixels. |
-| `pages/display.json` and `pages/lineup-NN.json` | Public schedules separately approved for the Pages publisher. No image files. |
+| `pages/display.json`, `pages/lineup-NN.json` | Directory and schedules approved for mirroring. |
+| `pages/featured-NN.png`, `pages/gallery-NN.png` | Only the poster layouts approved for mirroring. |
 
 Preconfigure 01 through 16 for each file type. Channel slot *s* owns bank
 *2s − 1* and *2s*. For example, slot 1 can use 01 or 02. Choose a URL by the
@@ -60,18 +100,40 @@ the corresponding lineup file. Before painting it, check `version`, `display`,
 
 See the [OpenAPI document](https://vrdex.net/api/v0/openapi.json) for the field types. Direct
 responses use `private, no-store`. The approved Pages source must revalidate.
-JSON responses use a strong ETag for the exact bytes. A PNG has a weak ETag
+JSON responses and all Pages files use a strong ETag for the exact bytes. A direct PNG has a weak ETag
 derived from the current approved sources, layout and renderer version.
 A matching `If-None-Match` returns 304. The server checks the current connection
-and poster grants before reusing an image validator. An unchanged gallery
+and poster selection before reusing an image validator. An unchanged direct gallery
 requires no image downloads or rendering. Direct file reads query only the
-owning club. A directory or Pages release still checks all eligible clubs.
-Overlapping requests for the same directory can share a lookup on one server.
-The next request after it finishes checks again, including after a withdrawal.
+owning club. A directory request checks all eligible clubs. Overlapping
+requests for the same directory can share a lookup on one server. The next
+directory request after it finishes checks again, including after a withdrawal.
+
+Each Pages response identifies the directory snapshot used to select the file.
+When requesting a Pages PNG, the publisher can send the directory digest in
+`X-VRDex-Release`. The server can reuse that exact snapshot label within the
+same schedule minute after checking the club's current sharing choice and
+matching the sheet fingerprint. A missing or mismatched hint, including one
+from another server with a newer directory, triggers a full lookup. Always
+compare the returned release with the directory.
+
+A Pages image request checks its owning club first. An inactive bank or a
+withdrawn print needs no directory lookup. For active images, overlapping
+requests on one server can share a PNG encode. Each request still verifies
+its sources. The directory index keeps fingerprints, strong ETags and lengths
+for up to 16 displays. A separate, per-process cache holds at most two rendered
+public Pages PNGs for 30 seconds (8.6 MB total). It contains no uploads.
+A repeat GET can reuse the rendered bytes after checking the exact sheet
+and every source digest. HEAD and matching conditional requests can reuse
+the validator across schedule changes even after the PNG expires. After the
+read, the server rechecks the owning club's sharing choice and the exact
+artwork for that bank before returning bytes, metadata or a Pages 304.
+The publisher checks the full directory again before releasing the snapshot.
 
 An existing display with no available material returns 200 with an empty
-group list. An unknown display or a missing file returns 404. Clear withdrawn
-material. Retry a 503, or respect `Retry-After` on a 429.
+group list. An unknown display, a missing file or an image too large to serve
+even after palette conversion returns 404. Clear unavailable material. Retry a
+503, or respect `Retry-After` on a 429.
 
 ## Mirror
 
@@ -83,6 +145,29 @@ publishing, retry a changed release and replace the previous selection in full,
 including when the new directory is empty. Avoid copying files from the direct
 display. Caches and a failed refresh can delay withdrawals on a mirror.
 
+### Automatic refresh for Orbit
+
+With the [production connection](../deployment/convex-environments.md#orbit-pages-refresh)
+enabled, VRDex requests a [publisher run](https://github.com/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml)
+when a club changes its mirror choices, moves a shared print or disconnects.
+Changes to a public club’s name or slug also refresh its display, as do
+archiving, restoring or suppressing the club.
+Public event changes request a refresh for participating clubs. An event
+can supply lineup data or artwork. A private draft edit alone triggers neither.
+
+The first change queues a request for 15 seconds later. Further edits by the
+same club share that request until it starts. Across clubs the [publisher workflow](https://github.com/BITRATE-Labs/vrdex-displays/blob/de611e13db171e06d323d29e7564a92a124c7e10/.github/workflows/pages.yml)
+uses one concurrency group, `public-displays`. GitHub keeps the current run
+and at most one pending run. Each reads the current approved export after
+acquiring the lock and skips an unchanged site.
+
+A failed request leaves the saved display intact. Convex retries a connection
+failure, timeout, rate limit or server error once after a minute, or later
+if GitHub asks it to wait. The scheduled check and **Run workflow** can
+also pick up changes.
+A successful run can precede the update in Orbit because Pages caches files
+and the world checks for changes periodically.
+
 ## Provisioning and withdrawal
 
 Operators use the [named Convex target](../deployment/convex-environments.md#targeting-a-deployment-from-the-cli).
@@ -93,23 +178,48 @@ internal mutation `worldDisplays:configure` with these inputs.
 | --- | --- |
 | `display`, `name`, `slot`, `code` | Display key, venue name, number 1 through 8 and a unique code of 4 to 10 uppercase letters or digits. The code is public. |
 | `communityProfileId`, `expectedCommunitySlug` | The exact published community. A reserved code and slot never transfer to another club. |
-| `enabled`, `mirrorApproved` | Venue enrollment and permission to offer GitHub Pages. Neither can opt an existing club into the mirror. |
+| `enabled` | **Setting this to false permanently clears all 13 positions and retires the uploaded display copies for deletion.** Re-enabling starts with an empty wall. |
+| `mirrorApproved` | Permission to offer GitHub Pages. Set this to false to withdraw only the mirror and keep the direct layout. Restoring approval requires a fresh opt-in. |
 | `initialLineups`, `initialPages` | Record the club's choices at first enrollment. The optional Pages choice defaults to off and requires both direct publishing and venue approval. |
-| `grants` | Empty by default. Each approved print names the selected native event `artworkId`, lowercase `sha256`, `width` and `height` of its public WebP. Approve each version for the specific venue. |
+| `grants` | Use an empty array for self-service uploads and event artwork. Existing native grants stay scoped to a specific public asset, digest and venue. |
 | `expectedVersion` | Zero for a new slot. On subsequent changes use the current connection version. Reconcile a conflicting edit before retrying. |
 
 The venue name appears in the editor. The public directory shows the club's
 own display name. A club owner or staff member with `manage_integrations` can
-switch public lineups on or off, share them on GitHub Pages separately, choose
-the featured poster and arrange the gallery. Turning off direct publishing or
-revoking mirror approval clears the club's Pages choice. Restoring either
-requires the club to select GitHub Pages again before the mirror receives data.
-A save checks current authority and grants. It replaces the channel's selection
-in a single mutation. Replacing a poster, making its event private, cancelling
-it, or hiding the club removes that material from subsequent reads.
+choose artwork and switch public lineups on or off. Turning off lineups clears
+lineup mirroring. Revoking mirror approval clears both choices. Restoring it
+does not opt the club back in. A save checks the current role, version,
+ownership of each print and publication of its source in one mutation.
+
+The editor lists public scheduled events of the connected club, including past
+events. On selection, the server resolves the native poster or imports the exact
+current HTTPS image through the bounded profile asset importer. A linked print
+is a snapshot. The public reads recheck the event, URL and native digest. Making
+the event private, replacing the source or cancelling the event withdraws that
+linked print. Saving while its source is unavailable clears the position.
+Reselect it when the event is public again. To refresh a poster at the same
+external address, select it again.
+
+Hiding or unpublishing the whole club suspends the editor and both feeds.
+The server rejects saves from open tabs and preserves the saved wall, uploads
+and sharing choices. When the club is public again, eligible content resumes.
+
+The authenticated web route accepts up to 4 MiB and the server import keeps the
+existing 12 MiB source limit. The channel can reserve up to 52 images per hour.
+Only the uploader can preview a staged image. Its reservation expires after
+24 hours if unsaved. Failed attempts also count towards the hourly limit.
+A temporary fetch or storage failure returns 503 so the manager can try again.
+Missing or withdrawn event art returns 409, an invalid upload returns 422,
+and the hourly limit returns 429. A changed layout returns 412. Losing access
+to the display returns 403. The existing media cleanup job deletes expired, failed
+and removed derivatives under `profile-assets/world-displays/`. Removing a
+print revokes access immediately. Cleanup keeps the reservation until the
+hourly window ends. A failed deletion stays pending for retry while other
+deletions are confirmed. A print can occupy several positions until its last
+reference is removed.
 
 To end a connection, reconfigure the same binding with `enabled` and
 `mirrorApproved` false and empty `grants`. Its slot stays reserved. Verify the
 directory, the old files and the next successful mirror refresh separately.
-The route uses the existing web runtime, Convex and artwork storage. It requires
-no new recurring job or additional deployment variable in VRDex.
+The route uses the existing web runtime, Convex and artwork storage. The direct
+feed works without the optional publisher connection.
