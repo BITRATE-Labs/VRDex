@@ -32,6 +32,16 @@ export const WorldDisplayLineupSchema = z.strictObject({
   events: z.array(WorldDisplayEventSchema).min(1).max(32),
 }).meta({ id: "WorldDisplayLineup" });
 
+// A current set is a short-lived observation, independent of the catalogue
+// revision. Never carry it over to the next request or the static mirror.
+export const WorldDisplayObservationSchema = z.strictObject({
+  ...header, code, slot, communitySlug: id,
+  current: z.strictObject({
+    eventId: id, setId: id, labels: z.array(label(128)).min(1).max(8),
+    observedAt: instant, expiresAt: instant,
+  }).refine(({ observedAt, expiresAt }) => expiresAt > observedAt && expiresAt - observedAt <= 15_000).nullable(),
+}).meta({ id: "WorldDisplayObservation" });
+
 const image = z.array(z.int().min(0).max(2048)).length(3)
   .describe("Bank, width and height. All zero when empty.");
 const group = z.strictObject({
