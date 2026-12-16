@@ -2,6 +2,7 @@ import { authoredBroadcastInput, resetSlotAssignmentForPerformerChange } from ".
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseWriter } from "./_generated/server";
 import { EVENT_PARTICIPANT_MAX_COUNT, sanitizeEventLineupInput, type EventLineupInput } from "./_eventInputs";
+import { dropReplacedRecordings } from "./_eventSetBilling";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import { canReadProfile } from "./_profilePermissions";
 import { eventProfileStreamChoices } from "./_eventPlayback";
@@ -208,6 +209,7 @@ export async function replaceEventLineup(
             await resetSlotAssignmentForPerformerChange(db, existing, fields, now, { billingReplaced: !overlap });
           }
         }
+        await dropReplacedRecordings(db, existing, fields);
         await db.patch(existing._id, fields);
       } else await db.insert("eventSlots", { ...fields, createdAt: now });
     } else {
@@ -245,5 +247,10 @@ export async function replaceEventLineup(
       });
     }
   }
-  for (const row of [...slots.filter(slot => !keptSlots.has(slot._id)), ...untimed, ...participants.filter(row => !keptParticipants.has(row._id))]) await db.delete(row._id);
+  for (const slot of slots) {
+    if (keptSlots.has(slot._id)) continue;
+    await dropReplacedRecordings(db, slot);
+    await db.delete(slot._id);
+  }
+  for (const row of [...untimed, ...participants.filter(row => !keptParticipants.has(row._id))]) await db.delete(row._id);
 }

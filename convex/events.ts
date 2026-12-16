@@ -84,6 +84,7 @@ import {
   getPublicEventBySlug,
   getPublicEventPreviews,
 } from "./_eventPublic";
+import { dropReplacedRecordings } from "./_eventSetBilling";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import { canReadProfile } from "./_profilePermissions";
 import { getPublicProfileMediaKit } from "./_profileAssets";
@@ -759,7 +760,10 @@ async function replaceEventSlots(
 
   await Promise.all(existing
     .filter((slot) => !retainedIds.has(slot._id))
-    .map((slot) => db.delete(slot._id)));
+    .map(async slot => {
+      await dropReplacedRecordings(db, slot);
+      await db.delete(slot._id);
+    }));
 
   for (const slot of slots) {
     const preservedSlot = preservedSlotFor(slot);
@@ -785,6 +789,7 @@ async function replaceEventSlots(
     const previousInputSlot = preservedSlot ?? existing.find(previous => previous.position === slot.position);
     const broadcastInput = authoredBroadcastInput({ value: slot.broadcastInput, previous: previousInputSlot?.broadcastInput, samePerson: previousInputSlot !== undefined && previousInputSlot.personProfileId === personProfileId, profile: profile ?? previousProfile });
     if (preservedSlot !== undefined) {
+      await dropReplacedRecordings(db, preservedSlot, { ...preservedSlot, personProfileId, displayLabel: slot.displayLabel });
       await resetSlotAssignmentForPerformerChange(db, preservedSlot, { personProfileId, displayLabel: slot.displayLabel }, now);
       await db.patch(preservedSlot._id, {
         broadcastInput,
@@ -1474,6 +1479,7 @@ async function updateCommunityEventRecord(
         sourceType: slot.sourceType, sourceLabel: slot.sourceLabel,
         sourceUrl: slot.sourceUrl, notes: slot.notes,
       });
+      await dropReplacedRecordings(db, slot);
       await db.delete(slot._id);
     }
   }

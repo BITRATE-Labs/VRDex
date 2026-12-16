@@ -65,6 +65,8 @@ test("public lineup follows the unique authored set window while open @flow @fix
 
   let offset = -900;
   for (const [at, label] of [
+    // Let the event start render before the fake clock crosses the first set boundary.
+    [0, null],
     [10_000, "Opening set"],
     [20_000, "Second set"],
     [30_000, null],

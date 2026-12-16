@@ -12,6 +12,9 @@ import { EventHostView } from "../../_components/event-host-view";
 export function PublicEventFixture({ event, host = false }: { event: PublicEvent; host?: boolean }) {
   const client = useMemo(() => ({
     watchQuery(query: FunctionReference<"query">, args: { slug: string; communitySlug?: string }) {
+      if (getFunctionName(query) === "eventSets:forLineup") return {
+        localQueryResult: () => [], onUpdate: () => () => {}, journal: () => undefined,
+      };
       if (getFunctionName(query) === "events:getHostAccess") return {
         localQueryResult: () => !isPlaywrightGuestEventFixture(event.slug),
         onUpdate: () => () => {},

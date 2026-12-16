@@ -83,6 +83,7 @@ function fixtureClient() {
   const viewer = { user: { defaultEventTimezone: "UTC" } };
   const mediaStatus = { outputConfigurationLocked: localStorage.getItem("fixture-output-locked") === "true", program: null, outputs: [], sessions: [], queuedCommandCount: 0 };
   const read = (name: string, args: Record<string, unknown>) => {
+    if (name === "eventSets:forLineup") return [];
     if (name === "events:getHostAccess") return localStorage.getItem("fixture-host-access") !== "denied";
     if (name === "accounts:viewer") return viewer;
     if (name === "events:listVrcdnOutputAccounts") return accountsPending ? undefined : outputAccounts;

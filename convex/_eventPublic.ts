@@ -13,7 +13,7 @@ import { firstSafeHttpsUrl, firstSafePublicImageUrl, optionalField, safeHttpsUrl
 import { visibleProfileField } from "./_profileFieldVisibility";
 import { canReadProfile } from "./_profilePermissions";
 import { getProfileTrustLabel } from "./_profileStates";
-import { safePublicLinkUrl } from "./_vrcdnLinks";
+import { parseVrcdnStreamLinks, safePublicLinkUrl } from "./_vrcdnLinks";
 import {
   getPublicProfileMediaKit,
   type PublicProfileAvatarAppearance,
@@ -291,38 +291,34 @@ function publicProfileCardImage(profile: Doc<"profiles">, automaticAvatarImageUr
     ?? firstSafeHttpsUrl(visibleProfileField(profile, "bannerImageUrl", profile.bannerImageUrl, "discovery"));
 }
 
-function eventMediaPublicLinkType(platform: Doc<"eventMediaOutputs">["playbackLinks"][number]["platform"]): PublicEventMediaLinkType {
-  return platform === "browser" ? "watch" : "vrcdn";
+function publicPlaybackLink(
+  link: Doc<"eventMediaOutputs">["playbackLinks"][number],
+  browserLabel?: string,
+): PublicEvent["mediaLinks"] {
+  const browser = link.platform === "browser";
+  // A browser href uses HTTPS. Running an explicit PC copy target through
+  // that formatter would collapse it into the standalone link before deduplication.
+  const pc = link.platform === "pc" ? parseVrcdnStreamLinks(link.url) : null;
+  const url = pc && !pc.directVideoUrl ? pc.pcUrl : safePublicLinkUrl(link.url);
+  if (!url) return [];
+  return [{
+    type: browser ? "watch" : "vrcdn",
+    label: browser && browserLabel ? browserLabel : link.label,
+    url,
+    presentation: browser ? "open" : "copy",
+  }];
 }
 
-function createOutputEventMediaLinks(output: Doc<"eventMediaOutputs">): PublicEvent["mediaLinks"] {
-  if (!new Set(["ready", "active"]).has(output.state)) {
-    return [];
-  }
-
-  return output.playbackLinks.flatMap((link) =>
-    safePublicEventMediaLink({
-      type: eventMediaPublicLinkType(link.platform),
-      label: link.platform === "browser" ? output.label : link.label,
-      url: link.url,
-      presentation: link.platform === "browser" ? "open" : "copy",
-    }),
-  );
+export function createOutputEventMediaLinks(output: Doc<"eventMediaOutputs">): PublicEvent["mediaLinks"] {
+  if (!new Set(["ready", "active"]).has(output.state)) return [];
+  return output.playbackLinks.flatMap(link => publicPlaybackLink(link, output.label));
 }
 
 function createProgramEventMediaLinks(program: Doc<"eventMediaPrograms"> | undefined): PublicEvent["mediaLinks"] {
   if (program === undefined || !new Set(["ready", "starting", "live", "hold", "fallback"]).has(program.state)) {
     return [];
   }
-
-  return program.publicLinks.flatMap((link) =>
-    safePublicEventMediaLink({
-      type: eventMediaPublicLinkType(link.platform),
-      label: link.label,
-      url: link.url,
-      presentation: link.platform === "browser" ? "open" : "copy",
-    }),
-  );
+  return program.publicLinks.flatMap(link => publicPlaybackLink(link));
 }
 
 function createPublicEventMediaLinks(
@@ -716,7 +712,7 @@ async function getPublicEventLineupRecords(db: DatabaseReader, event: Doc<"event
   }));
 }
 
-async function getPublicEventMediaRecord(db: DatabaseReader, event: Doc<"events">) {
+export async function getPublicEventMediaRecord(db: DatabaseReader, event: Doc<"events">) {
   if (event.eventStatus === "cancelled") {
     return { mediaOutputs: [] };
   }
@@ -840,6 +836,34 @@ async function getPublicEventRecord(
     ...optionalField("communityImageUrl", communityImageUrl),
     ...optionalField("communityAvatarAppearance", communityMediaKit?.avatarAppearance),
   };
+}
+
+/** Only timed, confirmed slots are sets. Keep participant fallbacks and untimed
+ * entries in the event lineup, including their effect on inferred end times. */
+export async function getPublicSetRows(db: DatabaseReader, event: Doc<"events">) {
+  if (!event.slug || event.draftDiscardedAt !== undefined || event.moderationRemovedAt !== undefined ||
+      event.eventStatus !== "scheduled") return null;
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true,
+  });
+  if (!record) return null;
+  if (event.scheduleKind === "date_only") return [];
+  const byId = new Map<string, PublicEventSlotRecord>(record.slots.map(row => [row.slot._id, row]));
+  return publicLineup(record).flatMap(row => {
+    const original = byId.get(row.key);
+    if (!original || row.startAt === undefined) return [];
+    const { slot, profile } = original;
+    const credit = (label: string, person?: Doc<"profiles">) => person
+      ? { label, profile: { id: person._id, slug: person.slug } } : { label };
+    const artists = slot.performers?.map(person => credit(person.label,
+      person.personProfileId ? record.visibleLineupPeople?.get(person.personProfileId) : undefined))
+      ?? [credit(row.displayLabel, profile)];
+    return [{ slot, summary: {
+      id: slot._id, position: row.position, displayLabel: row.displayLabel,
+      ...optionalField("roleLabel", row.roleLabel), startAt: row.startAt,
+      ...optionalField("endAt", row.endAt), artists,
+    } }];
+  });
 }
 
 // Use the same confirmed slots, shared billing and participant fallbacks as the

@@ -1,0 +1,142 @@
+import { expect, test } from "@playwright/test";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
+
+const fixture = JSON.parse(readFileSync(path.resolve("../../packages/api-contracts/tests/fixtures/event-sets.json"), "utf8"));
+const recording = fixture.detail.set.recordings[0];
+
+test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
+  test.setTimeout(100_000);
+  const child = spawn(process.execPath, ["--conditions=import", "--import", "tsx", "tests/backend/helpers/event-sets-browser.ts"], {
+    cwd: path.resolve("../.."), env: { ...process.env, FORCE_COLOR: undefined }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let seq = 0, stderr = "";
+  type Reply = { id: number; ok: boolean; error?: { message: string }; result?: unknown };
+  const errors: string[] = [];
+  const pending = new Map<number, (reply: Reply) => void>();
+  const published: unknown[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  child.stderr.on("data", data => { stderr += data; });
+  createInterface({ input: child.stdout }).on("line", line => {
+    const reply = JSON.parse(line) as Reply;
+    if (!reply.ok) errors.push(reply.error?.message ?? "Backend error");
+    pending.get(reply.id)?.(reply);
+  });
+  const send = (request: { type: string; name?: string; args?: unknown }) => new Promise<Reply>((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => { pending.delete(id); reject(Error("No fixture response " + stderr)); }, 15_000);
+    pending.set(id, value => { clearTimeout(timer); pending.delete(id); resolve(value); });
+    if (request.name === "eventSets:publish") published.push(request.args);
+    child.stdin.write(JSON.stringify({ ...request, id }) + "\n");
+  });
+  const capture = async (step: string) => {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (process.env.VRDEX_SET_CAPTURES) await page.screenshot({
+      path: path.join(process.env.VRDEX_SET_CAPTURES, info.project.name + "-" + step + ".png"),
+      scale: "css",
+      style: "nextjs-portal { display: none !important; }",
+    });
+  };
+  try {
+    let visitor = false;
+    await page.exposeBinding("organizerCheckpoint", (_source, request) => send(
+      visitor && request.type === "query" ? { ...request, type: "visitor" } : request,
+    ));
+    const theme = info.project.name.includes("light") ? "light" : "dark";
+    await page.addInitScript(value => localStorage.setItem("vrdex-theme", value), theme);
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await page.goto("/playwright/event-workspace?view=staff-public");
+    const add = page.getByRole("button", { name: "Link recording for Noa" });
+    await expect.poll(async () => errors.length || stderr ? errors.join(", ") + stderr : add.isVisible(), { timeout: 30_000 }).toBe(true);
+    const enlarge = async () => {
+      if (info.project.name.includes("zoom")) await page.addStyleTag({ content: "html { font-size:200% !important }" });
+    };
+    await enlarge();
+    const lineup = page.getByRole("heading", { name: "Lineup", exact: true });
+    const frame = () => lineup.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await frame();
+    await expect(page.getByRole("button", { name: "Link recording for Ellis" })).toHaveCount(0);
+    await capture("empty");
+    const dialog = page.getByRole("dialog");
+    const publish = dialog.getByRole("button", { name: "Publish" });
+    const input = dialog.getByRole("textbox", { name: "Recording URL" });
+    const files = dialog.getByLabel("Tracklist JSON");
+    const upload = (payload: unknown) => files.setInputFiles({ name: "set.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(payload)) });
+    await add.focus();
+    await page.keyboard.press("Enter");
+    await input.fill("https://soundcloud.com/example-artist/example-set/s-private");
+    await expect(publish).toBeDisabled();
+    await input.fill(recording.url);
+    await upload({ ...recording.timeline, wav: "PRIVATE.wav" });
+    await expect(dialog.getByRole("alert")).toHaveText("Invalid tracklist");
+    await expect(publish).toBeDisabled();
+    await expect(page.getByText("PRIVATE.wav")).toHaveCount(0);
+    await upload(recording.timeline);
+    await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
+    await expect(publish).toBeEnabled();
+    await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await capture("review");
+    await publish.scrollIntoViewIfNeeded();
+    await capture("confirm");
+    await page.keyboard.press("Escape");
+    await expect(add).toBeFocused();
+    expect(published).toHaveLength(0);
+    await add.click();
+    await input.fill(recording.url + "?utm_source=demo");
+    await upload(recording.timeline);
+    await expect(dialog.getByText("Night Tide")).toBeVisible();
+    await publish.click();
+    await expect(dialog).toHaveCount(0);
+    expect(published).toHaveLength(1);
+    await expect(page.getByRole("link", { name: /Noa.*SoundCloud/ })).toBeFocused();
+    expect(JSON.stringify(published)).not.toMatch(/PRIVATE|utm_source|wav/);
+    const saved = (await send({ type: "readback" })).result as { set: { id: string } };
+    expect(saved.set.id).toBeTruthy();
+    const anchor = "#set-" + saved.set.id;
+    await expect(page.locator(anchor)).toContainText("Noa");
+    visitor = true;
+    await page.reload();
+    await enlarge();
+    const link = page.getByRole("link", { name: /Noa.*SoundCloud/ });
+    await expect(link).toHaveAttribute("href", recording.url);
+    await expect(page.getByRole("link", { name: "Ellis", exact: true })).toHaveAttribute("href", "/ellis");
+    await expect(page.getByRole("button", { name: /(?:Edit|Remove|Link) recording/ })).toHaveCount(0);
+    await page.evaluate(hash => { location.hash = hash; }, anchor);
+    await expect(page.locator("li:target")).toContainText("Ellis");
+    await expect(page.locator("li:target")).toBeInViewport();
+    await capture("public");
+    await page.getByRole("button", { name: "Tracklist for Noa" }).click();
+    await expect(dialog.getByText("Night Tide")).toBeVisible();
+    await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
+    await capture("tracks");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    visitor = false;
+    await page.reload();
+    await enlarge();
+    const edit = page.getByRole("button", { name: "Edit recording for Noa" });
+    await expect(edit).toBeVisible();
+    await frame();
+    await capture("owner");
+    await edit.click();
+    await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
+    await dialog.getByRole("button", { name: "Clear tracklist" }).click();
+    await publish.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Tracklist for Noa" })).toHaveCount(0);
+    const remove = page.getByRole("button", { name: "Remove recording for Noa" });
+    await remove.click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(link).toBeVisible();
+    await remove.click();
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(add).toBeFocused();
+    await expect(link).toHaveCount(0);
+    expect((await send({ type: "readback" })).result).toMatchObject({ set: { recordings: [] } });
+    expect(errors, stderr).toEqual([]);
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+});

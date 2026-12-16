@@ -1548,6 +1548,24 @@ export default defineSchema({
       "eventStatus",
       "eventEndAt",
     ]),
+  eventSetRecordings: defineTable({
+    eventId: v.id("events"),
+    slotId: v.id("eventSlots"),
+    artistId: v.id("profiles"),
+    ownershipId: v.id("profileOwners"),
+    billing: v.string(),
+    version: v.number(),
+    url: v.optional(v.string()),
+    entryCount: v.number(),
+    timelineId: v.optional(v.id("eventSetTimelines")),
+  }).index("by_event_slot_artist", ["eventId", "slotId", "artistId"]),
+  // Read a tracklist only when opening that set, never to list the whole event.
+  eventSetTimelines: defineTable({
+    version: v.literal(1),
+    sampleRate: v.literal(48000),
+    frames: v.number(),
+    entries: v.array(v.object({ label: v.string(), start: v.number(), end: v.number() })),
+  }),
   eventLineupEntries: defineTable({
     performers: v.optional(v.array(v.object({ label: v.string(), personProfileId: v.optional(v.id("profiles")), creditKey: v.optional(v.string()) }))),
     broadcastInput: v.optional(broadcastInputValidator),

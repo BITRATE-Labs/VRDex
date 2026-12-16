@@ -24,6 +24,7 @@ import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
 import { rememberEventVenue, useEventVenueReturn } from "./event-venue-return";
 import { LineupBilling } from "./lineup-billing";
+import { SetRecordings } from "./set-recordings";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
@@ -431,6 +432,8 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
   lineup: PublicEventLineupEntry[];
 } & Pick<ReturnType<typeof useEventLineupReturn>, "listRef" | "rememberLineupRow">) {
   const lineupMetadataId = useId();
+  const recordings = useQuery(api.eventSets.forLineup,
+    event.status === "scheduled" && event.lineup?.some(row => row.startAt !== undefined) ? { slug: event.slug } : "skip");
   const authoredRows = (event.lineup ?? []).flatMap(({ key, displayLabel, startAt, authoredEndAt: endAt }) => {
     if (startAt === undefined || !Number.isFinite(startAt) || endAt === undefined || !Number.isFinite(endAt) || endAt <= startAt) return [];
     return [{ key, displayLabel, startAt, endAt }];
@@ -476,6 +479,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
       <ol ref={listRef} className="mt-2 divide-y divide-border">
         {lineup.map((row, index) => {
           const isScheduledNow = row.key === scheduledRow?.key;
+          const links = recordings?.find(item => item.eventId === event.id && item.setId === row.key);
           const roleLabel = row.roleLabel?.trim().toLowerCase() === "participant" ? undefined : row.roleLabel;
           const hideRole = repeatedTimedDj && roleLabel?.trim() === "DJ";
           const metadataId = roleLabel || row.startAt !== undefined ? `${lineupMetadataId}-${index}` : undefined;
@@ -526,7 +530,10 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
           );
 
           return (
-            <li aria-current={isScheduledNow ? "time" : undefined} data-lineup-row={row.key} key={row.key}>
+            <li
+              id={row.startAt === undefined ? undefined : "set-" + row.key}
+              aria-current={isScheduledNow ? "time" : undefined} data-lineup-row={row.key} key={row.key}
+            >
               {soloSlug ? (
                 <Link
                   aria-label={row.displayLabel}
@@ -538,6 +545,7 @@ function EventPublicLineup({ event, lineup, listRef, rememberLineupRow }: {
                   {content}
                 </Link>
               ) : <div className={styles.lineupEntry}>{content}</div>}
+              {links ? <SetRecordings slug={event.slug} row={links} /> : null}
             </li>
           );
         })}
