@@ -11,6 +11,7 @@ mock.timers.enable({apis:["setTimeout"]});
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/profiles.ts": () => import("../../convex/profiles"),
+  "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
   "../../convex/profileLinkDestinationDelivery.ts": () => import("../../convex/profileLinkDestinationDelivery"),
   "../../convex/profileLinkDestinations.ts": () => import("../../convex/profileLinkDestinations"),
 };
@@ -381,4 +382,89 @@ it("non-group destinations never acquire group metadata", async () => {
  const job = await claim();
  await t.mutation(internal.profileLinkDestinations.recordResult,{key,leaseToken:job.leaseToken,result:{status:"resolved",entityId:"123456789012345678",displayName:"Guild",groupMetadata:{visibility:"public",joinPolicy:"request"}}});
  assert.equal((await t.run(ctx => ctx.db.query("profileLinkDestinations").withIndex("by_key",q=>q.eq("key",key)).unique()))!.groupMetadata,undefined);
+});
+
+async function clubBannerFixture() {
+  const { t, owner, profileId } = await fixture();
+  const groupId = "grp_00000000-0000-4000-8000-000000000001";
+  const key = "vrchat_group:" + groupId;
+  const bannerSourceUrl = "https://api.vrchat.cloud/api/1/file/file_22222222-2222-4222-8222-222222222222/1/file";
+  const destinationId = await t.run(async ({ db }) => {
+    const original = await db.get(profileId);
+    assert.ok(original?.profileType === "person");
+    const { _id, _creationTime, person, ...profile } = original;
+    await db.replace(profileId, {
+      ...profile, profileType: "community", community: { categoryTags: [] },
+      outboundLinks: [{ type: "other", url: "https://vrchat.com/home/group/" + groupId, label: "VRChat", source: "reviewed" }],
+    });
+    return db.insert("profileLinkDestinations", {
+      provider: "vrchat", locator: groupId, entityId: groupId, name: "Group",
+      kind: "vrchat_group", key, status: "resolved", observedAt: 100,
+      groupMetadata: { visibility: "public", joinPolicy: "free" }, bannerSourceUrl,
+    });
+  });
+  const url = async () => (await t.query(api.profiles.getPublicBySlug, {
+    slug: "sloth-destinations", includeClubPage: true,
+  }))!.bannerImageUrl;
+  const source = () => t.query(api.profileLinkDestinations.lookupArtworkSource, { profileId, key, banner: true });
+  async function checkGroupBanner() {
+    assert.match((await url())!, /[&]size=banner$/);
+    assert.equal((await source())?.artworkSourceUrl, bannerSourceUrl);
+  }
+  async function localBanner() {
+    assert.equal(await source(), null);
+    return url();
+  }
+  return { t, owner, profileId, destinationId, checkGroupBanner, localBanner };
+}
+
+it("club banners use only a selected public VRChat group and yield to an authored banner", async () => {
+  const { t, profileId, destinationId, checkGroupBanner, localBanner } = await clubBannerFixture();
+  const authored = "https://example.test/owner-banner.png";
+  await checkGroupBanner();
+  await t.run(({ db }) => db.patch(profileId, { bannerImageUrl: authored }));
+  assert.equal(await localBanner(), authored);
+  await t.run(({ db }) => db.patch(profileId, { bannerImageUrl: undefined, fieldVisibility: { bannerImageUrl: "private" } }));
+  assert.equal(await localBanner(), undefined);
+  await t.run(async ({ db }) => {
+    await db.patch(profileId, { fieldVisibility: undefined });
+    await db.patch(destinationId, { groupMetadata: { visibility: "private", joinPolicy: "invite" } });
+  });
+  assert.equal(await localBanner(), undefined);
+});
+
+it("deleting and restoring a club banner switches both its profile URL and group artwork access", async context => {
+  const flag = "VRDEX_PROFILE_MEDIA_KIT_ENABLED";
+  const previous = process.env[flag];
+  context.after(() => {
+    if (previous === undefined) delete process.env[flag];
+    else process.env[flag] = previous;
+  });
+  process.env[flag] = "true";
+  const { t, owner, profileId, checkGroupBanner, localBanner } = await clubBannerFixture();
+  const assetId = await t.run(async ({ db }) => {
+    const assetId = await db.insert("profileAssets", {
+      profileId, storageKey: "profile-assets/test/banner.png", mimeType: "image/png", byteSize: 128,
+      contentSha256: "banner", visibility: "public", source: "owner_authored",
+      uploadedBy: { tokenIdentifier: "test|owner", issuer: "test", subject: "owner" },
+      uploadedAt: 1, state: "active", updatedAt: 1,
+    });
+    await db.insert("profileAssetPlacements", {
+      profileId, assetId, placement: "banner", position: 0, state: "active", updatedAt: 1,
+    });
+    return assetId;
+  });
+  const setDeleted = (deleted: boolean) => owner.mutation(api.profileAssets.setOwnedAssetDeleted, {
+    profileId, assetId, deleted,
+  });
+  const authored = await localBanner();
+  assert.ok(authored!.includes(assetId));
+  await setDeleted(true);
+  await checkGroupBanner();
+  await setDeleted(false);
+  assert.equal(await localBanner(), authored);
+  for (const visibility of ["private", "unlisted"] as const) {
+    await t.run(({ db }) => db.patch(assetId, { visibility }));
+    assert.equal(await localBanner(), undefined);
+  }
 });

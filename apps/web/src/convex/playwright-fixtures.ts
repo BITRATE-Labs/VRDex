@@ -1305,7 +1305,7 @@ const discoveryResults: PublicSearchResult[] = [
 const discoveryData: PublicDiscoveryData = {
   featured: [discoveryResults[0]!, discoveryResults[5]!],
   upcomingEvents: [discoveryResults[0]!],
-  eventSchedule: [discoveryScheduleEvent],
+  eventSchedule: [{ ...discoveryScheduleEvent, discoveryProfileIds: [communityProfile.id!, personProfile.id!] }],
   people: [discoveryResults[1]!, discoveryResults[2]!, discoveryResults[3]!],
   communities: [discoveryResults[4]!],
   worlds: [discoveryResults[5]!],
@@ -1388,6 +1388,13 @@ function lookupFixtureSourceLabel(profile: PublicProfile): string {
   return profile.trustLabel === "claimed_verified" ? "Owner-authored" : "Community submitted";
 }
 
+const nightShift = { slug: "playwright-night-shift", title: "Night Shift", communitySlug, communityName: "Afterglow Social" };
+const ellisSets = [
+  { ...nightShift, setId: "duo", displayLabel: "Noa b2b Ellis", startAt: eventStartAt,
+    recordingUrl: "https://soundcloud.com/ellis/night-shift" },
+  { ...nightShift, setId: "solo", displayLabel: "Ellis", startAt: secondSlotStartAt },
+];
+
 function toPublicFixturePersonProfile(profile: FixturePersonProfile): Extract<PublicProfile, { profileType: "person" }> {
   const publicProfile = { ...profile };
   delete publicProfile.searchAliases;
@@ -1408,6 +1415,14 @@ export function getPlaywrightPublicProfileFixture(
   }
 
   if (profileType === "person") {
+    if (slug === "playwright-ellis" || slug === "playwright-ellis-upcoming") {
+      return {
+        slug, displayName: "Ellis", profileType: "person", person: { roleTags: ["DJ"] },
+        trustLabel: "claimed_verified", aliases: [], tags: [], genres: [], outboundLinks: [],
+        worldCredits: [], hostedEvents: [], recentSets: ellisSets,
+        upcomingEvents: slug === "playwright-ellis" ? [] : [eventPreview],
+      };
+    }
     if (slug === "playwright-person-open-end-event") {
       return { ...toPublicFixturePersonProfile(personProfile), slug, upcomingEvents: profileScheduleEventFixtures.slice(2) };
     }
@@ -1945,6 +1960,39 @@ export function getPlaywrightPublicEventFixture(slug: string): PublicEvent | nul
     process.env.VRDEX_ENABLE_PLAYWRIGHT_FIXTURES !== "true"
   ) {
     return null;
+  }
+
+  if (slug === playwrightGuestEventSlugs.clubNight) {
+    const slots = ["Aurora on vinyl", "DJ Lumen", "Lyric", "Orbit"].map((displayLabel, position) => {
+      const startAt = watchEventStartAt + position * 45 * 60_000;
+      return {
+        ...publicWatchEvent.slots[position === 0 ? 0 : 1]!,
+        position,
+        displayLabel,
+        startAt,
+        endAt: startAt + 45 * 60_000,
+        discord: createDiscordTimestampSet(startAt),
+      };
+    });
+    return {
+      ...publicWatchEvent,
+      id: "event-" + slug,
+      title: "Night Shift",
+      slug,
+      slots,
+      nextSlots: slots.slice(0, 3),
+      slotCount: slots.length,
+    };
+  }
+
+  if (slug === nightShift.slug) {
+    return {
+      ...publicEvent, ...nightShift, id: "event-" + slug,
+      lineup: ellisSets.map(({ setId, displayLabel, startAt }, position) => ({
+        key: setId, position, displayLabel, startAt, endAt: position === 0 ? firstSlotEndAt : secondSlotEndAt,
+        performers: [...(position ? [] : [{ label: "Noa" }]), { label: "Ellis", personSlug: "playwright-ellis" }],
+      })),
+    };
   }
 
   if (slug === "playwright-event-host-view") {

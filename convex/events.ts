@@ -83,7 +83,9 @@ import {
   getPublicCommunityHostedEvents,
   getPublicEventBySlug,
   getPublicEventPreviews,
+  getReusableLineup,
 } from "./_eventPublic";
+import { dropReplacedRecordings, setBilling } from "./_eventSetBilling";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import { canReadProfile } from "./_profilePermissions";
 import { getPublicProfileMediaKit } from "./_profileAssets";
@@ -699,6 +701,54 @@ async function replaceEventParticipants(
   }
 }
 
+// Legacy slotLinks have no row keys. A single booking follows the performer,
+// while repeat bookings need a unique start time on both sides.
+async function matchOwnerSlots(
+  db: DatabaseReader,
+  existing: Doc<"eventSlots">[],
+  slots: ReturnType<typeof sanitizeEventDraftInput>["slotLinks"],
+) {
+  const matched = new Map<number, Doc<"eventSlots">>();
+  if (!existing.length || !slots.length) return matched;
+  const bookings = new Map<string, { before: Doc<"eventSlots">[]; after: typeof slots }>();
+  for (const slot of existing) {
+    const key = setBilling(slot);
+    const group = bookings.get(key);
+    if (group) group.before.push(slot);
+    else bookings.set(key, { before: [slot], after: [] });
+  }
+  const slugs = new Set(slots.flatMap(slot => slot.personSlug ? [slot.personSlug] : []));
+  const ids = new Map(await Promise.all([...slugs].map(async slug =>
+    [slug, (await getPublishedPersonBySlug(db, slug))._id] as const)));
+  for (const slot of slots) {
+    const personProfileId = slot.personSlug ? ids.get(slot.personSlug) : undefined;
+    bookings.get(setBilling({ personProfileId, displayLabel: slot.displayLabel }))?.after.push(slot);
+  }
+  for (const { before, after } of bookings.values()) {
+    if (before.length === 1 && after.length === 1) {
+      matched.set(after[0].position, before[0]);
+      continue;
+    }
+    if (!after.length) continue;
+    const unmatched = [];
+    for (const previous of before) {
+      const sameStart = after.filter(slot => slot.startAt === previous.startAt);
+      if (sameStart.length === 1 && !before.some(other => other !== previous && other.startAt === previous.startAt)) {
+        matched.set(sameStart[0].position, previous);
+      } else {
+        unmatched.push(previous);
+      }
+    }
+    if (after.every(slot => matched.has(slot.position))) continue;
+    for (const previous of unmatched) {
+      const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist",
+        q => q.eq("eventId", previous.eventId).eq("slotId", previous._id)).collect();
+      if (links.some(link => link.url || link.paused)) throw new Error("Use the lineup field to reschedule repeated sets with recordings.");
+    }
+  }
+  return matched;
+}
+
 async function replaceEventSlots(
   db: DatabaseWriter,
   eventId: Id<"events">,
@@ -759,7 +809,10 @@ async function replaceEventSlots(
 
   await Promise.all(existing
     .filter((slot) => !retainedIds.has(slot._id))
-    .map((slot) => db.delete(slot._id)));
+    .map(async slot => {
+      await dropReplacedRecordings(db, slot);
+      await db.delete(slot._id);
+    }));
 
   for (const slot of slots) {
     const preservedSlot = preservedSlotFor(slot);
@@ -785,6 +838,7 @@ async function replaceEventSlots(
     const previousInputSlot = preservedSlot ?? existing.find(previous => previous.position === slot.position);
     const broadcastInput = authoredBroadcastInput({ value: slot.broadcastInput, previous: previousInputSlot?.broadcastInput, samePerson: previousInputSlot !== undefined && previousInputSlot.personProfileId === personProfileId, profile: profile ?? previousProfile });
     if (preservedSlot !== undefined) {
+      await dropReplacedRecordings(db, preservedSlot, { ...preservedSlot, personProfileId, displayLabel: slot.displayLabel });
       await resetSlotAssignmentForPerformerChange(db, preservedSlot, { personProfileId, displayLabel: slot.displayLabel }, now);
       await db.patch(preservedSlot._id, {
         broadcastInput,
@@ -1172,6 +1226,7 @@ async function applyOwnerEventUpdate(
     ? await getPublishedWorldBySlug(db, input.worldSlug)
     : await linkedPublishedEventWorld(db, event._id);
   const result = await updateCommunityEventRecord(ctx, { event, input, community, world, updateFields,
+    ownerApiLineup: authority.kind === "api_owner",
     ...(authority.kind === "staff" ? { preserveSlotAssociationIds: authority.preserveSlotAssociationIds, preserveParticipantAssociationIds: authority.preserveParticipantAssociationIds, preserveLineupConfirmation: authority.preserveLineupConfirmation, retainedLineupAssociations: authority.retainedLineupAssociations } : {}) });
   await recordEventAuditEvent(db, {
     eventId: event._id,
@@ -1325,6 +1380,7 @@ async function updateCommunityEventRecord(
     community: Doc<"profiles">;
     world?: Doc<"worlds">;
     publicationState?: Doc<"events">["publicationState"];
+    ownerApiLineup?: boolean;
     preserveNonPublicAssociations?: boolean;
     preserveCommunityName?: boolean;
     preserveParticipantAssociationIds?: Id<"eventParticipants">[];
@@ -1369,6 +1425,23 @@ async function updateCommunityEventRecord(
       .first();
     if (confirmed) {
       throw new Error("You do not have permission to move this event to another community.");
+    }
+
+    // The display finds live programs by club. Only an unused draft can follow
+    // the event without carrying another club's broadcast setup or history.
+    const [program, another] = await db.query("eventMediaPrograms")
+      .withIndex("by_eventId", q => q.eq("eventId", event._id)).take(2);
+    if (program && !another && program.communityProfileId === event.communityProfileId &&
+        program.state === "draft" && !program.activeSessionId && !program.currentOutputId &&
+        !program.currentSourceId && !program.currentSceneId && !program.publicLinks.length && !program.directFallbackLinks.length) {
+      const attached = await Promise.all([
+        db.query("eventMediaOutputs").withIndex("by_programId_key", q => q.eq("programId", program._id)).first(),
+        db.query("eventMediaSources").withIndex("by_programId_key", q => q.eq("programId", program._id)).first(),
+        db.query("eventMediaScenes").withIndex("by_programId_key", q => q.eq("programId", program._id)).first(),
+        db.query("eventMediaSessions").withIndex("by_programId_status", q => q.eq("programId", program._id)).first(),
+        db.query("eventBroadcastConnectionGrants").withIndex("by_event_request", q => q.eq("eventId", event._id)).first(),
+      ]);
+      if (!attached.some(Boolean)) await db.patch(program._id, { communityProfileId: community._id, updatedAt: now });
     }
   }
   const previousWorldSlug = event.seriesId === undefined ? undefined : (await linkedPublishedEventWorld(db, event._id))?.slug;
@@ -1448,6 +1521,7 @@ async function updateCommunityEventRecord(
   const replaceLineup = input.lineup !== undefined;
   const replaceSlots = !replaceLineup && shouldUpdate("slotLinks");
   const replaceParticipants = !replaceLineup && shouldUpdate("participantLinks");
+  let storedSlots = options.storedSlots;
   if (replaceSlots || replaceParticipants) {
     const [slots, untimed] = await Promise.all([
       db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect(),
@@ -1456,12 +1530,14 @@ async function updateCommunityEventRecord(
     if ([...slots, ...untimed].some(row => row.performers !== undefined)) {
       throw new Error("Use the lineup field to update an event with shared sets.");
     }
+    if (replaceSlots && options.ownerApiLineup) storedSlots = await matchOwnerSlots(db, slots, input.slotLinks);
   }
   if (replaceLineup) await replaceEventLineup(db, updatedEvent, input.lineup!, now, {
     preserveSlotAssociationIds, preserveParticipantAssociationIds,
     sharedLineup: input.sharedLineup,
     preservePersonConfirmation: options.preserveLineupConfirmation,
     retainedAssociations: options.retainedLineupAssociations,
+    acceptPublicKeys: options.ownerApiLineup,
   });
   if (!replaceLineup && !replaceSlots && schedule.scheduleKind === "date_only") {
     const slots = await db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();
@@ -1474,6 +1550,7 @@ async function updateCommunityEventRecord(
         sourceType: slot.sourceType, sourceLabel: slot.sourceLabel,
         sourceUrl: slot.sourceUrl, notes: slot.notes,
       });
+      await dropReplacedRecordings(db, slot);
       await db.delete(slot._id);
     }
   }
@@ -1495,7 +1572,7 @@ async function updateCommunityEventRecord(
       preserveNonPublic: preserveNonPublicAssociations,
       preserveAssociationIds: preserveSlotAssociationIds,
       previousEventStartAt: event.startAt,
-      storedSlots: options.storedSlots,
+      storedSlots,
     });
   }
 
@@ -2386,6 +2463,7 @@ export const listPublicUpcoming = query({
   args: {
     now: v.number(),
     limit: v.optional(v.number()),
+    includeDiscoveryCredits: v.optional(v.literal(true)),
   },
   handler: async (ctx, args) => {
     const limit = boundedLimit(args.limit, 8, 24);
@@ -2422,7 +2500,9 @@ export const listPublicUpcoming = query({
       );
     const events = [...ongoing, ...upcoming];
 
-    return await getPublicEventPreviews(ctx.db, events, { now: args.now, limit, order: "input" });
+    return await getPublicEventPreviews(ctx.db, events, {
+      now: args.now, limit, order: "input", includeDiscoveryCredits: args.includeDiscoveryCredits,
+    });
   },
 });
 
@@ -4545,5 +4625,49 @@ export const getPersonBroadcastInputChoices = query({
     if (personSlug.length > 64) return [];
     const profile = await ctx.db.query("profiles").withIndex("by_slug", q => q.eq("slug", personSlug)).unique();
     return profile?.profileType === "person" ? eventProfileBroadcastInputChoices(profile) : [];
+  },
+});
+
+async function requireLineupCommunity(ctx: QueryCtx, communitySlug: string) {
+  const { subject, user } = await requireActiveBrowserSessionSubject(ctx);
+  return requireBrowserManagedCommunity(ctx.db, communitySlug, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id)));
+}
+
+function isLineupSource(event: Doc<"events">, currentSlug?: string): event is Doc<"events"> & { slug: string } {
+  return !!event.slug && event.slug !== currentSlug && event.publicationState === "published" &&
+    event.eventStatus === "scheduled" && event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined;
+}
+
+const lineupSourceArgs = { communitySlug: v.string(), currentSlug: v.optional(v.string()) };
+
+export const listLineupSources = query({
+  args: lineupSourceArgs,
+  handler: async (ctx, { communitySlug, currentSlug }) => {
+    const community = await requireLineupCommunity(ctx, communitySlug);
+    const byDate = dateOnlyEventsEnabled();
+    const now = Date.now();
+    // Reserve room for recent shows even when a series has many future nights.
+    const candidates = (recent: boolean) => ctx.db.query("events")
+      .withIndex(byDate ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt", q => {
+        const club = q.eq("communityProfileId", community._id).eq("publicationState", "published").eq("eventStatus", "scheduled");
+        const field = byDate ? "sortAt" : "startAt";
+        return recent ? club.lt(field, now) : club.gte(field, now);
+      }).order(recent ? "desc" : "asc").take(recent ? 16 : 8);
+    const [recent, upcoming] = await Promise.all([candidates(true), candidates(false)]);
+    return [...recent, ...upcoming].flatMap(event => isLineupSource(event, currentSlug)
+      ? [{ slug: event.slug, title: event.title, eventDate: publicEventSchedule(event).eventDate }]
+      : []);
+  },
+});
+
+export const previewLineupSource = query({
+  args: { ...lineupSourceArgs, sourceSlug: v.string() },
+  handler: async (ctx, { communitySlug, currentSlug, sourceSlug }) => {
+    const community = await requireLineupCommunity(ctx, communitySlug);
+    const validated = validateEventSlug(sourceSlug);
+    if (!validated.ok) return null;
+    const event = await getEventBySlug(ctx.db, validated.slug);
+    if (!event || event.communityProfileId !== community._id || !isLineupSource(event, currentSlug)) return null;
+    return getReusableLineup(ctx.db, event);
   },
 });

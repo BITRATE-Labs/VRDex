@@ -3323,7 +3323,7 @@ paths:
   /api/v0/world-displays/{display}/{file}:
     get:
       operationId: getWorldDisplayFile
-      summary: Read a world display directory, lineup or poster sheet
+      summary: Read a world display directory, lineup, current set or poster sheet
       tags:
         - Worlds
       security: &a11
@@ -3343,16 +3343,17 @@ paths:
           required: true
           schema:
             type: string
-            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$
+            pattern: ^(display\.json|lineup-(0[1-9]|1[0-6])\.json|(featured|gallery)-(0[1-9]|1[0-6])\.png)$|^observed-0[1-8]\.json$
       responses:
         "200":
-          description: Use display.json to find the current bank for each club. Revalidate on every read.
+          description: Use the directory bank for lineups and posters. Read observed-NN.json by slot and clear the current set on expiry.
           content:
             application/json:
               schema:
                 anyOf:
                   - $ref: "#/components/schemas/WorldDisplayDirectory"
                   - $ref: "#/components/schemas/WorldDisplayLineup"
+                  - $ref: "#/components/schemas/WorldDisplayObservation"
             image/png:
               schema: &a12
                 type: string
@@ -4927,6 +4928,77 @@ paths:
         "400": *a1
         "404": *a2
         "429": *a3
+  /api/v0/events/{slug}/sets:
+    get:
+      operationId: listPublicEventSets
+      tags:
+        - Events
+      summary: List timed sets and the observed public program
+      parameters:
+        - in: path
+          name: slug
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+            description: Public slug.
+          required: true
+          description: Public slug.
+      responses:
+        "200":
+          description: Confirmed timed sets for the event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicEventSets"
+        "400": *a1
+        "404": *a2
+        "429": *a3
+        "503":
+          description: Set data temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+  /api/v0/events/{slug}/sets/{setId}:
+    get:
+      operationId: getPublicEventSet
+      tags:
+        - Events
+      summary: Get a set with public recordings and tracklists
+      parameters:
+        - in: path
+          name: slug
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+            description: Public slug.
+          required: true
+          description: Public slug.
+        - in: path
+          name: setId
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          required: true
+      responses:
+        "200":
+          description: The requested set in this event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicEventSet"
+        "400": *a1
+        "404": *a2
+        "429": *a3
+        "503":
+          description: Set data temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /api/v0/events/{slug}:
     get:
       operationId: getPublicEventBySlug
@@ -7438,6 +7510,9 @@ components:
                   revision:
                     type: string
                     pattern: ^[0-9A-F]{24}$
+                  observed:
+                    type: boolean
+                    const: true
                 required:
                   - bank
                   - communitySlug
@@ -7618,6 +7693,68 @@ components:
       required:
         - displayLabel
         - position
+      additionalProperties: false
+    WorldDisplayObservation:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 1
+        display:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{0,47}$
+        code:
+          type: string
+          pattern: ^[A-Z0-9]{4,10}$
+        slot:
+          type: integer
+          minimum: 1
+          maximum: 8
+        communitySlug:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,128}$
+        current:
+          anyOf:
+            - type: object
+              properties:
+                eventId:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,128}$
+                setId:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,128}$
+                labels:
+                  minItems: 1
+                  maxItems: 8
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                    pattern: ^[^\p{Cc}]+$
+                observedAt:
+                  type: integer
+                  minimum: 946684800000
+                  maximum: 4102444799999
+                expiresAt:
+                  type: integer
+                  minimum: 946684800000
+                  maximum: 4102444799999
+              required:
+                - eventId
+                - setId
+                - labels
+                - observedAt
+                - expiresAt
+              additionalProperties: false
+            - type: "null"
+      required:
+        - version
+        - display
+        - code
+        - slot
+        - communitySlug
+        - current
       additionalProperties: false
     ApiMeResponse:
       type: object
@@ -11096,6 +11233,278 @@ components:
             - title
           additionalProperties: {}
       description: Compact public event card with a timed or date-only schedule.
+    PublicEventSets:
+      type: object
+      properties:
+        eventId:
+          $ref: "#/components/schemas/PublicEntityId"
+        slug:
+          type: string
+          minLength: 1
+        title:
+          type: string
+        sets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetSummary"
+        onAir:
+          $ref: "#/components/schemas/PublicSetObservation"
+      required:
+        - eventId
+        - slug
+        - title
+        - sets
+      additionalProperties: false
+      description: Confirmed timed lineup rows. The optional program observation expires even if the client cannot refresh.
+    PublicEntityId:
+      type: string
+      minLength: 1
+      maxLength: 128
+    PublicSetSummary:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        position:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        displayLabel:
+          type: string
+        roleLabel:
+          type: string
+        startAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        endAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        artists:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetArtist"
+        recordings:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/SetRecordingSummary"
+      required:
+        - id
+        - position
+        - displayLabel
+        - startAt
+        - artists
+        - recordings
+      additionalProperties: false
+    UnixMilliseconds:
+      type: integer
+      minimum: -9007199254740991
+      maximum: 9007199254740991
+    PublicSetArtist:
+      type: object
+      properties:
+        label:
+          type: string
+        profile:
+          type: object
+          properties:
+            id:
+              $ref: "#/components/schemas/PublicEntityId"
+            slug:
+              type: string
+              minLength: 1
+          required:
+            - id
+            - slug
+          additionalProperties: false
+      required:
+        - label
+      additionalProperties: false
+    SetRecordingSummary:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        artistId:
+          $ref: "#/components/schemas/PublicEntityId"
+        url:
+          type: string
+        entryCount:
+          type: integer
+          minimum: 0
+          maximum: 512
+      required:
+        - id
+        - artistId
+        - url
+        - entryCount
+      additionalProperties: false
+    PublicSetObservation:
+      type: object
+      properties:
+        setId:
+          $ref: "#/components/schemas/PublicEntityId"
+        observedAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        expiresAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        playbackLinks:
+          minItems: 1
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                minLength: 1
+              presentation:
+                type: string
+                enum:
+                  - open
+                  - copy
+              type:
+                type: string
+                enum:
+                  - event_page
+                  - watch
+                  - stream
+                  - vrcdn
+                  - discord
+                  - ticket
+                  - other
+              url:
+                type: string
+                format: uri
+            required:
+              - label
+              - presentation
+              - type
+              - url
+            additionalProperties: false
+      required:
+        - setId
+        - observedAt
+        - expiresAt
+        - playbackLinks
+      additionalProperties: false
+    PublicEventSet:
+      type: object
+      properties:
+        eventId:
+          $ref: "#/components/schemas/PublicEntityId"
+        slug:
+          type: string
+          minLength: 1
+        title:
+          type: string
+        set:
+          $ref: "#/components/schemas/PublicSetDetails"
+      required:
+        - eventId
+        - slug
+        - title
+        - set
+      additionalProperties: false
+      description: One confirmed timed set, with any public recordings and selected audible spans.
+    PublicSetDetails:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        position:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        displayLabel:
+          type: string
+        roleLabel:
+          type: string
+        startAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        endAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        artists:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetArtist"
+        recordings:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetRecording"
+      required:
+        - id
+        - position
+        - displayLabel
+        - startAt
+        - artists
+        - recordings
+      additionalProperties: false
+    PublicSetRecording:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        artistId:
+          $ref: "#/components/schemas/PublicEntityId"
+        url:
+          type: string
+        entryCount:
+          type: integer
+          minimum: 0
+          maximum: 512
+        timeline:
+          $ref: "#/components/schemas/SetTimeline"
+      required:
+        - id
+        - artistId
+        - url
+        - entryCount
+      additionalProperties: false
+    SetTimeline:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 1
+        sampleRate:
+          type: number
+          const: 48000
+        frames:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 4147200000
+        entries:
+          minItems: 1
+          maxItems: 512
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 160
+              start:
+                type: integer
+                minimum: 0
+                maximum: 4147200000
+              end:
+                type: integer
+                minimum: 0
+                maximum: 4147200000
+            required:
+              - label
+              - start
+              - end
+            additionalProperties: false
+      required:
+        - version
+        - sampleRate
+        - frames
+        - entries
+      additionalProperties: false
+      description: Selected public labels in audible [start, end) intervals at 48 kHz, relative to the shared recording. Entries can overlap or repeat.
     PublicEvent:
       anyOf:
         - type: object

@@ -40,3 +40,36 @@ export async function automaticProfileImage(db: DatabaseReader, profile: Doc<"pr
   }
   return undefined;
 }
+
+export async function automaticClubBannerSource(db: DatabaseReader, profile: Doc<"profiles">) {
+  if (profile.profileType !== "community" || profile.imageFallback?.disabled || profile.bannerImageUrl
+    || !isProfileFieldVisible(profile, "bannerImageUrl", "profile_page")) return undefined;
+  const groups = profileImageSources(profile, "profile_page").filter(source => source.kind === "vrchat_group");
+  const keys = new Set(groups.map(source => source.key));
+  if (profile.primaryGroupSelectionDisabled) return undefined;
+  const selectedKey = profile.primaryGroupReference?.key ?? profile.imageFallback?.vrchatGroupKey;
+  const key = selectedKey ?? (keys.size === 1 ? groups[0]?.key : undefined);
+  if (!key || !keys.has(key)) return undefined;
+  const cached = await db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", key)).unique();
+  if (cached?.status !== "resolved" || cached.groupMetadata?.visibility !== "public" || !cached.bannerSourceUrl
+    || cached.observedAt === undefined) return undefined;
+
+  // Deleting an owner upload leaves the placement active for restoration.
+  // A hidden upload is still an authored choice, even without a public URL.
+  const [placement, duplicate] = await db.query("profileAssetPlacements")
+    .withIndex("by_profileId_placement_state_position", q =>
+      q.eq("profileId", profile._id).eq("placement", "banner").eq("state", "active")).take(2);
+  if (duplicate) return undefined;
+  if (placement) {
+    const asset = await db.get(placement.assetId);
+    if (!asset || asset.profileId !== profile._id || asset.state !== "deleted" ||
+        asset.visibility !== "public" || asset.moderatorSuppressedAt !== undefined || asset.retiredAt !== undefined) return undefined;
+  }
+  return { key, source: { kind: cached.kind, artworkSourceUrl: cached.bannerSourceUrl, observedAt: cached.observedAt } };
+}
+
+export async function automaticClubBanner(db: DatabaseReader, profile: Doc<"profiles">): Promise<string | undefined> {
+  const selected = await automaticClubBannerSource(db, profile);
+  if (!selected) return undefined;
+  return `/api/profile-link-artwork/${encodeURIComponent(selected.key)}?v=${selected.source.observedAt}&profile=${encodeURIComponent(profile._id)}&size=banner`;
+}

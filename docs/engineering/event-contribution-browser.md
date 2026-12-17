@@ -135,8 +135,8 @@ flowchart LR
 
 ## Scheduling and Review
 
-An empty lineup offers `Slots` and `Minutes each`, initially 4 and 60. Only
-`Generate` creates the rows. The setup disappears while rows exist, including
+An empty lineup offers `Slots` and `Minutes each`, initially 4 and 60.
+`Generate` creates those evenly spaced rows. The setup disappears while rows exist, including
 partial saved or imported rows. `Add slot` inserts at a resolved boundary;
 positive whole-minute durations are limited to 1,440 and lineups to 80 rows.
 Unknown boundaries require the existing timing controls or an untimed addition.
@@ -154,6 +154,14 @@ the timed lineup together. Compact row times use the editing timezone and retain
 crossing dates, seconds and milliseconds where present. Repeated-hour ranges show
 the offset for each instant. Details and Review show the friendly zone label;
 ordinary rows do not repeat raw IANA identifiers.
+
+For a new or empty staff event, `Copy lineup` opens a list of recent and
+upcoming shows from that club. Choose a show to preview its billing at the
+new start time. Before a start is known, times appear as relative offsets.
+`Change` returns to the list. Cancel or Escape leaves the form untouched.
+`Use lineup` puts the rows in the editor for adjustment and review before the
+usual save. Shared sets keep the billed order and start with no selected feed.
+An existing lineup cannot be overwritten through this picker.
 
 `Reset lineup` requires confirmation and removes editable timed and untimed rows.
 Cancel keeps edits; confirmation keeps details, artwork, timezone and explicit end.

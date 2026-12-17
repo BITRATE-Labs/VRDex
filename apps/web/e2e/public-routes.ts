@@ -534,12 +534,11 @@ export async function expectVerifiedPersonProfilePage(page: Page) {
 export async function expectCommunityProfilePage(page: Page) {
   await expect(page.getByRole("heading", { name: "Afterglow Social" })).toBeVisible();
   const profileCard = page.getByRole("region", { name: "Afterglow Social" });
-  const ownershipAction = page.getByRole("complementary", { name: "Profile ownership" });
-  const claimLink = ownershipAction.getByRole("link", { name: "Claim profile" });
-  await expect(ownershipAction.getByText("Manage this community?", { exact: true })).toBeVisible();
+  await expect(profileCard.getByText("Community submitted", { exact: true })).toBeVisible();
+  await expect(profileCard.getByRole("button", { name: "Club options" })).toBeVisible();
+  const claimLink = profileCard.getByRole("link", { name: "Claim profile", includeHidden: true });
   await expect(claimLink).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
-  await expect(profileCard.getByRole("link", { name: "Claim profile" })).toHaveCount(0);
-  expect(await claimLink.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(claimLink).toBeHidden();
   await expect(page.getByRole("heading", { name: "Hosted events" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Afterglow Harbor Sessions" })).toBeVisible();
   await expect(page.getByText("A warm VRChat club night for music-first communities.", { exact: true })).toBeVisible();

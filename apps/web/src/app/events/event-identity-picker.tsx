@@ -223,7 +223,7 @@ export function EventIdentityPicker({
   return (
     <div
       ref={rootRef}
-      className="relative grid gap-2"
+      className="relative grid min-w-0 grid-cols-1 gap-2"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           setOpen(false);
@@ -235,9 +235,15 @@ export function EventIdentityPicker({
       }}
     >
       {selectedSlug ? (
-        <div className="flex min-h-14 items-center gap-3 rounded-md border border-border p-2">
+        <div className={cn(
+          "flex min-h-14 items-center gap-3 rounded-md border border-border p-2",
+          kind === "person" && "flex-wrap gap-x-[min(0.75rem,12px)]",
+        )}>
           <div
-            className="flex min-w-0 flex-1 items-center gap-3"
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-3",
+              kind === "person" && "basis-[min(7rem,100%)] flex-wrap gap-x-[min(0.75rem,12px)] [&>span:last-child]:basis-[min(4rem,100%)] [&>span:last-child]:grow [&_.truncate]:whitespace-normal [&_.truncate]:[overflow-wrap:anywhere]",
+            )}
             data-testid="selected-identity"
           >
             {selected ? (

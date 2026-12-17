@@ -456,3 +456,66 @@ it("does not expose old integration membership after the primary group changes",
   assert.equal(removed?.populationHistory?.[0]?.groupMemberGrowth, undefined);
   assert.equal((await s.read("first-group"))?.groupMembership, undefined);
 });
+
+it("membership growth uses the profile clock and a fresh count observation, even when unchanged", async () => {
+  const { t, now, firstId } = await setup();
+  const day = 86_400_000;
+  const lastCountAt = now - 3_600_000;
+  const visible = { audience: "public", staffRoleIds: null } as const;
+  const categories = { ...defaultClubVisibility(), group_size: visible, membership_movement: visible };
+  const visibilityId = await t.run(async ({ db }) => {
+    await db.insert("communityVrchatIntegrations", {
+      communityProfileId: firstId, vrchatGroupId: groupA,
+      groupVisibility: "public", joinPolicy: "free", state: "degraded",
+      killSwitchEnabled: false, requestsPerMinute: 10, leaseGeneration: 1,
+      publicMetrics: { currentPopulation: false, populationHistory: false,
+        groupMemberCount: true, groupMemberGrowth: true, eventRecaps: false },
+      consecutiveFailures: 1, createdAt: now - 60 * day, updatedAt: now,
+    });
+    for (const [observedAt, memberCount] of [
+      [now - 30 * day - 1, 10], [now - 30 * day, 20], [now - 2 * day, 22], [lastCountAt, 25],
+    ] as const) await db.insert("vrchatGroupMemberSnapshots", { vrchatGroupId: groupA, memberCount, observedAt });
+    await db.insert("vrchatGroupMemberMetadata", { vrchatGroupId: groupA, lastObservedAt: now, updatedAt: now });
+    return db.insert("communityDataVisibility", { communityProfileId: firstId, categories, updatedAt: now });
+  });
+  const membership = async (at: number) => (await t.query(api.profiles.getPublicBySlug, {
+    slug: "first-group", includeClubPage: true, now: at,
+  }))?.groupMembership;
+  const growth = async (at: number) => (await membership(at))?.recentGrowth;
+  assert.deepEqual(await growth(now), { value: 5, startAt: now - 30 * day, endAt: now, days: 30 });
+  assert.deepEqual(await growth(now + 1), { value: 3, startAt: now - 2 * day, endAt: now, days: 2 });
+  for (const at of [now - 1, now + 10 * 60_000 + 1]) assert.equal(await growth(at), undefined);
+  const stale = await membership(now + 45 * day);
+  assert.equal(stale?.recentGrowth, undefined);
+  assert.deepEqual(stale?.latest, { observedAt: lastCountAt, value: 25 });
+  await t.run(({ db }) => db.patch(visibilityId, {
+    categories: { ...categories, membership_movement: { audience: "owner", staffRoleIds: null } },
+  }));
+  assert.equal(await growth(now), undefined);
+});
+
+it("club recent events are public, ended, and newest first", async () => {
+  const { t, now, firstId, secondId } = await setup();
+  const hour = 3_600_000;
+  await t.run(async ({ db }) => {
+    for (const [slug, start, end, communityProfileId = firstId, publicationState = "published"] of [
+      ["older", -6, -5],
+      ["recent", -4, -3],
+      ["draft", -3, -2, firstId, "draft_private"],
+      ["other-club", -3, -2, secondId],
+      ["still-running", -1, 1],
+      ["next", 2, 3],
+    ] as const) {
+      const startAt = now + start * hour;
+      await db.insert("events", {
+        slug, title: slug, sortTitle: slug, communityProfileId, publicationState, updatedAt: now,
+        startAt, sortAt: startAt, endAt: now + end * hour,
+        sourceType: "manual", sourceLabel: "test", eventStatus: "scheduled",
+      });
+    }
+  });
+  const profile = await t.query(api.profiles.getPublicBySlug, { slug: "first-group", now, includeClubPage: true });
+  assert.ok(profile && "recentEvents" in profile);
+  assert.deepEqual(profile.recentEvents?.map(event => event.slug), ["recent", "older"]);
+  assert.deepEqual(profile.hostedEvents.map(event => event.slug), ["still-running", "next"]);
+});

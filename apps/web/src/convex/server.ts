@@ -40,6 +40,18 @@ const signedOutSeedAccess: SeedLookupViewerAccess = { allowed: false, source: "s
 
 type PublicProfileType = "person" | "community";
 
+// Vercel can serve the new app before Convex accepts the new optional fields.
+// Retry only a rejected projection flag, with the same public read and limits.
+async function readPublicProjection<T>(read: (extended: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await read(true);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("ArgumentValidationError") ||
+        !/extra field .?(?:includeClubPage|includeRecentSets|includeDiscoveryCredits)\b/i.test(error.message)) throw error;
+    return read(false);
+  }
+}
+
 // Keep the fixed 2026 public event fixtures independent of the test runner clock.
 const fixtureYearReferenceAt = Date.UTC(2026, 0, 2, 12);
 
@@ -48,7 +60,7 @@ const fixtureYearReferenceAt = Date.UTC(2026, 0, 2, 12);
 export async function fetchPublicProfileBySlug(
   slug: string,
   profileType?: PublicProfileType,
-  options: { includeLiveState?: boolean } = {},
+  options: { includeLiveState?: boolean; includeProfileSections?: boolean } = {},
 ) {
   const fixtureProfile =
     profileType === undefined
@@ -71,12 +83,13 @@ export async function fetchPublicProfileBySlug(
 
   try {
     const yearReferenceAt = Date.now();
-    const profile = await fetchQuery(api.profiles.getPublicBySlug, {
+    const profile = await readPublicProjection(extended => fetchQuery(api.profiles.getPublicBySlug, {
       slug,
       ...(profileType === undefined ? {} : { profileType }),
       now: yearReferenceAt,
       includeShareCard: true,
-    });
+      ...(extended && options.includeProfileSections ? { includeClubPage: true, includeRecentSets: true } : {}),
+    }));
 
     const { publicProfile, shareCard } = profile === null
       ? { publicProfile: null, shareCard: null }
@@ -479,7 +492,7 @@ async function fetchPublicEntityBySlugUncached(
   | { kind: "live"; entity: PublicEntity | null }
 > {
   const [profileResult, worldResult] = await Promise.all([
-    fetchPublicProfileBySlug(slug),
+    fetchPublicProfileBySlug(slug, undefined, { includeProfileSections: true }),
     fetchPublicWorldBySlug(slug),
   ]);
 
@@ -603,7 +616,9 @@ export async function fetchDiscovery() {
 
   try {
     const data = await fetchQuery(api.search.listDiscovery, { now });
-    const eventSchedule = await fetchQuery(api.events.listPublicUpcoming, { now, limit: 12 })
+    const eventSchedule = await readPublicProjection(extended => fetchQuery(api.events.listPublicUpcoming, {
+      now, limit: 12, ...(extended ? { includeDiscoveryCredits: true as const } : {}),
+    }))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`Server-side Convex event schedule fetch failed: ${message}`);

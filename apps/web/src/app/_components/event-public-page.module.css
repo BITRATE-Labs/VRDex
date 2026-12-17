@@ -73,6 +73,28 @@
   }
 }
 
+@container (width < 15rem) {
+  .recordings a > svg:first-child {
+    display: none;
+  }
+
+  .recordings a {
+    column-gap: 6px;
+    padding-inline-end: 0;
+  }
+}
+
+@container (width >= 34rem) {
+  .recordings {
+    /* Align the recording with the artist, leaving the time column clear. */
+    margin-inline-start: 12rem;
+  }
+
+  .lineup:has(.portrait) .recordings {
+    margin-inline-start: calc(13rem + 44px);
+  }
+}
+
 .lineupEntry {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -138,11 +160,22 @@
   font-weight: 600;
 }
 
-.lineup li[aria-current="time"] {
+/* Client-side profile links can scroll to the row without setting :target. */
+.lineup [data-lineup-row] {
+  scroll-margin-block-start: 8rem;
+}
+
+.lineup [data-lineup-row]:target {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 6px;
+  border-radius: var(--radius-control);
+}
+
+.lineup li[aria-current] {
   position: relative;
 }
 
-.lineup li[aria-current="time"]::before {
+.lineup li[aria-current]::before {
   content: "";
   position: absolute;
   inset-block: 0.75rem;

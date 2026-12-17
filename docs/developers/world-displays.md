@@ -55,15 +55,36 @@ support GET and HEAD and count toward [public read limits](./api-rate-limits.md)
 | --- | --- |
 | `display.json` | Version 1 directory of channels with current material. |
 | `lineup-NN.json` | One club's public events and sets for native UI. |
+| `observed-NN.json` | Direct current set for one lineup channel. NN is its slot (01 through 08). |
 | `featured-NN.png` | One selected organizer poster, up to 1536 pixels on the longer side. |
 | `gallery-NN.png` | A sheet of up to 12 prints within 2048 by 2048 pixels. |
 | `pages/display.json`, `pages/lineup-NN.json` | Directory and schedules approved for mirroring. |
 | `pages/featured-NN.png`, `pages/gallery-NN.png` | Only the poster layouts approved for mirroring. |
 
-Preconfigure 01 through 16 for each file type. Channel slot *s* owns bank
+Preconfigure 01 through 16 for lineups and images. Channel slot *s* owns bank
 *2s − 1* and *2s*. For example, slot 1 can use 01 or 02. Choose a URL by the
 bank in the directory. Never use an old bank as a substitute. Multiple edits may
 reuse a URL, so check the revision even if the bank stays the same.
+
+### Showing the current DJ
+
+For an eligible event, read `observed-01.json` through `observed-08.json` on the
+direct origin only when `groups[i].lineup.observed` is true. Use the permanent
+slot number. This capability follows lineup permission, persists between acts
+and stays off the Pages mirror. Reads never start or probe streams.
+
+Match `version: 1`, `display`, `code`, `slot` and `communitySlug` before reading
+`current`. Match its [eventId and setId](./public-api.md#dj-sets-and-recordings)
+to the selection. Keep shared `labels` in order as plain text. The response
+allows 8 KiB and eight labels of up to 128 UTF-16 units each.
+
+Require `observedAt <= now < expiresAt` in UTC milliseconds. The older program
+or output sample expires within 15 seconds, sooner if the lease or event ends.
+Set a timer even for manual refresh. Clear on expiry, failure, mismatch, null
+or withdrawal (404). Ignore late replies after switching. Keep the schedule
+separate.
+
+### Directory and lineup
 
 A directory contains `version`, `display` and up to eight `groups`. Each group has
 a public `code`, the club’s `name` (up to 48 UTF-16 units), a permanent `slot`, artwork `revision`, `featured`, `gallery`

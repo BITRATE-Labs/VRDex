@@ -18,6 +18,7 @@ export async function readDisplay(request: Request, context: DisplayRequest, mir
   const client = convexHttpClient();
   return serveDisplay(request, display, mirror ? ["pages", file] : [file], {
     pendingDirectories, mirrorDigests, recentPngs,
+    observed: args => client.query(api.worldDisplays.publicObservation, args),
     slots: args => client.query(api.worldDisplays.publicSlots, args),
     channel: args => client.query(api.worldDisplays.publicChannel, args),
     read: async ({ eventId, artworkId }) => {

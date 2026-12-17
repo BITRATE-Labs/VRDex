@@ -68,6 +68,20 @@ function fixtureClient() {
   let event = JSON.parse(localStorage.getItem(storageKey) ?? JSON.stringify(fixtureEvent)) as EditableEvent;
   const publicEvent = JSON.parse(localStorage.getItem("event-lineup-fixture-public") ?? "null") as PublicEvent | null;
   const listeners = new Set<() => void>();
+  const connectionListeners = new Set<(state: { isWebSocketConnected: boolean }) => void>();
+  let isWebSocketConnected = true;
+  let observation: FunctionReturnType<typeof api.eventSets.publicOnAir> | "error" = null;
+  window.addEventListener("event-lineup-fixture-signal", raw => {
+    const update = (raw as CustomEvent<{ connected?: boolean; observation?: typeof observation }>).detail;
+    if (update.connected !== undefined) {
+      isWebSocketConnected = update.connected;
+      connectionListeners.forEach(listener => listener({ isWebSocketConnected }));
+    }
+    if (update.observation !== undefined) {
+      observation = update.observation;
+      listeners.forEach(listener => listener());
+    }
+  });
   window.addEventListener("event-lineup-fixture-refresh", () => {
     event = JSON.parse(localStorage.getItem(storageKey)!) as EditableEvent;
     listeners.forEach(listener => listener());
@@ -83,6 +97,11 @@ function fixtureClient() {
   const viewer = { user: { defaultEventTimezone: "UTC" } };
   const mediaStatus = { outputConfigurationLocked: localStorage.getItem("fixture-output-locked") === "true", program: null, outputs: [], sessions: [], queuedCommandCount: 0 };
   const read = (name: string, args: Record<string, unknown>) => {
+    if (name === "eventSets:forLineup") return [];
+    if (name === "eventSets:publicOnAir") {
+      if (observation === "error") throw new Error("Fixture observation unavailable");
+      return observation;
+    }
     if (name === "events:getHostAccess") return localStorage.getItem("fixture-host-access") !== "denied";
     if (name === "accounts:viewer") return viewer;
     if (name === "events:listVrcdnOutputAccounts") return accountsPending ? undefined : outputAccounts;
@@ -93,6 +112,18 @@ function fixtureClient() {
     }
     if (name === "profiles:getPublicBySlug") return { slug: args.slug, displayName: "Afterglow", avatarImageUrl: "/seed/fixture-avatar-velvet-circuit.svg", mediaKit: { primaryLogo: { imageUrl: "/seed/fixture-avatar-velvet-circuit.svg" } } };
     if (name === "worlds:getPublicBySlug") return event.worlds.find(world => world.slug === args.slug) ?? null;
+    if (name === "events:listLineupSources" || name === "events:previewLineupSource") {
+      const sources = JSON.parse(localStorage.getItem("fixture-lineup-sources") ?? "[]") as Array<
+        FunctionReturnType<typeof api.events.listLineupSources>[number] & {
+          rows: FunctionReturnType<typeof api.events.previewLineupSource>;
+        }
+      >;
+      if (args.communitySlug !== event.communitySlug || localStorage.getItem("fixture-lineup-revoked")) throw new Error("Edit access ended.");
+      const available = sources.filter(source => source.slug !== args.currentSlug);
+      return name === "events:listLineupSources"
+        ? available.map(({ slug, title, eventDate }) => ({ slug, title, eventDate }))
+        : available.find(source => source.slug === args.sourceSlug)?.rows ?? null;
+    }
     if (name === "events:getEditableBySlug") return event;
     if (name === "events:getPublicBySlug") return publicEvent ?? event;
     if (name === "events:getPersonBroadcastInputChoices") return typeof args.personSlug === "string" ? broadcastChoices[args.personSlug] ?? empty : empty;
@@ -105,6 +136,11 @@ function fixtureClient() {
   return {
     setAuth(_fetch: unknown, onChange: (authenticated: boolean) => void) { onChange(true); },
     clearAuth() {},
+    connectionState: () => ({ isWebSocketConnected }),
+    subscribeToConnectionState(listener: (state: { isWebSocketConnected: boolean }) => void) {
+      connectionListeners.add(listener);
+      return () => connectionListeners.delete(listener);
+    },
     async query(query: FunctionReference<"query">, args: Record<string, unknown>) { return read(getFunctionName(query), args); },
     watchQuery(query: FunctionReference<"query">, args: Record<string, unknown>) {
       return { localQueryResult: () => read(getFunctionName(query), args),

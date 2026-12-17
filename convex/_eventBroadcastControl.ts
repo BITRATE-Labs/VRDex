@@ -68,6 +68,7 @@ export async function availableSource(
   db: DatabaseReader,
   session: Pick<Session, "eventId" | "programId">,
   target: ControlTarget,
+  purpose: "playback" | "public_credit" = "playback",
 ) {
   if (target.kind === "slate") return true;
   if (
@@ -92,6 +93,9 @@ export async function availableSource(
     const slot = await db.get(source.eventSlotId);
     if (!slot || slot.eventId !== session.eventId) return false;
   }
+  // Legacy inputs can play while refreshConfiguration repairs their projection.
+  // A URL match alone does not establish which performer should get credit.
+  if (purpose === "public_credit" && source.profileProjection && !source.sourceProfileId) return false;
   return eventMediaSourceProjectionAvailable(db, source);
 }
 

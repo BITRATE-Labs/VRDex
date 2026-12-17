@@ -231,7 +231,7 @@ export function ProfileVrcdnStreams({
   const hasLinks = links.length > 0 || discordHandles.length > 0;
   const hasWatchSurface = streams.length > 0;
   const compactPhoneTransitions = Boolean(streamsSectionId) && hasLinks && hasWatchSurface;
-  const linkCardClassName = cn(profileLinkCardClassName, "focus-visible:ring-accent-strong", linksHeadingId && "max-sm:min-h-[4.25rem] max-sm:py-2");
+  const linkCardClassName = cn(profileLinkCardClassName, !compactLinks && styles.linkCard, "focus-visible:ring-accent-strong", linksHeadingId && "max-sm:min-h-[4.25rem] max-sm:py-2");
 
   return (
     <div className={cn(
@@ -239,7 +239,7 @@ export function ProfileVrcdnStreams({
       hasWatchSurface && "lg:grid-cols-[minmax(0,1fr)_24rem]",
       linksColumnContent && "lg:grid-rows-[min-content_1fr]",
     )}>
-      <div>
+      <div className="min-w-0">
         {hasLinks ? (
           <section
             aria-label={compactLinks ? "Links" : undefined}

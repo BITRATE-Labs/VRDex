@@ -2,34 +2,41 @@ import type { PublicVerifiedConnection } from "@vrdex/api-contracts";
 import { mergeVerifiedVrchatLinks, isVerifiedVrchatLink } from "@/lib/profile-link-verification";
 import Link from "next/link";
 import { ArrowDown, ChevronRight, ExternalLink } from "lucide-react";
+import { ItemGroup } from "@bitrate-labs/design-system/ui/item-group";
+import { inlineActionClassName } from "@/components/ui/action-card";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import { profileLinkHasCustomLabel,profileLinkPresentation,type ProfileLinkDestinationMetadata } from "../../../../../convex/_profileLinkPresentation";
 import { parseProfileLinkDestination } from "../../../../../convex/_profileLinkDestination";
 import { normalizeVrchatTargetId } from "../../../../../convex/_vrchatIdentity";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 
+import type { RecentClubSlot } from "../../../../../convex/_eventPublic";
+import { LineupBilling } from "./lineup-billing";
 import { authoredEventSchedule } from "../../../../../convex/_eventRuntime";
 import { EventPreviewCard, EventScheduleNowLabel, type PublicEventPreview } from "./event-public-page";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
-import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
+import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-event-times";
 import { PublicMediaAssetCard } from "./public-media-asset-card";
 import { EntityImage } from "@/components/ui/entity-image";
+import { CommunityProfileActions } from "./community-profile-actions";
 import { ProfileAvatarImage } from "./profile-avatar-image";
 import { HomeLiveNow } from "./home-live-now";
 import { ProfileVrcdnStreams } from "./profile-vrcdn-streams";
 import streamStyles from "./profile-vrcdn-streams.module.css";
 import { ProfilePrivateRecord } from "./profile-private-record";
-import { ProfileSectionNavigation } from "./profile-section-navigation";
+import { ProfileSectionNavigation, RecentClubEventsSection } from "./profile-section-navigation";
+import { ProfileRecentSets, type ProfileSet } from "./profile-recent-sets";
 import { PublicGroupMembershipChart, type GroupMembership } from "./public-group-membership-chart";
-import { CommunityPopulationHistory } from "./public-group-population-chart";
-import { CommunityActivityDetails, CommunityActivitySection, CommunityActivitySummary } from "./community-activity-layout";
+import { FreshClubPopulation } from "./fresh-club-population";
 import type { PopulationSeries } from "@/lib/public-group-statistics";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, Eyebrow, SectionHeading, SectionTitle } from "@/components/ui/card";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
+import { searchProfileNote } from "@/lib/public-search";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { avatarFrameStyle, defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
 import { cn } from "@/lib/cn";
+import { formatCalendarDate } from "@/lib/calendar/zoned-date-time";
 import { publicEventPath } from "@/lib/event-path";
 import { uniqueProfileIdentityItems } from "@/lib/profile-identity-items";
 import { PROFILE_SUGGESTION_LABEL, PROFILE_SUGGESTION_QUERY } from "@/lib/auth-copy";
@@ -176,11 +183,14 @@ type PublicProfileBase = {
 
 type PublicPersonProfile = PublicProfileBase & {
   profileType: "person";
+  recentSets?: ProfileSet[];
   person: {
     pronouns?: string;
     roleTags: string[];
   };
 };
+
+type RecentClubPreview = Omit<PublicEventPreview, "nextSlots"> & { nextSlots?: RecentClubSlot[] };
 
 type PublicCommunityProfile = PublicProfileBase & {
   profileType: "community";
@@ -188,7 +198,8 @@ type PublicCommunityProfile = PublicProfileBase & {
     subtype?: string;
     categoryTags: string[];
   };
-  groupMembership?: GroupMembership;
+  recentEvents?: RecentClubPreview[];
+  groupMembership?: GroupMembership & { recentGrowth?: { value: number; startAt: number; endAt: number; days: number } };
   telemetry?: {
     publicationPolicy?: "automatic_aggregate" | "managed_categories";
     populationSeries?: PopulationSeries;
@@ -207,6 +218,7 @@ type PublicCommunityProfile = PublicProfileBase & {
     eventRecaps?: Array<{
       event?: { slug: string; title: string };
       startAt: number;
+      currentPopulation?: number;
       peakConcurrency: number;
       playerHours: number;
       durationMinutes: number;
@@ -276,41 +288,139 @@ function roleLabel(role: WorldCreatorRole): string {
     .join(" ");
 }
 
-function CommunityActivity({ profile }: { profile: PublicCommunityProfile }) {
-  const { telemetry, groupMembership } = profile;
-  const showCount = profile.appearance?.showMemberCount !== false;
-  const showHistory = profile.appearance?.showMemberHistory !== false;
-  if (telemetry?.populationSeries) return <CommunityPopulationHistory
-    key={profile.slug}
-    slug={profile.slug}
-    initialActivity={{ telemetry, groupMembership, showCount, showHistory }}
-    now={telemetry.populationSeries.endAt}
-  />;
-  const memberCount = showCount ? groupMembership?.latest ?? telemetry?.groupMemberCount : undefined;
-  const automatic = telemetry?.publicationPolicy === "automatic_aggregate";
-  const membershipHistory = showHistory && groupMembership ? <div className="mt-6"><PublicGroupMembershipChart membership={groupMembership} /></div> : null;
-  const instanceHistory = automatic ? undefined : telemetry?.instanceHistory;
-  const eventRecaps = automatic ? undefined : telemetry?.eventRecaps;
-  const history = telemetry?.populationHistory ?? [];
-  const historyMax = Math.max(1, ...history.map((point) => point.peakConcurrency));
-  const hasPopulation = telemetry?.currentPopulation || history.length > 0;
-  if (!hasPopulation && !memberCount && !telemetry?.groupMemberGrowth && !membershipHistory && !instanceHistory?.length && !eventRecaps?.length) return null;
-  return (
-    <CommunityActivitySection freshness={hasPopulation ? telemetry?.freshness : undefined}>
-      <CommunityActivitySummary currentPopulation={telemetry?.currentPopulation} memberCount={memberCount} memberGrowth={telemetry?.groupMemberGrowth} />
-      {membershipHistory}
-      {history.length > 0 ? <div className="mt-6" aria-label="Hourly peak population history. Missing buckets are blank." role="img">
-        <div className="flex h-32 items-end gap-1 border-b border-border" aria-hidden="true">
-          {history.map((point) => {
-            const missing = point.currentPopulation === undefined || point.coverageRatio <= 0;
-            return <span className={cn("min-w-1 flex-1", missing ? "bg-transparent" : "bg-accent", !missing && (point.coverageRatio < 0.5 ? "opacity-30" : "opacity-85"))} key={point.startAt} style={{ height: missing ? 0 : `${Math.max(3, (point.peakConcurrency / historyMax) * 100)}%` }} />;
-          })}
-        </div>
-        <p className="mt-2 text-xs text-muted">Hourly peak population · gaps remain unfilled</p>
-      </div> : null}
-      <CommunityActivityDetails instanceHistory={instanceHistory} eventRecaps={eventRecaps} />
-    </CommunityActivitySection>
+function RecentClubEvent({
+  event, peak, yearReferenceAt,
+}: {
+  event: RecentClubPreview;
+  peak?: number;
+  yearReferenceAt?: number;
+}) {
+  const path = publicEventPath(event);
+  const artwork = safeImageUrl(event.thumbnailImageUrl) ?? safeImageUrl(event.posterImageUrl);
+  // Recent events have no "now" cutoff. Their preview holds the first published slots.
+  const slots = event.nextSlots ?? [];
+  const rowClassName = cn(
+    "flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-control pt-3 @xs:px-2",
+    slots.length > 0 ? "pb-1" : "pb-3",
   );
+  const action = cn(inlineActionClassName, "inline-flex min-h-[44px] min-w-[44px] max-w-full items-center rounded-control font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-accent");
+  const content = (
+    <>
+      <div className="grid min-w-0 flex-[1_1_9rem] items-center gap-x-4 gap-y-1 @2xl:grid-cols-[12rem_minmax(0,1fr)_auto]">
+        <strong className={cn("wrap-anywhere font-semibold leading-snug @xs:text-lg", path && "underline decoration-accent/50 underline-offset-4 group-hover:decoration-current")}>{event.title}</strong>
+        {event.scheduleKind === "date_only" && event.eventDate ? (
+          <time className="text-sm text-muted @2xl:-order-1" dateTime={event.eventDate}>{formatCalendarDate(event.eventDate)}</time>
+        ) : (
+          <ViewerLocalEventDateTime className="text-sm text-muted tabular-nums @2xl:-order-1"
+            timestamp={event.startAt} yearReferenceAt={yearReferenceAt} />
+        )}
+        {peak === undefined ? null : <span className="text-sm text-muted"><strong className="text-foreground tabular-nums">{peak.toLocaleString("en-US")}</strong> peak online</span>}
+      </div>
+      {artwork ? (
+        <EntityImage alt="" label={event.title} src={artwork} sizes="64px" imageClassName="object-contain"
+          className="-order-1 size-[64px] shrink-0 rounded-control @xs:order-none @2xl:size-[48px]" />
+      ) : null}
+      {path ? <ChevronRight className="hidden size-4 shrink-0 text-muted group-hover:text-foreground @xs:block" aria-hidden="true" /> : null}
+    </>
+  );
+
+  return (
+    <div role="listitem" className="min-w-0">
+      {path ? (
+        <Link className={cn(rowClassName, "group hover:bg-surface-elevated focus-visible:bg-surface-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent")} href={path} data-recent-event="event">
+          {content}
+        </Link>
+      ) : <div className={rowClassName}>{content}</div>}
+      {slots.length > 0 ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 pb-2 text-sm @xs:px-2 @2xl:ml-[13rem]">
+          {path && event.slotCount > slots.length ? (
+            <Link href={`${path}#event-lineup`} className={action} data-recent-event="lineup"
+              aria-label={`Full lineup for ${event.title}`}>
+              Full lineup
+            </Link>
+          ) : <span className="text-muted">Lineup</span>}
+          <ul className="flex min-w-0 flex-wrap items-center gap-x-4">
+            {slots.map(({ performer, performers, displayLabel, startAt }, index) => {
+              const creditKey = `${event.slug ?? event.title}:${index}`;
+              const label = performer && /^Session \d+$/.test(displayLabel) ? performer.displayName : displayLabel;
+              return (
+                <li key={`${startAt}-${index}`} className="min-w-0 wrap-anywhere font-medium">
+                  {performers?.length ? (
+                    <LineupBilling
+                      label={displayLabel}
+                      people={performers}
+                      attachPunctuation
+                      renderPerson={(person, punctuation) => person.personSlug ? (
+                        <Link className={action} href={`/${person.personSlug}`} aria-label={person.label}
+                          data-recent-event={`${creditKey}:${performers.indexOf(person)}`}>
+                          {person.label}{punctuation}
+                        </Link>
+                      ) : person.label + punctuation}
+                    />
+                  ) : performer ? (
+                    <Link className={action} href={`/${performer.slug}`} data-recent-event={creditKey}>
+                      {label}
+                    </Link>
+                  ) : label}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CommunityActivity({ profile, yearReferenceAt }: { profile: PublicCommunityProfile; yearReferenceAt?: number }) {
+  const { telemetry, groupMembership } = profile;
+  const memberCount = profile.appearance?.showMemberCount === false ? undefined : groupMembership?.latest ?? telemetry?.groupMemberCount;
+  const growth = memberCount && groupMembership?.recentGrowth;
+  const population = telemetry?.freshness === "current" ? telemetry.currentPopulation : undefined;
+  const showMembershipHistory = profile.appearance?.showMemberHistory !== false && groupMembership;
+  const recaps = new Map<string, number>();
+  if (telemetry?.publicationPolicy !== "automatic_aggregate") {
+    for (const recap of telemetry?.eventRecaps ?? []) {
+      // Only an in-window reading sets currentPopulation. Coverage measures interpolated time.
+      if (recap.event && recap.currentPopulation !== undefined) recaps.set(recap.event.slug, recap.peakConcurrency);
+    }
+  }
+
+  return <>
+    {(population && population.value > 0) || memberCount || showMembershipHistory ? (
+      <section aria-label="Group activity" className="grid gap-2 border-t border-border py-5">
+        {population && population.value > 0 ? <FreshClubPopulation population={population} /> : null}
+        {memberCount ? (
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
+            <span><strong className="text-foreground">{memberCount.value.toLocaleString("en-US")}</strong> members</span>
+            {growth ? (
+              <span>
+                <strong className="text-foreground">{new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" }).format(growth.value)}</strong>
+                {` (${growth.days} ${growth.days === 1 ? "day" : "days"})`}
+              </span>
+            ) : null}
+          </p>
+        ) : null}
+        {showMembershipHistory ? (
+          <details className="text-sm">
+            <summary className="w-fit cursor-pointer py-2 font-medium">Total group membership</summary>
+            <PublicGroupMembershipChart membership={showMembershipHistory} showHeading={false} />
+          </details>
+        ) : null}
+      </section>
+    ) : null}
+    {profile.recentEvents?.length ? (
+      <RecentClubEventsSection>
+        <SectionTitle id="recent-club-events">Recent events</SectionTitle>
+        <ItemGroup className="@container mt-2 gap-0 divide-y divide-border" data-brand="vrdex" data-variant="ruled">
+          {profile.recentEvents.map(event => (
+            <RecentClubEvent key={event.slug ?? event.title} event={event} yearReferenceAt={yearReferenceAt}
+              peak={event.slug ? recaps.get(event.slug) : undefined} />
+          ))}
+        </ItemGroup>
+      </RecentClubEventsSection>
+    ) : null}
+  </>;
 }
 
 export function ProfileBackendNotice({ kind }: { kind: "missing-url" | "error" }) {
@@ -353,6 +463,7 @@ export function ProfilePublicPage({
   const isPerson = profile.profileType === "person";
   const bannerStyle = safeImageBackground(profile.bannerImageUrl);
   const avatarImageUrl = safeImageUrl(profile.avatarImageUrl);
+  const showUnframedClubImage = !isPerson && !embedded && !!avatarImageUrl;
   const mediaKit = profile.mediaKit ?? {
     additionalLogos: [],
     logos: [],
@@ -361,8 +472,15 @@ export function ProfilePublicPage({
     compactDisplay: "profile_image" as const,
   };
   const avatarAppearance = mediaKit.avatarAppearance ?? defaultAvatarAppearance;
-  const avatarStyle: CSSProperties = avatarFrameStyle(undefined, avatarAppearance);
+  const hasDefaultAvatarFrame = Object.entries(defaultAvatarAppearance).every(
+    ([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value,
+  );
+  const avatarStyle: CSSProperties = avatarFrameStyle(undefined,
+    showUnframedClubImage && hasDefaultAvatarFrame ? { ...avatarAppearance, borderEnabled: false } : avatarAppearance,
+  );
   const eventPreviews = isPerson ? profile.upcomingEvents : profile.hostedEvents;
+  const recentEventsOnly = !isPerson && !embedded && eventPreviews.length === 0 && Boolean(profile.recentEvents?.length);
+  const recentSets = isPerson && !embedded ? profile.recentSets ?? [] : [];
   const scheduleNow = embedded ? undefined : yearReferenceAt;
   const eventSchedules = new Map(eventPreviews.map((event) => {
     if (scheduleNow === undefined) return [event, undefined] as const;
@@ -376,9 +494,12 @@ export function ProfilePublicPage({
       nextTransition: authored.nextTransition ?? (hasTimedStart && startAt > scheduleNow ? startAt : Infinity),
     }] as const;
   }));
-  const eventSectionLabel = [...eventSchedules.values()].some((schedule) => schedule?.started) ? "Events" : "Upcoming events";
+  const eventSectionLabel = recentSets.length && !eventPreviews.length ? "Recent sets"
+    : recentSets.length || [...eventSchedules.values()].some((schedule) => schedule?.started) ? "Events" : "Upcoming events";
   const nextEventTransition = Math.min(...[...eventSchedules.values()].map((schedule) => schedule?.nextTransition ?? Infinity));
   const canClaim = profile.trustLabel === "community_submitted" || profile.trustLabel === "unclaimed";
+  const showCommunityActions = !isPerson && !embedded;
+  const clubSource = showCommunityActions ? searchProfileNote(profile.trustLabel) : undefined;
   // Owner-authored personalization wins when present; the factual/community
   // bio remains the fallback instead of rendering two competing About blocks.
   // An unclaimed record has no owner yet, so its longer community narrative is
@@ -457,7 +578,7 @@ export function ProfilePublicPage({
   const sectionOrder = normalizeProfileSectionOrder(profile.appearance?.sectionOrder);
   const secondaryOrder = sectionOrder.filter((section) => section === "events" || section === "media_kit" || section === "worlds");
   const hasDefaultAppearance = mediaKit.compactDisplay === "profile_image"
-    && Object.entries(defaultAvatarAppearance).every(([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value)
+    && hasDefaultAvatarFrame
     && sectionOrder.every((section, index) => section === defaultProfileSectionOrder[index]);
   const hasSparseIdentity = !embedded && canClaim && hasDefaultAppearance
     && !avatarImageUrl && !bannerStyle && !mediaKit.profileImage && !mediaKit.banner
@@ -465,7 +586,7 @@ export function ProfilePublicPage({
     && aliases.length === 0 && focusItems.length === 0 && metadata.length === 0 && profile.genres.length === 0
     && !profile.verifiedConnections?.length
     && !hasMediaKit && !mediaKit.featuredAsset && mediaKit.assets.length === 0 && galleryAssets.length === 0
-    && eventPreviews.length === 0 && profile.worldCredits.length === 0;
+    && eventPreviews.length === 0 && recentSets.length === 0 && profile.worldCredits.length === 0;
   const groupDestination = creatorLinks.length === 1 ? parseProfileLinkDestination(creatorLinks[0].link) : null;
   const hasPrimaryGroupLink = groupDestination?.kind === "vrchat_group";
   const useCompactCommunity = !isPerson && hasSparseIdentity && !profile.telemetry && !profile.groupMembership
@@ -474,7 +595,11 @@ export function ProfilePublicPage({
   const isRichPublicCommunity = !isPerson && !embedded && !useCompactIdentity;
   const hasSingleCommunityEvent = isRichPublicCommunity && eventPreviews.length === 1;
   const hasCommunityEvents = isRichPublicCommunity && eventPreviews.length > 0;
-  const featuredEvent = hasCommunityEvents ? eventPreviews.find((event) => publicEventPath(event)) : undefined;
+  const featuredEvent = hasCommunityEvents
+    ? eventPreviews.find(event => publicEventPath(event) && eventSchedules.get(event)?.scheduledNow)
+      ?? eventPreviews.find(event => publicEventPath(event) && !eventSchedules.get(event)?.started)
+      ?? eventPreviews.find(event => publicEventPath(event))
+    : undefined;
   const featuredEventPath = featuredEvent ? publicEventPath(featuredEvent) : undefined;
   const communityGroupLinks = featuredEventPath ? creatorLinks.flatMap(({ link, href }) => {
     const destination = parseProfileLinkDestination(link);
@@ -503,7 +628,7 @@ export function ProfilePublicPage({
   const visitorDestinations = {
     links: { id: "profile-links", label: "Links", available: creatorLinks.length > 0 || discordHandles.length > 0 },
     streams: { id: "profile-streams", label: "VRCDN", available: vrcdnStreams.length > 0 },
-    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 },
+    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 || recentSets.length > 0 },
     media_kit: { id: "profile-media-kit", label: "Media kit", available: hasMediaKit },
     worlds: { id: "profile-worlds", label: "Worlds", available: profile.worldCredits.length > 0 },
   };
@@ -530,7 +655,7 @@ export function ProfilePublicPage({
   const quietContributionStyle = "!text-muted underline decoration-border-strong underline-offset-4 hover:decoration-current";
   const ownershipActionClassName = cn("shrink-0 whitespace-nowrap max-sm:min-h-11", useCompactCommunity && quietContributionStyle);
   const secondarySections: Partial<Record<ProfilePublicSectionKey, ReactNode>> = {
-    events: eventPreviews.length > 0 || !isPerson ? (
+    events: visitorDestinations.events.available || (!isPerson && !recentEventsOnly) ? (
       <section className={cn(
         "border-t border-border",
         useCompactCommunity ? "pb-4 pt-5 lg:pt-3" : "py-8",
@@ -555,7 +680,7 @@ export function ProfilePublicPage({
                 Hosted events
               </SectionTitle>
             )}
-          {!isPerson ? (
+          {!isPerson && embedded ? (
             <Link
               className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "min-h-11 shrink-0 whitespace-nowrap", quietContributionStyle)}
               href={`/events/new?community=${encodeURIComponent(profile.slug)}`}
@@ -575,7 +700,13 @@ export function ProfilePublicPage({
               <EventPreviewCard event={event} key={`${event.slug ?? event.title}-${event.startAt}`} variant={isRichPublicCommunity ? "community" : undefined} scheduledNow={eventSchedules.get(event)?.scheduledNow} yearReferenceAt={yearReferenceAt} />
             ))}
           </div>
-        ) : <p className="mt-2 text-sm font-medium text-foreground">No events</p>}
+        ) : !isPerson ? <p className="mt-2 text-sm font-medium text-foreground">No events</p> : null}
+        {recentSets.length > 0 ? (
+          <>
+            {eventPreviews.length > 0 ? <h3 className="mt-6 text-lg font-semibold">Recent sets</h3> : null}
+            <ProfileRecentSets sets={recentSets} artist={profile.displayName} yearReferenceAt={yearReferenceAt} />
+          </>
+        ) : null}
       </section>
     ) : null,
     media_kit: hasMediaKit ? (
@@ -702,7 +833,7 @@ export function ProfilePublicPage({
         >
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 font-medium text-white/85">
-              <span>Hosted event</span>
+              <span>{eventSchedules.get(featuredEvent)?.started ? "Hosted event" : "Next event"}</span>
               {eventSchedules.get(featuredEvent)?.scheduledNow ? <EventScheduleNowLabel onArtwork /> : null}
             </span>
             <span className="block wrap-anywhere text-base leading-5 font-bold group-hover:underline">{featuredEvent.title}</span>
@@ -716,6 +847,19 @@ export function ProfilePublicPage({
           </span>
           <ChevronRight aria-hidden="true" className="size-4 text-white/90" />
         </Link>
+      ) : null}
+      {featuredEvent?.nextSlots?.length && featuredEvent.scheduleKind !== "date_only" ? (
+        <details className="w-full max-w-lg px-3 text-sm text-white">
+          <summary className="w-fit cursor-pointer py-2 font-medium">Lineup preview</summary>
+          <ul className="grid gap-1 pb-2">
+            {featuredEvent.nextSlots.map((slot, index) => (
+              <li className="flex flex-wrap gap-x-2" key={index}>
+                <ViewerLocalEventTime timestamp={slot.startAt} />
+                <span>{slot.performer?.displayName ?? slot.displayLabel}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {featuredGroupLink ? (
         <a
@@ -743,7 +887,7 @@ export function ProfilePublicPage({
     </div>
   ) : null;
   const stackOwnershipPrompt = !embedded && isPerson && !useCompactIdentity;
-  const profileOwnership = canClaim ? (
+  const profileOwnership = canClaim && !showCommunityActions ? (
     <aside
       aria-label="Profile ownership"
       className={useCompactIdentity
@@ -791,19 +935,34 @@ export function ProfilePublicPage({
           <section
             aria-labelledby={`profile-title-${profile.slug}`}
             className={useCompactIdentity
-              ? cn(useCompactCommunity && creatorLinks.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center")
+              ? cn(
+                  showCommunityActions && "relative",
+                  useCompactCommunity && creatorLinks.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center lg:pe-14",
+                )
               : cn(
-                "overflow-hidden rounded-card border border-border bg-media shadow-panel",
+                "rounded-card border border-border bg-media shadow-panel",
+                showCommunityActions ? "relative" : "overflow-hidden",
                 isRichPublicPerson && "max-sm:[html[data-theme=light]_&]:shadow-sm",
               )}
           >
+            {!isPerson && bannerStyle ? (
+              <div aria-hidden="true" className={cn("aspect-[5.5] border-b border-border bg-cover bg-center", showCommunityActions && "rounded-t-[inherit]")} style={bannerStyle} />
+            ) : null}
+            {showCommunityActions ? <CommunityProfileActions slug={profile.slug} canClaim={canClaim} /> : null}
             <div
-              className={useCompactIdentity
-                ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
-                : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6"}
-              style={bannerStyle}
+              className={cn(
+                useCompactIdentity
+                  ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
+                  : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6",
+                isRichPublicCommunity && "max-sm:@container/club-identity max-sm:p-[16px]",
+                showCommunityActions && !bannerStyle && (useCompactCommunity && creatorLinks.length > 0
+                  ? "max-lg:pe-16" : "pe-16"),
+                showCommunityActions && !useCompactIdentity && "rounded-b-[inherit]",
+                showCommunityActions && !useCompactIdentity && !bannerStyle && "rounded-t-[inherit]",
+              )}
+              style={isPerson ? bannerStyle : undefined}
             >
-              {bannerStyle ? <span aria-hidden="true" className="absolute inset-0 bg-black/60" /> : null}
+              {isPerson && bannerStyle ? <span aria-hidden="true" className="absolute inset-0 bg-black/60" /> : null}
               <div
                 className={cn(
                   "relative grid gap-7",
@@ -816,6 +975,7 @@ export function ProfilePublicPage({
                   useCompactIdentity ? "items-center gap-3 sm:gap-4" : "flex-col gap-6 sm:flex-row sm:items-center",
                   useCompactCommunity && "max-sm:@container/compact-community max-sm:flex-wrap max-sm:gap-[12px]",
                   useSideBySideMobileIdentity && "max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-0",
+                  isRichPublicCommunity && "@max-[14rem]/club-identity:flex @max-[14rem]/club-identity:gap-[12px]",
                 )}>
                   <div className={cn(
                     "relative w-fit shrink-0",
@@ -826,9 +986,11 @@ export function ProfilePublicPage({
                         "relative flex items-center justify-center overflow-hidden font-semibold",
                         useCompactIdentity
                           ? "size-14 rounded-control border border-border-strong bg-surface-elevated text-xl text-foreground sm:size-16"
-                          : "size-24 bg-white/20 text-3xl shadow-panel",
+                          : "size-24 text-3xl",
+                        !useCompactIdentity && !showUnframedClubImage && "bg-white/20 shadow-panel",
                         useCompactCommunity && "max-sm:size-[56px] max-sm:text-[min(1.25rem,24px)]",
                         useSideBySideMobileIdentity && "max-sm:size-14 max-sm:text-xl",
+                        isRichPublicCommunity && "@max-[14rem]/club-identity:size-[56px] @max-[14rem]/club-identity:text-[24px]",
                       )}
                       style={useCompactIdentity ? undefined : avatarStyle}
                     >
@@ -853,13 +1015,17 @@ export function ProfilePublicPage({
                           "break-words font-semibold",
                           useCompactIdentity ? "text-3xl leading-tight sm:text-4xl" : "text-4xl leading-none sm:text-5xl",
                           (useCompactCommunity || useSideBySideMobileIdentity) && "max-sm:text-2xl max-sm:leading-tight",
+                          isRichPublicCommunity && "@max-[14rem]/club-identity:text-xl",
                         )}
                         id={`profile-title-${profile.slug}`}
                       >
                         {profile.displayName}
                       </h1>
-                      {canClaim && moveOwnershipBelowContent ? (
-                        <p className={cn("mt-1 text-sm font-semibold", useCompactCommunity ? "text-foreground" : "text-white/75")}>Unclaimed</p>
+                      {clubSource ? (
+                        <p className={cn("mt-1 text-sm", useCompactCommunity ? "text-muted" : "text-white/75")}>{clubSource}</p>
+                      ) : null}
+                      {isPerson && canClaim && moveOwnershipBelowContent ? (
+                        <p className="mt-1 text-sm font-semibold text-white/75">Unclaimed</p>
                       ) : null}
                     </div>
                     <div className={useSideBySideMobileIdentity ? "max-sm:col-span-2" : undefined}>
@@ -932,7 +1098,7 @@ export function ProfilePublicPage({
         {profile.profileType === "person" && <HomeLiveNow key={profile.slug} performerSlug={profile.slug} />}
         {!useCompactCommunity ? profileLinks : null}
 
-        {!isPerson ? <CommunityActivity profile={profile} /> : null}
+        {!isPerson && !embedded ? <CommunityActivity profile={profile} yearReferenceAt={yearReferenceAt} /> : null}
 
         {secondaryOrder.map((section) => {
           const content = section === linksColumnSection ? null : secondarySections[section];
