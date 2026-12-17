@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { convexTest } from "convex-test";
-import { getFunctionName } from "convex/server";
+import { getFunctionName, type FunctionReturnType } from "convex/server";
 import { verifyVrchatProofViaAdapter } from "../../convex/profileClaims";
 
 import { api, internal } from "../../convex/_generated/api";
@@ -20,6 +20,20 @@ const modules = {
 const schema = (
   schemaModule as unknown as { default?: typeof schemaModule }
 ).default ?? schemaModule;
+
+function assertClaimantProof(
+  context: FunctionReturnType<typeof api.profileClaims.getClaimJourneyContext>,
+  result: FunctionReturnType<typeof internal.profileClaims.recordVrchatProofVerification>,
+  targetExternalId: string,
+) {
+  assert.equal(context?.verified, false);
+  const proof = context?.lastVerifiedProof;
+  assert.equal(proof?.targetExternalId, targetExternalId);
+  assert.equal(proof?.targetType, "vrchat_user");
+  assert.equal(proof?.analyticsJourneyId, "11111111-1111-4111-8111-111111111111");
+  assert.equal(result.completedTarget?.targetExternalId, targetExternalId);
+  assert.equal(result.completedTarget?.at, proof?.at);
+}
 
 describe("profile claim lifecycle", () => {
   it("exposes a completed proof target only to its claimant", async () => {
@@ -49,12 +63,7 @@ describe("profile claim lifecycle", () => {
       attemptId: seeded, evidenceSource: "vrchat_api", evidenceSummary: "Synthetic settlement.",
     });
     const context = await claimant.query(api.profileClaims.getClaimJourneyContext, { profileSlug: "completed-target" });
-    assert.equal(context?.verified, false);
-    assert.equal(context?.lastVerifiedProof?.targetExternalId, targetExternalId);
-    assert.equal(context?.lastVerifiedProof?.targetType, "vrchat_user");
-    assert.equal(context?.lastVerifiedProof?.analyticsJourneyId, "11111111-1111-4111-8111-111111111111");
-    assert.equal(result.completedTarget?.targetExternalId, targetExternalId);
-    assert.equal(result.completedTarget?.at, context?.lastVerifiedProof?.at);
+    assertClaimantProof(context, result, targetExternalId);
     const replay = await claimant.action(api.profileClaims.verifyVrchatProofViaAdapter, { attemptId: seeded });
     assert.ok("completedTarget" in replay);
     assert.deepEqual(replay.completedTarget, result.completedTarget);

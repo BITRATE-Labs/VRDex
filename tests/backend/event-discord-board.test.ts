@@ -1,24 +1,21 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, it, type TestContext } from "node:test";
+import { it, type TestContext } from "node:test";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
+import {
+  type ConnectorTest, DAY, GUILD, HOUR, LIVE, installDiscordConnectorEnvironment, seedDiscordAuthority, staff,
+} from "./_discordConnectorFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/eventSync.ts": () => import("../../convex/eventSync"),
   "../../convex/eventSyncKinds/discordBoard.ts": () => import("../../convex/eventSyncKinds/discordBoard"),
 };
-const MINUTE = 60_000; const HOUR = 60 * MINUTE; const DAY = 24 * HOUR;
-const GUILD = "876543210987654321"; const CHANNEL = "123456789012345678"; const LIVE = "111111111111111111";
-const ISSUER = "https://test.clerk.accounts.dev";
-// The connector's authority user, granted manage_integrations as community staff.
-const staff = { subject: "staff", issuer: ISSUER, tokenIdentifier: `${ISSUER}|staff` };
-const ENV = { VRDEX_EVENT_CONNECTORS_ENABLED: "true", VRDEX_CONNECTOR_DISCORD_BOARD_ENABLED: "true", DISCORD_BOT_TOKEN: "test-bot-token", SITE_URL: "https://vrdex.test", CLERK_JWT_ISSUER_DOMAIN: ISSUER };
-beforeEach((test) => { test.mock.timers.enable({ apis: ["setTimeout"] }); Object.assign(process.env, ENV); });
-afterEach(() => { for (const key of Object.keys(ENV)) delete process.env[key]; });
+const MINUTE = 60_000;
+const CHANNEL = "123456789012345678";
+installDiscordConnectorEnvironment({ VRDEX_CONNECTOR_DISCORD_BOARD_ENABLED: "true" });
 
 type Call = { method: string; path: string; body?: { embeds: Array<{ title: string; description?: string }>; allowed_mentions: unknown } };
 function fakeDiscord(test: TestContext, respond: (call: Call) => Response | undefined = () => undefined) {
@@ -35,16 +32,13 @@ function fakeDiscord(test: TestContext, respond: (call: Call) => Response | unde
 }
 const said = (calls: Call[]) => calls.map((call) => `${call.method} ${call.path}`);
 
-const communityBase = { slug: "afterglow-social", displayName: "Afterglow Social", sortName: "afterglow social", profileType: "community", community: { categoryTags: [] }, aliases: [], tags: [], claimState: "unclaimed", creationSource: "self", publicationState: "published", publicSurfacingState: "public", updatedAt: 1 } satisfies Omit<Doc<"profiles">, "_id" | "_creationTime">;
 const eventBase = (now: number) => ({ title: "Afterglow Harbor Sessions", sortTitle: "afterglow harbor sessions", startAt: now + 2 * DAY, endAt: now + 2 * DAY + 3 * HOUR, eventStatus: "scheduled", publicationState: "published", sourceType: "community", sourceLabel: "Fixture", updatedAt: 1 } as const);
 type Seed = Partial<Doc<"events">> & { link?: string };
 
-async function seed(t: ReturnType<typeof convexTest>, events: Seed[], connector: Partial<Doc<"eventConnectors">> = {}) {
+async function seed(t: ConnectorTest, events: Seed[], connector: Partial<Doc<"eventConnectors">> = {}) {
   const now = Date.now();
   return t.run(async (ctx) => {
-    const userId = await ctx.db.insert("users", { clerkUserId: staff.subject });
-    const communityProfileId = await ctx.db.insert("profiles", communityBase);
-    await ctx.db.insert("communityAuthorities", { communityProfileId, subjectTokenIdentifier: staff.tokenIdentifier, subject: staff, capabilities: ["manage_integrations"], state: "active", grantedAt: now, updatedAt: now });
+    const { userId, communityProfileId } = await seedDiscordAuthority(ctx.db, now);
     const connectorId = await ctx.db.insert("eventConnectors", { communityProfileId, kind: "discord_board", direction: "export", mode: "hold", authorityUserId: userId, target: { guildId: GUILD, channelId: CHANNEL }, state: "active", createdAt: now, updatedAt: now, ...connector });
     const eventIds: Id<"events">[] = [];
     for (const [index, { link, ...event }] of events.entries()) {
@@ -56,18 +50,18 @@ async function seed(t: ReturnType<typeof convexTest>, events: Seed[], connector:
     return { now, userId, communityProfileId, connectorId, eventIds };
   });
 }
-async function runJob(t: ReturnType<typeof convexTest>, job: { connectorId: Id<"eventConnectors">; eventId?: Id<"events">; kind: Doc<"eventSyncJobs">["kind"] }) {
+async function runJob(t: ConnectorTest, job: { connectorId: Id<"eventConnectors">; eventId?: Id<"events">; kind: Doc<"eventSyncJobs">["kind"] }) {
   const jobId = await t.run((ctx) => ctx.db.insert("eventSyncJobs", { ...job, payload: null, dueAt: 0, attempts: 0, state: "pending", createdAt: 0, updatedAt: 0 }));
   await t.action(internal.eventSync.runJob, { jobId });
   return t.run((ctx) => ctx.db.get(jobId));
 }
-async function drain(t: ReturnType<typeof convexTest>) {
+async function drain(t: ConnectorTest) {
   const pending = await t.run((ctx) => ctx.db.query("eventSyncJobs").withIndex("by_state_dueAt", (q) => q.eq("state", "pending")).collect());
   for (const job of pending) await t.action(internal.eventSync.runJob, { jobId: job._id });
 }
-const linkFor = (t: ReturnType<typeof convexTest>, connectorId: Id<"eventConnectors">, eventId: Id<"events">) =>
+const linkFor = (t: ConnectorTest, connectorId: Id<"eventConnectors">, eventId: Id<"events">) =>
   t.run(async (ctx) => (await ctx.db.query("eventSyncLinks").withIndex("by_eventId", (q) => q.eq("eventId", eventId)).collect()).find((link) => link.connectorId === connectorId) ?? null);
-const upsert = (t: ReturnType<typeof convexTest>, s: { connectorId: Id<"eventConnectors">; eventIds: Id<"events">[] }, index = 0) =>
+const upsert = (t: ConnectorTest, s: { connectorId: Id<"eventConnectors">; eventIds: Id<"events">[] }, index = 0) =>
   runJob(t, { connectorId: s.connectorId, eventId: s.eventIds[index], kind: "export_upsert" });
 
 it("posts a new message when the event has no link", async (test) => {
@@ -285,7 +279,7 @@ it("the daily cron enqueues one refresh per active export board", async () => {
 });
 
 // The seeded staff authority, signed in, optionally with a Discord proof for GUILD.
-async function staffer(t: ReturnType<typeof convexTest>, proved: boolean) {
+async function staffer(t: ConnectorTest, proved: boolean) {
   const s = await seed(t, []);
   if (proved) await t.run((ctx) => ctx.db.insert("externalControlProofs", { userId: s.userId, assetType: "discord_guild", assetExternalId: GUILD, controlLevel: "manager", state: "active", evidenceSource: "discord_oauth", verifiedAt: s.now, revalidateAfter: s.now + DAY, createdAt: s.now, updatedAt: s.now }));
   return { s, as: t.withIdentity({ ...staff, email: "staff@example.test", emailVerified: true }) };

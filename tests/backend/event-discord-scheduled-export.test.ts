@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { ConnectorTest } from "./_discordConnectorFixture";
 import {
   type Call,
   DAY,
@@ -23,6 +24,7 @@ import {
   said,
   schema,
   seed,
+  seedJob,
   upsert,
   weekly,
 } from "./_discordScheduledEventFixture";
@@ -124,11 +126,20 @@ it("never adopts a series, a finished event, an invalid item, another night, or 
 });
 
 // The handler as the runner calls it, for a job that claimed before a reconcile wrote the link.
-const exportWith = async (t: ReturnType<typeof convexTest>, s: { connectorId: Id<"eventConnectors">; eventIds: Id<"events">[] }, index = 0) => {
+const exportWith = async (t: ConnectorTest, s: { connectorId: Id<"eventConnectors">; eventIds: Id<"events">[] }, index = 0) => {
   const { discordScheduledEventsHandler } = await import("../../convex/eventSyncKinds/discordScheduledEvents");
-  const [connector, event] = await t.run(async (ctx) => [await ctx.db.get(s.connectorId), await ctx.db.get(s.eventIds[index])] as const);
-  const ctx = { runQuery: (ref: never, args: never) => t.query(ref, args), runMutation: (ref: never, args: never) => t.mutation(ref, args) };
-  return discordScheduledEventsHandler.exportUpsert!(ctx as never, connector!, event!, null, null as never);
+  const eventId = s.eventIds[index];
+  const jobId = await seedJob(t, { connectorId: s.connectorId, eventId, kind: "export_upsert" }, "running");
+  const [connector, event, job] = await t.run(async (ctx) => [
+    await ctx.db.get(s.connectorId),
+    await ctx.db.get(eventId),
+    await ctx.db.get(jobId),
+  ] as const);
+  assert.ok(connector && event && job);
+  // The claim predates the link. Use the action context so the handler can read the newer state.
+  return t.action((ctx) =>
+    discordScheduledEventsHandler.exportUpsert!(ctx, connector, event, null, job, "claimed-fields-hash")
+  );
 };
 
 it("patches a link a reconcile wrote after the claim instead of creating a duplicate", async (test) => {

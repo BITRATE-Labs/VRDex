@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 
 import { convexTest } from "convex-test";
+import type { FunctionReturnType } from "convex/server";
 
 import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
@@ -17,6 +18,16 @@ const modules = {
   "../../convex/vrclinkingCredentials.ts": () => import("../../convex/vrclinkingCredentials"),
 };
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
+
+type ClaimJourney = FunctionReturnType<typeof api.profileClaims.getClaimJourneyContext>;
+
+function assertExclusiveClaim(winner: ClaimJourney, other: ClaimJourney) {
+  assert.equal(winner?.ownership, "viewer");
+  assert.ok(winner?.lastVerifiedProof);
+  assert.equal(other?.ownership, "other");
+  assert.equal(other?.pendingProof, null);
+  assert.equal(other?.lastVerifiedProof, null);
+}
 
 // Application handlers and persistence are real; Clerk identities and collector
 // verdicts are isolated fixtures. This does not attest a live VRChat bio read.
@@ -140,11 +151,7 @@ it("isolates two claimants and grants a competing VRChat proof to exactly one us
   });
   const finalA = await asA.query(api.profileClaims.getClaimJourneyContext, journeyArgs);
   const finalB = await asB.query(api.profileClaims.getClaimJourneyContext, journeyArgs);
-  assert.equal(finalA?.ownership, "viewer");
-  assert.ok(finalA?.lastVerifiedProof);
-  assert.equal(finalB?.ownership, "other");
-  assert.equal(finalB?.pendingProof, null);
-  assert.equal(finalB?.lastVerifiedProof, null);
+  assertExclusiveClaim(finalA, finalB);
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 

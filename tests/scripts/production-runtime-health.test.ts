@@ -309,33 +309,26 @@ test("hosted auth E2E is wired to Clerk testing tokens rather than skipped", asy
   );
 });
 
-test("deployed auth checks separate recurring staging from manual production", async () => {
-  const deployedHealthSource = await readFile(
-    ".github/workflows/deployed-health.yml",
-    "utf8",
-  );
-  const workflow = parseYaml(deployedHealthSource) as {
-    on?: {
-      workflow_dispatch?: {
-        inputs?: Record<string, { default?: boolean; type?: string }>;
-      };
+type AuthWorkflow = {
+  on?: {
+    workflow_dispatch?: {
+      inputs?: Record<string, { default?: boolean; type?: string }>;
     };
-    jobs?: Record<
-      string,
-      {
-        if?: string;
-        steps?: Array<{
-          env?: Record<string, string>;
-          name?: string;
-          run?: string;
-        }>;
-      }
-    >;
   };
-  const webPackage = JSON.parse(
-    await readFile("apps/web/package.json", "utf8"),
-  ) as { scripts?: Record<string, string> };
+  jobs?: Record<
+    string,
+    {
+      if?: string;
+      steps?: Array<{
+        env?: Record<string, string>;
+        name?: string;
+        run?: string;
+      }>;
+    }
+  >;
+};
 
+function assertManualProductionDispatch(workflow: AuthWorkflow) {
   assert.deepEqual(
     workflow.on?.workflow_dispatch?.inputs?.production_auth,
     {
@@ -346,7 +339,9 @@ test("deployed auth checks separate recurring staging from manual production", a
       type: "boolean",
     },
   );
+}
 
+function assertRecurringStagingAuth(workflow: AuthWorkflow) {
   const hostedDataFlow = workflow.jobs?.["hosted-data-flow"];
   assert.ok(hostedDataFlow);
   assert.doesNotMatch(hostedDataFlow.if ?? "", /event_name == 'push'/);
@@ -356,23 +351,9 @@ test("deployed auth checks separate recurring staging from manual production", a
   );
   assert.ok(stagingStep);
   assert.equal(stagingStep.run, "pnpm test:e2e:hosted:auth-session");
+}
 
-  const stagingDeploySource = await readFile(
-    ".github/workflows/staging-deploy.yml",
-    "utf8",
-  );
-  const stagingDeploy = parseYaml(stagingDeploySource) as {
-    jobs?: Record<
-      string,
-      {
-        steps?: Array<{
-          env?: Record<string, string>;
-          name?: string;
-          run?: string;
-        }>;
-      }
-    >;
-  };
+function assertStagingAuthOrder(stagingDeploy: AuthWorkflow) {
   const stagingDeploySteps = stagingDeploy.jobs?.["deploy-staging"]?.steps ?? [];
   const deployIndex = stagingDeploySteps.findIndex(
     (step) => step.name === "Deploy Vercel staging",
@@ -394,7 +375,9 @@ test("deployed auth checks separate recurring staging from manual production", a
     stagingDeploySteps[postDeployAuthIndex]?.env?.PLAYWRIGHT_BASE_URL,
     "${{ steps.gate.outputs.hosted_base_url }}",
   );
+}
 
+function assertProductionAuthGates(workflow: AuthWorkflow) {
   const productionConfigurationGate = workflow.jobs?.["production-smoke"]?.steps?.find(
     (step) => step.name === "Check production smoke configuration",
   );
@@ -424,7 +407,12 @@ test("deployed auth checks separate recurring staging from manual production", a
     productionGate.run ?? "",
     /production_auth was requested but VRDEX_PRODUCTION_SMOKE_BASE_URL/,
   );
+}
 
+function assertOneShotAuthCommands(
+  workflow: AuthWorkflow,
+  webPackage: { scripts?: Record<string, string> },
+) {
   const productionRun = workflow.jobs?.["production-smoke"]?.steps?.find(
     (step) => step.name === "Run production authenticated account smoke",
   );
@@ -440,15 +428,9 @@ test("deployed auth checks separate recurring staging from manual production", a
     webPackage.scripts?.["test:e2e:hosted:auth-smoke"] ?? "",
     /node scripts\/run-production-auth-smoke\.mjs/,
   );
+}
 
-  const productionAuthConfig = await readFile(
-    "apps/web/playwright.production-auth.config.mjs",
-    "utf8",
-  );
-  const productionAuthRunner = await readFile(
-    "apps/web/scripts/run-production-auth-smoke.mjs",
-    "utf8",
-  );
+function assertOneShotAuthPrivacy(productionAuthConfig: string, productionAuthRunner: string) {
   assert.match(
     productionAuthConfig,
     /testMatch: "production-auth\.smoke\.spec\.ts"/,
@@ -471,6 +453,40 @@ test("deployed auth checks separate recurring staging from manual production", a
     assert.match(productionAuthRunner, new RegExp(`"${classification}"`));
   }
   assert.doesNotMatch(productionAuthRunner, /console\.(log|error|warn)/);
+}
+
+test("deployed auth checks separate recurring staging from manual production", async () => {
+  const deployedHealthSource = await readFile(
+    ".github/workflows/deployed-health.yml",
+    "utf8",
+  );
+  const workflow = parseYaml(deployedHealthSource) as AuthWorkflow;
+  const webPackage = JSON.parse(
+    await readFile("apps/web/package.json", "utf8"),
+  ) as { scripts?: Record<string, string> };
+
+  assertManualProductionDispatch(workflow);
+  assertRecurringStagingAuth(workflow);
+
+  const stagingDeploySource = await readFile(
+    ".github/workflows/staging-deploy.yml",
+    "utf8",
+  );
+  const stagingDeploy = parseYaml(stagingDeploySource) as AuthWorkflow;
+  assertStagingAuthOrder(stagingDeploy);
+
+  assertProductionAuthGates(workflow);
+  assertOneShotAuthCommands(workflow, webPackage);
+
+  const productionAuthConfig = await readFile(
+    "apps/web/playwright.production-auth.config.mjs",
+    "utf8",
+  );
+  const productionAuthRunner = await readFile(
+    "apps/web/scripts/run-production-auth-smoke.mjs",
+    "utf8",
+  );
+  assertOneShotAuthPrivacy(productionAuthConfig, productionAuthRunner);
 });
 
 test("production auth runner emits only a fixed missing-state classification", () => {

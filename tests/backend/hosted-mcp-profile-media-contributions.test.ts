@@ -706,13 +706,14 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("persists deterministic open, daily, profile, and cooldown limit refusals", async () => {
-    for (const scenario of [
-      "user_open",
-      "profile_open",
-      "user_daily",
-      "profile_daily",
-      "cooldown",
-    ] as const) {
+    const scenarios = [
+      { scenario: "user_open", count: 3, useOtherActor: false, status: "submitted", expected: "MCP_MEDIA_OPEN_USER_LIMIT" },
+      { scenario: "profile_open", count: 2, useOtherActor: true, status: "submitted", expected: "MCP_MEDIA_OPEN_PROFILE_LIMIT" },
+      { scenario: "user_daily", count: 6, useOtherActor: false, status: "rejected", expected: "MCP_MEDIA_USER_DAILY_LIMIT" },
+      { scenario: "profile_daily", count: 20, useOtherActor: true, status: "rejected", expected: "MCP_MEDIA_PROFILE_DAILY_LIMIT" },
+      { scenario: "cooldown", count: 1, useOtherActor: false, status: "rejected", expected: "MCP_MEDIA_COOLDOWN" },
+    ] as const;
+    for (const { scenario, count, useOtherActor, status, expected } of scenarios) {
       const seeded = await seed();
       await seeded.t.run(async (ctx) => {
         const now = Date.now();
@@ -721,19 +722,8 @@ describe("hosted MCP profile media contributions", () => {
           email: "other@example.test",
           emailVerificationTime: now,
         });
-        const count = scenario === "user_open"
-          ? 3
-          : scenario === "profile_open"
-            ? 2
-            : scenario === "user_daily"
-              ? 6
-              : scenario === "profile_daily"
-                ? 20
-                : 1;
         for (let index = 0; index < count; index += 1) {
-          const useOtherActor = scenario === "profile_open" || scenario === "profile_daily";
           const submitterUserId = useOtherActor ? otherUserId : seeded.actorUserId;
-          const status = scenario.endsWith("open") ? "submitted" as const : "rejected" as const;
           const createdAt = scenario === "cooldown"
             ? now - 1_000
             : now - 60_000 - index;
@@ -762,13 +752,6 @@ describe("hosted MCP profile media contributions", () => {
         internal.profileMediaSubmissions.prepareMcpMediaSubmission,
         input(seeded.actorUserId),
       );
-      const expected = {
-        user_open: "MCP_MEDIA_OPEN_USER_LIMIT",
-        profile_open: "MCP_MEDIA_OPEN_PROFILE_LIMIT",
-        user_daily: "MCP_MEDIA_USER_DAILY_LIMIT",
-        profile_daily: "MCP_MEDIA_PROFILE_DAILY_LIMIT",
-        cooldown: "MCP_MEDIA_COOLDOWN",
-      }[scenario];
       assert.deepEqual(result, { status: "failed", errorCode: expected }, scenario);
       const refusals = await seeded.t.run((ctx) =>
         ctx.db.query("mcpProfileMediaSubmissionRefusalReceipts").collect(),
