@@ -4,7 +4,6 @@
 !pnpm-workspace.yaml
 # pnpm verifies workspace patches even during filtered installs.
 !patches/*.patch
-!apps/*/package.json
 !packages/*/package.json
 !apps/discord-gateway/**
 **/node_modules
