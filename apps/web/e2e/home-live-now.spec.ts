@@ -26,6 +26,36 @@ test("Live now starts no media before Play, retains one player while browsing @f
   await expect(page).toHaveURL(/home-live-now$/);
   expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true);
   expect(requests).toBe(1);
+
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const player = page.getByRole("region", { name: "Event playback" });
+  const performer = player.getByRole("combobox", { name: "Performer", exact: true });
+  await expect(performer).toHaveValue("current");
+  await expect(performer.locator("option:checked")).toHaveText("Aurora");
+  await expect.poll(() => performer.evaluate((field: HTMLSelectElement) => {
+    const style = getComputedStyle(field);
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = style.font;
+    const label = context.measureText(field.selectedOptions[0].text).width;
+    // Leave room for the native arrow after padding and the selected label.
+    return field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - label;
+  })).toBeGreaterThanOrEqual(24);
+  expect((await performer.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(player).toBeInViewport({ ratio: 1 });
+  for (const label of ["Full screen", "Close event playback"]) {
+    const button = player.getByRole("button", { name: label, exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.boundingBox()).toMatchObject({ width: 44, height: 44 });
+  }
+  await performer.selectOption("current");
+  const follow = player.getByRole("button", { name: "Return to live", exact: true });
+  await expect(follow).toBeInViewport({ ratio: 1 });
+  expect((await follow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await follow.click();
+  await expect(player.getByText("Following lineup", { exact: true })).toBeVisible();
+  expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true);
+  expect(requests).toBe(1);
   await page.getByRole("button", { name: "Close event playback", exact: true }).click();
   await expect(video).toHaveCount(0);
 });

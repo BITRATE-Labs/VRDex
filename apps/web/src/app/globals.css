@@ -1553,6 +1553,65 @@ body > .ph-no-capture {
   }
 }
 
+/* Keep icon targets independent of enlarged labels in the compact lineup. */
+.event-retained-player[data-presentation="compact"]:not(:fullscreen):has(.event-retained-lineup) {
+  & button:has(> svg:only-child) {
+    width: var(--bl-target-touch);
+    height: var(--bl-target-touch);
+  }
+
+  & button > svg:only-child {
+    max-width: 60%;
+    max-height: 60%;
+  }
+
+  & input[type="range"] {
+    height: var(--bl-target-touch);
+  }
+
+  & :has(> input[type="range"]) {
+    column-gap: min(var(--bl-spacing), 4px);
+  }
+
+  /* Fit the extra action on short screens without shrinking the picture or text. */
+  @media (max-height: 540px) {
+    & [role="group"],
+    & .event-retained-return,
+    & .event-retained-lineup {
+      padding-block: min(var(--bl-spacing), 4px);
+    }
+
+    & .event-retained-lineup {
+      row-gap: 0;
+    }
+  }
+}
+
+.event-retained-lineup {
+  --lineup-target: min(var(--bl-control-md), var(--bl-target-touch));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: min(var(--bl-spacing), 4px) min(var(--bl-control-gap), 8px);
+  padding: min(var(--bl-control-gap), 8px) min(var(--bl-field-padding-x), 12px);
+}
+
+.event-retained-lineup select {
+  /* Keep a readable name and the native arrow together before wrapping actions. */
+  flex: 1 1 6em;
+  min-width: 0;
+  min-height: var(--lineup-target);
+  padding-inline: min(var(--bl-control-gap), 8px);
+}
+
+.event-retained-lineup button {
+  min-height: var(--lineup-target);
+}
+
+@media (any-pointer: coarse) {
+  .event-retained-lineup { --lineup-target: var(--bl-target-touch); }
+}
+
 /* The retained media never changes DOM parent when its route presentation changes. */
 .event-retained-player:fullscreen {
   display: flex;
