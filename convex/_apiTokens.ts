@@ -1,6 +1,16 @@
 import { v } from "convex/values";
 
+import { apiRouteClasses, type ApiRouteClass, type ApiScope } from "../packages/api-contracts/src/auth";
+import { timingSafeEqualString } from "../packages/api-contracts/src/tokens";
 import type { Id } from "./_generated/dataModel";
+
+export type { ApiRouteClass, ApiScope };
+export { timingSafeEqualString };
+export {
+  normalizeApiTokenExpiry,
+  normalizeApiTokenLabel,
+  normalizeApiTokenScopes,
+} from "../packages/api-contracts/src/tokens";
 
 export const apiTokenHashVersion = "sha256-pepper-v1";
 
@@ -66,58 +76,7 @@ export const apiStatusCodeClassValidator = v.union(
   v.literal("5xx"),
 );
 
-export type ApiScope =
-  | "public:read"
-  | "profile:read"
-  | "profile:write"
-  | "community:read"
-  | "community:write"
-  | "profile:contribute"
-  | "events:read"
-  | "events:write"
-  | "events:contribute"
-  | "assets:read"
-  | "assets:write"
-  | "assets:contribute"
-  | "assets:review:read"
-  | "assets:review:write"
-  | "assets:publish"
-  | "developer:read"
-  | "developer:write"
-  | "mcp:read"
-  | "mcp:write"
-  | "time:parse";
-
-export type ApiRouteClass =
-  | "anonymous_public_read"
-  | "profile_asset_file"
-  | "authenticated_public_read"
-  | "developer_credential_management"
-  | "oauth_authorize"
-  | "oauth_token"
-  | "oauth_dynamic_client_registration"
-  | "asset_upload_intent"
-  | "public_write"
-  | "anonymous_mcp_public_read"
-  | "authenticated_mcp"
-  | "authenticated_mcp_write"
-  | "time_parse";
-
-export const apiRouteClassValues: ApiRouteClass[] = [
-  "anonymous_public_read",
-  "profile_asset_file",
-  "authenticated_public_read",
-  "developer_credential_management",
-  "oauth_authorize",
-  "oauth_token",
-  "oauth_dynamic_client_registration",
-  "asset_upload_intent",
-  "public_write",
-  "anonymous_mcp_public_read",
-  "authenticated_mcp",
-  "authenticated_mcp_write",
-  "time_parse",
-];
+export const apiRouteClassValues: ApiRouteClass[] = [...apiRouteClasses];
 
 export type ApiTokenValidationResult =
   | {
@@ -140,45 +99,8 @@ export type ApiTokenValidationEventMetadata = {
   statusCodeClass: "2xx" | "4xx";
 };
 
-const apiScopes = new Set<ApiScope>([
-  "public:read",
-  "profile:read",
-  "profile:write",
-  "community:read",
-  "community:write",
-  "profile:contribute",
-  "events:read",
-  "events:write",
-  "events:contribute",
-  "assets:read",
-  "assets:write",
-  "assets:contribute",
-  "assets:review:read",
-  "assets:review:write",
-  "assets:publish",
-  "developer:read",
-  "developer:write",
-  "mcp:read",
-  "mcp:write",
-  "time:parse",
-]);
-
 const tokenPrefixPattern = /^vrdx_[0-9a-f]{24}$/;
 const verifierHashPattern = /^[0-9a-f]{64}$/;
-
-export function normalizeApiTokenLabel(value: string) {
-  const label = value.trim().replace(/\s+/g, " ");
-
-  if (!label) {
-    throw new Error("API token label is required.");
-  }
-
-  if (label.length > 80) {
-    throw new Error("API token label must be 80 characters or fewer.");
-  }
-
-  return label;
-}
 
 export function normalizeApiTokenPrefix(value: string) {
   const tokenPrefix = value.trim();
@@ -200,31 +122,6 @@ export function normalizeApiTokenVerifierHash(value: string) {
   return verifierHash;
 }
 
-export function normalizeApiTokenScopes(scopes: readonly string[] | undefined): ApiScope[] {
-  const requested = scopes === undefined || scopes.length === 0 ? ["public:read"] : scopes;
-  const uniqueScopes = [...new Set(requested)];
-
-  for (const scope of uniqueScopes) {
-    if (!apiScopes.has(scope as ApiScope)) {
-      throw new Error(`Unsupported API token scope: ${scope}`);
-    }
-  }
-
-  return uniqueScopes as ApiScope[];
-}
-
-export function normalizeApiTokenExpiry(expiresAt: number | undefined, now = Date.now()) {
-  if (expiresAt === undefined) {
-    return undefined;
-  }
-
-  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
-    throw new Error("API token expiry must be a future timestamp.");
-  }
-
-  return Math.floor(expiresAt);
-}
-
 export function normalizeApiTokenRevokeReason(value: string | undefined) {
   const reason = value?.trim().replace(/\s+/g, " ");
 
@@ -239,17 +136,6 @@ export function hasRequiredApiScopes(grantedScopes: readonly ApiScope[], require
   const granted = new Set(grantedScopes);
 
   return requiredScopes.every((scope) => granted.has(scope));
-}
-
-export function timingSafeEqualString(first: string, second: string) {
-  const length = Math.max(first.length, second.length);
-  let mismatch = first.length === second.length ? 0 : 1;
-
-  for (let index = 0; index < length; index += 1) {
-    mismatch |= (first.charCodeAt(index) || 0) ^ (second.charCodeAt(index) || 0);
-  }
-
-  return mismatch === 0;
 }
 
 export function validateApiTokenRecord(

@@ -126,6 +126,51 @@ describe("developer read API authority", () => {
     assert.match(output, /ok/);
   });
 
+  it("passes the authenticated owner and bounded list options to both developer queries", () => {
+    runApiProbe(`
+      import assert from "node:assert/strict";
+      import { getFunctionName } from "convex/server";
+      import { createApiTokenValue } from "./packages/api-contracts/src/tokens.ts";
+      import { withRouteModules } from "./tests/web/_routeModules.mjs";
+
+      process.env.VRDEX_API_TOKEN_PEPPER = "fixture";
+      const calls = [];
+      globalThis.listClient = {
+        async mutation(ref, { requiredScopes, routeClass }) {
+          calls.push([getFunctionName(ref), requiredScopes, routeClass]);
+          return { ok: true, ownerKind: "user", ownerUserId: "owner", tokenId: "id", scopes: requiredScopes, trustTier: "personal" };
+        },
+        async query(ref, args) {
+          calls.push([getFunctionName(ref), args]);
+          return [];
+        },
+      };
+      const sources = {
+        "@/lib/server/convex-http": 'export const convexAdminHttpClient = () => globalThis.listClient; export const convexHttpClient = () => { throw Error("unexpected public client"); };',
+      };
+      await withRouteModules(sources, async () => {
+        const tokens = await import("./apps/web/src/app/api/v0/developer/tokens/route.ts");
+        const apps = await import("./apps/web/src/app/api/v0/developer/oauth-apps/route.ts");
+        const headers = { authorization: "Bearer " + createApiTokenValue().tokenValue };
+        for (const [route, path, key] of [
+          [tokens, "tokens", "tokens"],
+          [apps, "oauth-apps", "applications"],
+        ]) {
+          const url = "https://example.test/api/v0/developer/" + path + "?includeRevoked=true&limit=501";
+          const response = await route.GET(new Request(url, { headers }));
+          assert.equal(response.status, 200);
+          assert.deepEqual(await response.json(), { [key]: [] });
+        }
+        const validation = ["apiTokens:validateBearerTokenHash", ["developer:read"], "developer_credential_management"];
+        const filter = { ownerUserId: "owner", includeRevoked: true, limit: 100 };
+        assert.deepEqual(calls, [
+          validation, ["apiTokens:listDeveloperTokensForApiOwner", filter],
+          validation, ["oauthApps:listDeveloperApplicationsForApiOwner", filter],
+        ]);
+      });
+    `);
+  });
+
   it("rejects expired dashboard requests before preparing a token", () => {
     runApiProbe(`
       import assert from "node:assert/strict";

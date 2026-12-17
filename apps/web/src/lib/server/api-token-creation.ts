@@ -1,11 +1,11 @@
 import {
   createApiTokenValue,
   hashApiTokenValue,
+  normalizeApiTokenExpiry,
   normalizeApiTokenLabel,
   normalizeApiTokenScopes,
 } from "@vrdex/api-contracts";
 
-import { normalizeDeveloperTokenExpiry } from "./api-developer-read";
 import { temporalTokenScopeEligibilityProblem } from "./api-token-errors";
 import { apiProblemResponse } from "./api-v0";
 
@@ -22,7 +22,7 @@ function optionalExpiry(value: unknown) {
     throw new Error("Token expiry must be a timestamp in milliseconds.");
   }
 
-  return normalizeDeveloperTokenExpiry(Math.floor(value));
+  return normalizeApiTokenExpiry(Math.floor(value));
 }
 
 function tokenFields(body: Record<string, unknown>) {

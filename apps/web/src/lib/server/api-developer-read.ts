@@ -4,6 +4,7 @@ import type { Id } from "../../../../../convex/_generated/dataModel";
 import { evaluateDeveloperCredentialRequest } from "./api-user-authority";
 import { rejectBearerTokenQuery, type ApiBearerCredentialContext } from "./api-v0";
 
+export { normalizeApiTokenExpiry as normalizeDeveloperTokenExpiry } from "@vrdex/api-contracts";
 export {
   apiUserAuthorityForCredential as developerReadAuthorityForCredential,
   type ApiUserAuthority as DeveloperReadAuthority,
@@ -11,18 +12,6 @@ export {
 
 export function canCreatePersonalApiToken(credential: ApiBearerCredentialContext) {
   return credential.kind === "api_token" && credential.ownerKind === "user";
-}
-
-export function normalizeDeveloperTokenExpiry(expiresAt: number | undefined, now = Date.now()) {
-  if (expiresAt === undefined) {
-    return undefined;
-  }
-
-  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
-    throw new Error("API token expiry must be a future timestamp.");
-  }
-
-  return Math.floor(expiresAt);
 }
 
 export async function evaluateDeveloperListRequest(request: Request) {

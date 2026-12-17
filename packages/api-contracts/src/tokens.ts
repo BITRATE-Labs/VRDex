@@ -88,3 +88,15 @@ export function normalizeApiTokenScopes(scopes: readonly string[] | undefined): 
 
   return uniqueScopes as ApiScope[];
 }
+
+export function normalizeApiTokenExpiry(expiresAt: number | undefined, now = Date.now()) {
+  if (expiresAt === undefined) {
+    return undefined;
+  }
+
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    throw new Error("API token expiry must be a future timestamp.");
+  }
+
+  return Math.floor(expiresAt);
+}

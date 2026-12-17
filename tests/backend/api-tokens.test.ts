@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { apiRouteClasses, apiScopes } from "../../packages/api-contracts/src/auth";
 import type { Id } from "../../convex/_generated/dataModel";
 import {
+  apiRouteClassValidator,
+  apiScopeValidator,
   normalizeApiTokenExpiry,
   normalizeApiTokenLabel,
   normalizeApiTokenPrefix,
@@ -33,6 +36,11 @@ function tokenRecord(overrides: Partial<TokenRecord> = {}): TokenRecord {
 }
 
 describe("API token helpers", () => {
+  it("accepts the API contract scopes and route classes in the Convex validators", () => {
+    assert.deepEqual(new Set(apiScopeValidator.members.map((member) => member.value)), new Set(apiScopes));
+    assert.deepEqual(apiRouteClassValidator.members.map((member) => member.value), apiRouteClasses);
+  });
+
   it("normalizes token metadata without accepting malformed credentials", () => {
     assert.equal(normalizeApiTokenLabel("  Local   MCP token  "), "Local MCP token");
     assert.equal(normalizeApiTokenPrefix(`vrdx_${"b".repeat(24)}`), `vrdx_${"b".repeat(24)}`);
@@ -43,6 +51,11 @@ describe("API token helpers", () => {
       "mcp:read",
     ]);
     assert.equal(normalizeApiTokenExpiry(2_000, 1_000), 2_000);
+    assert.equal(normalizeApiTokenExpiry(2_000.9, 1_000), 2_000);
+    assert.equal(normalizeApiTokenExpiry(undefined, 1_000), undefined);
+    for (const invalid of [NaN, Infinity, -Infinity, 999]) {
+      assert.throws(() => normalizeApiTokenExpiry(invalid, 1_000), /future/);
+    }
     assert.equal(timingSafeEqualString("abc", "abc"), true);
     assert.equal(timingSafeEqualString("abc", "abd"), false);
 
