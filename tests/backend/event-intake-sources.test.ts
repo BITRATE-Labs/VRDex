@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
-import type { Doc } from "../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 const schema = (schemaModule as unknown as {default?:typeof schemaModule}).default??schemaModule;
 const ref=(name:string)=>makeFunctionReference<"mutation">(`eventIntakeSources:${name}`);
 async function fixture(){
@@ -44,7 +44,14 @@ it("binds source reads and extraction quotas to the actor and draft", async () =
 });
 it("saves one pending poster and checks actor, draft, readiness and expiry before extraction quota", async () => {
  const {t,actorUserId,other,draftId}=await fixture();
- const make=async(actorUserId:typeof other,draftId:typeof draftId)=>t.mutation(ref("beginPosterUpload"),{actorUserId,draftId,contentType:"image/png",byteLength:128,sha256:"a".repeat(64)});
+ const make = async (actorUserId: Id<"users">, draftId: Id<"eventIntakeDrafts">) =>
+   t.mutation(ref("beginPosterUpload"), {
+     actorUserId,
+     draftId,
+     contentType: "image/png",
+     byteLength: 128,
+     sha256: "a".repeat(64),
+   });
  const source=await make(actorUserId,draftId);
  const foreignDraft=await t.run(ctx=>ctx.db.insert("eventIntakeDrafts",{actorUserId,version:1,fields:{title:"Other"},provenance:[],createdAt:Date.now(),updatedAt:Date.now(),expiresAt:Date.now()+86400000}));
  const foreign=await make(actorUserId,foreignDraft);

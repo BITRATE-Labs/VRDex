@@ -119,34 +119,18 @@ describe("public API rate limiting", () => {
   it("tracks fixed-window limits by route class and identity", () => {
     const store = createMemoryApiRateLimitStore();
     const policy = { limit: 2, windowMs: 1_000 };
-    const first = checkMemoryApiRateLimit({
+    const anonymousReadAt = (now: number) => ({
       store,
       policy,
-      routeClass: "anonymous_public_read",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 1_000,
+      routeClass: "anonymous_public_read" as const,
+      identity: { kind: "ip" as const, value: "203.0.113.10" },
+      now,
     });
-    const second = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "anonymous_public_read",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 1_100,
-    });
-    const third = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "anonymous_public_read",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 1_200,
-    });
-    const reset = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "anonymous_public_read",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 2_001,
-    });
+
+    const first = checkMemoryApiRateLimit(anonymousReadAt(1_000));
+    const second = checkMemoryApiRateLimit(anonymousReadAt(1_100));
+    const third = checkMemoryApiRateLimit(anonymousReadAt(1_200));
+    const reset = checkMemoryApiRateLimit(anonymousReadAt(2_001));
 
     assert.equal(first.allowed, true);
     assert.equal(first.remaining, 1);

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import schemaModule from "../../convex/schema";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
@@ -22,6 +23,17 @@ const actor = {
   issuer: "vrdex",
   subject: "handler-tests",
 };
+
+function lookupGrant(userId: Id<"users">, feature: "super_admin" | "view_private_seed_lookup") {
+  return {
+    userId,
+    feature,
+    state: "active" as const,
+    grantedBy: actor,
+    grantedAt: NOW,
+    updatedAt: NOW,
+  };
+}
 
 function permissionedPayload(displayName = "DJ Example") {
   return {
@@ -114,14 +126,7 @@ describe("private seed Convex handlers", () => {
         clerkUserId: clerkUserId,
         name: "Seed lookup operator",
       });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "super_admin",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "super_admin"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -428,14 +433,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Crowded lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -520,14 +518,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Share lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -580,14 +571,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Merge lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -672,14 +656,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Crowd lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -727,16 +704,9 @@ describe("private seed Convex handlers", () => {
         clerkUserId,
         name: "Seed lookup grant holder",
       });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        // The narrow beta grant, not super_admin: super-admins are unrestricted
-        // and would pass whatever this checks.
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      // The narrow beta grant, not super_admin: super-admins are unrestricted
+      // and would pass whatever this checks.
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 

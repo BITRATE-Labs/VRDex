@@ -9,6 +9,8 @@ import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
+import { unclaimedPerson } from "./_profileRecords";
+
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/communityTelemetry.ts": () => import("../../convex/communityTelemetry"),
@@ -20,6 +22,10 @@ const modules = {
 const schema = (
   schemaModule as unknown as { default?: typeof schemaModule }
 ).default ?? schemaModule;
+
+function selfCreatedPerson(slug: string, displayName: string, now: number) {
+  return { ...unclaimedPerson(slug, displayName, now), creationSource: "self" as const };
+}
 
 function assertClaimantProof(
   context: FunctionReturnType<typeof api.profileClaims.getClaimJourneyContext>,
@@ -162,20 +168,10 @@ describe("profile claim lifecycle", () => {
         email: "collector-readiness@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "collector-readiness",
-        displayName: "Collector Readiness",
-        sortName: "collector readiness",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("collector-readiness", "Collector Readiness", now),
+      );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
         profileId,
         userId,
@@ -357,20 +353,10 @@ describe("profile claim lifecycle", () => {
         email: "claim-lifecycle@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "claim-lifecycle",
-        displayName: "Claim Lifecycle",
-        sortName: "claim lifecycle",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("claim-lifecycle", "Claim Lifecycle", now),
+      );
 
       return await ctx.db.insert("profileVerificationAttempts", {
         profileId,
@@ -404,20 +390,10 @@ describe("profile claim lifecycle", () => {
         email: "expired-proof@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "expired-proof",
-        displayName: "Expired Proof",
-        sortName: "expired proof",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("expired-proof", "Expired Proof", now),
+      );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
         profileId,
         userId,
@@ -462,20 +438,10 @@ describe("profile claim lifecycle", () => {
         email: "expired-adapter-miss@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "expired-adapter-miss",
-        displayName: "Expired Adapter Miss",
-        sortName: "expired adapter miss",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("expired-adapter-miss", "Expired Adapter Miss", now),
+      );
 
       return await ctx.db.insert("profileVerificationAttempts", {
         profileId,
@@ -512,20 +478,10 @@ describe("profile claim lifecycle", () => {
         email: "expired-vrclinking@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "expired-vrclinking",
-        displayName: "Expired VRC Linking",
-        sortName: "expired vrc linking",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("expired-vrclinking", "Expired VRC Linking", now),
+      );
 
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
         profileId,
@@ -651,20 +607,10 @@ describe("profile claim lifecycle", () => {
         email: "proof-replay@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "proof-replay",
-        displayName: "Proof Replay",
-        sortName: "proof replay",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("proof-replay", "Proof Replay", now),
+      );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
         profileId,
         userId,
@@ -824,20 +770,10 @@ describe("profile claim lifecycle", () => {
         email: "vrclinking-cancel@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "vrclinking-cancel",
-        displayName: "VRCLinking Cancel",
-        sortName: "vrclinking cancel",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("vrclinking-cancel", "VRCLinking Cancel", now),
+      );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
         profileId,
         userId,

@@ -6,7 +6,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { getPublicActiveWorlds, getPublicWorldEventContext } from "../../convex/_worldEvents";
-import { NOW, modules, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
+import { NOW, modules, optedOutCommunity, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
 
 const publishedEvent = {
   sourceType: "manual",
@@ -74,20 +74,10 @@ describe("API-created event ownership", () => {
     const t = convexTest({ schema, modules });
     const { profileId: visibleCommunityId } = await seedOwnedCommunity(t);
     const { worldId, visibleEventSlug } = await t.run(async (ctx) => {
-      const hiddenCommunityId = await ctx.db.insert("profiles", {
-        profileType: "community",
-        slug: "hidden-leading-host",
-        displayName: "Hidden Leading Host",
-        sortName: "hidden leading host",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "opted_out",
-        creationSource: "community",
-        community: { categoryTags: [] },
-        updatedAt: NOW,
-      });
+      const hiddenCommunityId = await ctx.db.insert(
+        "profiles",
+        optedOutCommunity("hidden-leading-host", "Hidden Leading Host", "hidden leading host"),
+      );
       const worldId = await ctx.db.insert("worlds", publishedWorld("refilled-world", "Refilled World"));
 
       for (let index = 0; index < 41; index += 1) {
@@ -255,20 +245,10 @@ describe("API-created event ownership", () => {
     const t = convexTest({ schema, modules });
     const { profileId: visibleCommunityId } = await seedOwnedCommunity(t);
     await t.run(async (ctx) => {
-      const hiddenCommunityId = await ctx.db.insert("profiles", {
-        profileType: "community",
-        slug: "hidden-ongoing-host",
-        displayName: "Hidden Ongoing Host",
-        sortName: "hidden ongoing host",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "opted_out",
-        creationSource: "community",
-        community: { categoryTags: [] },
-        updatedAt: NOW,
-      });
+      const hiddenCommunityId = await ctx.db.insert(
+        "profiles",
+        optedOutCommunity("hidden-ongoing-host", "Hidden Ongoing Host", "hidden ongoing host"),
+      );
       await ctx.db.insert("events", {
         slug: "visible-long-running-event",
         title: "Visible Long Running Event",
@@ -326,20 +306,10 @@ describe("API-created event ownership", () => {
     const t = convexTest({ schema, modules });
     const { profileId: visibleCommunityId } = await seedOwnedCommunity(t);
     await t.run(async (ctx) => {
-      const hiddenCommunityId = await ctx.db.insert("profiles", {
-        profileType: "community",
-        slug: "hidden-event-host",
-        displayName: "Hidden Event Host",
-        sortName: "hidden event host",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "opted_out",
-        creationSource: "community",
-        community: { categoryTags: [] },
-        updatedAt: NOW,
-      });
+      const hiddenCommunityId = await ctx.db.insert(
+        "profiles",
+        optedOutCommunity("hidden-event-host", "Hidden Event Host", "hidden event host"),
+      );
       for (let index = 0; index < 51; index += 1) {
         await ctx.db.insert("events", {
           slug: `hidden-future-event-${index}`,

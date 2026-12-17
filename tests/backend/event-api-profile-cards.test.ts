@@ -9,27 +9,17 @@ import {
   getPublicPersonUpcomingEvents,
 } from "../../convex/_eventPublic";
 import { getPublicActiveWorlds, getPublicWorldEventContext } from "../../convex/_worldEvents";
-import { NOW, modules, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
+import { NOW, modules, optedOutCommunity, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
 
 describe("API-created event ownership", () => {
   it("refills current world and person events after hidden communities consume old windows", async () => {
     const t = convexTest({ schema, modules });
     const { profileId: visibleCommunityId } = await seedOwnedCommunity(t);
     const { personProfileId, worldId } = await t.run(async (ctx) => {
-      const hiddenCommunityId = await ctx.db.insert("profiles", {
-        profileType: "community",
-        slug: "hidden-associated-host",
-        displayName: "Hidden Associated Host",
-        sortName: "hidden associated host",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "opted_out",
-        creationSource: "community",
-        community: { categoryTags: [] },
-        updatedAt: NOW,
-      });
+      const hiddenCommunityId = await ctx.db.insert(
+        "profiles",
+        optedOutCommunity("hidden-associated-host", "Hidden Associated Host", "hidden associated host"),
+      );
       const personProfileId = await ctx.db.insert("profiles", {
         profileType: "person",
         slug: "refill-dj",

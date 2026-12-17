@@ -112,20 +112,18 @@ export async function captureImportStates(page: Page, info: TestInfo, capture: C
   await expect(page.getByLabel("Ends (optional) occurrence")).toBeVisible();
   await capture(page, info.outputPath("dst-repeat-and-end.png"));
 }
+
+export const scheduleDraft = JSON.stringify({
+  communitySlug: "playwright-afterglow-social",
+  title: "Harbor night",
+  eventDate: "2027-10-15",
+  timezone: "UTC",
+  start: { time: "20:00" },
+  end: { time: "21:00" },
+});
+
 export async function openSchedule(page: Page, color: Theme) {
-  await page.addInitScript(() =>
-    sessionStorage.setItem(
-      "event-intake-fixture",
-      JSON.stringify({
-        communitySlug: "playwright-afterglow-social",
-        title: "Harbor night",
-        eventDate: "2027-10-15",
-        timezone: "UTC",
-        start: { time: "20:00" },
-        end: { time: "21:00" },
-      }),
-    ),
-  );
+  await page.addInitScript((draft) => sessionStorage.setItem("event-intake-fixture", draft), scheduleDraft);
   await page.goto("/playwright/event-intake");
   await setTheme(page, color);
 }

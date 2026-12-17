@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { publishedCommunity } from "./_communityRecords";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
@@ -29,20 +30,10 @@ async function setup() {
     tokenIdentifier: `https://test.clerk.accounts.dev|${subject}`,
   });
   const ids = await t.run(async (ctx) => {
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "posts",
-      displayName: "Posts",
-      sortName: "posts",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
+    const communityProfileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("posts", "Posts", "posts", now),
+    );
     const roleId = await ctx.db.insert("communityRoles", {
       communityProfileId,
       key: "publisher",

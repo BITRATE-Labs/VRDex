@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { internal } from "../../convex/_generated/api";
-import { modules as base, schema, seed } from "./_mediaReviewFixture";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
+import { contributionUploadEnvironment, modules as base, schema, seed } from "./_mediaReviewFixture";
 const modules = {
   ...base,
   "../../convex/contributionCapacity.ts": () =>
@@ -13,15 +14,36 @@ const modules = {
   "../../convex/contributionOperations.ts": () =>
     import("../../convex/contributionOperations"),
 };
+
+function capacityToken(userId: Id<"users">, clientId: string, tokenId: string) {
+  return {
+    tokenId,
+    clientId,
+    subjectType: "user" as const,
+    userId,
+    resource: "https://example.test/mcp",
+    scopes: ["mcp:read", "mcp:write", "assets:contribute"] satisfies Doc<"oauthAccessTokens">["scopes"],
+    status: "active" as const,
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + 3600000,
+  };
+}
+
+function capacityAuthority(actorUserId: Id<"users">, oauthClientId: string, oauthTokenId: string) {
+  return {
+    actorUserId,
+    oauthClientId,
+    oauthTokenId,
+    emailVerified: true,
+    emailVerificationAttestedAt: Date.now(),
+  };
+}
+
 it("bounds simultaneous actors at shared deployment and source-host admission", async () => {
   const t = convexTest({ schema, modules }),
     s = await seed(t);
   Object.assign(process.env, {
-    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
-    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
-    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
-    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
-    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
+    ...contributionUploadEnvironment(),
     VRDEX_CONTRIBUTION_DEPLOYMENT_CONCURRENCY: "2",
     VRDEX_CONTRIBUTION_HOST_FETCHES_PER_MINUTE: "1",
   });
@@ -40,17 +62,7 @@ it("bounds simultaneous actors at shared deployment and source-host admission", 
           ...profile,
           slug: `synthetic-${i}`,
         });
-        await ctx.db.insert("oauthAccessTokens", {
-          tokenId: `token-${i}`,
-          clientId: "client",
-          subjectType: "user",
-          userId: actorUserId,
-          resource: "https://example.test/mcp",
-          scopes: ["mcp:read", "mcp:write", "assets:contribute"],
-          status: "active",
-          issuedAt: Date.now(),
-          expiresAt: Date.now() + 3600000,
-        });
+        await ctx.db.insert("oauthAccessTokens", capacityToken(actorUserId, "client", `token-${i}`));
         actors.push({
           actorUserId,
           profileId,
@@ -105,25 +117,9 @@ it("discovers effective baseline limits without intake and keeps capacity separa
   const t = convexTest({ schema, modules });
   const s = await seed(t);
   await t.run((ctx) =>
-    ctx.db.insert("oauthAccessTokens", {
-      tokenId: "capacity",
-      clientId: "client",
-      subjectType: "user",
-      userId: s.contributorUserId,
-      resource: "https://example.test/mcp",
-      scopes: ["mcp:read", "mcp:write", "assets:contribute"],
-      status: "active",
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
-    }),
+    ctx.db.insert("oauthAccessTokens", capacityToken(s.contributorUserId, "client", "capacity")),
   );
-  const authority = {
-    actorUserId: s.contributorUserId,
-    oauthClientId: "client",
-    oauthTokenId: "capacity",
-    emailVerified: true,
-    emailVerificationAttestedAt: Date.now(),
-  };
+  const authority = capacityAuthority(s.contributorUserId, "client", "capacity");
   const before = await t.query(internal.contributionCapacity.get, authority);
   assert.equal(before.limits.openActor, 3);
   assert.equal(before.reservation, false);
@@ -175,33 +171,11 @@ it("discovers effective baseline limits without intake and keeps capacity separa
 it("replays terminal quota refusal, authorizes before replay, and reports status through pause", async () => {
   const t = convexTest({ schema, modules }),
     s = await seed(t);
-  Object.assign(process.env, {
-    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
-    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
-    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
-    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
-    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
-  });
+  Object.assign(process.env, contributionUploadEnvironment());
   const token = await t.run((ctx) =>
-    ctx.db.insert("oauthAccessTokens", {
-      tokenId: "a",
-      clientId: "c",
-      subjectType: "user",
-      userId: s.contributorUserId,
-      resource: "https://example.test/mcp",
-      scopes: ["mcp:read", "mcp:write", "assets:contribute"],
-      status: "active",
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
-    }),
+    ctx.db.insert("oauthAccessTokens", capacityToken(s.contributorUserId, "c", "a")),
   );
-  const authority = {
-    actorUserId: s.contributorUserId,
-    oauthClientId: "c",
-    oauthTokenId: "a",
-    emailVerified: true,
-    emailVerificationAttestedAt: Date.now(),
-  };
+  const authority = capacityAuthority(s.contributorUserId, "c", "a");
   const request = {
     ...authority,
     mode: "contributor" as const,
@@ -306,26 +280,9 @@ for (const revoked of [false, true])
   it(`capacity grant ${revoked ? "revocation blocks" : "expiry permits"} admitted finalization`, async () => {
     const t = convexTest({ schema, modules }),
       s = await seed(t);
-    Object.assign(process.env, {
-      VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
-      VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
-      VRDEX_MEDIA_CLEANUP_URL:
-        "https://example.test/api/internal/media-cleanup",
-      VRDEX_MEDIA_CLEANUP_TOKEN: "test",
-      VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
-    });
+    Object.assign(process.env, contributionUploadEnvironment());
     const grant = await t.run(async (ctx) => {
-      await ctx.db.insert("oauthAccessTokens", {
-        tokenId: "a",
-        clientId: "c",
-        subjectType: "user",
-        userId: s.contributorUserId,
-        resource: "https://example.test/mcp",
-        scopes: ["mcp:read", "mcp:write", "assets:contribute"],
-        status: "active",
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 3600000,
-      });
+      await ctx.db.insert("oauthAccessTokens", capacityToken(s.contributorUserId, "c", "a"));
       return ctx.db.insert("accountFeatureGrants", {
         userId: s.contributorUserId,
         feature: "trusted_contributor",
@@ -339,13 +296,7 @@ for (const revoked of [false, true])
         updatedAt: Date.now(),
       });
     });
-    const authority = {
-      actorUserId: s.contributorUserId,
-      oauthClientId: "c",
-      oauthTokenId: "a",
-      emailVerified: true,
-      emailVerificationAttestedAt: Date.now(),
-    };
+    const authority = capacityAuthority(s.contributorUserId, "c", "a");
     const admission = await t.mutation(internal.contributionUploads.begin, {
       ...authority,
       mode: "contributor",

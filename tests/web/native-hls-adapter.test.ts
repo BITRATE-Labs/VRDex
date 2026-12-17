@@ -80,7 +80,10 @@ function dom() {
     },
   };
 }
-test("native mode switch pauses old source, retains nodes and grant, and paused stays paused", async () => {
+
+async function withVideoAdapter(
+  run: (f: ReturnType<typeof dom>, adapter: ReturnType<typeof createNativeHlsAdapter>) => Promise<void>,
+) {
   const f = dom();
   try {
     const adapter = createNativeHlsAdapter({
@@ -89,6 +92,27 @@ test("native mode switch pauses old source, retains nodes and grant, and paused 
       mount: f.mount,
       notify() {},
     });
+    await run(f, adapter);
+  } finally {
+    f.restore();
+  }
+}
+
+function deferPlay(video: Media) {
+  let settle = () => {};
+  video.play = () =>
+    new Promise<void>((resolve) => {
+      settle = () => {
+        video.paused = false;
+        video.dispatchEvent(new Event("playing"));
+        resolve();
+      };
+    });
+  return () => settle();
+}
+
+test("native mode switch pauses old source, retains nodes and grant, and paused stays paused", () =>
+  withVideoAdapter(async (f, adapter) => {
     assert.equal(adapter.supportsAudioOnly, true);
     assert.equal(f.nodes.filter((n) => n.src).length, 0);
     await adapter.play();
@@ -109,47 +133,21 @@ test("native mode switch pauses old source, retains nodes and grant, and paused 
       f.nodes.every((n) => n.removed),
       true,
     );
-  } finally {
-    f.restore();
-  }
-});
-test("audio closes PiP and returning video never opens PiP", async () => {
-  const f = dom();
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify() {},
-    });
+  }),
+);
+test("audio closes PiP and returning video never opens PiP", () =>
+  withVideoAdapter(async (f, adapter) => {
     await adapter.play();
     f.doc.pictureInPictureElement = f.nodes[0];
     await adapter.setMode!("audio");
     await adapter.setMode!("video");
     assert.equal(f.exits, 1);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
-test("late play completion cannot override pause or mode selection", async () => {
-  const f = dom();
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify() {},
-    });
-    let settle = () => {};
-    f.nodes[0].play = () =>
-      new Promise<void>((resolve) => {
-        settle = () => {
-          f.nodes[0].paused = false;
-          f.nodes[0].dispatchEvent(new Event("playing"));
-          resolve();
-        };
-      });
+  }),
+);
+test("late play completion cannot override pause or mode selection", () =>
+  withVideoAdapter(async (f, adapter) => {
+    const settle = deferPlay(f.nodes[0]);
     const pending = adapter.play();
     await Promise.resolve();
     adapter.pause();
@@ -157,10 +155,8 @@ test("late play completion cannot override pause or mode selection", async () =>
     assert.equal(await pending, false);
     assert.equal(f.nodes[0].paused, true);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
+  }),
+);
 test("hardware-only volume is never written and rejected startup remains blocked", async () => {
   const f = dom();
   try {
@@ -188,42 +184,24 @@ test("hardware-only volume is never written and rejected startup remains blocked
     f.restore();
   }
 });
-test("selecting audio unloads the old video playlist instead of fetching both renditions", async () => {
-  const f = dom();
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify() {},
-    });
+test("selecting audio unloads the old video playlist instead of fetching both renditions", () =>
+  withVideoAdapter(async (f, adapter) => {
     await adapter.play();
     await adapter.setMode!("audio");
     assert.equal(f.nodes[0].src, "");
     assert.equal(f.nodes.filter((node) => node.src).length, 1);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
-test("native controls pause stays paused when selecting a new mode", async () => {
-  const f = dom();
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify() {},
-    });
+  }),
+);
+test("native controls pause stays paused when selecting a new mode", () =>
+  withVideoAdapter(async (f, adapter) => {
     await adapter.play();
     f.nodes[0].pause();
     await adapter.setMode!("audio");
     assert.equal(f.nodes[1].plays, 0);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
+  }),
+);
 test("desktop MSE attaches HLS only when native capability is absent and destroys inactive rendition", async () => {
   const f = dom();
   const sources: string[] = [];
@@ -273,24 +251,9 @@ test("desktop MSE attaches HLS only when native capability is absent and destroy
     f.restore();
   }
 });
-test("rapid toggle rejects a late old-mode play event while the new mode remains audible", async () => {
-  const f = dom();
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify() {},
-    });
-    let settle = () => {};
-    f.nodes[0].play = () =>
-      new Promise<void>((resolve) => {
-        settle = () => {
-          f.nodes[0].paused = false;
-          f.nodes[0].dispatchEvent(new Event("playing"));
-          resolve();
-        };
-      });
+test("rapid toggle rejects a late old-mode play event while the new mode remains audible", () =>
+  withVideoAdapter(async (f, adapter) => {
+    const settle = deferPlay(f.nodes[0]);
     const first = adapter.play();
     await adapter.setMode!("audio");
     settle();
@@ -298,10 +261,8 @@ test("rapid toggle rejects a late old-mode play event while the new mode remains
     assert.equal(f.nodes[0].paused, true);
     assert.equal(f.nodes[1].paused, false);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
+  }),
+);
 
 test("queued playing event cannot report playback while the selected element is already paused", async () => {
   const f = dom();

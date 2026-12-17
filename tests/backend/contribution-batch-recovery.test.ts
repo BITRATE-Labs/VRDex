@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { api, internal } from "../../convex/_generated/api";
-import { completedImageUpload, createAndUpload } from "./_mediaReviewFixture";
+import { completedImageUpload, contributionUploadEnvironment, createAndUpload } from "./_mediaReviewFixture";
 import {
   archiveBatch,
   assertNoContributionWrites,
@@ -21,11 +21,7 @@ it("identifies the stored revision scope for recovery before submitting with a n
 });
 it("replays direct completion after actual batch payload purge with retained authority metadata", async () => {
   const f = await fixture();
-  process.env.VRDEX_CONTRIBUTION_UPLOADS_ENABLED = "true";
-  process.env.VRDEX_MEDIA_UPLOAD_CLEANUP_READY = "true";
-  process.env.VRDEX_MEDIA_CLEANUP_URL = "https://example.test/api/internal/media-cleanup";
-  process.env.VRDEX_MEDIA_CLEANUP_TOKEN = "test";
-  process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
+  Object.assign(process.env, contributionUploadEnvironment());
   await f.t.mutation(internal.contributionBatches.append, {
     ...f.authority,
     batchId: f.batch.batchId,
@@ -247,11 +243,7 @@ it("allows correction after actual submission expiry while active attempts stay 
 
 it("links media admission and completion to one exact revision and follows a created profile", async () => {
   const f = await fixture();
-  process.env.VRDEX_CONTRIBUTION_UPLOADS_ENABLED = "true";
-  process.env.VRDEX_MEDIA_UPLOAD_CLEANUP_READY = "true";
-  process.env.VRDEX_MEDIA_CLEANUP_URL = "https://example.test/api/internal/media-cleanup";
-  process.env.VRDEX_MEDIA_CLEANUP_TOKEN = "test";
-  process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
+  Object.assign(process.env, contributionUploadEnvironment());
   const create = {
     kind: "profile_create",
     itemKey: "new",
@@ -350,11 +342,7 @@ it("links media admission and completion to one exact revision and follows a cre
 
 it("replays pending URL admission and rejects cross-item upload keys", async () => {
   const f = await fixture();
-  process.env.VRDEX_CONTRIBUTION_UPLOADS_ENABLED = "true";
-  process.env.VRDEX_MEDIA_UPLOAD_CLEANUP_READY = "true";
-  process.env.VRDEX_MEDIA_CLEANUP_URL = "https://example.test/api/internal/media-cleanup";
-  process.env.VRDEX_MEDIA_CLEANUP_TOKEN = "test";
-  process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
+  Object.assign(process.env, contributionUploadEnvironment());
   const media = profileImageItem(f, "url");
   await f.t.mutation(internal.contributionBatches.append, {
     ...f.authority,
@@ -396,13 +384,7 @@ it("replays pending URL admission and rejects cross-item upload keys", async () 
 
 it("does not create a linked item attempt when the actor's refusal budget is full", async () => {
   const f = await fixture();
-  Object.assign(process.env, {
-    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
-    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
-    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
-    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
-    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
-  });
+  Object.assign(process.env, contributionUploadEnvironment());
   await f.t.mutation(internal.contributionBatches.append, {
     ...f.authority,
     batchId: f.batch.batchId,

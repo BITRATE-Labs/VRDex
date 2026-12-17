@@ -117,7 +117,8 @@ async function serveManifest(url, res) {
 }
 
 function serveObject(url, res) {
-  const bytes = objects.get(decodeURIComponent(url.pathname.slice(9)));
+  const key = decodeURIComponent(url.pathname.slice("/objects/".length));
+  const bytes = objects.get(key);
   metrics.objectRequests++;
   metrics.lastObjects.push(key);
   metrics.lastObjects = metrics.lastObjects.slice(-12);

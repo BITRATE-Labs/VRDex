@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import {
   createInputSupervisor,
   LatestMediaBuffer,
@@ -9,6 +9,33 @@ import {
   createProgramRenderer,
   QUALITY_PROFILES,
 } from "../../workers/restream/program-renderer.mjs";
+
+async function startTimedInput(t: TestContext, clock: () => number) {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const child = Object.assign(new EventEmitter(), {
+    stdio: [
+      null, null,
+      new PassThrough(), new PassThrough(),
+      new PassThrough(), new PassThrough(),
+    ] as const,
+    kill(): boolean {
+      queueMicrotask(() => child.emit("close"));
+      return true;
+    },
+  });
+  const input = createInputSupervisor({
+    source: { slotKey: "a", sourceId: "a", url: "fixture" },
+    quality: { width: 2, height: 2, frameRate: 30 },
+    clock,
+    // The supervisor uses only the child events, media pipes and kill method.
+    spawnProcess: (() => child) as unknown as typeof import("node:child_process").spawn,
+  });
+  t.after(() => input.stop());
+  input.start();
+  return { input, child };
+}
+
 function decodeFrame(child: any, pts: number) {
   const index = child.mediaIndex ?? 0;
   child.mediaIndex = index + 1;
@@ -430,27 +457,8 @@ test("obsolete decoder pipes cannot supply replacement evidence, and stop is ter
 });
 
 test("raw arrivals without matched metadata cannot refresh decoded readiness", async (t) => {
-  const { EventEmitter } = await import("node:events");
-  const { PassThrough } = await import("node:stream");
   let now = 0;
-  const child: any = new EventEmitter();
-  child.stdio = [
-    null,
-    null,
-    ...Array.from({ length: 4 }, () => new PassThrough()),
-  ];
-  child.kill = () => {
-    queueMicrotask(() => child.emit("close"));
-    return true;
-  };
-  const input = createInputSupervisor({
-    source: { slotKey: "a", sourceId: "a", url: "fixture" },
-    quality: { width: 2, height: 2, frameRate: 30 },
-    clock: () => now,
-    spawnProcess: () => child,
-  });
-  t.after(() => input.stop());
-  input.start();
+  const { input, child } = await startTimedInput(t, () => now);
   decodeFrame(child, 0);
   now = 100;
   decodeFrame(child, 0.1);
@@ -490,27 +498,8 @@ for (const pipe of [2, 5])
     assert.equal(input.getObservation().ready, false);
   });
 test("split metadata records and raw-first callbacks retain exact frame/sample association", async (t) => {
-  const { EventEmitter } = await import("node:events");
-  const { PassThrough } = await import("node:stream");
   let now = 0;
-  const child: any = new EventEmitter();
-  child.stdio = [
-    null,
-    null,
-    ...Array.from({ length: 4 }, () => new PassThrough()),
-  ];
-  child.kill = () => {
-    queueMicrotask(() => child.emit("close"));
-    return true;
-  };
-  const input = createInputSupervisor({
-    source: { slotKey: "a", sourceId: "a", url: "fixture" },
-    quality: { width: 2, height: 2, frameRate: 30 },
-    clock: () => now,
-    spawnProcess: () => child,
-  });
-  t.after(() => input.stop());
-  input.start();
+  const { input, child } = await startTimedInput(t, () => now);
   for (let i = 0; i < 2; i++) {
     now += 100;
     child.stdio[3].write(Buffer.alloc(6, i));
@@ -562,27 +551,8 @@ test("renderer anchors only actual identity/hold/resume transitions, not repeate
   assert.equal(anchors, 3);
 });
 test("consuming all queued PCM does not revoke fresh matched decoder evidence", async (t) => {
-  const { EventEmitter } = await import("node:events");
-  const { PassThrough } = await import("node:stream");
   let now = 0;
-  const child: any = new EventEmitter();
-  child.stdio = [
-    null,
-    null,
-    ...Array.from({ length: 4 }, () => new PassThrough()),
-  ];
-  child.kill = () => {
-    queueMicrotask(() => child.emit("close"));
-    return true;
-  };
-  const input = createInputSupervisor({
-    source: { slotKey: "a", sourceId: "a", url: "fixture" },
-    quality: { width: 2, height: 2, frameRate: 30 },
-    clock: () => now,
-    spawnProcess: () => child,
-  });
-  t.after(() => input.stop());
-  input.start();
+  const { input, child } = await startTimedInput(t, () => now);
   decodeFrame(child, 0);
   now = 100;
   decodeFrame(child, 0.1);

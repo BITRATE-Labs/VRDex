@@ -6,6 +6,7 @@ import { internalQuery } from "../../convex/_generated/server";
 import { loadEventsWithFixtureCapacity } from "./_eventCapacityFixture";
 import { bindVrcdnTestAccount } from "./_eventOutputAccountFixture";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { publishedCommunity } from "./_communityRecords";
 
 type T = ReturnType<typeof convexTest>;
 type Alert = { key: string; subject: string; body: string };
@@ -50,20 +51,10 @@ export async function seedSeriesCommunity(t: T) {
       email: "owner@example.com",
       emailVerificationTime: Date.now(),
     });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "faceless",
-      displayName: "The Faceless",
-      sortName: "the faceless",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: Date.now(),
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("faceless", "The Faceless", "the faceless", Date.now()),
+    );
     bindVrcdnTestAccount(profileId, "vrcdn/main");
     await ctx.db.insert("profileOwners", {
       profileId,

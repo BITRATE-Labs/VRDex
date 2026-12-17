@@ -8,6 +8,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import schemaModule from "../../convex/schema";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { activeOwner } from "./_communityRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -236,14 +237,7 @@ describe("profile write authority", () => {
     const profileId = await seedProfile(t, "self-race", "claimed_verified");
 
     await t.run(async (ctx) => {
-      await ctx.db.insert("profileOwners", {
-        profileId: profileId as Id<"profiles">,
-        userId: ownerUserId,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("profileOwners", activeOwner(profileId as Id<"profiles">, ownerUserId, NOW));
     });
 
     // One person, two clients. Something else adds a link, then the agent posts
@@ -358,14 +352,7 @@ describe("profile write authority", () => {
 
     await t.run(async (ctx) => {
       await ctx.db.patch(profileId as Id<"profiles">, { publicSurfacingState: "opted_out" });
-      await ctx.db.insert("profileOwners", {
-        profileId: profileId as Id<"profiles">,
-        userId: ownerUserId,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("profileOwners", activeOwner(profileId as Id<"profiles">, ownerUserId, NOW));
       await ctx.db.patch(profileId as Id<"profiles">, { claimState: "claimed_verified" });
     });
 
@@ -545,14 +532,7 @@ describe("profile write authority", () => {
     const profileId = await seedProfile(t, "owner-rename", "claimed_verified");
 
     await t.run(async (ctx) => {
-      await ctx.db.insert("profileOwners", {
-        profileId: profileId as Id<"profiles">,
-        userId: ownerUserId,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("profileOwners", activeOwner(profileId as Id<"profiles">, ownerUserId, NOW));
     });
 
     const args = {

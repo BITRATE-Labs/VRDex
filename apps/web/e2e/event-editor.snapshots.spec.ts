@@ -6,6 +6,7 @@ import {
   editorModes,
   openEditorDetails,
   openSchedule,
+  scheduleDraft,
   setTheme,
 } from "./event-editor-visual";
 import { expect, test, type Page } from "@playwright/test";
@@ -24,25 +25,15 @@ async function captureEditorScreenshot(page: Page, screenshot: () => Promise<unk
 
 for (const outcome of ["load", "decode error"] as const) {
   test(`editor capture waits for artwork ${outcome} @flow @fixture`, async ({ page }, info) => {
-    await page.addInitScript(() => {
-      sessionStorage.setItem(
-        "event-intake-fixture",
-        JSON.stringify({
-          communitySlug: "playwright-afterglow-social",
-          title: "Harbor night",
-          eventDate: "2027-10-15",
-          timezone: "UTC",
-          start: { time: "20:00" },
-          end: { time: "21:00" },
-        }),
-      );
+    await page.addInitScript((draft) => {
+      sessionStorage.setItem("event-intake-fixture", draft);
       const decode = HTMLImageElement.prototype.decode;
       HTMLImageElement.prototype.decode = function () {
         if (this.src.includes("fixture-afterglow-event-poster"))
           document.documentElement.dataset.editorArtworkDecode = "pending";
         return decode.call(this);
       };
-    });
+    }, scheduleDraft);
     let notifyRequest!: () => void;
     const requested = new Promise<void>((resolve) => {
       notifyRequest = resolve;

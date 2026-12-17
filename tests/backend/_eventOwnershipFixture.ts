@@ -45,6 +45,23 @@ export async function seedOwnedCommunity(
   });
 }
 
+export function optedOutCommunity(slug: string, displayName: string, sortName: string) {
+  return {
+    profileType: "community" as const,
+    slug,
+    displayName,
+    sortName,
+    aliases: [],
+    tags: [],
+    claimState: "unclaimed" as const,
+    publicationState: "published" as const,
+    publicSurfacingState: "opted_out" as const,
+    creationSource: "community" as const,
+    community: { categoryTags: [] },
+    updatedAt: NOW,
+  };
+}
+
 export function publishedWorld(slug: string, displayName: string) {
   return {
     slug,

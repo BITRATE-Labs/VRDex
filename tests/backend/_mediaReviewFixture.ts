@@ -22,6 +22,16 @@ export const TARGET_PROFILE_SNAPSHOT = {
   targetProfileDisplayName: "Community DJ",
 } as const;
 
+export function contributionUploadEnvironment() {
+  return {
+    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
+    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
+    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
+    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
+    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
+  } as const;
+}
+
 export function enableMediaSubmissions() {
   process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
   process.env.VRDEX_PROFILE_MEDIA_DIRECT_UPLOAD_ENABLED = "true";
