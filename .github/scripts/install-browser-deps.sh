@@ -2,7 +2,7 @@
 set -euo pipefail
 
 case "$1" in
-  chromium) browser=chromium; extra=() ;;
+  chromium|functional) browser=chromium; extra=() ;;
   broadcast) browser=chromium; extra=(ffmpeg) ;;
   firefox) browser=firefox; extra=() ;;
   *) echo "Unknown browser setup: $1" >&2; exit 2 ;;
@@ -10,6 +10,22 @@ esac
 deps=(pnpm --dir apps/web exec playwright install-deps "$browser")
 install=(apt-get install --no-install-recommends --yes)
 packages=("${extra[@]}")
+
+# Only functional jobs download the shell first. Screenshot jobs need the fonts.
+probe_chromium() {
+  pnpm --dir apps/web exec node --input-type=module -e '
+    import { chromium } from "@playwright/test";
+    const browser = await chromium.launch({ timeout: 15000 });
+    await browser.close();
+  '
+}
+if [[ "$1" == functional ]]; then
+  if probe_chromium; then
+    echo "Headless Chromium launched without installing system packages."
+    exit 0
+  fi
+  echo "::warning::Chromium launch failed. Installing system dependencies before retrying."
+fi
 
 # Older CLIs may print a command and exit zero without checking the runner.
 ready() {
@@ -87,6 +103,10 @@ else
   if [[ ${#extra[@]} -gt 0 ]]; then
     sudo "${install[@]}" "${extra[@]}"
   fi
+fi
+
+if [[ "$1" == functional ]]; then
+  probe_chromium
 fi
 
 # Keep recommended audio packages. Time out only the transfer, never dpkg.

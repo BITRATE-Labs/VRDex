@@ -6,16 +6,19 @@ import { parse } from 'yaml';
 
 const helper = '.github/scripts/install-browser-deps.sh';
 
-test('each browser job checks its own system dependencies before downloading Playwright', async () => {
+test('only functional checks can launch Chromium before preparing system packages', async () => {
   const profiles = [];
+  const functional = new Set(['playwright-public-smoke', 'playwright-data-flow', 'hosted-data-flow', 'production-smoke', 'hosted-mcp-smoke']);
   for (const file of ['baseline-checks.yml', 'deployed-health.yml', 'staging-deploy.yml', 'vercel-preview-deploy.yml']) {
     const workflow = parse(await readFile(`.github/workflows/${file}`, 'utf8'), { uniqueKeys: true });
-    for (const job of Object.values(workflow.jobs)) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
       for (const [index, step] of (job.steps ?? []).entries()) {
         if (!step.run?.includes('playwright install ')) continue;
-        const native = job.steps[index - 1];
+        const probe = functional.has(id) && step.run.endsWith(' chromium');
+        const native = job.steps[probe ? index + 1 : index - 1];
         const setup = native.run?.split('\n').find(line => line.trim().startsWith(`bash ${helper} `));
         const profile = setup?.trim().split(' ').at(-1);
+        assert.equal(profile === 'functional', probe, id);
         profiles.push(profile);
         assert.equal(setup?.trim(), `bash ${helper} ${profile}`);
         if (['vercel-preview-deploy.yml', 'staging-deploy.yml'].includes(file)) {
@@ -27,11 +30,12 @@ test('each browser job checks its own system dependencies before downloading Pla
         assert.equal(native['timeout-minutes'], profile === 'firefox' ? 9 : 6);
         assert.equal(step['timeout-minutes'], 4);
         assert.equal(step['working-directory'], 'apps/web');
-        assert.equal(step.run, `pnpm exec playwright install ${profile === 'firefox' ? 'firefox' : 'chromium'}`);
+        const target = probe ? '--only-shell chromium' : profile === 'firefox' ? 'firefox' : 'chromium';
+        assert.equal(step.run, `pnpm exec playwright install ${target}`);
       }
     }
   }
-  assert.deepEqual(profiles.sort(), ['broadcast', ...Array(11).fill('chromium'), 'firefox']);
+  assert.deepEqual(profiles.sort(), ['broadcast', ...Array(6).fill('chromium'), 'firefox', ...Array(5).fill('functional')]);
   const mirror = await readFile('.github/scripts/configure-ubuntu-mirror.mjs', 'utf8');
   assert.match(mirror, /priority:1/);
   assert.doesNotMatch(mirror + await readFile(helper, 'utf8'), /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
@@ -46,6 +50,11 @@ installed=false
 media_attempts=0
 node() { return 1; }
 pnpm() {
+  if [[ "$*" == "--dir apps/web exec node "* ]]; then
+    echo probe
+    [[ "$scenario" == launch || ( "$scenario" == cold && "$installed" == true ) ]]
+    return
+  fi
   if [[ "$*" != *--dry-run* ]]; then
     echo "ordinary $*"
     [[ "$scenario" != blocked ]]
@@ -87,9 +96,20 @@ sudo() {
 ${script}`;
   const result = spawnSync('bash', ['-s', '--', profile], { input, encoding: 'utf8' });
   assert.ifError(result.error);
-  assert.equal(result.status, ['blocked', 'media_failed', 'media_expired'].includes(scenario) ? 1 : 0, result.stdout + result.stderr);
+  assert.equal(result.status, ['blocked', 'broken', 'media_failed', 'media_expired'].includes(scenario) ? 1 : 0, result.stdout + result.stderr);
   return result.stdout + result.stderr;
 }
+
+test('functional Chromium requires a successful launch, even after repairing dependencies', async () => {
+  const ready = await runInstall('launch', 'functional');
+  assert.match(ready, /^probe$/m);
+  assert.doesNotMatch(ready, /sudo|ordinary/);
+  for (const scenario of ['cold', 'broken']) {
+    const output = await runInstall(scenario, 'functional');
+    assert.match(output, /^probe\n[\s\S]*--no-download[\s\S]*\nprobe\n/);
+  }
+  assert.match(await runInstall('blocked', 'functional'), /ordinary --dir apps\/web exec playwright install-deps chromium/);
+});
 
 test('a ready Chromium runner needs no privileged setup', async () => {
   assert.equal((await runInstall('warm')).trim(), 'All system dependencies are installed.');
