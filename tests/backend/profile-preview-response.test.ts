@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -25,15 +26,11 @@ it("previews public community activity without exposing disabled metrics or savi
     const userId = await ctx.db.insert("users", {
       clerkUserId, email: "preview@example.test", emailVerificationTime: now,
     });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "preview-community", displayName: "Preview Community", sortName: "preview community",
-      aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published",
-      publicSurfacingState: "public", creationSource: "self", updatedAt: now,
-      profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now,
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("preview-community", "Preview Community", "preview community", now),
+    );
+    await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
     const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
       communityProfileId: profileId, vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
       groupVisibility: "public", joinPolicy: "free", state: "active", killSwitchEnabled: false,
@@ -102,7 +99,7 @@ it("uses authenticated asset routes for hidden owner previews without widening p
       publicSurfacingState: "public", creationSource: "self", updatedAt: now,
       profileType: "person", person: { roleTags: [] },
     });
-    await ctx.db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
+    await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
     const assetId = await ctx.db.insert("profileAssets", {
       profileId, storageKey: "preview/asset.png", mimeType: "image/png", byteSize: 128,
       contentSha256: "hash", label: "Gallery image", visibility: "public", source: "owner_authored",

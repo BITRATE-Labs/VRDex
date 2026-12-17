@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 
+import { mediaApproval } from "./_contributionFixture";
 import {
   enableMediaSubmissions,
   createMediaReviewFixture,
@@ -43,13 +44,10 @@ describe("shared review receipts", () => {
     const { t, seeded } = await createMediaReviewFixture();
     const { intent } = await createAndUpload(t, seeded);
     const { reviewer, detail } = await loadReview(t, seeded, intent.submissionId);
-    const command = {
-      submissionId: intent.submissionId,
-      expectedReviewVersion: detail.reviewVersion,
-      decision: "approve" as const,
+    const command = mediaApproval(intent, detail, {
       privateReason: "Verified credit",
       idempotencyKey: "lost-response",
-    };
+    });
     const first = await reviewer.mutation(
       api.profileMediaSubmissions.decideWithReceipt,
       command,
@@ -88,13 +86,10 @@ describe("shared review receipts", () => {
     await t.run((ctx) =>
       ctx.db.patch(seeded.profileId, { displayName: "Changed identity", updatedAt: NOW + 1 }),
     );
-    const command = {
-      submissionId: intent.submissionId,
-      expectedReviewVersion: detail.reviewVersion,
-      decision: "approve" as const,
+    const command = mediaApproval(intent, detail, {
       privateReason: "Verified credit",
       idempotencyKey: "stale",
-    };
+    });
     const receipt = await reviewer.mutation(
       api.profileMediaSubmissions.decideWithReceipt,
       command,
@@ -123,13 +118,10 @@ it("persists capacity refusal after capacity becomes available", async () => {
     return result;
   });
   const { reviewer, detail } = await loadReview(t, seeded, intent.submissionId);
-  const command = {
-    submissionId: intent.submissionId,
-    expectedReviewVersion: detail.reviewVersion,
-    decision: "approve" as const,
+  const command = mediaApproval(intent, detail, {
     privateReason: "Ready",
     idempotencyKey: "full",
-  };
+  });
   const receipt = await reviewer.mutation(
     api.profileMediaSubmissions.decideWithReceipt,
     command,
@@ -174,13 +166,10 @@ it("does not credit singleton retirement when the old asset still has a gallery 
   const { reviewer, detail } = await loadReview(t, seeded, intent.submissionId);
   const receipt = await reviewer.mutation(
     api.profileMediaSubmissions.decideWithReceipt,
-    {
-      submissionId: intent.submissionId,
-      expectedReviewVersion: detail.reviewVersion,
-      decision: "approve",
+    mediaApproval(intent, detail, {
       privateReason: "Ready",
       idempotencyKey: "shared-placement-full",
-    },
+    }),
   );
   assert.equal(receipt.code, "capacity_exceeded");
   assert.equal(

@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { reservationBytes } from "../../convex/_contributionCapacity";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
+import { contributionClient, grantContributionFeature } from "./_contributionFixture";
 import {
   completedImageUpload,
   modules as reviewModules,
@@ -178,26 +179,15 @@ async function fixture(
         updatedAt: NOW,
       });
     });
-  const tokenId = await t.run((ctx) =>
-    ctx.db.insert("oauthAccessTokens", {
-      tokenId: "token",
-      clientId: "client",
-      subjectType: "user",
-      userId: s.contributorUserId,
-      resource: "https://example.test/mcp",
-      scopes: ["mcp:write", "assets:contribute", "assets:write"],
-      status: "active",
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
-    }),
-  );
-  const authority = {
-    actorUserId: s.contributorUserId,
-    oauthClientId: "client",
-    oauthTokenId: "token",
-    emailVerified: true,
-    emailVerificationAttestedAt: Date.now(),
-  };
+  const client = contributionClient({
+    userId: s.contributorUserId,
+    clientId: "client",
+    tokenId: "token",
+    scopes: ["mcp:write", "assets:contribute", "assets:write"],
+    lifetimeMs: 3_600_000,
+  });
+  const tokenId = await t.run(({ db }) => client.insertToken(db));
+  const authority = client.verifiedAuthority();
   const input = {
     ...authority,
     mode,
@@ -684,11 +674,7 @@ it("keeps private owner identity intake distinct from public-kit visibility", as
 for (const feature of ["trusted_contributor", "media_reviewer", "trusted_publisher", "super_admin"] as const) {
   it(`${feature} uploads beyond ordinary count and cooldown limits without publishing`, async () => {
     const f = await fixture();
-    await f.t.run(ctx => ctx.db.insert("accountFeatureGrants", {
-      userId: f.s.contributorUserId, feature, state: "active",
-      grantedBy: { tokenIdentifier: "test:operator", issuer: "test", subject: "operator" },
-      grantedAt: Date.now(), updatedAt: Date.now(),
-    }));
+    await f.t.run(({ db }) => grantContributionFeature(db, f.s.contributorUserId, feature));
     await f.t.mutation(internal.contributionUploads.claim, f.claimInput);
     await f.t.mutation(internal.contributionUploads.complete, f.completeInput);
     for (let i = 1; i <= 7; i++) {
@@ -708,11 +694,7 @@ for (const feature of ["trusted_contributor", "media_reviewer", "trusted_publish
 for (const state of ["claimed_verified", "suppressed"] as const) {
   it(`superadmin upload cannot finish across a ${state} target change`, async () => {
     const f = await fixture();
-    await f.t.run(ctx => ctx.db.insert("accountFeatureGrants", {
-      userId: f.s.contributorUserId, feature: "super_admin", state: "active",
-      grantedBy: { tokenIdentifier: "test:operator", issuer: "test", subject: "operator" },
-      grantedAt: Date.now(), updatedAt: Date.now(),
-    }));
+    await f.t.run(({ db }) => grantContributionFeature(db, f.s.contributorUserId, "super_admin"));
     await f.t.mutation(internal.contributionUploads.claim, f.claimInput);
     await f.t.run(ctx => ctx.db.patch(f.s.profileId, state === "claimed_verified" ?
       { claimState: state } : { publicSurfacingState: state }));

@@ -25,6 +25,15 @@ export function signedInRequester() {
   return { t, identity, signedIn: t.withIdentity(identity) };
 }
 
+export function personSafetyRequest() {
+  return {
+    requestType: "pre_claim_safety" as const,
+    displayName: "Someone at risk",
+    profileType: "person" as const,
+    requesterNote: "This listing needs review.",
+  };
+}
+
 async function seedOtherRequests(
   db: DatabaseWriter,
   now: number,

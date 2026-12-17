@@ -3,8 +3,13 @@ import { describe, it } from "node:test";
 
 import { convexTest } from "convex-test";
 
-import { api, internal } from "../../convex/_generated/api";
-import { NOW, connectPrivateGroup, connectPublicGroup, identity, modules, registerAccount, schema, seedCommunity } from "./_communityTelemetryFixture";
+import { internal } from "../../convex/_generated/api";
+import { NOW, connectPrivateGroup, connectPublicGroup, modules, registerAccount, schema, seedCommunity } from "./_communityTelemetryFixture";
+
+const secondCommunity = {
+  communitySlug: "second-community",
+  vrchatGroupId: "grp_00000000-0000-4000-8000-000000000002",
+};
 
 describe("community telemetry control plane", () => {
   it("defers unresolved membership states before releasing their leases", async () => {
@@ -13,7 +18,7 @@ describe("community telemetry control plane", () => {
       await seedCommunity(t);
       const accountId = await registerAccount(t);
       const joinPolicy = state === "awaiting_approval" ? "request" : state === "awaiting_invite" ? "invite" : "free";
-      const integrationId = await connectPrivateGroup(t, joinPolicy);
+      const integrationId = await connectPrivateGroup(t, { joinPolicy });
       const claimAt = Date.now() + 1_000;
       const [claim] = await t.mutation(internal.communityTelemetry.claimDueAssignments, {
         collectorAccountId: accountId,
@@ -97,14 +102,11 @@ describe("community telemetry control plane", () => {
   it("reserves account headroom and turns fleet or account failures into honest gaps", async () => {
     const t = convexTest({ schema, modules });
     await seedCommunity(t);
-    await seedCommunity(t, "second-community");
+    await seedCommunity(t, secondCommunity.communitySlug);
     const accountId = await registerAccount(t, 2);
     const integrationId = await connectPublicGroup(t);
     const claimAt = Date.now() + 1_000;
-    const queuedId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "second-community", vrchatGroupId: "grp_00000000-0000-4000-8000-000000000002",
-      groupVisibility: "public", joinPolicy: "free",
-    });
+    const queuedId = await connectPublicGroup(t, secondCommunity);
     assert.equal((await t.run(ctx => ctx.db.get(queuedId)))?.assignedCollectorAccountId, undefined);
     assert.equal((await t.run(ctx => ctx.db.get(accountId)))?.assignedGroupCount, 1);
     await t.mutation(internal.communityTelemetry.setIntegrationKillSwitch, {
@@ -282,16 +284,11 @@ describe("community telemetry control plane", () => {
   it("serializes capacity allocation and safely reassigns work from a quarantined account", async () => {
     const t = convexTest({ schema, modules });
     await seedCommunity(t);
-    await seedCommunity(t, "second-community");
+    await seedCommunity(t, secondCommunity.communitySlug);
     const firstAccountId = await registerAccount(t, 2);
     const connections = await Promise.allSettled([
       connectPrivateGroup(t),
-      t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-        communitySlug: "second-community",
-        vrchatGroupId: "grp_00000000-0000-4000-8000-000000000002",
-        groupVisibility: "private",
-        joinPolicy: "request",
-      }),
+      connectPrivateGroup(t, secondCommunity),
     ]);
     assert.equal(connections.filter((result) => result.status === "fulfilled").length, 2);
     const allocated = await t.run(ctx => ctx.db.query("communityVrchatIntegrations").filter(q => q.neq(q.field("assignedCollectorAccountId"), undefined)).collect());
@@ -441,16 +438,11 @@ describe("one-at-a-time integration claims", () => {
   it("skips another worker's live oldest lease and claims the next due integration", async () => {
     const t = convexTest({ schema, modules });
     await seedCommunity(t);
-    await seedCommunity(t, "second-community");
+    await seedCommunity(t, secondCommunity.communitySlug);
     const accountId = await registerAccount(t, 3);
     await t.run((ctx) => ctx.db.patch(accountId, { state: "ready" }));
     const firstId = await connectPublicGroup(t);
-    const secondId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "second-community",
-      vrchatGroupId: "grp_00000000-0000-4000-8000-000000000002",
-      groupVisibility: "public",
-      joinPolicy: "free",
-    });
+    const secondId = await connectPublicGroup(t, secondCommunity);
     await t.run(async (ctx) => {
       await ctx.db.patch(firstId, { state: "active", nextPollAt: NOW - 2000 });
       await ctx.db.patch(secondId, { state: "active", nextPollAt: NOW - 1000 });

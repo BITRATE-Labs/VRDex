@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
+import { unclaimedCommunityDj } from "./_profileRecords";
 
 process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
 process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
@@ -30,20 +31,7 @@ async function seed() {
     });
     await ctx.db.insert("oauthAccessTokens",{tokenId:"oauth-token-id",clientId:"mcp-client",subjectType:"user",userId:actorUserId,resource:"https://example.test/mcp",scopes:["mcp:read","mcp:write","assets:contribute"],status:"active",issuedAt:Date.now(),expiresAt:Date.now()+86400000});
     await ctx.db.insert("oauthAccessTokens",{tokenId:"other-client-token",clientId:"other-mcp-client",subjectType:"user",userId:actorUserId,resource:"https://example.test/mcp",scopes:["mcp:read","mcp:write","assets:contribute"],status:"active",issuedAt:Date.now(),expiresAt:Date.now()+86400000});
-    const profileId = await ctx.db.insert("profiles", {
-      profileType: "person",
-      slug: "community-dj",
-      displayName: "Community DJ",
-      sortName: "community dj",
-      aliases: [],
-      tags: [],
-      claimState: "unclaimed",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "community",
-      person: { roleTags: ["DJ"] },
-      updatedAt: NOW,
-    });
+    const profileId = await ctx.db.insert("profiles", unclaimedCommunityDj("community-dj", "Community DJ", NOW));
     const moderatorClerkId = `user_${crypto.randomUUID()}`;
     const moderatorUserId = await ctx.db.insert("users", {
       clerkUserId: moderatorClerkId,

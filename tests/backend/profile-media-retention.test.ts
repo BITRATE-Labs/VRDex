@@ -12,6 +12,7 @@ import {
   createMediaReviewFixture,
   NOW,
   profileImageIntent,
+  processedProposalImage,
   profileImageSubmission,
   createAndUpload,
 } from "./_mediaReviewFixture";
@@ -293,11 +294,7 @@ describe("unclaimed-profile media submissions", () => {
         intentId: intent.intentId,
         uploadToken: intent.uploadToken,
         processingToken,
-        mimeType: "image/webp",
-        byteSize: 512,
-        contentSha256: "reused-hash",
-        width: 800,
-        height: 800,
+        ...processedProposalImage("reused-hash"),
       }),
       /already proposed/i,
     );

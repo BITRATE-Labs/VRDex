@@ -6,7 +6,12 @@ import {
   PROFILE_ASSET_UPLOAD_PROCESSING_LEASE_MS,
   PROFILE_ASSET_UPLOAD_PROCESSING_MAX_ATTEMPTS,
 } from "../../convex/_profileAssets";
-import { claimUploadIntent, ownerPngIntent, seedOwnedProfile } from "./_profileAssetFixture";
+import {
+  claimUploadIntent,
+  completeOwnerUpload,
+  ownerPngIntent,
+  seedOwnedProfile,
+} from "./_profileAssetFixture";
 
 async function uploadReplacement(
   seeded: Parameters<typeof claimUploadIntent>[0],
@@ -14,15 +19,10 @@ async function uploadReplacement(
   contentSha256: string,
 ) {
   const processingToken = await claimUploadIntent(seeded, intent);
-  return seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-    intentId: intent.intentId,
-    uploadToken: intent.uploadToken,
-    processingToken,
+  return completeOwnerUpload(seeded, intent, processingToken, {
     mimeType: "image/webp",
     byteSize: 96,
     contentSha256,
-    width: 20,
-    height: 20,
   });
 }
 
@@ -204,10 +204,14 @@ describe("profile media-kit owner management", () => {
       profileId: seeded.profileId, originalFileName: "deleted-duplicate.png", mimeType: "image/png", byteSize: 128, label: "Duplicate", altText: "Duplicate image.",
     });
     const processingToken = await claimUploadIntent(seeded, intent);
-    await assert.rejects(seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-      intentId: intent.intentId, uploadToken: intent.uploadToken, processingToken,
-      mimeType: "image/png", byteSize: 128, contentSha256: "hash-0", width: 20, height: 20,
-    }), /This image already exists/);
+    await assert.rejects(
+      completeOwnerUpload(seeded, intent, processingToken, {
+        mimeType: "image/png",
+        byteSize: 128,
+        contentSha256: "hash-0",
+      }),
+      /This image already exists/,
+    );
     assert.equal((await seeded.t.run(ctx => ctx.db.get(intent.intentId)))?.state, "pending");
   });
 
@@ -228,15 +232,10 @@ describe("profile media-kit owner management", () => {
     );
     const duplicateProcessingToken = await claimUploadIntent(seeded, duplicateIntent);
     await assert.rejects(
-      seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-        intentId: duplicateIntent.intentId,
-        uploadToken: duplicateIntent.uploadToken,
-        processingToken: duplicateProcessingToken,
+      completeOwnerUpload(seeded, duplicateIntent, duplicateProcessingToken, {
         mimeType: "image/png",
         byteSize: 128,
         contentSha256: "hash-0",
-        width: 20,
-        height: 20,
       }),
       /already exists/,
     );
@@ -251,15 +250,10 @@ describe("profile media-kit owner management", () => {
       placements: ["gallery", "featured"],
     });
     const featuredProcessingToken = await claimUploadIntent(seeded, featuredIntent);
-    const completed = await seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-      intentId: featuredIntent.intentId,
-      uploadToken: featuredIntent.uploadToken,
-      processingToken: featuredProcessingToken,
+    const completed = await completeOwnerUpload(seeded, featuredIntent, featuredProcessingToken, {
       mimeType: "image/png",
       byteSize: 128,
       contentSha256: "new-featured-hash",
-      width: 20,
-      height: 20,
     });
     const activeFeatured = await seeded.t.run(async (ctx) => {
       return await ctx.db
@@ -401,15 +395,10 @@ describe("profile media-kit owner management", () => {
 
     try {
       await assert.rejects(
-        seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-          intentId: intent.intentId,
-          uploadToken: intent.uploadToken,
-          processingToken,
+        completeOwnerUpload(seeded, intent, processingToken, {
           mimeType: "image/webp",
           byteSize: 96,
           contentSha256: "disabled-replacement-hash",
-          width: 20,
-          height: 20,
         }),
         /not enabled/,
       );
@@ -434,15 +423,10 @@ describe("profile media-kit owner management", () => {
     });
     const processingToken = await claimUploadIntent(seeded, intent);
     await assert.rejects(
-      seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-        intentId: intent.intentId,
-        uploadToken: intent.uploadToken,
-        processingToken,
+      completeOwnerUpload(seeded, intent, processingToken, {
         mimeType: "image/webp",
         byteSize: 96,
         contentSha256: "hash-1",
-        width: 20,
-        height: 20,
       }),
       /already exists/,
     );

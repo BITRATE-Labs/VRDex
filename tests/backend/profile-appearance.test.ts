@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -21,15 +22,11 @@ it("saves independent community membership switches for owner and public views o
   const profileId = await t.run(async (ctx) => {
     const ownerId = await ctx.db.insert("users", { clerkUserId: ownerClerkId, emailVerificationTime: now });
     await ctx.db.insert("users", { clerkUserId: otherClerkId, emailVerificationTime: now });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "appearance-community", displayName: "Appearance Community", sortName: "appearance community",
-      aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published",
-      publicSurfacingState: "public", creationSource: "self", updatedAt: now,
-      profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId, userId: ownerId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now,
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("appearance-community", "Appearance Community", "appearance community", now),
+    );
+    await ctx.db.insert("profileOwners", activeOwner(profileId, ownerId, now));
     return profileId;
   });
   const owner = t.withIdentity({ subject: ownerClerkId, issuer: "test", emailVerified: true });

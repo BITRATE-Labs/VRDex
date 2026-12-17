@@ -2,30 +2,25 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { internal } from "../../convex/_generated/api";
 import { NOW } from "./_mediaReviewFixture";
+import { contributionClient } from "./_contributionFixture";
 import { archiveBatch, assertNoContributionWrites, fixture } from "./_contributionBatchFixture";
 
 it("stages and replays actor-owned items across clients, refusing changed payloads", async () => {
   const f = await fixture();
   const input = { ...f.authority, batchId: f.batch.batchId, items: [f.item] };
   const first = await f.t.mutation(internal.contributionBatches.append, input);
-  await f.t.run((ctx) =>
-    ctx.db.insert("oauthAccessTokens", {
-      tokenId: "other-token",
-      clientId: "other",
-      subjectType: "user",
-      userId: f.s.contributorUserId,
-      resource: "https://example.test/mcp",
-      scopes: ["mcp:write", "mcp:read", "profile:contribute"],
-      status: "active",
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
-    }),
-  );
+  const other = contributionClient({
+    userId: f.s.contributorUserId,
+    clientId: "other",
+    tokenId: "other-token",
+    scopes: ["mcp:write", "mcp:read", "profile:contribute"],
+    lifetimeMs: 3_600_000,
+  });
+  await f.t.run(({ db }) => other.insertToken(db));
   assert.deepEqual(
     await f.t.mutation(internal.contributionBatches.append, {
       ...input,
-      oauthClientId: "other",
-      oauthTokenId: "other-token",
+      ...other.clientIds,
     }),
     first,
   );

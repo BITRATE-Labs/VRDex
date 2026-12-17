@@ -61,9 +61,12 @@ export async function seedOwnedProfile(assetCount = 2) {
   return { t, ...seeded };
 }
 
+type UploadIntent = { intentId: Id<"profileAssetUploadIntents">; uploadToken: string };
+type OwnedProfile = Awaited<ReturnType<typeof seedOwnedProfile>>;
+
 export async function claimUploadIntent(
-  seeded: Awaited<ReturnType<typeof seedOwnedProfile>>,
-  intent: { intentId: Id<"profileAssetUploadIntents">; uploadToken: string },
+  seeded: OwnedProfile,
+  intent: UploadIntent,
 ) {
   const processingToken = `processing-${crypto.randomUUID()}`;
   const claimed = await seeded.t.mutation(internal.profileAssets.claimUploadIntentForStorage, {
@@ -73,6 +76,22 @@ export async function claimUploadIntent(
   });
   assert.equal(claimed.status, "claimed");
   return processingToken;
+}
+
+export function completeOwnerUpload(
+  seeded: OwnedProfile,
+  intent: UploadIntent,
+  processingToken: string,
+  image: { mimeType: "image/png" | "image/webp"; byteSize: number; contentSha256: string },
+) {
+  return seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
+    intentId: intent.intentId,
+    uploadToken: intent.uploadToken,
+    processingToken,
+    ...image,
+    width: 20,
+    height: 20,
+  });
 }
 
 export function ownerPngIntent(

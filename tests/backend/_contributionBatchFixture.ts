@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { convexTest } from "convex-test";
 import { internal } from "../../convex/_generated/api";
+import { contributionClient } from "./_contributionFixture";
 import {
   schema,
   modules as baseModules,
@@ -22,31 +23,15 @@ process.env.VRDEX_CONTRIBUTION_BATCHES_ENABLED = "true";
 export async function fixture(bytesRead?: number) {
   const t = convexTest({ schema, modules, transactionLimits: bytesRead === undefined ? false : { bytesRead } });
   const s = await seed(t);
-  const authority = {
-    actorUserId: s.contributorUserId,
-    oauthClientId: "client",
-    oauthTokenId: "batch-token",
-    emailVerified: true,
-    emailVerificationAttestedAt: Date.now(),
-  };
-  const tokenId = await t.run((ctx) =>
-    ctx.db.insert("oauthAccessTokens", {
-      tokenId: authority.oauthTokenId,
-      clientId: "client",
-      subjectType: "user",
-      userId: s.contributorUserId,
-      resource: "https://example.test/mcp",
-      scopes: [
-        "mcp:write",
-        "mcp:read",
-        "profile:contribute",
-        "assets:contribute",
-      ],
-      status: "active",
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
-    }),
-  );
+  const client = contributionClient({
+    userId: s.contributorUserId,
+    clientId: "client",
+    tokenId: "batch-token",
+    scopes: ["mcp:write", "mcp:read", "profile:contribute", "assets:contribute"],
+    lifetimeMs: 3_600_000,
+  });
+  const authority = client.verifiedAuthority();
+  const tokenId = await t.run(({ db }) => client.insertToken(db));
   const batch = await t.mutation(internal.contributionBatches.create, {
     ...authority,
     input: { idempotencyKey: "batch", label: "Collection" },

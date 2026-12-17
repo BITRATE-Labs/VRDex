@@ -7,6 +7,7 @@ import { api, internal } from "../../convex/_generated/api";
 import { getPublicActiveWorlds, getPublicWorldEventContext } from "../../convex/_worldEvents";
 import { NOW, modules, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
 import { privateMetrics, publishedCommunity } from "./_communityRecords";
+import { unclaimedCommunityDj } from "./_profileRecords";
 
 function performerLinks(startAt: number) {
   return {
@@ -201,20 +202,7 @@ describe("API-created event ownership", () => {
     const { identity, profileId, userId } = await seedOwnedCommunity(t);
     const startAt = NOW + 3_600_000;
     const { personId, worldId } = await t.run(async (ctx) => ({
-      personId: await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "hidden-dj",
-        displayName: "Hidden DJ",
-        sortName: "hidden dj",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
-        person: { roleTags: ["DJ"] },
-        updatedAt: NOW,
-      }),
+      personId: await ctx.db.insert("profiles", unclaimedCommunityDj("hidden-dj", "Hidden DJ", NOW)),
       worldId: await ctx.db.insert("worlds", publishedWorld("hidden-club", "Hidden Club")),
     }));
     const created = await t.mutation(internal.events.createCommunityEventForApiOwner, {
@@ -491,20 +479,9 @@ describe("API-created event ownership", () => {
     const { identity } = await seedOwnedCommunity(t);
     const startAt = NOW + 3_600_000;
     const profiles = await t.run(async (ctx) => Promise.all(
-      Array.from({ length: 81 }, (_, index) => ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: `cap-dj-${index}`,
-        displayName: `Cap DJ ${index}`,
-        sortName: `cap dj ${index}`,
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
-        person: { roleTags: ["DJ"] },
-        updatedAt: NOW,
-      })),
+      Array.from({ length: 81 }, (_, index) =>
+        ctx.db.insert("profiles", unclaimedCommunityDj(`cap-dj-${index}`, `Cap DJ ${index}`, NOW)),
+      ),
     ));
     const participantLinks = profiles.slice(0, 80).map((_, index) => ({
       personSlug: `cap-dj-${index}`,

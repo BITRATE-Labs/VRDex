@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 
 import { api, internal } from "../../convex/_generated/api";
 import { ownerUpload } from "./_profileGalleryFixture";
-import { claimUploadIntent, ownerPngIntent, seedOwnedProfile } from "./_profileAssetFixture";
+import {
+  claimUploadIntent,
+  completeOwnerUpload,
+  ownerPngIntent,
+  seedOwnedProfile,
+} from "./_profileAssetFixture";
 
 type OwnedProfile = Awaited<ReturnType<typeof seedOwnedProfile>>;
 
@@ -26,15 +31,10 @@ async function finishGalleryUpload(
   contentSha256: string,
 ) {
   const processingToken = await claimUploadIntent(seeded, intent);
-  const completed = await seeded.t.mutation(internal.profileAssets.markUploadIntentUploaded, {
-    intentId: intent.intentId,
-    uploadToken: intent.uploadToken,
-    processingToken,
+  const completed = await completeOwnerUpload(seeded, intent, processingToken, {
     mimeType: "image/png",
     byteSize: 128,
     contentSha256,
-    width: 20,
-    height: 20,
   });
   const gallery = await seeded.t.run(async (ctx) => {
     return await ctx.db

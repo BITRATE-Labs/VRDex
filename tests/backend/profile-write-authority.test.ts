@@ -19,6 +19,17 @@ const NOW = Date.parse("2026-08-11T12:00:00.000Z");
 const KEY_HASH = "c".repeat(64);
 const FINGERPRINT = "d".repeat(64);
 
+function mcpWriteContext(ownerUserId: Id<"users">, oauthTokenId: string, requestId: string) {
+  return {
+    ownerUserId,
+    oauthClientId: "vrdx_app_0123456789abcdef01234567",
+    oauthTokenId,
+    requestId,
+    idempotencyKeyHash: KEY_HASH,
+    requestFingerprint: FINGERPRINT,
+  };
+}
+
 function errorCode(error: unknown) {
   return typeof error === "object"
     && error !== null
@@ -317,12 +328,7 @@ describe("profile write authority", () => {
     const ownerUserId = await seedUser(t, "replay");
     const profileId = await seedProfile(t, "replay", "unclaimed");
     const args = {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-1",
-      requestId: "request-1",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-1", "request-1"),
       contributeGranted: true,
       currentSlug: "dj-replay",
       expectedUpdatedAt: NOW,
@@ -357,12 +363,7 @@ describe("profile write authority", () => {
     });
 
     const result = await t.mutation(internal.profiles.updateProfileForMcpActor, {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-4",
-      requestId: "request-4",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-4", "request-4"),
       contributeGranted: true,
       currentSlug: "dj-hidden",
       expectedUpdatedAt: NOW,
@@ -463,12 +464,7 @@ describe("profile write authority", () => {
     const ownerUserId = await seedUser(t, "renamed");
     const profileId = await seedProfile(t, "renamed", "unclaimed");
     const args = {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-5",
-      requestId: "request-5",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-5", "request-5"),
       contributeGranted: true,
       currentSlug: "dj-renamed",
       expectedUpdatedAt: NOW,
@@ -496,12 +492,7 @@ describe("profile write authority", () => {
     const ownerUserId = await seedUser(t, "gone-private");
     const profileId = await seedProfile(t, "gone-private", "unclaimed");
     const args = {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-6",
-      requestId: "request-6",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-6", "request-6"),
       contributeGranted: true,
       currentSlug: "dj-gone-private",
       expectedUpdatedAt: NOW,
@@ -536,12 +527,7 @@ describe("profile write authority", () => {
     });
 
     const args = {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-7",
-      requestId: "request-7",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-7", "request-7"),
       contributeGranted: false,
       currentSlug: "dj-owner-rename",
       expectedUpdatedAt: NOW,
@@ -607,12 +593,7 @@ describe("profile write authority", () => {
     await assert.rejects(
       () =>
         t.mutation(internal.profiles.updateProfileForMcpActor, {
-          ownerUserId,
-          oauthClientId: "vrdx_app_0123456789abcdef01234567",
-          oauthTokenId: "token-3",
-          requestId: "request-3",
-          idempotencyKeyHash: KEY_HASH,
-          requestFingerprint: FINGERPRINT,
+          ...mcpWriteContext(ownerUserId, "token-3", "request-3"),
           contributeGranted: true,
           currentSlug: "dj-fixable",
           expectedUpdatedAt: NOW,
@@ -626,12 +607,7 @@ describe("profile write authority", () => {
     const t = convexTest(schema, modules);
     const ownerUserId = await seedUser(t, "submit");
     const args = {
-      ownerUserId,
-      oauthClientId: "vrdx_app_0123456789abcdef01234567",
-      oauthTokenId: "token-2",
-      requestId: "request-2",
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
+      ...mcpWriteContext(ownerUserId, "token-2", "request-2"),
       profileType: "person" as const,
       displayName: "DJ Submitted",
       outboundLinks: [{ type: "soundcloud" as const, url: "https://soundcloud.com/dj-submitted" }],

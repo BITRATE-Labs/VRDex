@@ -14,6 +14,7 @@ import {
   TARGET_PROFILE_SNAPSHOT,
   createAndUpload,
 } from "./_mediaReviewFixture";
+import { unclaimedCommunityDj } from "./_profileRecords";
 
 enableMediaSubmissions();
 
@@ -22,20 +23,7 @@ describe("unclaimed-profile media submissions", () => {
     const { t, seeded } = await createMediaReviewFixture();
     const now = Date.now();
     const targetSubmissionId = await t.run(async (ctx) => {
-      const unrelatedProfileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "unrelated-dj",
-        displayName: "Unrelated DJ",
-        sortName: "unrelated dj",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
-        person: { roleTags: ["DJ"] },
-        updatedAt: NOW,
-      });
+      const unrelatedProfileId = await ctx.db.insert("profiles", unclaimedCommunityDj("unrelated-dj", "Unrelated DJ", NOW));
       const insertSubmission = (profileId: Id<"profiles">, createdAt: number) =>
         ctx.db.insert("profileMediaSubmissions", {
           profileId,

@@ -365,26 +365,16 @@ describe("profile media kit asset helpers", () => {
         radiusPercent: 18,
       },
     );
-    assert.equal(
-      normalizeProfileAvatarAppearance({
-        borderEnabled: false,
-        borderColor: "#123456",
-        borderWidthPx: 999,
-        borderSoftnessPx: 999,
-        radiusPercent: 999,
-      }).radiusPercent,
-      50,
-    );
-    assert.equal(
-      normalizeProfileAvatarAppearance({
-        borderEnabled: false,
-        borderColor: "#123456",
-        borderWidthPx: 999,
-        borderSoftnessPx: 999,
-        radiusPercent: 999,
-      }).borderSoftnessPx,
-      24,
-    );
+    const oversized = normalizeProfileAvatarAppearance({
+      borderEnabled: false,
+      borderColor: "#123456",
+      borderWidthPx: 999,
+      borderSoftnessPx: 999,
+      radiusPercent: 999,
+    });
+    assert.equal(oversized.radiusPercent, 50);
+    assert.equal(oversized.borderSoftnessPx, 24);
+    assert.equal(oversized.borderWidthPx, 10);
     assert.throws(
       () => normalizeProfileAvatarAppearance({ borderEnabled: true, borderColor: "red", radiusPercent: 20 }),
       /six-digit hex color/,

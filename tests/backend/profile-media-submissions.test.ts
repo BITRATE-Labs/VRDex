@@ -13,6 +13,7 @@ import {
   NOW,
   FIRST_REVIEW_PAGE,
   profileImageIntent,
+  processedProposalImage,
   createAndUpload,
 } from "./_mediaReviewFixture";
 
@@ -94,11 +95,7 @@ describe("unclaimed-profile media submissions", () => {
         intentId: intent.intentId,
         uploadToken: intent.uploadToken,
         processingToken,
-        mimeType: "image/webp",
-        byteSize: 512,
-        contentSha256: "withdrawn-upload-hash",
-        width: 800,
-        height: 800,
+        ...processedProposalImage("withdrawn-upload-hash"),
       }),
       /no longer accepting this upload/i,
     );

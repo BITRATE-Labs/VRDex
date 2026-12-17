@@ -6,7 +6,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
-import { NOW, modules, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
+import { NOW, modules, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
 import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 async function seedUser(t: ReturnType<typeof convexTest>, name: string) {
@@ -455,18 +455,8 @@ describe("API-created event ownership", () => {
     const { userId } = await seedOwnedCommunity(t);
     await t.run((ctx) =>
       ctx.db.insert("worlds", {
-        slug: "faceless-club",
-        displayName: "Faceless Club",
-        sortName: "faceless club",
-        tags: [],
-        visibilityStatus: "public",
+        ...publishedWorld("faceless-club", "Faceless Club"),
         platformCompatibility: ["pc"],
-        media: [],
-        creatorAttributions: [],
-        outboundLinks: [],
-        publicationState: "published",
-        creationSource: "community",
-        updatedAt: NOW,
       }),
     );
     const created = await t.mutation(internal.events.createCommunityEventForApiOwner, {

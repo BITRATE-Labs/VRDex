@@ -17,6 +17,14 @@ export function unclaimedPerson(slug: string, displayName: string, now = 1) {
   };
 }
 
+export function unclaimedCommunityDj(slug: string, displayName: string, now: number) {
+  return {
+    ...unclaimedPerson(slug, displayName, now),
+    creationSource: "community" as const,
+    person: { roleTags: ["DJ"] },
+  };
+}
+
 export function pendingUserProof(
   profileId: Id<"profiles">,
   userId: Id<"users">,

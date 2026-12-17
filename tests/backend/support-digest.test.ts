@@ -6,7 +6,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatDigestEntry, supportDigestConfig } from "../../convex/_supportDigest";
-import { modules, schema, seedResolvedSuppressions } from "./_supportRequestFixture";
+import { modules, personSafetyRequest, schema, seedResolvedSuppressions } from "./_supportRequestFixture";
 
 describe("support request digest", () => {
   it("covers only unstamped requests and stamps exactly those", async () => {
@@ -248,12 +248,7 @@ describe("support request review findings, third round", () => {
       await seedResolvedSuppressions(ctx.db, now, 60);
     });
 
-    await t.mutation(api.suppressions.requestProfileSuppression, {
-      requestType: "pre_claim_safety",
-      displayName: "Someone at risk",
-      profileType: "person",
-      requesterNote: "This listing needs review.",
-    });
+    await t.mutation(api.suppressions.requestProfileSuppression, personSafetyRequest());
 
     const batch = await t.query(internal.supportRequests.pendingDigestRequests, {});
 

@@ -11,6 +11,7 @@ import {
 } from "../../convex/_supportIntake";
 import {
   modules,
+  personSafetyRequest,
   schema,
   requesterWithBacklog,
   seedResolvedSuppressions,
@@ -300,12 +301,7 @@ describe("support request review findings, nineteenth round", () => {
       message: "I lost the account that holds this profile.",
     });
 
-    await t.mutation(api.suppressions.requestProfileSuppression, {
-      requestType: "pre_claim_safety",
-      displayName: "Someone at risk",
-      profileType: "person",
-      requesterNote: "This listing needs review.",
-    });
+    await t.mutation(api.suppressions.requestProfileSuppression, personSafetyRequest());
 
     const stored = await t.run(async (ctx) => ctx.db.query("supportRequests").collect());
 

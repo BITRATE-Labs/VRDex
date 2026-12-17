@@ -9,6 +9,8 @@ import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
+import { readyProofCollector } from "./_collectorProofFixture";
+import { activeOwner } from "./_communityRecords";
 import { pendingUserProof, unclaimedPerson } from "./_profileRecords";
 
 const modules = {
@@ -25,6 +27,28 @@ const schema = (
 
 function selfCreatedPerson(slug: string, displayName: string, now: number) {
   return { ...unclaimedPerson(slug, displayName, now), creationSource: "self" as const };
+}
+
+async function seedExpiredUserProof(
+  t: ReturnType<typeof convexTest>,
+  input: { slug: string; displayName: string; targetExternalId: string; proofCode: string },
+) {
+  const now = Date.now();
+  return t.run(async ({ db }) => {
+    const userId = await db.insert("users", {
+      clerkUserId: newClerkUserId(),
+      email: `${input.slug}@example.test`,
+      emailVerificationTime: now,
+    });
+    const profileId = await db.insert("profiles", selfCreatedPerson(input.slug, input.displayName, now));
+    const attemptId = await db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
+      targetExternalId: input.targetExternalId,
+      proofCode: input.proofCode,
+      createdAt: now - 1_000,
+      expiresAt: now - 1,
+    }));
+    return { attemptId, profileId };
+  });
 }
 
 function assertClaimantProof(
@@ -52,11 +76,10 @@ describe("profile claim lifecycle", () => {
       const userId = await ctx.db.insert("users", { clerkUserId, email: "completed-target@example.test", emailVerificationTime: now });
       await ctx.db.insert("users", { clerkUserId: otherClerkUserId, email: "other-target@example.test", emailVerificationTime: now });
       const profileId = await ctx.db.insert("profiles", {
-        profileType: "person", slug: "completed-target", displayName: "Completed target", sortName: "completed target",
-        aliases: [], tags: [], claimState: "claimed_unverified", publicationState: "published",
-        publicSurfacingState: "public", creationSource: "self", person: { roleTags: [] }, updatedAt: now,
+        ...selfCreatedPerson("completed-target", "Completed target", now),
+        claimState: "claimed_unverified",
       });
-      await ctx.db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
+      await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
       return await ctx.db.insert("profileVerificationAttempts", {
         ...pendingUserProof(profileId, userId, {
           targetExternalId,
@@ -94,11 +117,10 @@ describe("profile claim lifecycle", () => {
       const targetExternalId = "usr_11111111-2222-3333-4444-555555555555";
       const attemptId = await t.run(async ctx => {
         const userId = await ctx.db.insert("users", { clerkUserId, email: "race@example.test", emailVerificationTime: now });
-        const profileId = await ctx.db.insert("profiles", {
-          profileType: "person", slug: "target-race", displayName: "Target race", sortName: "target race",
-          aliases: [], tags: [], claimState: "unclaimed", publicationState: "published",
-          publicSurfacingState: "public", creationSource: "self", person: { roleTags: [] }, updatedAt: now,
-        });
+        const profileId = await ctx.db.insert(
+          "profiles",
+          selfCreatedPerson("target-race", "Target race", now),
+        );
         return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
           targetExternalId,
           proofCode: "VRDEX19825",
@@ -164,9 +186,10 @@ describe("profile claim lifecycle", () => {
     });
   }
 
-  it("reports collector-backed proof as queued only after a fresh proof poll", async () => {
+  it("reports collector-backed proof as queued only after a fresh proof poll", async (test) => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
+    test.mock.timers.enable({ apis: ["Date"], now });
     const seeded = await t.run(async (ctx) => {
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", {
@@ -187,45 +210,34 @@ describe("profile claim lifecycle", () => {
       return { attemptId, identity: clerkTestIdentity(clerkUserId) };
     });
     const asClaimant = t.withIdentity(seeded.identity);
+    const verify = () => asClaimant.action(api.profileClaims.verifyVrchatProofViaAdapter, {
+      attemptId: seeded.attemptId,
+    });
     const originalAdapterUrl = process.env.VRCHAT_PROOF_ADAPTER_URL;
     delete process.env.VRCHAT_PROOF_ADAPTER_URL;
 
     try {
-      assert.deepEqual(
-        await asClaimant.action(api.profileClaims.verifyVrchatProofViaAdapter, {
-          attemptId: seeded.attemptId,
-        }),
-        { state: "unavailable" },
-      );
-      const collectorAccountId = await t.run(async (ctx) =>
-        await ctx.db.insert("collectorAccounts", {
-          vrchatUserId: "usr_collector",
+      assert.deepEqual(await verify(), { state: "unavailable" });
+      const collectorAccountId = await t.run(({ db }) =>
+        db.insert("collectorAccounts", readyProofCollector(now, {
           accountAlias: "collector-readiness",
-          state: "ready",
-          capacity: 100,
-          reservedHeadroom: 15,
-          assignedGroupCount: 0,
-          requestsPerMinute: 30,
+          vrchatUserId: "usr_collector",
           secretRef: "secret://collector-readiness",
-          workerKeyHash: "a".repeat(64),
-          credentialGeneration: 1,
-          killSwitchEnabled: false,
-          createdAt: now,
-          updatedAt: now,
-        }),
+        })),
       );
+      assert.deepEqual(await verify(), { state: "unavailable" });
+
       await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
         collectorAccountId,
         workerId: "worker-readiness",
         releaseSha: "a".repeat(40),
-        now: Date.now(),
+        now,
       });
-      assert.deepEqual(
-        await asClaimant.action(api.profileClaims.verifyVrchatProofViaAdapter, {
-          attemptId: seeded.attemptId,
-        }),
-        { state: "queued" },
-      );
+      assert.deepEqual(await verify(), { state: "queued" });
+      test.mock.timers.tick(2 * 60_000);
+      assert.deepEqual(await verify(), { state: "queued" });
+      test.mock.timers.tick(1);
+      assert.deepEqual(await verify(), { state: "unavailable" });
     } finally {
       if (originalAdapterUrl === undefined) delete process.env.VRCHAT_PROOF_ADAPTER_URL;
       else process.env.VRCHAT_PROOF_ADAPTER_URL = originalAdapterUrl;
@@ -287,14 +299,7 @@ describe("profile claim lifecycle", () => {
         state: "active",
         updatedAt: now,
       });
-      await ctx.db.insert("profileOwners", {
-        profileId,
-        userId,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: now,
-        updatedAt: now,
-      });
+      await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
 
       return {
         profileId,
@@ -345,25 +350,11 @@ describe("profile claim lifecycle", () => {
 
   it("expires stale pending proof attempts without deleting history", async () => {
     const t = convexTest({ schema, modules });
-    const now = Date.now();
-    const attemptId = await t.run(async (ctx) => {
-      const clerkUserId3 = newClerkUserId();
-      const userId = await ctx.db.insert("users", {
-        clerkUserId: clerkUserId3,
-        email: "claim-lifecycle@example.test",
-        emailVerificationTime: now,
-      });
-      const profileId = await ctx.db.insert(
-        "profiles",
-        selfCreatedPerson("claim-lifecycle", "Claim Lifecycle", now),
-      );
-
-      return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
-        targetExternalId: "usr_3f510886-35c4-4e2b-bdb0-2a43cc36023f",
-        proofCode: "VRDEX-EXPIRED",
-        createdAt: now - 1000,
-        expiresAt: now - 1,
-      }));
+    const { attemptId } = await seedExpiredUserProof(t, {
+      slug: "claim-lifecycle",
+      displayName: "Claim Lifecycle",
+      targetExternalId: "usr_3f510886-35c4-4e2b-bdb0-2a43cc36023f",
+      proofCode: "VRDEX-EXPIRED",
     });
 
     const result = await t.mutation(internal.profileClaims.expireStaleVerificationAttempts, {});
@@ -376,26 +367,11 @@ describe("profile claim lifecycle", () => {
 
   it("does not grant ownership from an expired proof attempt", async () => {
     const t = convexTest({ schema, modules });
-    const now = Date.now();
-    const { attemptId, profileId } = await t.run(async (ctx) => {
-      const clerkUserId4 = newClerkUserId();
-      const userId = await ctx.db.insert("users", {
-        clerkUserId: clerkUserId4,
-        email: "expired-proof@example.test",
-        emailVerificationTime: now,
-      });
-      const profileId = await ctx.db.insert(
-        "profiles",
-        selfCreatedPerson("expired-proof", "Expired Proof", now),
-      );
-      const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
-        targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
-        proofCode: "VRDEX-TOO-LATE",
-        createdAt: now - 1000,
-        expiresAt: now - 1,
-      }));
-
-      return { attemptId, profileId };
+    const { attemptId, profileId } = await seedExpiredUserProof(t, {
+      slug: "expired-proof",
+      displayName: "Expired Proof",
+      targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
+      proofCode: "VRDEX-TOO-LATE",
     });
 
     const result = await t.mutation(internal.profileClaims.recordVrchatProofVerification, {
@@ -418,25 +394,11 @@ describe("profile claim lifecycle", () => {
 
   it("records a proof adapter miss after the deadline as expired", async () => {
     const t = convexTest({ schema, modules });
-    const now = Date.now();
-    const attemptId = await t.run(async (ctx) => {
-      const clerkUserId5 = newClerkUserId();
-      const userId = await ctx.db.insert("users", {
-        clerkUserId: clerkUserId5,
-        email: "expired-adapter-miss@example.test",
-        emailVerificationTime: now,
-      });
-      const profileId = await ctx.db.insert(
-        "profiles",
-        selfCreatedPerson("expired-adapter-miss", "Expired Adapter Miss", now),
-      );
-
-      return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
-        targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
-        proofCode: "VRDEX-ADAPTER-MISS",
-        createdAt: now - 1000,
-        expiresAt: now - 1,
-      }));
+    const { attemptId } = await seedExpiredUserProof(t, {
+      slug: "expired-adapter-miss",
+      displayName: "Expired Adapter Miss",
+      targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
+      proofCode: "VRDEX-ADAPTER-MISS",
     });
 
     const result = await t.mutation(internal.profileClaims.recordVrchatProofFailure, {
@@ -524,21 +486,10 @@ describe("profile claim lifecycle", () => {
         email: "proof-suppressed@example.test",
         emailVerificationTime: now,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "proof-suppressed",
-        displayName: "Proof Suppressed",
-        sortName: "proof suppressed",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        // Suppressed after the attempt was created, which is the whole point.
-        publicSurfacingState: "suppressed",
-        creationSource: "self",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        selfCreatedPerson("proof-suppressed", "Proof Suppressed", now),
+      );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_5e7adcef-c7f4-4df1-b4e6-e86fb529ac09",
         proofCode: "VRDEX-ONE-TIME",
@@ -549,6 +500,7 @@ describe("profile claim lifecycle", () => {
       return { attemptId, profileId };
     });
 
+    await t.run((ctx) => ctx.db.patch(profileId, { publicSurfacingState: "suppressed" }));
     const result = await t.mutation(internal.profileClaims.recordVrchatProofVerification, {
       attemptId,
       evidenceSource: "vrchat_api",
@@ -561,7 +513,8 @@ describe("profile claim lifecycle", () => {
     // moved underneath the attempt as a failed attestation.
     assert.deepEqual(result, { state: "failed", reason: "not_claimable" });
 
-    const { attempt, owners } = await t.run(async (ctx) => ({
+    const { attempt, owners, profile } = await t.run(async (ctx) => ({
+      profile: await ctx.db.get(profileId),
       attempt: await ctx.db.get(attemptId),
       owners: await ctx.db
         .query("profileOwners")
@@ -571,6 +524,8 @@ describe("profile claim lifecycle", () => {
 
     assert.equal(attempt?.state, "failed");
     assert.equal(owners.length, 0);
+    assert.equal(profile?.claimState, "unclaimed");
+    assert.equal(profile?.publicSurfacingState, "suppressed");
   });
 
   it("reports the settled outcome instead of failing a replayed proof", async () => {

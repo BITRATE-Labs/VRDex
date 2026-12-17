@@ -1,4 +1,4 @@
-import type { Id } from "../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { ClubIntegrationFeature } from "../../convex/_clubOperationPolicy";
 import type { DatabaseWriter } from "../../convex/_generated/server";
 import type { convexTest } from "convex-test";
@@ -60,6 +60,20 @@ type ClubConnection = {
   verifiedOwner?: boolean;
 };
 
+export function insertActiveClubRole(
+  db: DatabaseWriter,
+  now: number,
+  role: Pick<Doc<"communityRoles">, "communityProfileId" | "key" | "label" | "permissions">,
+) {
+  return db.insert("communityRoles", {
+    ...role,
+    assignableRoleIds: [],
+    state: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
 export async function seedConnectedClub<T extends ReturnType<typeof convexTest>>(
   t: T,
   {
@@ -101,15 +115,11 @@ export async function seedConnectedClub<T extends ReturnType<typeof convexTest>>
       expiresAt: now + 60000,
       updatedAt: now,
     });
-    const roleId = await ctx.db.insert("communityRoles", {
+    const roleId = await insertActiveClubRole(ctx.db, now, {
       communityProfileId,
       key: "staff",
       label: "Staff",
       permissions: ["manage_integrations"],
-      assignableRoleIds: [],
-      state: "active",
-      createdAt: now,
-      updatedAt: now,
     });
     return {
       communityProfileId,

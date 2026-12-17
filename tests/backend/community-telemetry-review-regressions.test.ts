@@ -84,7 +84,7 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    await connectPublicGroup(t, identity);
+    await connectPublicGroup(t, { operator: identity });
     await grantVisibilityOwner(t, identity);
     const deferredAt = Date.now() + 60 * 60_000;
     const primaryId = await t.run((ctx) => ctx.db.insert("profileExternalLinks", {
@@ -112,7 +112,7 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    const integrationId = await connectPublicGroup(t, identity);
+    const integrationId = await connectPublicGroup(t, { operator: identity });
     const read = () => t.query(api.communityTelemetry.getPublicForCommunity, { communitySlug: "faceless" });
     assert.equal(await read(), null);
 
@@ -205,11 +205,9 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     const accountId = await registerAccount(t);
-    const integrationId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "faceless",
+    const integrationId = await connectPrivateGroup(t, {
+      operator: identity,
       vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
-      groupVisibility: "private",
-      joinPolicy: "request",
     });
 
     const firstEpoch = await t.run(async (ctx) => {
@@ -279,11 +277,9 @@ describe("community telemetry review regressions", () => {
     });
 
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    const reconnectedId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "faceless",
+    const reconnectedId = await connectPublicGroup(t, {
+      operator: identity,
       vrchatGroupId: "grp_00000000-0000-4000-8000-000000000002",
-      groupVisibility: "public",
-      joinPolicy: "free",
     });
     assert.notEqual(reconnectedId, integrationId);
 
@@ -322,7 +318,7 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    const integrationId = await connectPrivateGroup(t, "request", identity);
+    const integrationId = await connectPrivateGroup(t, { operator: identity });
     const epoch = await t.run(async (ctx) => {
       const integration = await ctx.db.get(integrationId);
       assert.ok(integration);

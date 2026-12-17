@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { api, internal } from "../../convex/_generated/api";
 import { completedImageUpload, contributionUploadEnvironment, createAndUpload } from "./_mediaReviewFixture";
+import { contributionClient } from "./_contributionFixture";
 import {
   archiveBatch,
   assertNoContributionWrites,
@@ -152,24 +153,18 @@ it("replays committed and refused receipts after actual archived payload expiry"
       await f.t.mutation(internal.contributionBatches.submit, args),
       receipt,
     );
-    await f.t.run((ctx) =>
-      ctx.db.insert("oauthAccessTokens", {
-        tokenId: "replacement",
-        clientId: "replacement",
-        subjectType: "user",
-        userId: f.s.contributorUserId,
-        resource: "https://example.test/mcp",
-        scopes: ["mcp:read", "mcp:write", "profile:contribute"],
-        status: "active",
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 600000,
-      }),
-    );
+    const replacement = contributionClient({
+      userId: f.s.contributorUserId,
+      clientId: "replacement",
+      tokenId: "replacement",
+      scopes: ["mcp:read", "mcp:write", "profile:contribute"],
+      lifetimeMs: 600_000,
+    });
+    await f.t.run(({ db }) => replacement.insertToken(db));
     assert.deepEqual(
       await f.t.mutation(internal.contributionBatches.submit, {
         ...args,
-        oauthClientId: "replacement",
-        oauthTokenId: "replacement",
+        ...replacement.clientIds,
       }),
       receipt,
     );

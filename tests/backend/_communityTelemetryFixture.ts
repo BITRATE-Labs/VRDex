@@ -48,10 +48,24 @@ export async function seedCommunity(t: ReturnType<typeof convexTest>, slug = "fa
   });
 }
 
-export function connectPublicGroup(t: ReturnType<typeof convexTest>, operator = identity) {
+const defaultGroup = {
+  communitySlug: "faceless",
+  vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
+};
+
+type GroupConnection = {
+  operator?: typeof identity;
+  communitySlug?: string;
+  vrchatGroupId?: string;
+};
+
+export function connectPublicGroup(
+  t: ReturnType<typeof convexTest>,
+  { operator = identity, ...group }: GroupConnection = {},
+) {
   return t.withIdentity(operator).mutation(api.communityTelemetry.connectGroup, {
-    communitySlug: "faceless",
-    vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
+    ...defaultGroup,
+    ...group,
     groupVisibility: "public",
     joinPolicy: "free",
   });
@@ -59,12 +73,13 @@ export function connectPublicGroup(t: ReturnType<typeof convexTest>, operator = 
 
 export function connectPrivateGroup(
   t: ReturnType<typeof convexTest>,
-  joinPolicy: "free" | "request" | "invite" = "request",
-  operator = identity,
+  { operator = identity, joinPolicy = "request", ...group }: GroupConnection & {
+    joinPolicy?: "free" | "request" | "invite";
+  } = {},
 ) {
   return t.withIdentity(operator).mutation(api.communityTelemetry.connectGroup, {
-    communitySlug: "faceless",
-    vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
+    ...defaultGroup,
+    ...group,
     groupVisibility: "private",
     joinPolicy,
   });

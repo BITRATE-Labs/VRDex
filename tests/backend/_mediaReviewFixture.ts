@@ -110,6 +110,16 @@ export async function seed(
   });
 }
 
+export function processedProposalImage(contentSha256: string) {
+  return {
+    mimeType: "image/webp" as const,
+    byteSize: 512,
+    contentSha256,
+    width: 800,
+    height: 800,
+  };
+}
+
 export async function createAndUpload(
   t: ReturnType<typeof convexTest>,
   seeded: Awaited<ReturnType<typeof seed>>,
@@ -151,11 +161,7 @@ export async function createAndUpload(
       intentId: intent.intentId,
       uploadToken: intent.uploadToken,
       processingToken,
-      mimeType: "image/webp",
-      byteSize: 512,
-      contentSha256: hash,
-      width: 800,
-      height: 800,
+      ...processedProposalImage(hash),
     },
   );
   return { intent, completed, pendingExpiresAt: pendingSubmission?.expiresAt };

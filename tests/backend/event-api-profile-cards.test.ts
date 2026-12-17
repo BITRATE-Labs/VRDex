@@ -10,6 +10,7 @@ import {
 } from "../../convex/_eventPublic";
 import { getPublicActiveWorlds, getPublicWorldEventContext } from "../../convex/_worldEvents";
 import { NOW, modules, optedOutCommunity, publishedWorld, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
+import { unclaimedCommunityDj } from "./_profileRecords";
 
 describe("API-created event ownership", () => {
   it("refills current world and person events after hidden communities consume old windows", async () => {
@@ -20,20 +21,7 @@ describe("API-created event ownership", () => {
         "profiles",
         optedOutCommunity("hidden-associated-host", "Hidden Associated Host", "hidden associated host"),
       );
-      const personProfileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "refill-dj",
-        displayName: "Refill DJ",
-        sortName: "refill dj",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
-        person: { roleTags: ["DJ"] },
-        updatedAt: NOW,
-      });
+      const personProfileId = await ctx.db.insert("profiles", unclaimedCommunityDj("refill-dj", "Refill DJ", NOW));
       const worldId = await ctx.db.insert("worlds", publishedWorld("refill-current-world", "Refill Current World"));
       const insertAssociatedEvent = async ({
         slug,
@@ -149,20 +137,10 @@ describe("API-created event ownership", () => {
     const t = convexTest({ schema, modules });
     const { profileId: communityProfileId } = await seedOwnedCommunity(t);
     const { personProfileId, worldId } = await t.run(async (ctx) => {
-      const personProfileId = await ctx.db.insert("profiles", {
-        slug: "long-running-dj",
-        displayName: "Long Running DJ",
-        sortName: "long running dj",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
-        updatedAt: NOW,
-        profileType: "person",
-        person: { roleTags: ["DJ"] },
-      });
+      const personProfileId = await ctx.db.insert(
+        "profiles",
+        unclaimedCommunityDj("long-running-dj", "Long Running DJ", NOW),
+      );
       const worldId = await ctx.db.insert("worlds", publishedWorld("long-running-world", "Long Running World"));
       const insertEvent = async (
         slug: string,
@@ -342,19 +320,8 @@ describe("API-created event ownership", () => {
     const personId = await t.run(async (ctx) => {
       await ctx.db.patch(profileId, { fieldVisibility: { avatarImageUrl: "unlisted" } });
       const id = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "unlisted-dj",
-        displayName: "Unlisted DJ",
-        sortName: "unlisted dj",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "community",
+        ...unclaimedCommunityDj("unlisted-dj", "Unlisted DJ", NOW),
         fieldVisibility: { avatarImageUrl: "unlisted" },
-        person: { roleTags: ["DJ"] },
-        updatedAt: NOW,
       });
       for (const [targetProfileId, key] of [[profileId, "host"], [id, "dj"]] as const) {
         const assetId = await ctx.db.insert("profileAssets", {

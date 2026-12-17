@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
+import { grantContributionFeature } from "./_contributionFixture";
 import {
   modules,
   schema,
@@ -243,20 +244,7 @@ it("selects the content-addressed download rendition for existing review and pub
     });
   assert.equal(candidate?.storageKey, "download.png");
   assert.equal(candidate?.mimeType, "image/png");
-  await t.run((ctx) =>
-    ctx.db.insert("accountFeatureGrants", {
-      userId: s.contributorUserId,
-      feature: "trusted_publisher",
-      state: "active",
-      grantedBy: {
-        issuer: "test",
-        subject: "operator",
-        tokenIdentifier: "test:operator",
-      },
-      grantedAt: Date.now(),
-      updatedAt: Date.now(),
-    }),
-  );
+  await t.run(({ db }) => grantContributionFeature(db, s.contributorUserId, "trusted_publisher"));
   const own = await t
     .withIdentity(s.contributorIdentity)
     .query(api.profileMediaSubmissions.publisherCandidateForStorage, {
