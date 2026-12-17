@@ -38,7 +38,7 @@ layout, and event bars reserve fixed space for their inline shortcuts.
 
 Map shared palette roles in the theme layer. VRDex uses `muted` for secondary
 text and `accent` for actions. Use `border-field-border` for input edges and
-`border-border` for dividers. The invitation shell keeps its own light colors.
+`border-border` for dividers. Invitations keep the shared light palette even in dark mode.
 The `control-focus` class supplies the keyboard outline, including forced
 colors. Keep the outline inset when the parent clips overflow.
 

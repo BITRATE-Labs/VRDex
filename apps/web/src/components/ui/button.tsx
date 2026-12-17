@@ -9,7 +9,7 @@ export const buttonVariants = cva(
   // lost its pointer on the v4 upgrade without rendering any differently — the
   // affordance simply stopped reading as clickable.
   // Let labels grow at large text sizes while keeping room for words on phones.
-  "control-focus inline-flex max-w-full cursor-pointer items-center justify-center gap-(--bl-control-gap) rounded-control text-sm font-(weight:--bl-control-weight) wrap-break-word transition-[background-color,border-color,color] duration-(--bl-duration-fast) ease-(--bl-ease-standard) motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-(--bl-control-disabled-opacity)",
+  "control-focus inline-flex max-w-full cursor-pointer items-center justify-center gap-(--bl-control-gap) rounded-control text-sm font-(--bl-control-weight) wrap-break-word transition-[background-color,border-color,color] duration-(--bl-duration-fast) ease-(--bl-ease-standard) motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-(--bl-control-disabled-opacity)",
   {
     variants: {
       variant: {

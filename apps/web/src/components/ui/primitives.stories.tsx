@@ -12,6 +12,7 @@ import { MetadataItem, MetadataList } from "./metadata-list";
 import { Notice } from "./notice";
 import { PageContainer, PageActions, PageShell } from "./page-shell";
 import { Table, TableCell, TableFrame, TableHead, TableHeaderCell } from "./table";
+import { ThemeToggle } from "./theme-toggle";
 import { cn } from "@/lib/cn";
 
 const meta = {
@@ -180,6 +181,24 @@ export const CardsAndNotices: Story = {
         <Notice variant="info">Info notice for neutral guidance.</Notice>
         <Notice variant="success">Success notice for completed setup.</Notice>
         <Notice variant="error">Error notice for blocked actions.</Notice>
+      </div>
+    </StoryFrame>
+  ),
+};
+
+export const ThemeControls: Story = {
+  render: () => (
+    <StoryFrame>
+      <div className="grid max-w-lg gap-4">
+        <ThemeToggle className="justify-self-start" />
+        <Field>
+          Display name
+          <Input placeholder="DJ Aurora" />
+        </Field>
+        <Notice data-notice="info" variant="info">Neutral information</Notice>
+        <Notice data-notice="success" variant="success">Successful state</Notice>
+        <Notice data-notice="warning" variant="warning">Needs attention</Notice>
+        <Notice data-notice="destructive" variant="error">Error notice for blocked actions.</Notice>
       </div>
     </StoryFrame>
   ),

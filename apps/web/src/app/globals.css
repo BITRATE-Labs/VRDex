@@ -228,9 +228,6 @@
   --warning-strong: #5f3d02;
   --info: var(--bl-light-info);
   --info-strong: #04567e;
-}
-
-:root[data-theme="light"] {
   --background: var(--bl-light-background);
   --foreground: var(--bl-light-foreground);
   --canvas: var(--bl-light-background);
@@ -403,7 +400,11 @@ body > .ph-no-capture {
     --background, --foreground, --canvas, --canvas-muted, --surface, --surface-muted, --surface-strong,
     --surface-elevated, --muted, --subtle, --inverse, --accent, --accent-strong, --accent-muted, --danger,
     --danger-strong, --success, --success-strong, --warning, --warning-strong, --interest, --interest-border, --info, --info-strong, --border,
-    --border-strong, --focus, --media, --media-raised !important;
+    --border-strong, --focus, --media, --media-raised, --basic-input,
+    --basic-success-soft, --basic-success-soft-foreground, --basic-success-line,
+    --basic-warning-soft, --basic-warning-soft-foreground, --basic-warning-line,
+    --basic-info-soft, --basic-info-soft-foreground, --basic-info-line,
+    --basic-destructive-soft, --basic-destructive-soft-foreground, --basic-destructive-line !important;
   transition-timing-function: ease-in-out !important;
 }
 
@@ -439,13 +440,7 @@ body > .ph-no-capture {
 }
 
 .handoff-shell {
-  background: #edf2f1;
-  color: #182f36;
-  --foreground: #182f36;
-  --muted: #5a6b70;
-  --accent: #d66a4d;
-  --accent-strong: #9f3f27;
-  --border: rgba(24, 47, 54, 0.15);
+  color-scheme: light;
 }
 
 @layer base {
@@ -1578,7 +1573,7 @@ body > .ph-no-capture {
   aspect-ratio: auto;
 }
 .event-retained-player :focus-visible {
-  outline: 2px solid white;
+  outline: var(--focus-ring-width) solid white;
   outline-offset: -3px;
 }
 

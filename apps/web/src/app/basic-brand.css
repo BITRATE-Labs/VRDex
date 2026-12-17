@@ -1,5 +1,21 @@
+/* The theme switch animates these colors on the root. The values come from
+   the palette below. Transparent is only the registration fallback. */
+@property --basic-input { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
 /* Keep VRDex muted text and action colors distinct from the similarly named
-   fill roles. Invitations already supply their own light primary and border. */
+   fill roles. Invitations use the light palette in either site theme. */
 :root,
 .handoff-shell {
   --basic-card: var(--surface-strong);
