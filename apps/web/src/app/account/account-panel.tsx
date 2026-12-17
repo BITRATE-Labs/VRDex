@@ -4,11 +4,11 @@ import { useClerk } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { UsersRound } from "lucide-react";
 import Link from "next/link";
-import { Component, type ReactNode } from "react";
 
 import { api } from "@convex-generated-api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { cn } from "@/lib/cn";
 import { ownerProfileDestinationPath, profileClaimPath } from "@/lib/profile-claim";
@@ -20,6 +20,7 @@ import { ConnectedProfileVerificationStatus } from "./profile-verification-statu
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const clerkConfigured = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+const accountUnavailableMessage = "Account details are temporarily unavailable. Try again shortly.";
 
 type AccountProfiles = import("convex/server").FunctionReturnType<
   typeof api.profilePrivacy.listOwnedPrivacyProfilesForAccount
@@ -200,24 +201,6 @@ function ConnectedAccountPanel() {
   );
 }
 
-class AccountPanelErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    return this.state.hasError ? (
-      <Notice className="leading-7" variant="dashed">
-        Account details are temporarily unavailable. Try again shortly.
-      </Notice>
-    ) : (
-      this.props.children
-    );
-  }
-}
-
 export function AccountPanel() {
   // `useClerk()` inside the connected panel asserts a ClerkProvider ancestor, and
   // the provider is only mounted when Clerk has credentials. Bail out here rather
@@ -225,14 +208,14 @@ export function AccountPanel() {
   if (!convexUrl || !clerkConfigured) {
     return (
       <Notice className="leading-7" variant="dashed">
-        Account details are temporarily unavailable. Try again shortly.
+        {accountUnavailableMessage}
       </Notice>
     );
   }
 
   return (
-    <AccountPanelErrorBoundary>
+    <PanelErrorBoundary errorMessage={accountUnavailableMessage}>
       <ConnectedAccountPanel />
-    </AccountPanelErrorBoundary>
+    </PanelErrorBoundary>
   );
 }

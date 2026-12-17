@@ -44,9 +44,15 @@ function checkSelectionBoundary(
 
 test("tagged review suites cannot bypass screenshot selection with direct captures", () => {
   const violations: string[] = [];
-  for (const file of readdirSync("apps/web/e2e").filter(name => name.endsWith(".spec.ts"))) {
-    const sourceText = readFileSync(`apps/web/e2e/${file}`, "utf8");
-    if (!/@visual|@storybook-visual/.test(sourceText)) continue;
+  const root = "apps/web/e2e";
+  const specs = readdirSync(root).filter(name => name.endsWith(".spec.ts"));
+  // Shared helpers can capture on behalf of tagged suites without carrying a tag themselves.
+  const helpers = readdirSync(`${root}/helpers`, { recursive: true })
+    .filter(name => name.endsWith(".ts"))
+    .map(name => `helpers/${name}`);
+  for (const file of [...specs, ...helpers]) {
+    const sourceText = readFileSync(`${root}/${file}`, "utf8");
+    if (!file.startsWith("helpers/") && !/@visual|@storybook-visual/.test(sourceText)) continue;
     const diagnostics = ts.transpileModule(sourceText, { reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.ES2022 } }).diagnostics ?? [];
     assert.equal(diagnostics.filter(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error).length, 0, `${file} must remain valid TypeScript`);
     const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);

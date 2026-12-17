@@ -2,23 +2,21 @@
 
 import { api } from "@convex-generated-api";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import Link from "next/link";
-import {
-  Component,
-  type FormEvent,
-  type ReactNode,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, useRef, useState } from "react";
 
-import { buttonVariants, Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Field, FieldText, Input, Select, Textarea } from "@/components/ui/field";
-import { Notice } from "@/components/ui/notice";
-import { Table, TableCell, TableFrame, TableHead, TableHeaderCell } from "@/components/ui/table";
-import { cn } from "@/lib/cn";
+import { TableCell } from "@/components/ui/table";
+import {
+  DeveloperFormCard,
+  DeveloperPanel,
+  DeveloperScopeFields,
+  DeveloperSignInCard,
+  DeveloperTable,
+  formatDate,
+  statusText,
+} from "../developer-panel";
 
-const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const oauthScopes = [
   { value: "public:read", label: "Public reads" },
   { value: "mcp:read", label: "MCP reads" },
@@ -39,21 +37,6 @@ function optionalField(value: FormDataEntryValue | null) {
   const text = String(value ?? "").trim();
 
   return text.length === 0 ? undefined : text;
-}
-
-function formatDate(value: number | undefined) {
-  if (value === undefined) {
-    return "Never";
-  }
-
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function statusText(status: string) {
-  return status === "revoked" ? "Revoked" : "Active";
 }
 
 function clientTypeText(clientType: string) {
@@ -169,15 +152,7 @@ function ConnectedOAuthAppsPanel() {
 
   if (!isAuthenticated || applications === null) {
     return (
-      <Card surface="strong">
-        <h2 className="text-2xl font-semibold">Sign in required</h2>
-        <p className="mt-3 text-sm leading-7 text-muted">
-          OAuth apps belong to a signed-in VRDex account.
-        </p>
-        <Link className={cn(buttonVariants({ size: "lg", variant: "primary" }), "mt-5")} href="/sign-in">
-          Sign in
-        </Link>
-      </Card>
+      <DeveloperSignInCard>OAuth apps belong to a signed-in VRDex account.</DeveloperSignInCard>
     );
   }
 
@@ -202,8 +177,7 @@ function ConnectedOAuthAppsPanel() {
 
   return (
     <div className="grid gap-5 lg:grid-cols-[0.9fr_1.2fr]">
-      <Card surface="strong">
-        <h2 className="text-2xl font-semibold">Create app</h2>
+      <DeveloperFormCard title="Create app" status={status}>
         <form
           className="mt-5 grid gap-4"
           onSubmit={createApplication}
@@ -271,24 +245,9 @@ function ConnectedOAuthAppsPanel() {
             </Field>
           </div>
 
-          <fieldset className="grid gap-3">
-            <legend className="text-sm font-medium">Scopes</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {oauthScopes.map((scope) => (
-                <label className="flex items-center gap-2 text-sm" key={scope.value}>
-                  <input
-                    className="size-4 rounded border-border accent-[var(--color-accent)]"
-                    defaultChecked={scope.value === "public:read"}
-                    name="scope"
-                    type="checkbox"
-                    value={scope.value}
-                  />
-                  <span>{scope.label}</span>
-                </label>
-              ))}
-            </div>
-            <FieldText>These scopes cap what the future OAuth flow can grant.</FieldText>
-          </fieldset>
+          <DeveloperScopeFields scopes={oauthScopes}>
+            These scopes cap what the future OAuth flow can grant.
+          </DeveloperScopeFields>
 
           <Button disabled={isSubmitting} size="lg" type="submit" variant="primary">
             Create app
@@ -310,132 +269,80 @@ function ConnectedOAuthAppsPanel() {
             ) : null}
           </div>
         ) : null}
+      </DeveloperFormCard>
 
-        {status ? (
-          <Notice className="mt-5" variant="dashed">
-            {status}
-          </Notice>
-        ) : null}
-      </Card>
+      <DeveloperTable
+        title="Registered apps"
+        emptyMessage="No OAuth apps yet."
+        columns={["App", "Owner", "Type", "Status", "Scopes", "Redirects", "Secrets", "Action"]}
+      >
+        {applications.map((application) => (
+          <tr key={application.id}>
+            <TableCell>
+              <div className="font-medium">{application.displayName}</div>
+              <div className="mt-1 font-mono text-xs text-muted">{application.clientId}</div>
+              <div className="mt-1 text-xs text-muted">Created {formatDate(application.createdAt)}</div>
+            </TableCell>
+            <TableCell>
+              <span className="text-sm">{ownerText(application, communitiesById)}</span>
+            </TableCell>
+            <TableCell>{clientTypeText(application.clientType)}</TableCell>
+            <TableCell>{statusText(application.status)}</TableCell>
+            <TableCell className="max-w-52 font-mono text-xs leading-5">
+              {application.allowedScopes.join(", ")}
+            </TableCell>
+            <TableCell className="max-w-64 font-mono text-xs leading-5">
+              {application.redirectUris.join(", ")}
+            </TableCell>
+            <TableCell className="font-mono text-xs leading-5">
+              {application.activeSecretPrefixes.length === 0
+                ? "None"
+                : application.activeSecretPrefixes.join(", ")}
+            </TableCell>
+            <TableCell>
+              <Button
+                disabled={isSubmitting || application.status === "revoked"}
+                size="sm"
+                type="button"
+                variant="secondary"
+                onClick={async () => {
+                  if (!window.confirm(`Revoke ${application.displayName}?`)) {
+                    return;
+                  }
 
-      <Card surface="white">
-        <h2 className="text-2xl font-semibold">Registered apps</h2>
-        <div className="mt-5">
-          {applications.length === 0 ? (
-            <p className="text-sm text-muted">No OAuth apps yet.</p>
-          ) : (
-            <TableFrame>
-              <Table>
-                <TableHead>
-                  <tr>
-                    <TableHeaderCell>App</TableHeaderCell>
-                    <TableHeaderCell>Owner</TableHeaderCell>
-                    <TableHeaderCell>Type</TableHeaderCell>
-                    <TableHeaderCell>Status</TableHeaderCell>
-                    <TableHeaderCell>Scopes</TableHeaderCell>
-                    <TableHeaderCell>Redirects</TableHeaderCell>
-                    <TableHeaderCell>Secrets</TableHeaderCell>
-                    <TableHeaderCell>Action</TableHeaderCell>
-                  </tr>
-                </TableHead>
-                <tbody className="divide-y divide-border">
-                  {applications.map((application) => (
-                    <tr key={application.id}>
-                      <TableCell>
-                        <div className="font-medium">{application.displayName}</div>
-                        <div className="mt-1 font-mono text-xs text-muted">{application.clientId}</div>
-                        <div className="mt-1 text-xs text-muted">Created {formatDate(application.createdAt)}</div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm">{ownerText(application, communitiesById)}</span>
-                      </TableCell>
-                      <TableCell>{clientTypeText(application.clientType)}</TableCell>
-                      <TableCell>{statusText(application.status)}</TableCell>
-                      <TableCell className="max-w-52 font-mono text-xs leading-5">
-                        {application.allowedScopes.join(", ")}
-                      </TableCell>
-                      <TableCell className="max-w-64 font-mono text-xs leading-5">
-                        {application.redirectUris.join(", ")}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs leading-5">
-                        {application.activeSecretPrefixes.length === 0
-                          ? "None"
-                          : application.activeSecretPrefixes.join(", ")}
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          disabled={isSubmitting || application.status === "revoked"}
-                          size="sm"
-                          type="button"
-                          variant="secondary"
-                          onClick={async () => {
-                            if (!window.confirm(`Revoke ${application.displayName}?`)) {
-                              return;
-                            }
+                  setIsSubmitting(true);
 
-                            setIsSubmitting(true);
+                  try {
+                    await revokeApplication({
+                      applicationId: application.id,
+                      reason: "Revoked from OAuth app dashboard.",
+                    });
+                    setStatus("OAuth app revoked.");
+                  } catch {
 
-                            try {
-                              await revokeApplication({
-                                applicationId: application.id,
-                                reason: "Revoked from OAuth app dashboard.",
-                              });
-                              setStatus("OAuth app revoked.");
-                            } catch {
-
-                              setStatus("OAuth app revocation failed.");
-                            } finally {
-                              setIsSubmitting(false);
-                            }
-                          }}
-                        >
-                          Revoke
-                        </Button>
-                      </TableCell>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </TableFrame>
-          )}
-        </div>
-      </Card>
+                    setStatus("OAuth app revocation failed.");
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+              >
+                Revoke
+              </Button>
+            </TableCell>
+          </tr>
+        ))}
+      </DeveloperTable>
     </div>
   );
 }
 
-class OAuthAppsErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <Notice className="leading-7" variant="dashed">
-          OAuth apps are temporarily unavailable.
-        </Notice>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
 export function OAuthAppsPanel() {
-  if (!convexUrl) {
-    return (
-      <Notice className="leading-7" variant="dashed">
-        Convex is not configured in this environment, so OAuth apps are unavailable.
-      </Notice>
-    );
-  }
-
   return (
-    <OAuthAppsErrorBoundary>
+    <DeveloperPanel
+      configurationMessage="Convex is not configured in this environment, so OAuth apps are unavailable."
+      errorMessage="OAuth apps are temporarily unavailable."
+    >
       <ConnectedOAuthAppsPanel />
-    </OAuthAppsErrorBoundary>
+    </DeveloperPanel>
   );
 }

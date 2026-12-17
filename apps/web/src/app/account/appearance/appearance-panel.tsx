@@ -2,14 +2,15 @@
 
 import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
-import type { CSSProperties, ReactNode } from "react";
-import { Component, FormEvent, useDeferredValue, useEffect, useState, useTransition } from "react";
+import type { CSSProperties } from "react";
+import { FormEvent, useDeferredValue, useEffect, useState, useTransition } from "react";
 
 import { api } from "@convex-generated-api";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { Card, cardVariants, Eyebrow } from "@/components/ui/card";
 import { Field, FieldText, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import { avatarFrameStyle, defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
 import { initialsFor } from "@/lib/initials";
 import { cn } from "@/lib/cn";
@@ -574,29 +575,6 @@ function ConnectedAppearancePanel({
   return <OwnerAppearancePanel initialProfileId={initialProfileId} />;
 }
 
-class AppearancePanelErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <Notice className="leading-7" variant="dashed">
-          Appearance settings are temporarily unavailable because the backend query failed. Try again after the Convex deployment finishes.
-        </Notice>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
 export function AppearancePanel({
   demoMode = false,
   initialProfileId,
@@ -613,8 +591,10 @@ export function AppearancePanel({
   }
 
   return (
-    <AppearancePanelErrorBoundary>
+    <PanelErrorBoundary
+      errorMessage="Appearance settings are temporarily unavailable because the backend query failed. Try again after the Convex deployment finishes."
+    >
       <ConnectedAppearancePanel demoMode={demoMode} initialProfileId={initialProfileId} />
-    </AppearancePanelErrorBoundary>
+    </PanelErrorBoundary>
   );
 }

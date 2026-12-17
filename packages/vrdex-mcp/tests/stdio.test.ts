@@ -1,153 +1,12 @@
 import { PublicProfileMediaDetailsSchema } from "@vrdex/api-contracts";
 import { publicMediaDetails, lineupRoster, startVrdexMcpApiFixture } from "./api-fixture";
 import assert from "node:assert/strict";
-import { createInterface } from "node:readline";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { hasLegacySchemaId } from "../../api-contracts/tests/schema-inspection";
+import { startStdio, type JsonRpcMessage } from "./stdio-client";
 
-type JsonRpcMessage = {
-  error?: unknown;
-  id?: number | string | null;
-  jsonrpc: "2.0";
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-};
-
-async function callTool(args: {
-  id: number;
-  messages: JsonRpcMessage[];
-  name: string;
-  onMessage: (listener: () => void) => void;
-  send: (message: JsonRpcMessage) => void;
-  stderr: string[];
-  toolArgs: Record<string, unknown>;
-}) {
-  args.send({
-    jsonrpc: "2.0",
-    id: args.id,
-    method: "tools/call",
-    params: {
-      arguments: args.toolArgs,
-      name: args.name,
-    },
-  });
-
-  const call = await waitForMessage(args.messages, args.onMessage, args.id, args.stderr);
-
-  assert.equal(Boolean(call.error), false, `${args.name} returned a JSON-RPC error`);
-
-  return call;
-}
-
-function waitForMessage(
-  messages: JsonRpcMessage[],
-  onMessage: (listener: () => void) => void,
-  id: number,
-  stderr: string[],
-) {
-  return new Promise<JsonRpcMessage>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error(`Timed out waiting for JSON-RPC response ${id}. stderr: ${stderr.join("")}`));
-    }, 10_000);
-
-    function check() {
-      const message = messages.find((item) => item.id === id);
-
-      if (message !== undefined) {
-        clearTimeout(timeout);
-        resolve(message);
-      }
-    }
-
-    onMessage(check);
-    check();
-  });
-}
-
-function stdioCommand() {
-  return { command: process.execPath, args: ["--import", "tsx", "packages/vrdex-mcp/src/stdio.ts"] };
-}
-
-function startStdio(env: NodeJS.ProcessEnv) {
-  const messages: JsonRpcMessage[] = [];
-  const stderr: string[] = [];
-  const messageListeners = new Set<() => void>();
-  const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-  const command = stdioCommand();
-  const child = spawn(command.command, command.args, {
-    cwd: repoRoot,
-    env,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  const lines = createInterface({ input: child.stdout });
-
-  function onMessage(listener: () => void) {
-    messageListeners.add(listener);
-  }
-
-  function send(message: JsonRpcMessage) {
-    child.stdin.write(`${JSON.stringify(message)}\n`);
-  }
-
-  lines.on("line", (line) => {
-    messages.push(JSON.parse(line) as JsonRpcMessage);
-
-    for (const listener of messageListeners) {
-      listener();
-    }
-  });
-
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr.push(chunk.toString("utf8"));
-  });
-
-  async function initialize(name: string) {
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        capabilities: {},
-        clientInfo: { name: name, version: "0.0.0" },
-        protocolVersion: "2025-06-18",
-      },
-    });
-
-    return waitForMessage(messages, onMessage, 1, stderr);
-  }
-
-  async function listTools() {
-    send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
-    send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-
-    return waitForMessage(messages, onMessage, 2, stderr);
-  }
-
-  function call(id: number, name: string, toolArgs: Record<string, unknown>) {
-    return callTool({ id, messages, name, onMessage, send, stderr, toolArgs });
-  }
-
-  async function expectCleanExit() {
-    const exited = new Promise<number | null>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("stdio did not exit on EOF")), 5_000);
-      child.once("exit", (code) => { clearTimeout(timeout); resolve(code); });
-    });
-    child.stdin.end();
-    assert.equal(await exited, 0);
-  }
-
-  function close() {
-    child.stdin.end();
-    child.kill();
-    lines.close();
-  }
-
-  return { initialize, listTools, call, expectCleanExit, close };
-}
-
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 type Call = ReturnType<typeof startStdio>["call"];
 
 function assertToolCatalog(tools: JsonRpcMessage) {
@@ -366,12 +225,15 @@ async function verifyMediaAndIntake(call: Call) {
 test("serves VRDex tools over stdio and calls the configured API base URL", async () => {
   const fixture = await startVrdexMcpApiFixture();
   const client = startStdio({
-    ...process.env,
-    VRDEX_API_BASE_URL: fixture.origin,
-    VRDEX_API_TOKEN: "vrdx_stdio_token",
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      VRDEX_API_BASE_URL: fixture.origin,
+      VRDEX_API_TOKEN: "vrdx_stdio_token",
+    },
   });
   try {
-    const initialized = await client.initialize("vrdex-mcp-test");
+    const initialized = await client.initialize({ name: "vrdex-mcp-test", version: "0.0.0" });
     assert.equal(Boolean(initialized.error), false);
     assertToolCatalog(await client.listTools());
     await verifyPublicReads(client.call);
@@ -397,9 +259,9 @@ test("keeps event write tools hidden when local stdio has no bearer credential",
   delete env.VRDEX_OAUTH_ACCESS_TOKEN;
   delete env.VRDEX_OAUTH_TOKEN_FILE;
 
-  const client = startStdio(env);
+  const client = startStdio({ cwd: repoRoot, env });
   try {
-    await client.initialize("vrdex-mcp-anonymous-test");
+    await client.initialize({ name: "vrdex-mcp-anonymous-test", version: "0.0.0" });
     const tools = await client.listTools();
     const names = (tools.result as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name);
 

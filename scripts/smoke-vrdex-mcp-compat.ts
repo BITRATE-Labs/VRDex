@@ -1,11 +1,10 @@
 import { applySmokeArguments, envFlag, hostedDataFlags, requiredValue } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
-import { type SmokeOptions, type JsonRpcMessage, type SmokeResult } from "./lib/mcp-compat-http";
+import { startStdio } from "../packages/vrdex-mcp/tests/stdio-client";
+import { type SmokeOptions, type SmokeResult } from "./lib/mcp-compat-http";
 import { localExpectedTools } from "./lib/mcp-compat-tools";
 import { smokeHostedHttp } from "./lib/mcp-compat-hosted";
 
@@ -60,177 +59,33 @@ function parseArgs(argv: string[]): SmokeOptions {
   return options;
 }
 
-async function callTool(args: {
-  id: number;
-  messages: JsonRpcMessage[];
-  name: string;
-  onMessage: (listener: () => void) => void;
-  send: (message: JsonRpcMessage) => void;
-  stderr: string[];
-  toolArgs: Record<string, unknown>;
-}) {
-  args.send({
-    jsonrpc: "2.0",
-    id: args.id,
-    method: "tools/call",
-    params: {
-      arguments: args.toolArgs,
-      name: args.name,
-    },
-  });
-
-  const call = await waitForMessage(args.messages, args.onMessage, args.id, args.stderr, args.name);
-
-  assert.equal(Boolean(call.error), false, `${args.name} returned a JSON-RPC error`);
-
-  return call;
-}
-
-function stdioCommand() {
-  return { command: process.execPath, args: ["--import", "tsx", "packages/vrdex-mcp/src/stdio.ts"] };
-}
-
-function waitForMessage(
-  messages: JsonRpcMessage[],
-  onMessage: (listener: () => void) => void,
-  id: number,
-  stderr: string[],
-  label: string,
-) {
-  return new Promise<JsonRpcMessage>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error(`Timed out waiting for ${label} JSON-RPC response ${id}. stderr: ${stderr.join("")}`));
-    }, 10_000);
-
-    function check() {
-      const message = messages.find((item) => item.id === id);
-
-      if (message !== undefined) {
-        clearTimeout(timeout);
-        resolve(message);
-      }
-    }
-
-    onMessage(check);
-    check();
-  });
-}
-
 async function smokeLocalStdioProtocol() {
   const fixture = await startVrdexMcpApiFixture();
-  const messages: JsonRpcMessage[] = [];
-  const stderr: string[] = [];
-  const messageListeners = new Set<() => void>();
-  const command = stdioCommand();
-  const child = spawn(command.command, command.args, {
+  const client = startStdio({
     cwd: process.cwd(),
     env: {
       ...process.env,
       VRDEX_API_BASE_URL: fixture.origin,
       VRDEX_API_TOKEN: "vrdx_mcp_smoke_token",
     },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  const lines = createInterface({ input: child.stdout });
-
-  function onMessage(listener: () => void) {
-    messageListeners.add(listener);
-  }
-
-  function send(message: JsonRpcMessage) {
-    child.stdin.write(`${JSON.stringify(message)}\n`);
-  }
-
-  lines.on("line", (line) => {
-    messages.push(JSON.parse(line) as JsonRpcMessage);
-
-    for (const listener of messageListeners) {
-      listener();
-    }
-  });
-
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr.push(chunk.toString("utf8"));
+    protocolLabel: "Local stdio MCP protocol",
   });
 
   try {
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        capabilities: {},
-        clientInfo: { name: "vrdex-mcp-stdio-smoke", version: "smoke" },
-        protocolVersion: "2025-06-18",
-      },
-    });
-
-    const initialized = await waitForMessage(messages, onMessage, 1, stderr, "Local stdio MCP protocol");
-
+    const initialized = await client.initialize({ name: "vrdex-mcp-stdio-smoke", version: "smoke" });
     assert.equal(Boolean(initialized.error), false);
 
-    send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
-    send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-
-    const tools = await waitForMessage(messages, onMessage, 2, stderr, "Local stdio MCP protocol");
+    const tools = await client.listTools();
     const toolNames = ((tools.result as { tools: Array<{ name: string }> }).tools).map((tool) => tool.name);
 
     assert.deepEqual(toolNames, localExpectedTools);
 
-    await callTool({
-      id: 3,
-      messages,
-      name: "vrdex_search",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { limit: 2, query: "club", type: "event" },
-    });
-    await callTool({
-      id: 4,
-      messages,
-      name: "vrdex_get_profile",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { profileType: "community", slug: "basic-bit" },
-    });
-    await callTool({
-      id: 5,
-      messages,
-      name: "vrdex_get_event",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { slug: "club-night" },
-    });
-    await callTool({
-      id: 6,
-      messages,
-      name: "vrdex_list_upcoming_events",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { limit: 1 },
-    });
-    await callTool({
-      id: 7,
-      messages,
-      name: "vrdex_get_world",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { slug: "club-world" },
-    });
-    await callTool({
-      id: 8,
-      messages,
-      name: "vrdex_list_active_worlds",
-      onMessage,
-      send,
-      stderr,
-      toolArgs: { limit: 1 },
-    });
+    await client.call(3, "vrdex_search", { limit: 2, query: "club", type: "event" });
+    await client.call(4, "vrdex_get_profile", { profileType: "community", slug: "basic-bit" });
+    await client.call(5, "vrdex_get_event", { slug: "club-night" });
+    await client.call(6, "vrdex_list_upcoming_events", { limit: 1 });
+    await client.call(7, "vrdex_get_world", { slug: "club-world" });
+    await client.call(8, "vrdex_list_active_worlds", { limit: 1 });
 
     assert.equal(fixture.captured.length, 6);
     assert.deepEqual(
@@ -254,13 +109,10 @@ async function smokeLocalStdioProtocol() {
     for (const [index, key, expected] of expectedQueries) {
       assert.equal(fixture.captured[index]?.searchParams.get(key), expected, `request ${index}: ${key}`);
     }
-    await callTool({ id: 103, messages, name: "vrdex_get_profile_media", onMessage, send, stderr,
-      toolArgs: { slug: "target", assetId: "asset" } });
+    await client.call(103, "vrdex_get_profile_media", { slug: "target", assetId: "asset" });
     assert.equal(fixture.captured.at(-1)?.pathname, "/api/v0/profiles/target/assets/asset");
   } finally {
-    child.stdin.end();
-    child.kill();
-    lines.close();
+    client.close();
     await fixture.close();
   }
 }
