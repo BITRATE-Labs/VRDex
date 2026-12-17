@@ -1,22 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, it, type TestContext } from "node:test";
 
-import { convexTest } from "convex-test";
+import type { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
-import { NOW, occurrence, seedSeriesCommunity, seedUser, seriesModules, slotsFor, type SeriesOwner } from "./_eventSeriesFixture";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
+import { NOW, enableRecurringEvents, occurrence, seedUser, seriesModules, setupSeriesCommunity, slotsFor } from "./_eventSeriesFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 type T = ReturnType<typeof convexTest>;
 
 const modules = { ...seriesModules, "../../convex/eventCorrections.ts": () => import("../../convex/eventCorrections") };
 
-beforeEach(() => {
-  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
-  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
-});
+beforeEach(enableRecurringEvents);
 
 function insertWorld(t: T, slug: string) {
   return t.run(ctx => ctx.db.insert("worlds", {
@@ -28,9 +24,7 @@ function insertWorld(t: T, slug: string) {
 
 // Fridays from 2026-11-06 at 20:00 New York, converted from a published Harbor Night with summary "Weekly".
 async function setup(test: TestContext, { worldSlug, repeat = { frequency: "weekly" as const } }: { worldSlug?: string; repeat?: { frequency: "weekly"; count?: number } } = {}) {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules });
-  const owner: SeriesOwner = await seedSeriesCommunity(t);
+  const { t, owner } = await setupSeriesCommunity(test, modules);
   if (worldSlug) for (const slug of [worldSlug, "other-world"]) await insertWorld(t, slug);
   const event = await t.withIdentity(owner.identity).mutation(api.events.createCommunityEvent, {
     title: "Harbor Night", summary: "Weekly", timezone: "America/New_York", communitySlug: "faceless", published: true,
@@ -272,11 +266,8 @@ async function moveFixture(test: TestContext) {
   const fixture = await setup(test);
   const { t, owner, n20 } = fixture;
   const other = await t.run(async ctx => {
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "elsewhere", displayName: "Elsewhere", sortName: "elsewhere", aliases: [], tags: [], claimState: "claimed_verified",
-      publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: NOW, profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", { profileId, userId: owner.userId, roleKey: "owner", state: "active", grantedAt: NOW, updatedAt: NOW });
+    const profileId = await ctx.db.insert("profiles", publishedCommunity("elsewhere", "Elsewhere", "elsewhere", NOW));
+    await ctx.db.insert("profileOwners", activeOwner(profileId, owner.userId, NOW));
     return profileId;
   });
   const move = () => t.mutation(internal.events.updateCommunityEventForApiOwner, {

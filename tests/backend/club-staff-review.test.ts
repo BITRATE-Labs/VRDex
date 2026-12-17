@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { api } from "../../convex/_generated/api";
 import { CLUB_CATEGORIES } from "../../convex/_clubModel";
-import { setupClubStaff, staffModules, verifiedIdentity } from "./_clubStaffFixture";
+import { privateMetrics } from "./_communityRecords";
+import {
+  acceptEventStaffRole,
+  inviteAsDelegatedAdmin,
+  setupClubStaff,
+  staffModules,
+  verifiedIdentity,
+} from "./_clubStaffFixture";
 
 const modules = {
   "../../convex/clubAnalytics.ts": () => import("../../convex/clubAnalytics"),
@@ -251,31 +258,9 @@ describe("independent staff boundary checks", () => {
       );
     });
   it("revalidates inviter permission removal while assignable roles remain", async () => {
-    const { t, ownerClient, delegate, recipient, admin, event } = await setup();
-    await ownerClient.mutation(api.clubStaff.saveRole, {
-      communitySlug: "test-club",
-      roleId: admin._id,
-      expectedUpdatedAt: admin.updatedAt,
-      label: "Admin",
-      permissions: ["manage_staff"],
-      assignableRoleIds: [event._id],
-    });
-    const first = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [admin._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(delegate))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: first.token,
-      });
-    const invite = await t
-      .withIdentity(verifiedIdentity(delegate))
-      .mutation(api.clubStaff.createStaffInvitation, {
-        communitySlug: "test-club",
-        roleIds: [event._id],
-      });
+    const staff = await setup();
+    const { t, ownerClient, recipient, admin, event } = staff;
+    const invite = await inviteAsDelegatedAdmin(staff);
     await ownerClient.mutation(api.clubStaff.saveRole, {
       communitySlug: "test-club",
       roleId: admin._id,
@@ -300,18 +285,9 @@ describe("independent staff boundary checks", () => {
     );
   });
   it("omits selected-role history and collector data for current-only staff", async () => {
-    const { t, ownerClient, recipient, communityProfileId, admin, event } =
-      await setup();
-    const invite = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [event._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(recipient))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: invite.token,
-      });
+    const staff = await setup();
+    const { t, ownerClient, recipient, communityProfileId, admin, event } = staff;
+    await acceptEventStaffRole(staff);
     for (const category of CLUB_CATEGORIES)
       await ownerClient.mutation(api.clubStaff.setCategoryVisibility, {
         communitySlug: "test-club",
@@ -347,13 +323,7 @@ describe("independent staff boundary checks", () => {
         killSwitchEnabled: false,
         requestsPerMinute: 30,
         leaseGeneration: 0,
-        publicMetrics: {
-          currentPopulation: false,
-          populationHistory: false,
-          groupMemberCount: false,
-          groupMemberGrowth: false,
-          eventRecaps: false,
-        },
+        publicMetrics: privateMetrics(),
         consecutiveFailures: 0,
         assignedCollectorAccountId: collector,
         lastSuccessfulObservationAt: now,

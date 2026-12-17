@@ -1,7 +1,7 @@
 import { insertStaffAuthority, publishingStaff, staffSubject } from "./_connectedClubFixture";
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { queued, ref, setup } from "./_clubOperationFixture";
+import { groupPost, queued, ref, setup } from "./_clubOperationFixture";
 
 it("immediate schedules use server time and preserve the original time on replay", async (test) => {
   const s = await setup();
@@ -403,13 +403,7 @@ it("event-relative edits reject missing or stale reviewed time without changing 
     publicationState: "published",
     updatedAt: Date.now(),
   }));
-  const payload = {
-    kind: "publish_post",
-    title: "Event post",
-    text: "Scheduled post",
-    visibility: "group",
-    sendNotification: false,
-  };
+  const payload = groupPost("Event post", "Scheduled post");
   await s.t.run((ctx) => ctx.db.patch(s.integrationId, { enabledFeatures: ["posts"] }));
   const [operationId] = await s.owner.mutation(ref("enqueue"), {
     communityProfileId: s.communityProfileId,

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { convexTest } from "convex-test";
 import schemaModule from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
@@ -39,28 +40,11 @@ describe("short staff invitations", () => {
         clerkUserId: recipient.subject,
         email: recipient.email,
       });
-      const profileId = await ctx.db.insert("profiles", {
-        slug: args.communitySlug,
-        displayName: "Test club",
-        sortName: "test club",
-        aliases: [],
-        tags: [],
-        claimState: "claimed_verified",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        updatedAt: Date.now(),
-        profileType: "community",
-        community: { categoryTags: [] },
-      });
-      await ctx.db.insert("profileOwners", {
-        profileId,
-        userId,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      const profileId = await ctx.db.insert(
+        "profiles",
+        publishedCommunity(args.communitySlug, "Test club", "test club", Date.now()),
+      );
+      await ctx.db.insert("profileOwners", activeOwner(profileId, userId, Date.now()));
     });
     const ownerClient = t.withIdentity(owner);
     const client = t.withIdentity(recipient);

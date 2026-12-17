@@ -1,31 +1,19 @@
 import assert from "node:assert/strict";
-import { beforeEach, it, type TestContext } from "node:test";
+import { beforeEach, it } from "node:test";
 
-import { convexTest } from "convex-test";
+import type { convexTest } from "convex-test";
 
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
 import { ApiEventCreateRequestSchema, ApiEventUpdateRequestSchema } from "../../packages/api-contracts/src/schemas";
-import { NOW, occurrences, seedSeriesCommunity, seriesModules } from "./_eventSeriesFixture";
+import { enableRecurringEvents, occurrences, setupSeriesCommunity as setup } from "./_eventSeriesFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 type T = ReturnType<typeof convexTest>;
 type Repeat = { frequency: "weekly" | "biweekly" | "monthly_weekday"; weekday: number; ordinal?: 1 | 2 | 3 | 4 | -1 };
 
 const startAt = Date.parse("2026-11-07T01:00:00Z"); // Friday 2026-11-06 20:00 EST
 
-beforeEach(() => {
-  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
-  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
-});
-
-async function setup(test: TestContext) {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules: seriesModules });
-  const owner = await seedSeriesCommunity(t);
-  return { t, owner };
-}
+beforeEach(enableRecurringEvents);
 
 function attribution(ownerUserId: Id<"users">) {
   return {

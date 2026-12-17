@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
+import { convexTest, type TestConvex } from "convex-test";
 import schemaModule from "../../convex/schema";
 import { internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { privateMetrics, publishedCommunity } from "./_communityRecords";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
@@ -13,6 +15,39 @@ const modules = {
     import("../../convex/communityTelemetry"),
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
 };
+
+async function sealEventRepair(
+  t: ReturnType<typeof convexTest>,
+  integrationId: Id<"communityVrchatIntegrations">,
+  target: ReturnType<typeof eventTarget>,
+  inventoryId: string,
+) {
+  const runId = await t.mutation(internal.communityTelemetryRepair.begin, {
+    integrationId,
+    startAt: target.bucketStartAt,
+    endAt: target.bucketEndAt,
+    inventoryId,
+    expectedTargets: 1,
+  });
+  await t.mutation(internal.communityTelemetryRepair.append, {
+    runId,
+    targets: [target],
+  });
+  await t.mutation(internal.communityTelemetryRepair.seal, { runId });
+  return runId;
+}
+
+async function applyFirstRepairTarget(t: TestConvex<typeof schema>) {
+  const saved = await t.run((ctx) =>
+    ctx.db.query("communityTelemetryRepairTargets").first(),
+  );
+  assert.ok(saved);
+  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
+    targetId: saved._id,
+  });
+  return saved;
+}
+
 it("repair dry runs preserve data and apply stays bound to the inventory", async () => {
   const t = convexTest({ schema, modules });
   const start = Date.UTC(2026, 9, 1);
@@ -27,13 +62,7 @@ it("repair dry runs preserve data and apply stays bound to the inventory", async
       requestsPerMinute: 30,
       leaseGeneration: 0,
       consecutiveFailures: 0,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
+      publicMetrics: privateMetrics(),
       createdAt: start - 60000,
       telemetryEpochStartedAt: start - 60000,
       updatedAt: start,
@@ -110,13 +139,7 @@ it("repair dry runs preserve data and apply stays bound to the inventory", async
     targets: [target],
   });
   await t.mutation(internal.communityTelemetryRepair.seal, { runId });
-  const saved = await t.run((ctx) =>
-    ctx.db.query("communityTelemetryRepairTargets").first(),
-  );
-  assert.ok(saved);
-  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
-    targetId: saved._id,
-  });
+  const saved = await applyFirstRepairTarget(t);
   await t.mutation(internal.communityTelemetryRepair.repairTarget, {
     targetId: saved._id,
   });
@@ -142,12 +165,7 @@ it("a queued recap stays pending and a legacy continuation cannot publish old ar
   const t = convexTest({ schema, modules });
   const start = Date.UTC(2026, 9, 1);
   const seed = await eventFixture(t, start);
-  const target = {
-    grain: "event" as const,
-    bucketStartAt: start,
-    bucketEndAt: start + 3600000,
-    eventId: seed.eventId,
-  };
+  const target = eventTarget(start, seed.eventId);
   const preview = await t.action(
     internal.communityTelemetryRepair.previewEvent,
     { integrationId: seed.integrationId, ...target },
@@ -159,25 +177,8 @@ it("a queued recap stays pending and a legacy continuation cannot publish old ar
       .length,
     0,
   );
-  const runId = await t.mutation(internal.communityTelemetryRepair.begin, {
-    integrationId: seed.integrationId,
-    startAt: start,
-    endAt: start + 3600000,
-    inventoryId: "recap",
-    expectedTargets: 1,
-  });
-  await t.mutation(internal.communityTelemetryRepair.append, {
-    runId,
-    targets: [target],
-  });
-  await t.mutation(internal.communityTelemetryRepair.seal, { runId });
-  const saved = await t.run((ctx) =>
-    ctx.db.query("communityTelemetryRepairTargets").first(),
-  );
-  assert.ok(saved);
-  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
-    targetId: saved._id,
-  });
+  const runId = await sealEventRepair(t, seed.integrationId, target, "recap");
+  const saved = await applyFirstRepairTarget(t);
   assert.equal(
     (await t.mutation(internal.communityTelemetryRepair.refresh, { runId }))
       .pending,
@@ -226,20 +227,7 @@ async function eventFixture(
   count = 101,
 ) {
   return t.run(async (ctx) => {
-    const profile = await ctx.db.insert("profiles", {
-      slug: "repair",
-      displayName: "Repair",
-      sortName: "repair",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      profileType: "community",
-      community: { categoryTags: [] },
-      updatedAt: start,
-    });
+    const profile = await ctx.db.insert("profiles", publishedCommunity("repair", "Repair", "repair", start));
     const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
       communityProfileId: profile,
       collectionScope: { kind: "managed", communityProfileId: profile },
@@ -251,13 +239,7 @@ async function eventFixture(
       requestsPerMinute: 30,
       leaseGeneration: 0,
       consecutiveFailures: 0,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
+      publicMetrics: privateMetrics(),
       createdAt: start,
       telemetryEpochStartedAt: start,
       updatedAt: start,
@@ -321,7 +303,7 @@ async function eventFixture(
 
 const eventTarget = (
   start: number,
-  eventId: import("../../convex/_generated/dataModel").Id<"events">,
+  eventId: Id<"events">,
 ) => ({
   grain: "event" as const,
   bucketStartAt: start,
@@ -360,25 +342,8 @@ it("review: failed scheduled continuations are visible and explicitly retryable"
     start = Date.UTC(2026, 9, 1),
     seed = await eventFixture(t, start);
   const target = eventTarget(start, seed.eventId);
-  const runId = await t.mutation(internal.communityTelemetryRepair.begin, {
-    integrationId: seed.integrationId,
-    startAt: start,
-    endAt: start + 3600000,
-    inventoryId: "failed-job",
-    expectedTargets: 1,
-  });
-  await t.mutation(internal.communityTelemetryRepair.append, {
-    runId,
-    targets: [target],
-  });
-  await t.mutation(internal.communityTelemetryRepair.seal, { runId });
-  const saved = await t.run((ctx) =>
-    ctx.db.query("communityTelemetryRepairTargets").first(),
-  );
-  assert.ok(saved);
-  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
-    targetId: saved._id,
-  });
+  const runId = await sealEventRepair(t, seed.integrationId, target, "failed-job");
+  const saved = await applyFirstRepairTarget(t);
   const job = await t.run((ctx) =>
     ctx.db.query("communityTelemetryEventRecapJobs").first(),
   );
@@ -457,28 +422,11 @@ it("review: unsupported events never become corrected without a matching rollup"
     start = Date.UTC(2026, 9, 1),
     seed = await eventFixture(t, start, 1);
   const target = eventTarget(start, seed.eventId);
-  const runId = await t.mutation(internal.communityTelemetryRepair.begin, {
-    integrationId: seed.integrationId,
-    startAt: start,
-    endAt: start + 3600000,
-    inventoryId: "date-only",
-    expectedTargets: 1,
-  });
-  await t.mutation(internal.communityTelemetryRepair.append, {
-    runId,
-    targets: [target],
-  });
-  await t.mutation(internal.communityTelemetryRepair.seal, { runId });
+  const runId = await sealEventRepair(t, seed.integrationId, target, "date-only");
   await t.run((ctx) =>
     ctx.db.patch(seed.eventId, { scheduleKind: "date_only" }),
   );
-  const saved = await t.run((ctx) =>
-    ctx.db.query("communityTelemetryRepairTargets").first(),
-  );
-  assert.ok(saved);
-  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
-    targetId: saved._id,
-  });
+  await applyFirstRepairTarget(t);
   const status = await t.mutation(internal.communityTelemetryRepair.refresh, {
     runId,
   });
@@ -499,25 +447,8 @@ it("review: status follows a replacement job instead of declaring completion", a
     start = Date.UTC(2026, 9, 1),
     seed = await eventFixture(t, start);
   const target = eventTarget(start, seed.eventId);
-  const runId = await t.mutation(internal.communityTelemetryRepair.begin, {
-    integrationId: seed.integrationId,
-    startAt: start,
-    endAt: start + 3600000,
-    inventoryId: "replacement",
-    expectedTargets: 1,
-  });
-  await t.mutation(internal.communityTelemetryRepair.append, {
-    runId,
-    targets: [target],
-  });
-  await t.mutation(internal.communityTelemetryRepair.seal, { runId });
-  const saved = await t.run((ctx) =>
-    ctx.db.query("communityTelemetryRepairTargets").first(),
-  );
-  assert.ok(saved);
-  await t.mutation(internal.communityTelemetryRepair.repairTarget, {
-    targetId: saved._id,
-  });
+  const runId = await sealEventRepair(t, seed.integrationId, target, "replacement");
+  const saved = await applyFirstRepairTarget(t);
   const run = await t.query(internal.communityTelemetryRepair.getRun, {
     runId,
   });

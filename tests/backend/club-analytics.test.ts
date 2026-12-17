@@ -281,13 +281,7 @@ describe("club analytics range and permissions", () => {
     assert.equal(bucket.membership?.netChange, 5);
     assert.equal("joins" in bucket.membership!, false);
     for (const category of ["group_size", "membership_movement"] as const) {
-      await owner.mutation(api.clubStaff.setCategoryVisibility, {
-        communitySlug: "analytics",
-        category,
-        audience: "owner",
-        staffRoleIds: null,
-        expected: { audience: "staff", staffRoleIds: null },
-      });
+      await restrictToOwner(owner, category);
     }
     const recaps = await staff.query(api.clubAnalytics.listEventRecaps, {
       communitySlug: "analytics",

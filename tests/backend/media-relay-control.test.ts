@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { queuedRelaySource } from "./_mediaRelaySources";
 import { OwnershipLeaseSchema } from "../../packages/media-relay/src";
 const schema =
   (
@@ -47,15 +48,7 @@ async function fixture() {
   await t.run(ctx => ctx.db.insert("mediaRelayOperations", {key:"global", enabled:true, drainingWorkers:[], updatedAt:Date.now()}));
   await t.run(async (ctx) => {
     for (const streamId of ["Alpha", "Bravo", "Charlie"])
-      await ctx.db.insert("mediaRelaySources", {
-        streamKey: `vrcdn/${streamId}/1`,
-        streamId,
-        inputFormat: "vrcdn_fmp4",
-        packagingVersion: 1,
-        state: "queued",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      await ctx.db.insert("mediaRelaySources", queuedRelaySource(streamId));
   });
   const call = (name: string, args: Record<string, unknown>) =>
     t.mutation(ref(name), { credential: "relay-test-credential", ...args });

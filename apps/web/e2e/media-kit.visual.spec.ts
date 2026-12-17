@@ -663,14 +663,18 @@ test("removed profile cannot inherit an upload still being prepared @fixture", a
   await expect(page.getByText("preparing-transfer.png", { exact: true })).toHaveCount(0);
 });
 
-test("owner profile switch stays locked during upload @fixture", async ({ page }) => {
-  await page.goto("/account/media-kit");
+async function startSlowImageUpload(page: Page) {
   await page.getByLabel("Add image").setInputFiles({
     name: "slow.png",
     mimeType: "image/png",
     buffer: await smallSyntheticPng(),
   });
   await page.getByRole("button", { name: "Publish" }).click();
+}
+
+test("owner profile switch stays locked during upload @fixture", async ({ page }) => {
+  await page.goto("/account/media-kit");
+  await startSlowImageUpload(page);
 
   await expect(page.getByLabel("Profile to edit", { exact: true })).toBeDisabled();
   await expect(page.getByRole("alert")).toHaveText(
@@ -688,12 +692,7 @@ test("removed profile upload cannot overwrite a new staged upload @fixture", asy
       (window as typeof window & { mediaUploadSettled?: boolean }).mediaUploadSettled = true;
     }, { once: true });
   });
-  await page.getByLabel("Add image").setInputFiles({
-    name: "slow.png",
-    mimeType: "image/png",
-    buffer: await smallSyntheticPng(),
-  });
-  await page.getByRole("button", { name: "Publish" }).click();
+  await startSlowImageUpload(page);
   await removeMediaProfileAndExpectFallback(page);
   await page.getByLabel("Primary logo").setInputFiles({
     name: "replacement.png",

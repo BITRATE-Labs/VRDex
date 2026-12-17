@@ -2,13 +2,30 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { api } from "../../convex/_generated/api";
 import { resolveClubSubject } from "../../convex/_clubAccess";
-import { setupClubStaff, staffModules, verifiedIdentity } from "./_clubStaffFixture";
+import {
+  acceptEventStaffRole,
+  inviteAsDelegatedAdmin,
+  setupClubStaff,
+  staffModules,
+  verifiedIdentity,
+} from "./_clubStaffFixture";
 
 const modules = {
   "../../convex/events.ts": () => import("../../convex/events"),
   ...staffModules,
 };
 const setup = () => setupClubStaff(modules);
+
+async function restrictGroupSizeToEventStaff(staff: Awaited<ReturnType<typeof setup>>) {
+  await acceptEventStaffRole(staff);
+  await staff.ownerClient.mutation(api.clubStaff.setCategoryVisibility, {
+    communitySlug: "test-club",
+    category: "group_size",
+    audience: "staff",
+    staffRoleIds: [staff.event._id],
+    expected: { audience: "staff", staffRoleIds: null },
+  });
+}
 
 describe("club staff and visibility", () => {
   it("lists only active canonical staff workspaces and excludes owned clubs", async () => {
@@ -298,31 +315,9 @@ describe("club staff and visibility", () => {
     assert.equal((await t.run((ctx) => ctx.db.get(invite.invitationId)))!.state, "accepted");
   });
   it("revalidates inviter delegation at acceptance and denies self-assignment", async () => {
-    const { t, ownerClient, delegate, recipient, admin, event } = await setup();
-    await ownerClient.mutation(api.clubStaff.saveRole, {
-      communitySlug: "test-club",
-      roleId: admin._id,
-      expectedUpdatedAt: admin.updatedAt,
-      label: "Admin",
-      permissions: ["manage_staff"],
-      assignableRoleIds: [event._id],
-    });
-    const bootstrap = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [admin._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(delegate))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: bootstrap.token,
-      });
-    const invitation = await t
-      .withIdentity(verifiedIdentity(delegate))
-      .mutation(api.clubStaff.createStaffInvitation, {
-        communitySlug: "test-club",
-        roleIds: [event._id],
-      });
+    const staff = await setup();
+    const { t, ownerClient, delegate, recipient, admin } = staff;
+    const invitation = await inviteAsDelegatedAdmin(staff);
     await assert.rejects(
       t.withIdentity(verifiedIdentity(delegate)).action(api.clubStaff.acceptStaffInvitation, {
         communitySlug: "test-club",
@@ -425,24 +420,9 @@ describe("club staff and visibility", () => {
     );
   });
   it("role deletion revokes grants and makes selected visibility owner-only", async () => {
-    const { t, ownerClient, recipient, event } = await setup();
-    const invite = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [event._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(recipient))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: invite.token,
-      });
-    await ownerClient.mutation(api.clubStaff.setCategoryVisibility, {
-      communitySlug: "test-club",
-      category: "group_size",
-      audience: "staff",
-      staffRoleIds: [event._id],
-      expected: { audience: "staff", staffRoleIds: null },
-    });
+    const staff = await setup();
+    const { t, ownerClient, recipient, event } = staff;
+    await restrictGroupSizeToEventStaff(staff);
     assert.deepEqual(
       await ownerClient.mutation(api.clubStaff.deleteRole, {
         communitySlug: "test-club",
@@ -487,21 +467,12 @@ describe("club staff and visibility", () => {
     assert.deepEqual(workspace!.visibility!.group_size.staffRoleIds, [admin._id]);
   });
   it("rejects a stale deletion after another tab edits the role", async () => {
-    const { t, ownerClient, recipient, event } = await setup();
+    const staff = await setup();
+    const { t, ownerClient, event } = staff;
     const original = (await ownerClient.query(api.clubStaff.getWorkspace, {
       communitySlug: "test-club",
     }))!.roles.find(role => role._id === event._id)!;
-    const invite = await ownerClient.mutation(api.clubStaff.createStaffInvitation, {
-      communitySlug: "test-club", roleIds: [event._id],
-    });
-    await t.withIdentity(verifiedIdentity(recipient)).action(api.clubStaff.acceptStaffInvitation, {
-      communitySlug: "test-club", token: invite.token,
-    });
-    await ownerClient.mutation(api.clubStaff.setCategoryVisibility, {
-      communitySlug: "test-club", category: "group_size",
-      audience: "staff", staffRoleIds: [event._id],
-      expected: { audience: "staff", staffRoleIds: null },
-    });
+    await restrictGroupSizeToEventStaff(staff);
     await ownerClient.mutation(api.clubStaff.saveRole, {
       communitySlug: "test-club", roleId: event._id,
       expectedUpdatedAt: original.updatedAt,
@@ -522,18 +493,9 @@ describe("club staff and visibility", () => {
     assert.equal(workspace.visibility?.group_size.audience, "staff");
   });
   it("denies a same-token staff identity with a different issuer", async () => {
-    const { t, ownerClient, recipient, event, communityProfileId } =
-      await setup();
-    const invite = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [event._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(recipient))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: invite.token,
-      });
+    const staff = await setup();
+    const { t, recipient, communityProfileId } = staff;
+    await acceptEventStaffRole(staff);
     assert.equal(
       (
         await t.run((ctx) =>

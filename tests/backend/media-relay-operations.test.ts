@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { queuedRelaySource } from "./_mediaRelaySources";
 import * as operations from "../../convex/mediaRelayOperations";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
@@ -125,15 +126,7 @@ test("operator drain denies new claims but permits renewal; disable fences renew
   const identity = { workerId: "slot-0", workerEpoch: 1 };
   await t.run(async (ctx) => {
     for (const streamId of ["Alpha", "Bravo"])
-      await ctx.db.insert("mediaRelaySources", {
-        streamKey: `vrcdn/${streamId}/1`,
-        streamId,
-        inputFormat: "vrcdn_fmp4",
-        packagingVersion: 1,
-        state: "queued",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      await ctx.db.insert("mediaRelaySources", queuedRelaySource(streamId));
   });
   await assert.rejects(
     worker("claimSource", { ...identity, streamKey: "vrcdn/Alpha/1" }),

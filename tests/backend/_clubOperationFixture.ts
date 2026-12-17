@@ -29,6 +29,10 @@ export function setup() {
     vrchatGroupId: "grp_11111111-1111-1111-1111-111111111111",
   });
 }
+export function groupPost(title: string, text: string) {
+  return { kind: "publish_post", title, text, visibility: "group", sendNotification: false };
+}
+
 export async function queued() {
   const s = await setup();
   await s.t.run((ctx) =>
@@ -36,13 +40,7 @@ export async function queued() {
       enabledFeatures: ["posts", "membership_management", "instances"],
     }),
   );
-  const payload = {
-    kind: "publish_post",
-    title: "Test post",
-    text: "Fixture post",
-    visibility: "group",
-    sendNotification: false,
-  };
+  const payload = groupPost("Test post", "Fixture post");
   const ids = await s.owner.mutation(ref("enqueue"), {
     communityProfileId: s.communityProfileId,
     requestId: "request_123",

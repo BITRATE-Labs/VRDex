@@ -1,3 +1,5 @@
+import type { Id } from "../../convex/_generated/dataModel";
+
 export function unclaimedPerson(slug: string, displayName: string, now = 1) {
   return {
     profileType: "person" as const,
@@ -12,6 +14,25 @@ export function unclaimedPerson(slug: string, displayName: string, now = 1) {
     creationSource: "concierge" as const,
     person: { roleTags: [] },
     updatedAt: now,
+  };
+}
+
+export function pendingUserProof(
+  profileId: Id<"profiles">,
+  userId: Id<"users">,
+  input: { targetExternalId: string; proofCode: string; createdAt: number; expiresAt: number },
+) {
+  return {
+    profileId,
+    userId,
+    method: "vrchat_user_proof" as const,
+    targetType: "vrchat_user" as const,
+    targetExternalId: input.targetExternalId,
+    proofCode: input.proofCode,
+    state: "pending" as const,
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+    expiresAt: input.expiresAt,
   };
 }
 

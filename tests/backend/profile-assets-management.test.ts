@@ -55,14 +55,13 @@ describe("profile media-kit owner management", () => {
 
     try {
       await assert.rejects(
-        seeded.t.withIdentity(seeded.ownerIdentity).mutation(api.profileAssets.createUploadIntentForOwnedProfile, {
-          profileId: seeded.profileId,
-          originalFileName: "disabled.png",
-          mimeType: "image/png",
-          byteSize: 128,
-          label: "Disabled image",
-          altText: "A test image.",
-        }),
+        seeded.t.withIdentity(seeded.ownerIdentity).mutation(
+          api.profileAssets.createUploadIntentForOwnedProfile,
+          ownerPngIntent(seeded.profileId, "disabled.png", {
+            label: "Disabled image",
+            altText: "A test image.",
+          }),
+        ),
         /not enabled/,
       );
     } finally {

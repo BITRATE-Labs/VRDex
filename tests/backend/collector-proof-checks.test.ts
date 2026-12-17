@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 
 import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { schema } from "./_convexTestSchema";
 import { claimAnalyticsModules } from "./_claimAnalyticsModules";
 import { proofShareOf } from "../../convex/communityTelemetry";
@@ -22,15 +23,39 @@ const modules = {
   "../../convex/vrclinkingCredentials.ts": () => import("../../convex/vrclinkingCredentials"),
 };
 
+function seedCollectorWithProof(t: ReturnType<typeof convexTest>, alias: string, now: number) {
+  return t.run(async (ctx) => {
+    const id = await seedCollector(ctx, alias, now);
+    await seedAttempt(ctx, { targetType: "vrchat_user", now });
+    return id;
+  });
+}
+
+function positiveVerdict(
+  collectorAccountId: Id<"collectorAccounts">,
+  attemptId: Id<"profileVerificationAttempts">,
+  workerKeyHash: string,
+  now: number,
+) {
+  return { collectorAccountId, attemptId, found: true, workerKeyHash, now };
+}
+
+async function expectRejectedVerdict(
+  t: ReturnType<typeof convexTest>,
+  verdict: ReturnType<typeof positiveVerdict>,
+) {
+  const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, verdict);
+  assert.equal(result.state, "unauthorized");
+  await t.run(async (ctx) => {
+    assert.equal((await ctx.db.get(verdict.attemptId))?.state, "pending");
+  });
+}
+
 describe("collector proof check queue", () => {
   it("provider unavailable preserves a pending attempt that a later check resolves", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx, "recovery", now);
-      await seedAttempt(ctx, { targetType: "vrchat_user", now });
-      return id;
-    });
+    const collectorAccountId = await seedCollectorWithProof(t, "recovery", now);
     const claim = (at: number) => t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
       collectorAccountId, workerId: "worker-recovery", limit: 1, now: at,
     });
@@ -465,14 +490,8 @@ describe("collector proof check queue", () => {
   it("reports a lost ownership race to the collector rather than a false success", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx, "race", now);
-      await seedAttempt(ctx, { targetType: "vrchat_user", now });
-
-      return id;
-    });
-    const claimed = await claimProofBatch(t, collectorAccountId, "worker-race", 1, now + 1);
-    const attemptId = claimed.attempts[0]!.attemptId;
+    const collectorAccountId = await seedCollectorWithProof(t, "race", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-race", 1, now + 1)).attempts[0]!;
 
     // Somebody else takes the profile while the code is being looked for.
     await t.run(async (ctx) => {
@@ -492,13 +511,10 @@ describe("collector proof check queue", () => {
       });
     });
 
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      workerKeyHash: "a".repeat(64),
-      now: now + 2,
-    });
+    const result = await t.mutation(
+      internal.communityTelemetry.recordProofCheckResult,
+      positiveVerdict(collectorAccountId, attemptId, "a".repeat(64), now + 2),
+    );
 
     assert.equal(result.state, "already_owned");
     assert.equal((await t.run(async (ctx) => await ctx.db.get(attemptId)))?.state, "failed");
@@ -509,14 +525,8 @@ describe("collector proof check queue", () => {
   it("refuses a verdict once the fleet kill switch is on", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx, "killswitch", now);
-      await seedAttempt(ctx, { targetType: "vrchat_user", now });
-
-      return id;
-    });
-    const claimed = await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1);
-    const attemptId = claimed.attempts[0]!.attemptId;
+    const collectorAccountId = await seedCollectorWithProof(t, "killswitch", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1)).attempts[0]!;
 
     await t.run(async (ctx) => {
       await ctx.db.insert("collectorFleetSettings", {
@@ -527,18 +537,7 @@ describe("collector proof check queue", () => {
       });
     });
 
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      workerKeyHash: "a".repeat(64),
-      now: now + 2,
-    });
-
-    assert.equal(result.state, "unauthorized");
-    await t.run(async (ctx) => {
-      assert.equal((await ctx.db.get(attemptId))?.state, "pending");
-    });
+    await expectRejectedVerdict(t, positiveVerdict(collectorAccountId, attemptId, "a".repeat(64), now + 2));
   });
 
   // The HTTP layer authenticates before it reads the request body, so a caller
@@ -547,28 +546,11 @@ describe("collector proof check queue", () => {
   it("refuses a verdict carrying a superseded worker key", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx, "rotated", now);
-      await seedAttempt(ctx, { targetType: "vrchat_user", now });
+    const collectorAccountId = await seedCollectorWithProof(t, "rotated", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-rotated", 1, now + 1)).attempts[0]!;
 
-      return id;
-    });
-    const claimed = await claimProofBatch(t, collectorAccountId, "worker-rotated", 1, now + 1);
-    const attemptId = claimed.attempts[0]!.attemptId;
-
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      // The digest the seeded account no longer holds.
-      workerKeyHash: "b".repeat(64),
-      now: now + 2,
-    });
-
-    assert.equal(result.state, "unauthorized");
-    await t.run(async (ctx) => {
-      assert.equal((await ctx.db.get(attemptId))?.state, "pending");
-    });
+    // The digest the seeded account no longer holds.
+    await expectRejectedVerdict(t, positiveVerdict(collectorAccountId, attemptId, "b".repeat(64), now + 2));
   });
 
   it("rotates attempts by last check so one batch does not repeat", async () => {
@@ -606,12 +588,7 @@ describe("provider rate-limit cooldown", () => {
   it("stops serving proof work to a throttled account", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx, "throttled", now);
-      await seedAttempt(ctx, { targetType: "vrchat_user", now });
-
-      return id;
-    });
+    const collectorAccountId = await seedCollectorWithProof(t, "throttled", now);
 
     const before = await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1);
     assert.equal(before.attempts.length, 1);

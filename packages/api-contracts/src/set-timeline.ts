@@ -61,7 +61,9 @@ const MAX_LISTENING_URL_LENGTH = 1024;
 function listeningPath(host: string, path: string) {
   if (host === "archive.org" && /^\/details\/[\w.-]+$/.test(path)) return "https://archive.org" + path;
   if ((host === "soundcloud.com" || host === "mixcloud.com") && /^\/[\w.-]+\/[\w.-]+$/.test(path)) {
-    return "https://" + host + path + (host === "mixcloud.com" ? "/" : "");
+    // A required trailing slash can put a Mixcloud page over the read limit.
+    const canonical = "https://" + host + path + (host === "mixcloud.com" ? "/" : "");
+    return canonical.length <= MAX_LISTENING_URL_LENGTH ? canonical : null;
   }
   return null;
 }
@@ -83,9 +85,7 @@ export function listeningPage(value: string): string | null {
     const id = video ? query.get("v")! : path.slice(1);
     return /^[\w-]{11}$/.test(id) ? "https://www.youtube.com/watch?v=" + id : null;
   }
-  // Normalizing a Mixcloud page can append a slash. Only save links we can read back.
-  const canonical = listeningPath(host, path);
-  return canonical && canonical.length <= MAX_LISTENING_URL_LENGTH ? canonical : null;
+  return listeningPath(host, path);
 }
 
 export const SetRecordingInputSchema = z.strictObject({

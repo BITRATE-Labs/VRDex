@@ -1,20 +1,10 @@
 import { PublicClaimStatusResponseSchema, TrustLabelSchema, type z } from "@vrdex/api-contracts";
 import { api } from "@convex-generated-api";
-import {
-  apiJson,
-  publicNotFoundResponse,
-  rejectBearerTokenQuery,
-  rejectInvalidOrRateLimitedPublicApiRequest,
-} from "@/lib/server/api-v0";
+import { publicReadRejection, type SlugRouteContext } from "@/lib/server/api-public-directory";
+import { apiJson, publicNotFoundResponse } from "@/lib/server/api-v0";
 import { convexHttpClient } from "@/lib/server/convex-http";
 
 export const dynamic = "force-dynamic";
-
-type RouteContext = {
-  params: Promise<{
-    slug: string;
-  }>;
-};
 
 type TrustLabel = z.infer<typeof TrustLabelSchema>;
 
@@ -26,16 +16,9 @@ function claimStateForTrustLabel(trustLabel: TrustLabel) {
   return "unclaimed";
 }
 
-export async function GET(request: Request, context: RouteContext) {
-  const rejected = rejectBearerTokenQuery(request);
-  if (rejected !== null) {
-    return rejected;
-  }
-
-  const rejectedBearerToken = await rejectInvalidOrRateLimitedPublicApiRequest(request);
-  if (rejectedBearerToken !== null) {
-    return rejectedBearerToken;
-  }
+export async function GET(request: Request, context: SlugRouteContext) {
+  const rejected = await publicReadRejection(request);
+  if (rejected !== null) return rejected;
 
   const { slug } = await context.params;
   const profile = await convexHttpClient().query(api.profiles.getPublicBySlug, {

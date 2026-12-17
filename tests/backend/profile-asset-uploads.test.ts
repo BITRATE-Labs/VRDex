@@ -90,14 +90,10 @@ describe("profile media-kit owner management", () => {
     const seeded = await seedOwnedProfile(0);
     const intent = await seeded.t.withIdentity(seeded.ownerIdentity).mutation(
       api.profileAssets.createUploadIntentForOwnedProfile,
-      {
-        profileId: seeded.profileId,
-        originalFileName: "claimed.png",
-        mimeType: "image/png",
-        byteSize: 128,
+      ownerPngIntent(seeded.profileId, "claimed.png", {
         label: "Claimed upload",
         altText: "A synthetic claimed upload.",
-      },
+      }),
     );
     const firstToken = "processing-first";
     assert.equal((await seeded.t.mutation(internal.profileAssets.claimUploadIntentForStorage, {
@@ -149,14 +145,10 @@ describe("profile media-kit owner management", () => {
     const seeded = await seedOwnedProfile(0);
     const intent = await seeded.t.withIdentity(seeded.ownerIdentity).mutation(
       api.profileAssets.createUploadIntentForOwnedProfile,
-      {
-        profileId: seeded.profileId,
-        originalFileName: "abandoned.png",
-        mimeType: "image/png",
-        byteSize: 128,
+      ownerPngIntent(seeded.profileId, "abandoned.png", {
         label: "Abandoned upload",
         altText: "A synthetic abandoned upload.",
-      },
+      }),
     );
     assert.equal((await seeded.t.mutation(internal.profileAssets.claimUploadIntentForStorage, {
       intentId: intent.intentId,
@@ -181,14 +173,10 @@ describe("profile media-kit owner management", () => {
 
     const cancellable = await seeded.t.withIdentity(seeded.ownerIdentity).mutation(
       api.profileAssets.createUploadIntentForOwnedProfile,
-      {
-        profileId: seeded.profileId,
-        originalFileName: "abandoned-cancel.png",
-        mimeType: "image/png",
-        byteSize: 128,
+      ownerPngIntent(seeded.profileId, "abandoned-cancel.png", {
         label: "Abandoned cancel upload",
         altText: "A second synthetic abandoned upload.",
-      },
+      }),
     );
     assert.equal((await seeded.t.mutation(internal.profileAssets.claimUploadIntentForStorage, {
       intentId: cancellable.intentId,

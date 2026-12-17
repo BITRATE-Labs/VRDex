@@ -9,7 +9,7 @@ import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
-import { unclaimedPerson } from "./_profileRecords";
+import { pendingUserProof, unclaimedPerson } from "./_profileRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -58,8 +58,12 @@ describe("profile claim lifecycle", () => {
       });
       await ctx.db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
       return await ctx.db.insert("profileVerificationAttempts", {
-        profileId, userId, method: "vrchat_user_proof", targetType: "vrchat_user", targetExternalId,
-        proofCode: "VRDEX19825", state: "pending", createdAt: now, updatedAt: now, expiresAt: now + 60_000,
+        ...pendingUserProof(profileId, userId, {
+          targetExternalId,
+          proofCode: "VRDEX19825",
+          createdAt: now,
+          expiresAt: now + 60_000,
+        }),
         analyticsJourneyId: "11111111-1111-4111-8111-111111111111",
       });
     });
@@ -95,10 +99,12 @@ describe("profile claim lifecycle", () => {
           aliases: [], tags: [], claimState: "unclaimed", publicationState: "published",
           publicSurfacingState: "public", creationSource: "self", person: { roleTags: [] }, updatedAt: now,
         });
-        return await ctx.db.insert("profileVerificationAttempts", {
-          profileId, userId, method: "vrchat_user_proof", targetType: "vrchat_user", targetExternalId,
-          proofCode: "VRDEX19825", state: "pending", createdAt: now, updatedAt: now, expiresAt: now + 60_000,
-        });
+        return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
+          targetExternalId,
+          proofCode: "VRDEX19825",
+          createdAt: now,
+          expiresAt: now + 60_000,
+        }));
       });
       let settlements = 0;
       async function settle() {
@@ -172,18 +178,12 @@ describe("profile claim lifecycle", () => {
         "profiles",
         selfCreatedPerson("collector-readiness", "Collector Readiness", now),
       );
-      const attemptId = await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
+      const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_3f510886-35c4-4e2b-bdb0-2a43cc36023f",
         proofCode: "VRDEX-READINESS",
-        state: "pending",
         createdAt: now,
-        updatedAt: now,
         expiresAt: now + 86_400_000,
-      });
+      }));
       return { attemptId, identity: clerkTestIdentity(clerkUserId) };
     });
     const asClaimant = t.withIdentity(seeded.identity);
@@ -358,18 +358,12 @@ describe("profile claim lifecycle", () => {
         selfCreatedPerson("claim-lifecycle", "Claim Lifecycle", now),
       );
 
-      return await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
+      return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_3f510886-35c4-4e2b-bdb0-2a43cc36023f",
         proofCode: "VRDEX-EXPIRED",
-        state: "pending",
         createdAt: now - 1000,
-        updatedAt: now - 1000,
         expiresAt: now - 1,
-      });
+      }));
     });
 
     const result = await t.mutation(internal.profileClaims.expireStaleVerificationAttempts, {});
@@ -394,18 +388,12 @@ describe("profile claim lifecycle", () => {
         "profiles",
         selfCreatedPerson("expired-proof", "Expired Proof", now),
       );
-      const attemptId = await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
+      const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
         proofCode: "VRDEX-TOO-LATE",
-        state: "pending",
         createdAt: now - 1000,
-        updatedAt: now - 1000,
         expiresAt: now - 1,
-      });
+      }));
 
       return { attemptId, profileId };
     });
@@ -443,18 +431,12 @@ describe("profile claim lifecycle", () => {
         selfCreatedPerson("expired-adapter-miss", "Expired Adapter Miss", now),
       );
 
-      return await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
+      return await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_1cf38bf8-f62a-41be-a4a1-2363f3465d51",
         proofCode: "VRDEX-ADAPTER-MISS",
-        state: "pending",
         createdAt: now - 1000,
-        updatedAt: now - 1000,
         expiresAt: now - 1,
-      });
+      }));
     });
 
     const result = await t.mutation(internal.profileClaims.recordVrchatProofFailure, {
@@ -557,18 +539,12 @@ describe("profile claim lifecycle", () => {
         person: { roleTags: [] },
         updatedAt: now,
       });
-      const attemptId = await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
+      const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_5e7adcef-c7f4-4df1-b4e6-e86fb529ac09",
         proofCode: "VRDEX-ONE-TIME",
-        state: "pending",
         createdAt: now,
-        updatedAt: now,
         expiresAt: now + 60_000,
-      });
+      }));
 
       return { attemptId, profileId };
     });
@@ -612,17 +588,13 @@ describe("profile claim lifecycle", () => {
         selfCreatedPerson("proof-replay", "Proof Replay", now),
       );
       const attemptId = await ctx.db.insert("profileVerificationAttempts", {
-        profileId,
-        userId,
-        method: "vrchat_user_proof",
-        targetType: "vrchat_user",
-        targetExternalId: "usr_5e7adcef-c7f4-4df1-b4e6-e86fb529ac08",
-        proofCode: "VRDEX-ONE-TIME",
+        ...pendingUserProof(profileId, userId, {
+          targetExternalId: "usr_5e7adcef-c7f4-4df1-b4e6-e86fb529ac08",
+          proofCode: "VRDEX-ONE-TIME",
+          createdAt: now,
+          expiresAt: now + 60_000,
+        }),
         analyticsJourneyId: "22222222-2222-4222-8222-222222222222",
-        state: "pending",
-        createdAt: now,
-        updatedAt: now,
-        expiresAt: now + 60_000,
       });
 
       return { attemptId, profileId, clerkUserId: clerkUserId8 };

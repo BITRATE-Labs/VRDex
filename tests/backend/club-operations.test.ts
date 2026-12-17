@@ -2,7 +2,7 @@ import { insertStaffAuthority, publishingStaff, staffSubject } from "./_connecte
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { makeFunctionReference } from "convex/server";
-import { authorizeClaim, queued, ref } from "./_clubOperationFixture";
+import { authorizeClaim, groupPost, queued, ref } from "./_clubOperationFixture";
 
 it("preflight retry validation retains zero, short and exact-deadline delays", async test => {
   const now = Date.now();
@@ -290,13 +290,7 @@ it("preflight failure records a rejection without submission and cannot affect a
 it("editing another actor's job requires scheduling authority and reattributes execution", async () => {
   const s = await queued();
   const { staff } = await publishingStaff(s);
-  const payload = {
-    kind: "publish_post",
-    title: "Changed",
-    text: "Changed body",
-    visibility: "group",
-    sendNotification: false,
-  };
+  const payload = groupPost("Changed", "Changed body");
   const schedule = { kind: "fixed", dueAt: Date.now() };
   await assert.rejects(
     staff.mutation(ref("edit"), {

@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
-import { publishedCommunity } from "./_communityRecords";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 import { schema } from "./_convexTestSchema";
 
 export const staffModules = {
@@ -40,14 +40,7 @@ export async function setupClubStaff(modules: Record<string, () => Promise<unkno
       "profiles",
       publishedCommunity("test-club", "Test club", "test club", Date.now()),
     );
-    await ctx.db.insert("profileOwners", {
-      profileId: id,
-      userId: ownerId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
+    await ctx.db.insert("profileOwners", activeOwner(id, ownerId, Date.now()));
     return id;
   });
   const ownerClient = t.withIdentity(owner);
@@ -69,4 +62,40 @@ export async function setupClubStaff(modules: Record<string, () => Promise<unkno
     admin,
     event,
   };
+}
+
+type StaffSetup = Awaited<ReturnType<typeof setupClubStaff>>;
+
+export async function inviteAsDelegatedAdmin({ t, ownerClient, delegate, admin, event }: StaffSetup) {
+  await ownerClient.mutation(api.clubStaff.saveRole, {
+    communitySlug: "test-club",
+    roleId: admin._id,
+    expectedUpdatedAt: admin.updatedAt,
+    label: "Admin",
+    permissions: ["manage_staff"],
+    assignableRoleIds: [event._id],
+  });
+  const grant = await ownerClient.mutation(api.clubStaff.createStaffInvitation, {
+    communitySlug: "test-club",
+    roleIds: [admin._id],
+  });
+  await t.withIdentity(verifiedIdentity(delegate)).action(api.clubStaff.acceptStaffInvitation, {
+    communitySlug: "test-club",
+    token: grant.token,
+  });
+  return t.withIdentity(verifiedIdentity(delegate)).mutation(api.clubStaff.createStaffInvitation, {
+    communitySlug: "test-club",
+    roleIds: [event._id],
+  });
+}
+
+export async function acceptEventStaffRole({ t, ownerClient, recipient, event }: StaffSetup) {
+  const invite = await ownerClient.mutation(api.clubStaff.createStaffInvitation, {
+    communitySlug: "test-club",
+    roleIds: [event._id],
+  });
+  await t.withIdentity(verifiedIdentity(recipient)).action(api.clubStaff.acceptStaffInvitation, {
+    communitySlug: "test-club",
+    token: invite.token,
+  });
 }
