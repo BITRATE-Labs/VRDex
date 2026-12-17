@@ -788,13 +788,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Chromium system dependencies
-        timeout-minutes: 6
-        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         working-directory: apps/web
         timeout-minutes: 4
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Check Chromium and repair missing dependencies
+        timeout-minutes: 6
+        run: bash .github/scripts/install-browser-deps.sh functional
 
       - name: Run current-branch signed-in claim and host regressions
         id: claim-auth
