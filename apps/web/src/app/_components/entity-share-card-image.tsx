@@ -6,6 +6,7 @@ import {
   profileShareNameFontSize,
   profileShareTrustNote,
 } from "@/lib/profile-share-card";
+import { ShareCardAccent, ShareCardWordmark } from "./share-card-branding";
 
 export const entityShareImageSize = { width: 1200, height: 630 } as const;
 
@@ -69,18 +70,7 @@ export function EntityShareCardImage({ profile }: { profile: PublicProfileShareC
           width: "100%",
         }}
       >
-        <div
-          style={{
-            alignItems: "center",
-            display: "flex",
-            fontSize: 25,
-            fontWeight: 700,
-            letterSpacing: "0.18em",
-          }}
-        >
-          <span style={{ color: "#8ed8ff", display: "flex" }}>VR</span>
-          <span style={{ display: "flex" }}>DEX</span>
-        </div>
+        <ShareCardWordmark />
         <div style={{ alignItems: "center", display: "flex", gap: 42, maxWidth: 1030 }}>
           {avatarImageUrl ? (
             <div
@@ -172,7 +162,7 @@ export function EntityShareCardImage({ profile }: { profile: PublicProfileShareC
             ) : null}
           </div>
         </div>
-        <div style={{ background: "#8ed8ff", display: "flex", height: 4, width: 76 }} />
+        <ShareCardAccent />
       </div>
     </div>
   );

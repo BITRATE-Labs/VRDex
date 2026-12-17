@@ -209,6 +209,7 @@
     "@types/node": "^24.10.5",
     "convex": "^1.32.0",
     "convex-test": "0.0.54",
+    "cross-spawn": "8.0.0",
     "esbuild": "0.28.0",
     "husky": "^9.1.7",
     "lint-staged": "^16.3.3",

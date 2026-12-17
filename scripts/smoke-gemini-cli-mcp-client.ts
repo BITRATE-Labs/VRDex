@@ -12,6 +12,7 @@ import {
 } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { spawn as spawnClient } from "cross-spawn";
 import { rm } from "node:fs/promises";
 import { createSmokeProject, runSmokeCli, writeClientSettings } from "./lib/mcp-smoke-project";
 import { stdioTransport } from "./lib/mcp-session-config";
@@ -124,34 +125,19 @@ function parseArgs(argv: string[]): GeminiOptions {
 }
 
 export function geminiSpawnForPlatform(args: {
-  comSpec?: string;
   geminiCommand: string;
   geminiPackage?: string;
   platform: NodeJS.Platform;
   promptArgs: string[];
 }) {
-  const base = args.geminiPackage === undefined
-    ? {
-        args: args.promptArgs,
-        command: args.geminiCommand,
-      }
-    : {
-        args: ["--yes", args.geminiPackage, ...args.promptArgs],
-        command: args.platform === "win32" ? "npx.cmd" : "npx",
-      };
-
-  if (args.platform === "win32" && /\.(?:com|exe)$/i.test(base.command)) {
-    return base;
+  // Keep each prompt as one argument. The launcher resolves and quotes Windows shims.
+  if (args.geminiPackage === undefined) {
+    return { args: args.promptArgs, command: args.geminiCommand };
   }
-
-  if (args.platform === "win32") {
-    return {
-      args: ["/d", "/s", "/c", base.command, ...base.args],
-      command: args.comSpec ?? "cmd.exe",
-    };
-  }
-
-  return base;
+  return {
+    args: ["--yes", args.geminiPackage, ...args.promptArgs],
+    command: args.platform === "win32" ? "npx.cmd" : "npx",
+  };
 }
 
 function isMissingProcess(error: unknown) {
@@ -299,7 +285,6 @@ export async function terminateGeminiProcessTree(
 
 function geminiSpawn(options: GeminiOptions, args: string[]) {
   return geminiSpawnForPlatform({
-    comSpec: process.env.ComSpec,
     geminiCommand: options.geminiCommand,
     geminiPackage: options.geminiPackage,
     platform: process.platform,
@@ -310,7 +295,7 @@ function geminiSpawn(options: GeminiOptions, args: string[]) {
 export function runGemini(options: GeminiOptions, args: string[], cwd: string) {
   return new Promise<RunResult>((resolve, reject) => {
     const command = geminiSpawn(options, args);
-    const child = spawn(command.command, command.args, {
+    const child = spawnClient(command.command, command.args, {
       cwd,
       detached: process.platform !== "win32",
       env: {

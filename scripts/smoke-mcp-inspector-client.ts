@@ -1,6 +1,6 @@
 import { nonEmpty, envFlag, applySmokeArguments, hostedDataFlags, hostedAuthValues, redactSensitiveOutput } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn as spawnClient } from "cross-spawn";
 import { runSmokeCli } from "./lib/mcp-smoke-project";
 
 import {
@@ -118,13 +118,14 @@ function parseArgs(argv: string[]): InspectorOptions {
   return options;
 }
 
-function runInspector(options: InspectorOptions, args: string[]) {
+export function runInspector(options: Pick<InspectorOptions, "inspectorCommand">, args: string[]) {
   return new Promise<InspectorResult>((resolve, reject) => {
-    const command = inspectorSpawn(options, args);
-    const child = spawn(command.command, command.args, {
+    // Pass headers and search text as literal arguments, including through Windows shims.
+    const child = spawnClient(options.inspectorCommand, args, {
       cwd: process.cwd(),
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     const timeout = setTimeout(() => {
       child.kill();
@@ -185,17 +186,6 @@ function hostedInspectorArgsWithHeaders(hostedUrl: string, method: string, heade
   }
 
   return args;
-}
-
-function inspectorSpawn(options: InspectorOptions, args: string[]) {
-  if (process.platform !== "win32") {
-    return { args, command: options.inspectorCommand };
-  }
-
-  return {
-    args: ["/d", "/s", "/c", options.inspectorCommand, ...args],
-    command: process.env.ComSpec ?? "cmd.exe",
-  };
 }
 
 async function smokeHostedToolList(options: InspectorOptions) {
