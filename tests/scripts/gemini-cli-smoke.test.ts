@@ -75,29 +75,32 @@ describe("Gemini CLI MCP smoke harness", () => {
     );
   });
 
-  it("selects the Windows package shim without constructing a shell command", () => {
-    const spawn = geminiSpawnForPlatform({
-      geminiCommand: "gemini.cmd",
-      geminiPackage: "@google/gemini-cli@0.49.0",
+  for (const { name, platform, geminiCommand, expectedCommand } of [
+    {
+      name: "selects the Windows package shim without constructing a shell command",
       platform: "win32",
-      promptArgs: ["--version"],
-    });
-
-    assert.equal(spawn.command, "npx.cmd");
-    assert.deepEqual(spawn.args, ["--yes", "@google/gemini-cli@0.49.0", "--version"]);
-  });
-
-  it("keeps package launches direct on non-Windows platforms", () => {
-    const spawn = geminiSpawnForPlatform({
-      geminiCommand: "gemini",
-      geminiPackage: "@google/gemini-cli@0.49.0",
+      geminiCommand: "gemini.cmd",
+      expectedCommand: "npx.cmd",
+    },
+    {
+      name: "keeps package launches direct on non-Windows platforms",
       platform: "linux",
-      promptArgs: ["--version"],
-    });
+      geminiCommand: "gemini",
+      expectedCommand: "npx",
+    },
+  ] as const) {
+    it(name, () => {
+      const spawn = geminiSpawnForPlatform({
+        geminiCommand,
+        geminiPackage: "@google/gemini-cli@0.49.0",
+        platform,
+        promptArgs: ["--version"],
+      });
 
-    assert.equal(spawn.command, "npx");
-    assert.deepEqual(spawn.args, ["--yes", "@google/gemini-cli@0.49.0", "--version"]);
-  });
+      assert.equal(spawn.command, expectedCommand);
+      assert.deepEqual(spawn.args, ["--yes", "@google/gemini-cli@0.49.0", "--version"]);
+    });
+  }
 
   it("keeps the installed Windows shim separate from its prompt arguments", () => {
     const spawn = geminiSpawnForPlatform({
