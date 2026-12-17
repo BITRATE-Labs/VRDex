@@ -36,8 +36,9 @@ describe("public search backend query boundaries", () => {
     assert.match(events, /export const listPublicUpcoming = query\(/);
     assert.match(
       events,
-      /getPublicEventPreviews\(ctx\.db, events, \{ now: args\.now, limit, order: "input" \}\)/,
+      /getPublicEventPreviews\(ctx\.db, events, \{\s*now: args\.now, limit, order: "input", includeDiscoveryCredits: args\.includeDiscoveryCredits,\s*\}\)/,
     );
+    assert.match(events, /const limit = boundedLimit\(args\.limit, 8, 24\)/);
     assert.doesNotMatch(events, /toPublicSearchResult/);
   });
 });

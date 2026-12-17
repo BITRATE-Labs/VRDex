@@ -29,6 +29,7 @@ export async function replaceEventLineup(
     confirmPersonLinks?: boolean;
     sharedLineup?: boolean;
     preservePersonConfirmation?: boolean;
+    acceptPublicKeys?: boolean;
     retainedAssociations?: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] };
   } = {},
 ): Promise<void> {
@@ -42,6 +43,24 @@ export async function replaceEventLineup(
   // snapshot and scoped again to the event rows fetched above.
   const previousParticipant = (key: string) => participants.find(row => row._id === key && options.preserveParticipantAssociationIds?.includes(row._id));
   const previousRows = [...slots, ...untimed];
+  const keyedSlots = new Map<string, Doc<"eventSlots">>(slots.map(slot => [slot.clientKey ?? slot._id, slot]));
+  const requestedKeys = new Set<string>();
+  // Owner API clients can use the public row ID. Resolve it within this event
+  // before matching people, feeds or recordings, keeping the editor key stable.
+  const publicKeys = options.acceptPublicKeys
+    ? new Map<string, string>(previousRows.map(row => [row._id, row.clientKey ?? row._id]))
+    : undefined;
+  for (const entry of normalized) {
+    const storedKey = publicKeys?.get(entry.clientKey);
+    if (storedKey && storedKey !== entry.clientKey) {
+      if (keyedSlots.has(entry.clientKey) || untimed.some(row => row.clientKey === entry.clientKey)) {
+        throw new Error("Lineup key matches more than one row.");
+      }
+      entry.clientKey = storedKey;
+    }
+    if (requestedKeys.has(entry.clientKey)) throw new Error("Lineup keys must be unique.");
+    requestedKeys.add(entry.clientKey);
+  }
   if (!options.sharedLineup && previousRows.some(row => row.performers !== undefined &&
       !normalized.some(entry => entry.clientKey === (row.clientKey ?? row._id) && entry.performers !== undefined))) {
     throw new Error("Reload the lineup before editing a shared set.");
@@ -56,7 +75,7 @@ export async function replaceEventLineup(
     }
     // Editor projections omit private profiles. Only preserve a current event
     // association that was included in the editor's authorized readback.
-    const previousSlot = slots.find(row => (row.clientKey ?? row._id) === entry.clientKey);
+    const previousSlot = keyedSlots.get(entry.clientKey);
     const previousUntimed = untimed.find(row => row.clientKey === entry.clientKey);
     const previousRow = previousSlot ?? previousUntimed;
     if (!options.sharedLineup && previousRow?.performers !== undefined && entry.performers === undefined) {
@@ -141,7 +160,7 @@ export async function replaceEventLineup(
   // them appears first. Timing and order changes never count as match approval.
   const authoredMatches = new Set<Id<"profiles">>();
   for (const { entry, explicitIds } of resolved) {
-    const previous = slots.find(row => (row.clientKey ?? row._id) === entry.clientKey)
+    const previous = keyedSlots.get(entry.clientKey)
       ?? untimed.find(row => row.clientKey === entry.clientKey)
       ?? previousParticipant(entry.clientKey);
     for (const id of explicitIds) if (!eventLineupPersonIds(previous).includes(id)) authoredMatches.add(id);
@@ -170,10 +189,13 @@ export async function replaceEventLineup(
   const matchedPeople = new Set<Id<"profiles">>();
   for (const { entry, profile, personProfileId, performers, creditedIds } of resolved) {
     if (entry.startAt !== undefined) {
-      const existing = slots.find(slot => !keptSlots.has(slot._id) && (
-        (slot.clientKey ?? slot._id) === entry.clientKey || (slot.clientKey === undefined && slot.startAt === entry.startAt
-          && slot.personProfileId === personProfileId && (personProfileId !== undefined || slot.displayLabel === entry.performerLabel))
-      ));
+      // A new row at a legacy slot's old time must not take the recording
+      // from an explicitly keyed set appearing later in the replacement.
+      const existing = keyedSlots.get(entry.clientKey) ?? slots.find(slot =>
+        slot.clientKey === undefined && !requestedKeys.has(slot._id) && !keptSlots.has(slot._id)
+        && slot.startAt === entry.startAt && slot.personProfileId === personProfileId
+        && (personProfileId !== undefined || slot.displayLabel === entry.performerLabel));
+      if (existing && keptSlots.has(existing._id)) throw new Error("Lineup keys must be unique.");
       const previousInput = existing ?? untimed.find(row => row.clientKey === entry.clientKey);
       const broadcastInput = authoredBroadcastInput({ value: entry.broadcastInput, previous: previousInput?.broadcastInput, samePerson: previousInput?.personProfileId === personProfileId, profile });
       const selectedStreamId = entry.selectedStreamId === undefined
@@ -214,7 +236,7 @@ export async function replaceEventLineup(
       } else await db.insert("eventSlots", { ...fields, createdAt: now });
     } else {
       const source = untimed.find(row => row.clientKey === entry.clientKey)
-        ?? slots.find(row => (row.clientKey ?? row._id) === entry.clientKey)
+        ?? keyedSlots.get(entry.clientKey)
         ?? previousParticipant(entry.clientKey);
       const broadcastInput = authoredBroadcastInput({ value: entry.broadcastInput, previous: source && "broadcastInput" in source ? source.broadcastInput : undefined, samePerson: source?.personProfileId === personProfileId, profile });
       await db.insert("eventLineupEntries", {

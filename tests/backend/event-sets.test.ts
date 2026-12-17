@@ -155,6 +155,10 @@ test("a replacement on the same public channel waits for its own observed revisi
       sourceProfileId: f.noa.id, input, publicUrl: broadcastInputPublicUrl(input) });
   });
   assert.equal((await current())?.setId, f.duoId);
+  // Playback can continue on an old projection, but it cannot prove an artist.
+  await f.t.run(({ db }) => db.patch(f.sourceId, { sourceProfileId: undefined }));
+  assert.equal(await current(), null);
+  await f.t.run(({ db }) => db.patch(f.sourceId, { sourceProfileId: f.noa.id }));
   // A new observation can arrive for the old source just after the roster changes.
   await f.t.run(({ db }) => db.patch(f.duoId, {
     personProfileId: f.solo.id, displayLabel: "Solo b2b Ellis", updatedAt: f.now - 500,

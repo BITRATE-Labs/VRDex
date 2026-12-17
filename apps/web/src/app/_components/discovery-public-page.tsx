@@ -12,7 +12,7 @@ import { PublicSearchResultDetails } from "./public-search-result-details";
 import { DiscoveryResultFocus } from "./discovery-result-focus";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
 import { DiscoveryScheduledEvent } from "./discovery-scheduled-event";
-import { DiscoveryEventsHeading, DiscoveryUpcomingEvents } from "./discovery-upcoming-events";
+import { ClearDiscoveryFilter, DiscoveryEventsHeading, DiscoveryUpcomingEvents } from "./discovery-upcoming-events";
 import { SearchResultsHistory } from "./search-results-history";
 import styles from "./discovery-public-page.module.css";
 import type { PublicEventPreview } from "./event-public-page";
@@ -669,8 +669,9 @@ export function DiscoveryLandingPage({
             <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
               <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <h2 className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
+                <h2 id="discovery-events" tabIndex={-1} className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
                 <p className="text-sm text-muted">No events</p>
+                {data.eventSchedule ? <ClearDiscoveryFilter /> : null}
               </div>
             </div>
             <AddEventLink />

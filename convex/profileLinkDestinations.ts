@@ -4,7 +4,7 @@ import { canReadProfile } from "./_profilePermissions";
 import { visibleProfileList } from "./_profileFieldVisibility";
 import { destinationGroupMetadataValidator, parseProfileLinkDestination } from "./_profileLinkDestination";
 import { v } from "convex/values";
-import { automaticClubBanner, automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
+import { automaticClubBannerSource, automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { DatabaseReader } from "./_generated/server";
 import { queueProfileLinkDestinations, syncDestinationQueue, destinationWorkHint } from "./_profileLinkDestinationCache";
@@ -150,13 +150,8 @@ export const lookupArtworkSource = query({
     if (!visibleProfileList(profile, "outboundLinks", profile.outboundLinks ?? [], surface).some(link => parseProfileLinkDestination(link)?.key === args.key)) return null;
     if (args.banner) {
       if (surface !== "profile_page" || args.profileImage) return null;
-      const placements = await ctx.db.query("profileAssetPlacements").withIndex("by_profileId_state", q => q.eq("profileId", profile._id).eq("state", "active")).collect();
-      if (placements.some(placement => placement.placement === "banner")) return null;
-      const selected = await automaticClubBanner(ctx.db, profile);
-      if (!selected?.startsWith(`/api/profile-link-artwork/${encodeURIComponent(args.key)}?`)) return null;
-      const row = await ctx.db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", args.key)).unique();
-      if (!row?.bannerSourceUrl) return null;
-      return { kind: row.kind, artworkSourceUrl: row.bannerSourceUrl, observedAt: row.observedAt };
+      const selected = await automaticClubBannerSource(ctx.db, profile);
+      return selected?.key === args.key ? selected.source : null;
     }
     if (args.profileImage) {
       const placements = await ctx.db.query("profileAssetPlacements").withIndex("by_profileId_state", q => q.eq("profileId",profile._id).eq("state","active")).collect();

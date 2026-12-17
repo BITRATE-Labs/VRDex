@@ -106,7 +106,7 @@ export default async function CommunityTelemetryPreviewPage({
     const current = state === "club-group" || state === "club-automatic";
     return <ProfilePublicPage yearReferenceAt={now} mediaKitGalleryEnabled={false} profile={{
       ...profile,
-      trustLabel: "unclaimed",
+      trustLabel: state === "club-owner" ? "community_submitted" : "unclaimed",
       bannerImageUrl: state === "club-owner" ? "/test-media/profile-image.png"
         : state === "club-group" ? process.env.VRDEX_PLAYWRIGHT_CLUB_BANNER ?? "/test-media/event-poster.png" : undefined,
       hostedEvents: state === "club-sparse" ? [] : [{

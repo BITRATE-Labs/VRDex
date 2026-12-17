@@ -32,6 +32,7 @@ import type { PopulationSeries } from "@/lib/public-group-statistics";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, Eyebrow, SectionHeading, SectionTitle } from "@/components/ui/card";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
+import { searchProfileNote } from "@/lib/public-search";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { avatarFrameStyle, defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
 import { cn } from "@/lib/cn";
@@ -498,6 +499,7 @@ export function ProfilePublicPage({
   const nextEventTransition = Math.min(...[...eventSchedules.values()].map((schedule) => schedule?.nextTransition ?? Infinity));
   const canClaim = profile.trustLabel === "community_submitted" || profile.trustLabel === "unclaimed";
   const showCommunityActions = !isPerson && !embedded;
+  const clubSource = showCommunityActions ? searchProfileNote(profile.trustLabel) : undefined;
   // Owner-authored personalization wins when present; the factual/community
   // bio remains the fallback instead of rendering two competing About blocks.
   // An unclaimed record has no owner yet, so its longer community narrative is
@@ -1019,6 +1021,9 @@ export function ProfilePublicPage({
                       >
                         {profile.displayName}
                       </h1>
+                      {clubSource ? (
+                        <p className={cn("mt-1 text-sm", useCompactCommunity ? "text-muted" : "text-white/75")}>{clubSource}</p>
+                      ) : null}
                       {isPerson && canClaim && moveOwnershipBelowContent ? (
                         <p className="mt-1 text-sm font-semibold text-white/75">Unclaimed</p>
                       ) : null}

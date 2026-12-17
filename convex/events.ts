@@ -1226,7 +1226,7 @@ async function applyOwnerEventUpdate(
     ? await getPublishedWorldBySlug(db, input.worldSlug)
     : await linkedPublishedEventWorld(db, event._id);
   const result = await updateCommunityEventRecord(ctx, { event, input, community, world, updateFields,
-    matchOwnerSlotLinks: authority.kind === "api_owner",
+    ownerApiLineup: authority.kind === "api_owner",
     ...(authority.kind === "staff" ? { preserveSlotAssociationIds: authority.preserveSlotAssociationIds, preserveParticipantAssociationIds: authority.preserveParticipantAssociationIds, preserveLineupConfirmation: authority.preserveLineupConfirmation, retainedLineupAssociations: authority.retainedLineupAssociations } : {}) });
   await recordEventAuditEvent(db, {
     eventId: event._id,
@@ -1380,7 +1380,7 @@ async function updateCommunityEventRecord(
     community: Doc<"profiles">;
     world?: Doc<"worlds">;
     publicationState?: Doc<"events">["publicationState"];
-    matchOwnerSlotLinks?: boolean;
+    ownerApiLineup?: boolean;
     preserveNonPublicAssociations?: boolean;
     preserveCommunityName?: boolean;
     preserveParticipantAssociationIds?: Id<"eventParticipants">[];
@@ -1530,13 +1530,14 @@ async function updateCommunityEventRecord(
     if ([...slots, ...untimed].some(row => row.performers !== undefined)) {
       throw new Error("Use the lineup field to update an event with shared sets.");
     }
-    if (replaceSlots && options.matchOwnerSlotLinks) storedSlots = await matchOwnerSlots(db, slots, input.slotLinks);
+    if (replaceSlots && options.ownerApiLineup) storedSlots = await matchOwnerSlots(db, slots, input.slotLinks);
   }
   if (replaceLineup) await replaceEventLineup(db, updatedEvent, input.lineup!, now, {
     preserveSlotAssociationIds, preserveParticipantAssociationIds,
     sharedLineup: input.sharedLineup,
     preservePersonConfirmation: options.preserveLineupConfirmation,
     retainedAssociations: options.retainedLineupAssociations,
+    acceptPublicKeys: options.ownerApiLineup,
   });
   if (!replaceLineup && !replaceSlots && schedule.scheduleKind === "date_only") {
     const slots = await db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect();

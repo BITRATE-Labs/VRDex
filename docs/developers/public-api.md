@@ -236,6 +236,9 @@ optional scalar or `worldSlug` to `null` to clear it. Supply an empty array to c
 `slotLinks`, a solo artist’s unique booking retains its set ID and recording when
 you update its time or selected stream. For repeated bookings the start time
 distinguishes rows. Use keyed `lineup` edits to move ambiguous recorded sets.
+Pass each existing row's public `lineup[].key` as its `clientKey`, even when
+the same performer is booked twice. Reusing a stored editor key and the public
+ID for the same row in one update is rejected.
 
 Developer list routes require `developer:read` plus user authority. Developer
 creation and revocation routes require `developer:write` plus user authority.

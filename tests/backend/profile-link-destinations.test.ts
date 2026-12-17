@@ -11,6 +11,7 @@ mock.timers.enable({apis:["setTimeout"]});
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/profiles.ts": () => import("../../convex/profiles"),
+  "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
   "../../convex/profileLinkDestinationDelivery.ts": () => import("../../convex/profileLinkDestinationDelivery"),
   "../../convex/profileLinkDestinations.ts": () => import("../../convex/profileLinkDestinations"),
 };
@@ -383,12 +384,11 @@ it("non-group destinations never acquire group metadata", async () => {
  assert.equal((await t.run(ctx => ctx.db.query("profileLinkDestinations").withIndex("by_key",q=>q.eq("key",key)).unique()))!.groupMetadata,undefined);
 });
 
-it("club banners use only a selected public VRChat group and yield to an authored banner", async () => {
-  const { t, profileId } = await fixture();
+async function clubBannerFixture() {
+  const { t, owner, profileId } = await fixture();
   const groupId = "grp_00000000-0000-4000-8000-000000000001";
   const groupKey = "vrchat_group:" + groupId;
   const bannerSourceUrl = "https://api.vrchat.cloud/api/1/file/file_22222222-2222-4222-8222-222222222222/1/file";
-  const authored = "https://example.test/owner-banner.png";
   await t.run(async ctx => {
     const { _id, _creationTime, person, ...profile } = (await ctx.db.get(profileId))!;
     await ctx.db.replace(profileId, {
@@ -403,6 +403,12 @@ it("club banners use only a selected public VRChat group and yield to an authore
   });
   const club = () => t.query(api.profiles.getPublicBySlug, { slug: "sloth-destinations", includeClubPage: true });
   const banner = () => t.query(api.profileLinkDestinations.lookupArtworkSource, { profileId, key: groupKey, banner: true });
+  return { t, owner, profileId, groupKey, bannerSourceUrl, club, banner };
+}
+
+it("club banners use only a selected public VRChat group and yield to an authored banner", async () => {
+  const { t, profileId, groupKey, bannerSourceUrl, club, banner } = await clubBannerFixture();
+  const authored = "https://example.test/owner-banner.png";
   assert.match((await club())!.bannerImageUrl!, /[&]size=banner$/);
   assert.equal((await banner())?.artworkSourceUrl, bannerSourceUrl);
 
@@ -420,4 +426,45 @@ it("club banners use only a selected public VRChat group and yield to an authore
   });
   assert.equal((await club())?.bannerImageUrl, undefined);
   assert.equal(await banner(), null);
+});
+
+it("deleting and restoring a club banner switches both its profile URL and group artwork access", async context => {
+  const previous = process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED;
+  context.after(() => {
+    if (previous === undefined) delete process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED;
+    else process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = previous;
+  });
+  process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
+  const { t, owner, profileId, bannerSourceUrl, club, banner } = await clubBannerFixture();
+  const assetId = await t.run(async ({ db }) => {
+    const assetId = await db.insert("profileAssets", {
+      profileId, storageKey: "profile-assets/test/banner.png", mimeType: "image/png", byteSize: 128,
+      contentSha256: "banner", visibility: "public", source: "owner_authored",
+      uploadedBy: { tokenIdentifier: "test|owner", issuer: "test", subject: "owner" },
+      uploadedAt: 1, state: "active", updatedAt: 1,
+    });
+    await db.insert("profileAssetPlacements", {
+      profileId, assetId, placement: "banner", position: 0, state: "active", updatedAt: 1,
+    });
+    return assetId;
+  });
+  const setDeleted = (deleted: boolean) => owner.mutation(api.profileAssets.setOwnedAssetDeleted, {
+    profileId, assetId, deleted,
+  });
+  const authored = (await club())!.bannerImageUrl!;
+  assert.ok(authored.includes(assetId));
+  assert.equal(await banner(), null);
+
+  await setDeleted(true);
+  assert.match((await club())!.bannerImageUrl!, /[&]size=banner$/);
+  assert.equal((await banner())?.artworkSourceUrl, bannerSourceUrl);
+  await setDeleted(false);
+  assert.equal((await club())?.bannerImageUrl, authored);
+  assert.equal(await banner(), null);
+
+  for (const visibility of ["private", "unlisted"] as const) {
+    await t.run(({ db }) => db.patch(assetId, { visibility }));
+    assert.equal((await club())?.bannerImageUrl, undefined);
+    assert.equal(await banner(), null);
+  }
 });

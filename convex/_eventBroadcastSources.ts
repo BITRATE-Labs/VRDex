@@ -98,9 +98,10 @@ export async function eventMediaSourceProjectionAvailable(
   }
   const slot =
     source.eventSlotId === undefined ? null : await db.get(source.eventSlotId);
-  // A replacement can use the same channel. Wait for the worker projection
-  // for that performer before accepting observations from this source again.
-  if (!slot?.personProfileId || slot.eventId !== source.eventId || source.sourceProfileId !== slot.personProfileId) return false;
+  if (!slot?.personProfileId || slot.eventId !== source.eventId) return false;
+  // A replacement can use the same channel. Keep a legacy projection without
+  // an ID playable, but never use a known previous artist's projection.
+  if (source.sourceProfileId !== undefined && source.sourceProfileId !== slot.personProfileId) return false;
   if (await assignedEventMediaSource(db, source.programId, slot)) return false;
   const profile = await db.get(slot.personProfileId);
   if (!profile || !canReadProfile("public", profile)) return false;

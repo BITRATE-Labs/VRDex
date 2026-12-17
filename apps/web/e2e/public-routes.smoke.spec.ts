@@ -450,6 +450,10 @@ test("the public suggestion keeps the profile and task through account entry", a
       throw error;
     }
     if (await clubOptions.isVisible()) await clubOptions.click();
+    if (isHostedRun && !(await suggestion.isVisible())) {
+      unavailable.push(`${candidate} has no public suggestion action`);
+      continue;
+    }
     await expect(suggestion).toBeVisible();
 
     const name = (await heading.textContent())?.trim() ?? "";
@@ -1169,13 +1173,19 @@ test.describe("fixture lookup smoke", () => {
     await page.goto("/playwright-afterglow-social");
 
     const communityCard = page.getByRole("region", { name: "Afterglow Social" });
-    const communityClaim = page
-      .getByRole("complementary", { name: "Profile ownership" })
-      .getByRole("link", { name: "Claim profile" });
+    const options = communityCard.getByRole("button", { name: "Club options" });
+    const communityClaim = communityCard.getByRole("link", { name: "Claim profile" });
 
-    await expect(communityCard.getByRole("link", { name: "Claim profile" })).toHaveCount(0);
-    await communityClaim.focus();
+    await expect(communityClaim).toBeHidden();
+    await options.press("Enter");
+    await expect(communityClaim).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(communityCard.getByRole("link", { name: "Add event" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(communityClaim).toBeFocused();
+    expect(await communityClaim.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(options).toBeFocused();
 
     await page.goto("/playwright-dj-aurora");
 

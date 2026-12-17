@@ -18,7 +18,7 @@ import {
   requireSha256Hex,
 } from "./_mcpWriteReceipts";
 import { normalizeOAuthClientId } from "./_oauth";
-import { getPublicCommunityHostedEvents, getPublicCommunityRecentEvents, getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "./_eventPublic";
+import { getPublicCommunityEventContext, getPublicCommunityHostedEvents, getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "./_eventPublic";
 import { recentPerformerSets } from "./_eventSets";
 import type { AuthSubject } from "./_communityAuthority";
 import {
@@ -509,7 +509,7 @@ export const getPublicBySlug = query({
           }
         : {
             upcomingEvents: [],
-            hostedEvents: await getPublicCommunityHostedEvents(ctx.db, profile._id, now),
+            ...await getPublicCommunityEventContext(ctx.db, profile._id, now, !!args.includeClubPage),
           };
 
     const baseProfile = toPublicProfile(profile);
@@ -535,7 +535,7 @@ export const getPublicBySlug = query({
       ? await getPublicCommunityTelemetry(ctx.db, profile._id, now, range, args.includeClubPage)
       : null;
     const groupMembership = profile.profileType === "community" && args.includeTelemetry !== false
-      ? await getPublicGroupMembership(ctx.db, profile._id, args.includeClubPage)
+      ? await getPublicGroupMembership(ctx.db, profile._id, args.includeClubPage, now)
       : null;
     const avatarIdentityVisible = isProfileFieldVisible(
       profile,
@@ -556,9 +556,6 @@ export const getPublicBySlug = query({
         : mediaKit.profileImage?.imageUrl ?? legacyAvatarImageUrl ?? mediaKit.automaticAvatarImageUrl,
       bannerImageUrl: mediaKit.banner?.imageUrl ?? legacyBannerImageUrl
         ?? (args.includeClubPage ? await automaticClubBanner(ctx.db, profile) : undefined),
-      ...(args.includeClubPage && profile.profileType === "community"
-        ? { recentEvents: await getPublicCommunityRecentEvents(ctx.db, profile._id, now) }
-        : {}),
       ...(args.includeShareCard
         ? { shareCard: toPublicProfileShareCard(profile, shareCardMediaKit) }
         : {}),

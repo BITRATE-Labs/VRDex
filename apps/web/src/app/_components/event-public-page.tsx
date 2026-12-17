@@ -1,9 +1,9 @@
 "use client";
 import { inferLineupEnds } from "@vrdex/api-contracts";
-import { useQuery } from "convex/react";
+import { useQueries, useQuery } from "convex/react";
 import { ArrowUp, ChevronRight, ExternalLink, MapPin } from "lucide-react";
 import Link from "next/link";
-import { Fragment, type CSSProperties, useId, useState } from "react";
+import { Fragment, type CSSProperties, useId, useMemo, useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { EventContributionControls } from "../events/event-contribution-controls";
@@ -435,7 +435,13 @@ function EventPublicLineup({ event, resolved, lineup, listRef, rememberLineupRow
 } & Pick<ReturnType<typeof useEventLineupReturn>, "listRef" | "rememberLineupRow">) {
   const lineupMetadataId = useId();
   const hasSets = event.status === "scheduled" && event.lineup?.some(row => row.startAt !== undefined);
-  const recordings = useQuery(api.eventSets.forLineup, hasSets ? { slug: event.slug } : "skip");
+  // An unavailable recordings query (including during a rolling deploy)
+  // must not take down the published schedule.
+  const recordingQueries = useMemo((): Parameters<typeof useQueries>[0] => hasSets
+    ? { links: { query: api.eventSets.forLineup, args: { slug: event.slug } } }
+    : {}, [event.slug, hasSets]);
+  const { links } = useQueries(recordingQueries) as { links?: FunctionReturnType<typeof api.eventSets.forLineup> | Error };
+  const recordings = links instanceof Error ? undefined : links;
   const watchWindow = resolved && hasSets && event.watchSurfaceEnabled && event.watchMode !== "performer_sequence"
     && event.scheduleKind !== "date_only" && event.startAt !== undefined
     ? { doorsOpenAt: event.doorsOpenAt, startAt: event.startAt, endAt: event.endAt } : null;

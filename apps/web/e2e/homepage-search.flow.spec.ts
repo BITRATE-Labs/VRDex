@@ -972,7 +972,11 @@ test("suggestions distinguish imported people and community submissions without 
   if (isMobile) await profile.tap();
   else await profile.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === "/playwright-afterglow-social");
+  const options = page.getByRole("button", { name: "Club options" });
   const claim = page.getByRole("link", { name: "Claim profile", exact: true });
+  await expect(claim).toBeHidden();
+  if (isMobile) await options.tap();
+  else await options.press("Enter");
   await expect(claim).toBeVisible();
   await expect(claim)
     .toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");

@@ -29,6 +29,31 @@ export function DiscoveryEventsHeading({ title, addEvent, filter }: HeadingProps
   );
 }
 
+function changeFilter(enabled: boolean, keepToggle = false) {
+  const url = new URL(window.location.href);
+  if (enabled) url.searchParams.set("favorites", "1");
+  else url.searchParams.delete("favorites");
+  // Back restores the filter with the selected result. No favorite IDs leave the browser.
+  if (!enabled) {
+    document.getElementById(keepToggle ? "discovery-favorites" : "discovery-events")?.focus();
+  }
+  window.history.replaceState(null, "", url);
+}
+
+export function ClearDiscoveryFilter({ keepToggle = false }: { keepToggle?: boolean }) {
+  const requested = useSearchParams()?.get("favorites") === "1";
+  return requested ? (
+    <Button
+      className="min-h-11"
+      size="sm"
+      type="button"
+      onClick={() => changeFilter(false, keepToggle)}
+    >
+      Clear filter
+    </Button>
+  ) : null;
+}
+
 const subscribeToHydration = () => () => {};
 
 export function DiscoveryUpcomingEvents({ rows, ...heading }: HeadingProps & {
@@ -45,17 +70,6 @@ export function DiscoveryUpcomingEvents({ rows, ...heading }: HeadingProps & {
     ? rows.filter(row => row.profileIds?.some(id => favorites.has(id)))
     : rows;
 
-  function changeFilter(enabled: boolean) {
-    const url = new URL(window.location.href);
-    if (enabled) url.searchParams.set("favorites", "1");
-    else url.searchParams.delete("favorites");
-    // Back restores the filter with the selected result. No favorite IDs leave the browser.
-    if (!enabled) {
-      document.getElementById(favorites.size ? "discovery-favorites" : "discovery-events")?.focus();
-    }
-    window.history.replaceState(null, "", url);
-  }
-
   const filter = complete && (favorites.size > 0 || filtered) ? (
     <Button
       id="discovery-favorites"
@@ -63,7 +77,7 @@ export function DiscoveryUpcomingEvents({ rows, ...heading }: HeadingProps & {
       type="button"
       className="min-h-11 max-w-full gap-[8px] px-[12px] aria-pressed:border-accent aria-pressed:bg-accent-muted"
       aria-pressed={filtered}
-      onClick={() => changeFilter(!filtered)}
+      onClick={() => changeFilter(!filtered, favorites.size > 0)}
     >
       <Star aria-hidden="true" className={cn("size-[16px] shrink-0", filtered && "fill-current text-accent")} />
       Favorites only
@@ -82,14 +96,7 @@ export function DiscoveryUpcomingEvents({ rows, ...heading }: HeadingProps & {
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
           <p className="text-sm text-muted" role="status">No events from favorite communities or performers</p>
-          <Button
-            className="min-h-11"
-            size="sm"
-            type="button"
-            onClick={() => changeFilter(false)}
-          >
-            Clear filter
-          </Button>
+          <ClearDiscoveryFilter keepToggle={favorites.size > 0} />
         </div>
       )}
     </>

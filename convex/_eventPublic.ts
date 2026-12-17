@@ -1160,6 +1160,21 @@ export async function getPublicCommunityHostedEvents(
   now: number,
   limit = EVENT_PREVIEW_DEFAULT_LIMIT,
 ): Promise<PublicEventPreview[]> {
+  return (await getPublicCommunityEventContext(db, communityProfileId, now, false, limit)).hostedEvents;
+}
+
+export type RecentClubSlot = PublicEventPreview["nextSlots"][number] & Pick<PublicEventLineupEntry, "performers">;
+
+export async function getPublicCommunityEventContext(
+  db: DatabaseReader,
+  communityProfileId: Id<"profiles">,
+  now: number,
+  includeRecent: boolean,
+  limit = EVENT_PREVIEW_DEFAULT_LIMIT,
+): Promise<{
+  hostedEvents: PublicEventPreview[];
+  recentEvents?: Array<Omit<PublicEventPreview, "nextSlots"> & { nextSlots: RecentClubSlot[] }>;
+}> {
   const [startedCandidates, upcoming] = await Promise.all([
     db
       .query("events")
@@ -1186,28 +1201,18 @@ export async function getPublicCommunityHostedEvents(
   const started = startedCandidates
     .filter((event) => eventEndsAt(event) >= now)
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
-  const events = [...started, ...upcoming];
-
-  return getPublicEventPreviews(db, events, { now, limit, order: "input" });
-}
-
-export type RecentClubSlot = PublicEventPreview["nextSlots"][number] & Pick<PublicEventLineupEntry, "performers">;
-
-export async function getPublicCommunityRecentEvents(
-  db: DatabaseReader,
-  communityProfileId: Id<"profiles">,
-  now: number,
-): Promise<Array<Omit<PublicEventPreview, "nextSlots"> & { nextSlots: RecentClubSlot[] }>> {
-  const dateField = dateOnlyEventsEnabled() ? "sortAt" : "startAt";
-  const started = await db.query("events")
-    .withIndex(dateOnlyEventsEnabled() ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt",
-      q => q.eq("communityProfileId", communityProfileId).eq("publicationState", "published")
-        .eq("eventStatus", "scheduled").lt(dateField, now))
-    .order("desc")
-    .take(EVENT_ASSOCIATION_SCAN_LIMIT);
-  return getPublicEventPreviews(db, started.filter(event => eventEndsAt(event) < now), {
-    limit: 6, order: "input", includeClubCredits: true,
-  });
+  // The index scopes every candidate to this one club. Use the same past
+  // scan for current and recent events, and expand only the visible rows.
+  const count = Math.max(1, Math.min(limit, EVENT_PREVIEW_MAX_LIMIT));
+  const [hostedEvents, recentEvents] = await Promise.all([
+    getPublicEventPreviews(db, [...started, ...upcoming].slice(0, count), { now, limit, order: "input" }),
+    includeRecent
+      ? getPublicEventPreviews(db, startedCandidates.filter(event => eventEndsAt(event) < now).slice(0, 6), {
+          limit: 6, order: "input", includeClubCredits: true,
+        })
+      : undefined,
+  ]);
+  return { hostedEvents, ...(recentEvents ? { recentEvents } : {}) };
 }
 
 export async function getPublicPersonUpcomingEvents(

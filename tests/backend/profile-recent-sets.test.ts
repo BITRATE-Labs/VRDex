@@ -66,6 +66,20 @@ test("recent club previews link the public artists in one shared slot without ch
   assert.deepEqual((await recent()).nextSlots.map(slot => slot.displayLabel), ["Solo"]);
 });
 
+test("history and the full lineup infer the same end even with an untimed barrier", async () => {
+  const f = await historyFixture();
+  assert.equal((await f.list())!.sets[0].endAt, f.now - 15_000);
+  assert.equal((await f.recent("ellis"))![0].setId, f.duoId);
+  await f.t.run(async ({ db }) => {
+    const entry = await db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", f.eventId)).unique();
+    await db.patch(entry!._id, { position: 1 });
+    await db.patch(f.soloId, { position: 2 });
+  });
+  assert.equal((await f.list())!.sets[0].endAt, undefined);
+  assert.deepEqual(await f.recent("ellis"), []);
+  assert.equal((await f.recent("ellis", f.now + 2_700_001))![0].setId, f.duoId);
+});
+
 test("recording visibility rechecks the original owner and full billing", async () => {
   const f = await historyFixture();
   await f.publish(f.ellis, "ellis");

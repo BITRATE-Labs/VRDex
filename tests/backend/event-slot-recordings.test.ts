@@ -34,7 +34,7 @@ async function soloShow(repeated = false) {
     f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
       ...actor, currentSlug: slug, participantLinks: participants, slotLinks,
     });
-  return { f, slots, list, detail, update, setId, recording };
+  return { f, slots, list, detail, update, setId, recording, slug };
 }
 
 test("legacy owner replacements keep a credited set and its timeline on retry and rescheduling", async () => {
@@ -59,6 +59,56 @@ test("legacy replacements use the time for repeated artists and refuse ambiguous
   assert.deepEqual((await detail())!.set.recordings[0].timeline, recording.timeline);
   await assert.rejects(update(slots.map(slot => ({ ...slot, startAt: slot.startAt + 300_000 }))), /lineup/i);
   assert.deepEqual((await detail())!.set.recordings[0].timeline, recording.timeline);
+});
+
+for (const newOpener of [false, true]) {
+  test(`explicit keys keep the recorded set when ${newOpener ? "a new set takes its time" : "the artist swaps slots"}`, async () => {
+    const { f, slots, list, detail, setId, recording, slug } = await soloShow(true);
+    const before = (await list())!;
+    const openerKey = newOpener ? "new-opener" : before.sets[1].id;
+    await f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
+      actorKind: "personal_api_token", ownerUserId: f.club.userId, currentSlug: slug,
+      lineup: [
+        { clientKey: openerKey, position: 0, performerLabel: "Opening", personSlug: "noa", startAt: slots[0].startAt },
+        { clientKey: setId, position: 1, performerLabel: "Recorded", personSlug: "noa", startAt: slots[1].startAt },
+      ],
+    });
+    const [opener, closer] = (await list())!.sets;
+    if (!newOpener) assert.equal(opener.id, openerKey);
+    assert.deepEqual(opener.recordings, []);
+    assert.equal(closer.id, setId);
+    assert.equal(closer.startAt, slots[1].startAt);
+    assert.deepEqual((await detail())!.set.recordings[0].timeline, recording.timeline);
+  });
+}
+
+test("owner edits accept public set IDs while preserving editor keys, credits and both recordings", async () => {
+  const f = await fixture();
+  const artists = [f.ellis, f.noa];
+  for (const artist of artists) {
+    await f.as(artist).mutation(api.eventSets.publish, {
+      eventId: f.eventId, setId: f.duoId, artistId: artist.id, expectedSlotUpdatedAt: f.now, expectedVersion: 0,
+      recording: { url: `https://soundcloud.com/${artist === f.noa ? "noa" : "ellis"}/after-hours` },
+    });
+  }
+  const [duo, solo] = (await f.list())!.sets;
+  const actor = { actorKind: "personal_api_token" as const, ownerUserId: f.club.userId, currentSlug: "night-shift" };
+  const lineup = [
+    { clientKey: duo.id, position: 0, performerLabel: duo.displayLabel, startAt: duo.startAt + 1000,
+      performers: [{ label: "Noa", personSlug: "noa" }, { label: "Ellis", personSlug: "ellis" }] },
+    { clientKey: solo.id, position: 1, performerLabel: solo.displayLabel, startAt: solo.startAt + 1000, personSlug: "solo" },
+  ];
+  const update = (rows: typeof lineup) => f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
+    ...actor, sharedLineup: true, lineup: rows,
+  });
+  await assert.rejects(update([lineup[0], { ...lineup[1], clientKey: "duo" }]), /unique/i);
+  await update(lineup);
+  const after = (await f.list())!.sets;
+  assert.deepEqual(after.map(set => set.id), [duo.id, solo.id]);
+  assert.deepEqual(after[0].recordings, duo.recordings);
+  assert.equal(after[0].recordings.length, 2);
+  assert.equal(after[0].startAt, duo.startAt + 1000);
+  assert.equal(await f.t.run(async ({ db }) => (await db.get(f.duoId))?.clientKey), "duo");
 });
 
 test("deliberately removing a legacy set clears its tracklist and a later booking cannot inherit it", async () => {

@@ -59,6 +59,24 @@ test("Discovery uses local club and DJ favorites and restores the filtered keybo
   await expect(filter).toHaveCount(0);
 });
 
+test("Discovery lets a visitor clear the favorites filter on an empty schedule @flow @fixture", async ({ page, isMobile }) => {
+  await page.addInitScript(({ key, club }) => {
+    localStorage.setItem(key, JSON.stringify({ version: 1, plan: [], favoriteProfileIds: [club] }));
+  }, { key: PREFERENCE_STORAGE_KEY, club });
+  await page.goto("/discovery?fixture=empty-schedule&favorites=1&source=test#discovery-events");
+  await waitForPublicSearchHydration(page);
+  const clear = page.getByRole("button", { name: "Clear filter" });
+  await expect(page.getByText("No events", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Favorites only" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Add event", exact: true })).toBeVisible();
+  if (isMobile) await clear.tap();
+  else await clear.press("Enter");
+  await expect(page).toHaveURL(/\/discovery\?fixture=empty-schedule&source=test#discovery-events$/);
+  await expect(page.getByRole("heading", { name: "Upcoming events" })).toBeFocused();
+  await expect(clear).toHaveCount(0);
+  await expect(page.getByText("No events", { exact: true })).toBeVisible();
+});
+
 test("Discovery lets an anonymous visitor clear a shared filter with no local favorites @flow @fixture", async ({ page, isMobile }) => {
   await page.goto("/discovery?favorites=1&source=test");
   const clear = page.getByRole("button", { name: "Clear filter" });

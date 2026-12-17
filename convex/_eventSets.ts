@@ -153,6 +153,6 @@ export async function observedPublicSet(
     kind: "source", mode: "automatic", source: {
       sourceId: program.currentSourceId, revision: session.observedSourceRevision, slotKey: session.observedSlotKey,
     },
-  }))) return;
+  }, "public_credit"))) return;
   return { setId: session.observedSlotKey, observedAt, expiresAt, playbackLinks };
 }

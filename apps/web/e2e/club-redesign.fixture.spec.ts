@@ -10,6 +10,7 @@ test("club visitors see the banner above identity, next event, and only permitte
   expect(artwork!.y + artwork!.height).toBeLessThan(title!.y);
   await expect(hero.getByRole("link", { name: /Next event.*Afterglow Harbor Sessions/ })).toBeVisible();
   await expect(hero.getByText("Unclaimed", { exact: true })).toHaveCount(0);
+  await expect(hero.getByText("Unverified", { exact: true })).toBeVisible();
   const options = hero.getByRole("button", { name: "Club options" });
   const optionsBox = await options.boundingBox();
   expect(optionsBox!.y).toBeGreaterThan(artwork!.y);
@@ -50,6 +51,8 @@ test("club visitors see the banner above identity, next event, and only permitte
 
 test("club page handles authored artwork, stale activity, automatic policy, and empty schedules @fixture", async ({ page }) => {
   await page.goto("/playwright/community-telemetry?state=club-owner");
+  await expect(page.getByText("Community submitted", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unverified", { exact: true })).toHaveCount(0);
   const hero = page.getByRole("region", { name: "Afterglow Social" });
   await expect(hero.locator('[style*="background-image"]').first()).toHaveAttribute("style", /profile-image\.png/);
   await expect(page.getByText("48 people in group instances")).toHaveCount(0);
@@ -127,6 +130,7 @@ test("when only past events remain, club options keep Add event and respect prof
     await expect(add).toHaveAttribute("href", "/events/new?community=playwright-group-population-managed");
     await expect(add).toBeInViewport({ ratio: 1 });
     const count = state === "club-claimed" ? 0 : 1;
+    await expect(page.getByText("Unverified", { exact: true })).toHaveCount(count);
     await expect(page.getByRole("link", { name: "Claim profile" })).toHaveCount(count);
     const suggest = page.getByRole("link", { name: "Suggest an edit" });
     await expect(suggest).toHaveCount(count);

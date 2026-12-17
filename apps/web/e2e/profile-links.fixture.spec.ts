@@ -536,6 +536,7 @@ test("a sparse community highlights its group and confirms empty hosted events @
 
   const identity = page.getByRole("region", { name: "Sparse Community", exact: true });
   await expect(identity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
+  await expect(identity.getByText("Unverified", { exact: true })).toBeVisible();
   const group = identity.getByRole("link", { name: "VRChat group", exact: true });
   await expect(group).toHaveAttribute("href", groupUrl);
   await expect(group).toBeInViewport({ ratio: 1 });

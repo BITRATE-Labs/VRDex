@@ -3,6 +3,7 @@ import { PublicStatisticsRangeInputSchema } from "../packages/api-contracts/src/
 import { buildGroupPopulationSeries } from "./_groupPopulationSeries";
 import { readIntegrationRollups, readPublicGroupId, resolveGroupObservationPolicy } from "./_groupObservationPolicy";
 import { readClubVisibility } from "./_clubAccess";
+import { MEMBERSHIP_POLL_GAP_MS } from "./_collectionCoverage";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import { MAX_INTERPOLATION_GAP_MS, CURRENT_FRESHNESS_MS, TELEMETRY_ROLLUP_VERSION } from "./_communityTelemetry";
@@ -21,10 +22,11 @@ export async function getPublicGroupMembership(
   db: DatabaseReader,
   communityProfileId: Id<"profiles">,
   includeRecentGrowth = false,
+  now = Date.now(),
 ) {
   const groupId = await readPublicGroupId(db, communityProfileId);
   if (!groupId) return null;
-  const policy = await resolveGroupObservationPolicy(db, { vrchatGroupId: groupId, profileId: communityProfileId, now: Date.now() });
+  const policy = await resolveGroupObservationPolicy(db, { vrchatGroupId: groupId, profileId: communityProfileId, now });
   if (policy.kind === "hidden" || (policy.kind === "managed" && policy.categories.group_size.audience !== "public")) return null;
   if (policy.kind !== "automatic_aggregate" && (await readClubVisibility(db, communityProfileId)).group_size.audience !== "public") return null;
   const integration = policy.integration;
@@ -155,8 +157,12 @@ export async function getPublicGroupMembership(
   });
   const latest = allPoints[allPoints.length - 1]!;
   const dayMs = 86_400_000;
-  const growthStart = showGrowth ? allPoints.find(point => point.observedAt >= latest.observedAt - 30 * dayMs) : undefined;
-  const growthDays = growthStart ? Math.floor((latest.observedAt - growthStart.observedAt) / dayMs) : 0;
+  // Unchanged polls advance metadata without adding a count row. Only a
+  // recent observation supports a relative delta on the club page.
+  const growthEndAt = Math.max(latest.observedAt, groupMetadata?.lastObservedAt ?? 0);
+  const growthStart = showGrowth && growthEndAt <= now && now - growthEndAt <= MEMBERSHIP_POLL_GAP_MS
+    ? allPoints.find(point => point.observedAt >= now - 30 * dayMs) : undefined;
+  const growthDays = growthStart ? Math.floor((growthEndAt - growthStart.observedAt) / dayMs) : 0;
   const groupCreatedAt = groupMetadata?.groupCreatedAt
     ?? groupRecent.find((row) => row.groupCreatedAt !== undefined)?.groupCreatedAt
     ?? groupFirst?.groupCreatedAt;
@@ -164,7 +170,7 @@ export async function getPublicGroupMembership(
     ...(groupCreatedAt === undefined ? {} : { groupCreatedAt }),
     latest,
     ...(growthStart && growthDays > 0 ? { recentGrowth: {
-      value: latest.value - growthStart.value, startAt: growthStart.observedAt, endAt: latest.observedAt, days: growthDays,
+      value: latest.value - growthStart.value, startAt: growthStart.observedAt, endAt: growthEndAt, days: growthDays,
     } } : {}),
     points,
   };

@@ -171,6 +171,13 @@ Span `startAt` and `endAt` name the first and last in-window observations of the
 
 The detailed population series stays available in the public statistics API and authorized club analytics. The club landing page shows recent events in place of the population chart. Recent event rows link to the public event and show its published artwork and lineup when available. Each public performer profile is a separate link. A lineup describes scheduled slots and makes no claim about who actually performed. Returning to the club restores the selected event or credit, even if an artist appears in multiple events. On public club pages, visitors can add an event from Club options. The header features the event in its published time window before the next event. If a club has only past events, the page omits the empty hosted schedule. The member count and member history appearance controls remain independent.
 
+The member delta uses observations from the past 30 days. It shows the shorter
+measured span when history is limited and disappears without a full observed day
+or a recent membership poll. An unchanged count can still have a fresh poll.
+Imported clubs use the same Unverified label as public search. Only a community
+submission gets the Community submitted label. Claim and edit actions stay in
+Club options.
+
 Reads use the canonical group policy, immutable integration identity and public-history boundary. A single indexed page reads at most 5,000 observations, including the six-minute integration margins; a nonterminal page rejects the request instead of truncating the graph. Coverage reads are separately bounded and also reject overflow. Current population still expires after six minutes; historical ranges do not redefine current freshness.
 
 Every REST profile GET response, including errors, carries `Cache-Control: no-store`. There is no separate profile/range response cache. Every read rechecks group policy, so a prior response cannot keep opted-out telemetry public. The existing identity and route-class rate budget remains shared across ranges; varying the bounds does not grant a new budget.
