@@ -1,50 +1,26 @@
 import {
-  createApiTokenValue,
   DeveloperTokenCreateRequestSchema,
   DeveloperTokenCreateResponseSchema,
   DeveloperTokensResponseSchema,
-  hashApiTokenValue,
-  normalizeApiTokenLabel,
-  normalizeApiTokenScopes,
   parseDeveloperCredentialListQueryParams,
 } from "@vrdex/api-contracts";
 import { internal } from "@convex-generated-api";
 import type { Id } from "../../../../../../../../convex/_generated/dataModel";
 
-import {
-  apiJson,
-  apiProblemResponse,
-  rejectBearerTokenQuery,
-} from "@/lib/server/api-v0";
+import { apiJson, rejectBearerTokenQuery } from "@/lib/server/api-v0";
 import {
   canCreatePersonalApiToken,
   evaluateDeveloperReadRequest,
   evaluateDeveloperWriteRequest,
-  normalizeDeveloperTokenExpiry,
 } from "@/lib/server/api-developer-read";
-import { temporalTokenScopeEligibilityProblem } from "@/lib/server/api-token-errors";
+import {
+  prepareDeveloperToken,
+  tokenCreationFailure,
+  tokenProblem,
+} from "@/lib/server/api-token-creation";
 import { convexAdminHttpClient } from "@/lib/server/convex-http";
 
 export const dynamic = "force-dynamic";
-
-function apiTokenPepper() {
-  const pepper = process.env.VRDEX_API_TOKEN_PEPPER?.trim();
-
-  if (!pepper) {
-    throw new Error("VRDEX_API_TOKEN_PEPPER is required for API token creation.");
-  }
-
-  return pepper;
-}
-
-function problem(status: 400 | 403 | 500, title: string, detail: string) {
-  return apiProblemResponse({
-    type: "about:blank",
-    title,
-    status,
-    detail,
-  });
-}
 
 export async function GET(request: Request) {
   const rejected = rejectBearerTokenQuery(request);
@@ -80,7 +56,7 @@ export async function POST(request: Request) {
   }
 
   if (!canCreatePersonalApiToken(evaluation.context.credential)) {
-    return problem(
+    return tokenProblem(
       403,
       "Personal API token creation requires a personal API token",
       "User-delegated OAuth access tokens cannot create persistent personal API tokens.",
@@ -92,45 +68,21 @@ export async function POST(request: Request) {
   try {
     rawBody = await request.json();
   } catch {
-    return problem(400, "Invalid JSON", "Send a JSON object when creating an API token.");
+    return tokenProblem(400, "Invalid JSON", "Send a JSON object when creating an API token.");
   }
 
   const body = DeveloperTokenCreateRequestSchema.safeParse(rawBody);
   if (!body.success) {
-    return problem(
+    return tokenProblem(
       400,
       "Invalid API token request",
       body.error.issues[0]?.message ?? "The API token request is invalid.",
     );
   }
 
-  let label: string;
-  let scopes: ReturnType<typeof normalizeApiTokenScopes>;
-  let expiresAt: number | undefined;
-
-  try {
-    label = normalizeApiTokenLabel(body.data.label);
-    scopes = normalizeApiTokenScopes(body.data.scopes);
-    expiresAt = normalizeDeveloperTokenExpiry(body.data.expiresAt);
-  } catch (error) {
-    return problem(
-      400,
-      "Invalid API token request",
-      error instanceof Error ? error.message : "The API token request is invalid.",
-    );
-  }
-
-  const token = createApiTokenValue();
-  let verifierHash: string;
-
-  try {
-    verifierHash = await hashApiTokenValue(token.tokenValue, apiTokenPepper());
-  } catch {
-    return problem(
-      500,
-      "API token creation is unavailable",
-      "The server is not configured to create API tokens.",
-    );
+  const token = await prepareDeveloperToken(body.data);
+  if (!token.ok) {
+    return token.response;
   }
 
   try {
@@ -138,11 +90,7 @@ export async function POST(request: Request) {
       internal.apiTokens.createDeveloperTokenForApiOwner,
       {
         ownerUserId: evaluation.ownerUserId as Id<"users">,
-        tokenPrefix: token.tokenPrefix,
-        verifierHash,
-        label,
-        scopes,
-        ...(expiresAt === undefined ? {} : { expiresAt }),
+        ...token.fields,
       },
     );
 
@@ -154,14 +102,6 @@ export async function POST(request: Request) {
     response.headers.set("cache-control", "private, no-store");
     return response;
   } catch (error) {
-    const eligibility = temporalTokenScopeEligibilityProblem(error);
-    if (eligibility !== null) {
-      return problem(403, eligibility.title, eligibility.detail);
-    }
-    return problem(
-      500,
-      "API token creation is unavailable",
-      "The server could not create this API token.",
-    );
+    return tokenCreationFailure(error);
   }
 }

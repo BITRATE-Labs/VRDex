@@ -126,6 +126,54 @@ describe("developer read API authority", () => {
     assert.match(output, /ok/);
   });
 
+  it("rejects expired dashboard requests before preparing a token", () => {
+    runApiProbe(`
+      import assert from "node:assert/strict";
+      import { withRouteModules } from "./tests/web/_routeModules.mjs";
+
+      const state = globalThis.tokenRoute = { calls: [] };
+      const sources = {
+        "@/lib/server/auth": 'export const convexAuthToken = async () => "session"; export const isUnauthenticatedError = () => false; export const unauthenticatedResponse = () => Response.error();',
+        "@/lib/server/convex-http": 'export const convexHttpClient = () => ({setAuth(value) { globalThis.tokenRoute.session = value; }, async mutation(ref, args) { globalThis.tokenRoute.calls.push(args); return {label: args.label}; }}); export const convexAdminHttpClient = () => { throw Error("unexpected admin call"); };',
+      };
+      await withRouteModules(sources, async () => {
+        delete process.env.VRDEX_API_TOKEN_PEPPER;
+        const { POST } = await import("./apps/web/src/app/api/developer/tokens/route.ts");
+        const create = (expiresAt) => POST(new Request("https://example.test/api/developer/tokens", {
+          method: "POST", body: JSON.stringify({ label: "  Test   label ", expiresAt }),
+        }));
+
+        const expired = await create(Date.now() - 1);
+        assert.equal(expired.status, 400);
+        assert.match((await expired.json()).detail, /future timestamp/);
+        assert.equal((await create("invalid")).status, 400);
+        assert.equal((await create(undefined)).status, 500);
+        assert.equal(state.calls.length, 0);
+
+        process.env.VRDEX_API_TOKEN_PEPPER = "fixture";
+        const future = Date.now() + 60_000;
+        for (const value of [undefined, null, "", future, future + 0.5]) {
+          const response = await create(value);
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("cache-control"), "private, no-store");
+          const payload = await response.json();
+          assert.deepEqual(Object.keys(payload).sort(), ["token", "tokenValue"]);
+          assert.deepEqual(payload.token, { label: "Test label" });
+          assert.ok(typeof payload.tokenValue === "string" && payload.tokenValue.length > 0);
+          const saved = state.calls.at(-1);
+          assert.ok(saved.verifierHash && saved.verifierHash !== payload.tokenValue);
+          assert.equal(saved.label, "Test label");
+          assert.deepEqual(saved.scopes, ["public:read"]);
+          assert.equal("tokenValue" in saved, false);
+          assert.equal("expiresAt" in saved, typeof value === "number");
+          if (typeof value === "number") assert.equal(saved.expiresAt, future);
+        }
+        assert.equal(state.session, "session");
+        assert.equal(state.calls.length, 5);
+      });
+    `);
+  });
+
   it("maps temporal token-scope eligibility failures to actionable problems", () => {
     const output = runApiProbe(`
       import assert from "node:assert/strict";
