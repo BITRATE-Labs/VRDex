@@ -83,7 +83,9 @@ cover the linked and touch controls in their own layouts.
   recipes as separate layers. Feature code consumes semantic roles only.
 - Keep provider brand colors and owner-authored entity media narrowly scoped;
   do not promote them into generic accent or status roles.
-- Use named radius tokens: `rounded-control`, `rounded-card`, `rounded-panel`, and `rounded-hero`.
+- Use `rounded-control` and `rounded-card` for controls and cards (0.5rem),
+  and `rounded-panel` and `rounded-hero` for panels and heroes (0.75rem).
+  Keep all four names so each role can evolve independently.
 - Use `shadow-panel` and `shadow-hero` instead of ad hoc arbitrary shadow values.
 - Keep `rounded-full` for intentionally pill-shaped badges only.
 - Keep new styling easy to promote into a primitive when a pattern repeats.
