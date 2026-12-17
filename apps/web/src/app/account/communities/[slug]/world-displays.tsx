@@ -146,7 +146,7 @@ function ChannelEditor({ channel, onSave, sampleEvents }: Props & { channel: Cha
           }
           swap(dragging.index, i);
         }}
-        className={cn("group flex min-h-[44px] @max-[15.5rem]:flex-row @max-[15.5rem]:gap-2 min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-control text-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        className={cn("group flex min-h-(--bl-target-touch) @max-[15.5rem]:flex-row @max-[15.5rem]:gap-2 min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-control text-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           (moving === i || dragging?.index === i) && "text-accent")}>
         <span className={cn("relative flex min-h-[76px] w-full flex-1 @max-[15.5rem]:h-[80px] @max-[15.5rem]:flex-[0_0_64px] items-center justify-center overflow-hidden rounded-control border bg-surface-strong transition-colors group-hover:border-accent group-hover:bg-accent-muted",
           !asset && "border-dashed", moving === i || dragging?.index === i ? "border-accent bg-accent-muted" : "border-border-strong")}>
