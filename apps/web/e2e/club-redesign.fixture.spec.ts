@@ -25,9 +25,9 @@ test("club visitors see the banner above identity, next event, and only permitte
   await expect(options).toBeFocused();
 
   const activity = page.getByRole("region", { name: "Group activity" });
-  await expect(activity.getByText("48 people in group instances")).toBeVisible();
+  await expect(activity.getByText("In group instances · 48")).toBeVisible();
   await expect(activity.getByText("125 members")).toBeVisible();
-  await expect(activity.getByText("+5 in the past 2 days")).toBeVisible();
+  await expect(activity.getByText("+5 (2 days)")).toBeVisible();
   await expect(page.getByRole("img", { name: "Population history" })).toHaveCount(0);
   const recent = page.getByRole("region", { name: "Recent events" });
   await expect(recent.getByRole("link").locator("div > strong")).toHaveText(["Afterglow night", "Open Decks", "Late Night"]);
@@ -46,7 +46,7 @@ test("club visitors see the banner above identity, next event, and only permitte
   await page.screenshot({ path: testInfo.outputPath("club-redesign.png"), fullPage: true });
 
   await page.clock.fastForward(7 * 60_000);
-  await expect(activity.getByText("48 people in group instances")).toHaveCount(0);
+  await expect(activity.getByText("In group instances · 48")).toHaveCount(0);
 });
 
 test("club page handles authored artwork, stale activity, automatic policy, and empty schedules @fixture", async ({ page }) => {
@@ -55,9 +55,9 @@ test("club page handles authored artwork, stale activity, automatic policy, and 
   await expect(page.getByText("Unverified", { exact: true })).toHaveCount(0);
   const hero = page.getByRole("region", { name: "Afterglow Social" });
   await expect(hero.locator('[style*="background-image"]').first()).toHaveAttribute("style", /profile-image\.png/);
-  await expect(page.getByText("48 people in group instances")).toHaveCount(0);
+  await expect(page.getByText("In group instances · 48")).toHaveCount(0);
   await page.goto("/playwright/community-telemetry?state=club-automatic");
-  await expect(page.getByText("48 people in group instances")).toBeVisible();
+  await expect(page.getByText("In group instances · 48")).toBeVisible();
   await expect(page.getByText("peak online")).toHaveCount(0);
   await page.goto("/playwright/community-telemetry?state=club-sparse");
   await expect(hero.locator('[style*="background-image"]')).toHaveCount(0);
@@ -107,6 +107,41 @@ test("a club's recent events keep each lineup credit separate and return to the 
     await expect(link).toBeFocused();
     await expect(link).toBeInViewport({ ratio: 1 });
   }
+});
+
+test("club options remain reachable without CSS anchor positioning @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/playwright/community-telemetry?state=club-lineup");
+  const options = page.getByRole("button", { name: "Club options" });
+  await expect(options).toBeVisible();
+  // Simulate an engine discarding declarations it cannot parse. Popovers are in
+  // the top layer, so document scrollWidth alone cannot catch off-screen links.
+  await page.evaluate(() => {
+    function stripAnchors(sheet: CSSStyleSheet | CSSGroupingRule) {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (rule instanceof CSSStyleRule) {
+          for (const side of ["top", "right"]) {
+            if (rule.style.getPropertyValue(side).includes("anchor(")) rule.style.removeProperty(side);
+          }
+        }
+        if ("cssRules" in rule) stripAnchors(rule as CSSGroupingRule);
+      }
+    }
+    for (const sheet of document.styleSheets) {
+      if (!sheet.href || new URL(sheet.href).origin === location.origin) stripAnchors(sheet);
+    }
+  });
+  await options.press("Enter");
+  const menu = page.locator("[popover]:popover-open");
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  const trigger = (await options.boundingBox())!;
+  expect(box.x + box.width).toBeGreaterThanOrEqual(trigger.x);
+  for (const name of ["Add event", "Claim profile", "Suggest an edit"]) {
+    await expect(page.getByRole("link", { name, exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.press("Escape");
+  await expect(options).toBeFocused();
 });
 
 test("when only past events remain, club options keep Add event and respect profile ownership @fixture", async ({ page }, testInfo) => {

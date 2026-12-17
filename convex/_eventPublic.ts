@@ -23,6 +23,7 @@ const EVENT_PREVIEW_DEFAULT_LIMIT = 6;
 const EVENT_ASSOCIATION_LIMIT = 80;
 const EVENT_ASSOCIATION_SCAN_LIMIT = 500;
 const EVENT_PREVIEW_MAX_LIMIT = EVENT_ASSOCIATION_LIMIT;
+const sessionLabel = /^Session \d+$/;
 
 type PublicEventSourceType = "manual" | "community" | "partner" | "import" | "ai_suggested" | "contributor";
 type PublicEventMediaLinkType =
@@ -238,7 +239,7 @@ function publicLineup(record: PublicEventRecord, inferEnds = true): PublicEventL
   const authoredEnds = new Map(record.slots.map(({ slot }) => [slot._id, slot.endAt]));
   const rows: PublicEventLineupEntry[] = [
     ...effectivePublicSlots(record, inferEnds).map(row => ({
-      key: row.slot._id, position: row.slot.position, displayLabel: /^Session \d+$/.test(row.slot.displayLabel) ? row.profile?.displayName ?? `Slot ${row.slot.position + 1}` : row.slot.displayLabel,
+      key: row.slot._id, position: row.slot.position, displayLabel: sessionLabel.test(row.slot.displayLabel) ? row.profile?.displayName ?? `Slot ${row.slot.position + 1}` : row.slot.displayLabel,
       ...optionalField("roleLabel", row.slot.roleLabel || undefined),
       startAt: row.slot.startAt, ...optionalField("endAt", row.slot.endAt),
       ...optionalField("authoredEndAt", authoredEnds.get(row.slot._id)), ...billing(row.slot.performers, row),
@@ -600,8 +601,14 @@ type RosterLoadOptions = {
   profileCache?: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>;
   mediaKitCache?: Map<Id<"profiles">, ReturnType<typeof getPublicProfileMediaKit>>;
 };
-function loadRosterProfile(db: DatabaseReader, id: Id<"profiles">, options: RosterLoadOptions) {
-  if (options.onlyArtistId && id !== options.onlyArtistId) return Promise.resolve(null);
+function loadRosterProfile(db: DatabaseReader, id: Id<"profiles">, options: RosterLoadOptions, slot?: Doc<"eventSlots">) {
+  const artist = options.onlyArtistId;
+  if (artist && id !== artist) {
+    // A generic shared set takes its public label from the selected feed.
+    // Only that slot may use the feed profile, never the rest of the roster.
+    if (slot?.personProfileId !== id || !sessionLabel.test(slot.displayLabel) ||
+        !slot.performers?.some(person => person.personProfileId === artist)) return Promise.resolve(null);
+  }
   const existing = options.profileCache?.get(id);
   if (existing !== undefined) return existing;
   const pending = db.get(id);
@@ -675,7 +682,7 @@ async function getPublicEventSlotRecords(
         return { slot };
       }
 
-      const profile = await loadRosterProfile(db, slot.personProfileId, options);
+      const profile = await loadRosterProfile(db, slot.personProfileId, options, slot);
 
       if (!isPublicEventPerformer(profile)) {
         return { slot };
@@ -858,7 +865,7 @@ export async function getPublicSetContext(db: DatabaseReader, event: Doc<"events
   if (!event.slug || event.draftDiscardedAt !== undefined || event.moderationRemovedAt !== undefined ||
       event.eventStatus !== "scheduled") return null;
   const record = await getPublicEventRecord(db, event, {
-    // History needs every timing barrier, but no other artist's profile or participant-only rows.
+    // History needs every timing barrier, but only profiles that supply the requested credit or label.
     includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true, onlyArtistId,
   });
   if (!record) return null;

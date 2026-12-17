@@ -396,7 +396,7 @@ function CommunityActivity({ profile, yearReferenceAt }: { profile: PublicCommun
             {growth ? (
               <span>
                 <strong className="text-foreground">{new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" }).format(growth.value)}</strong>
-                {" in the past "}{growth.days} {growth.days === 1 ? "day" : "days"}
+                {` (${growth.days} ${growth.days === 1 ? "day" : "days"})`}
               </span>
             ) : null}
           </p>
@@ -404,7 +404,7 @@ function CommunityActivity({ profile, yearReferenceAt }: { profile: PublicCommun
         {showMembershipHistory ? (
           <details className="text-sm">
             <summary className="w-fit cursor-pointer py-2 font-medium">Total group membership</summary>
-            <PublicGroupMembershipChart membership={showMembershipHistory} />
+            <PublicGroupMembershipChart membership={showMembershipHistory} showHeading={false} />
           </details>
         ) : null}
       </section>

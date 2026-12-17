@@ -19,7 +19,7 @@ export function FreshClubPopulation({ population }: { population: { value: numbe
   return (
     <p className="flex items-center gap-2 text-sm font-medium">
       <Activity aria-hidden="true" className="size-4 shrink-0 text-accent" />
-      {value.toLocaleString("en-US")} people in group instances
+      In group instances · {value.toLocaleString("en-US")}
     </p>
   );
 }

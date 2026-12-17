@@ -42,6 +42,37 @@ test("each B2B artist links to the same public set but only their own recording"
   assert.equal("recentSets" in (await f.profile("concert"))!, false);
 });
 
+test("shared Session labels match the public event for the other artist without loading unrelated feeds", async context => {
+  const f = await historyFixture();
+  const { replaceEventLineup } = await import("../../convex/_eventLineup");
+  await f.t.run(async ({ db }) => {
+    await replaceEventLineup(db, (await db.get(f.eventId))!, [
+      {
+        clientKey: "duo", position: 0, startAt: f.now - 2_700_000, performerLabel: "Session 1",
+        performers: [{ label: "N", personSlug: "noa" }, { label: "Ellis", personSlug: "ellis" }],
+        feedPersonSlug: "noa",
+      },
+      { clientKey: "solo", position: 1, startAt: f.now - 15_000, performerLabel: "Session 2", personSlug: "solo" },
+    ], f.now, { sharedLineup: true });
+  });
+  const eventLabel = async () => (await f.t.query(api.events.getPublicBySlug, { slug }))!.lineup[0].displayLabel;
+  assert.equal(await eventLabel(), "Noa");
+  assert.equal((await f.recent("ellis"))![0].displayLabel, await eventLabel());
+
+  await f.t.run(async ({ db }) => {
+    const { startedCandidates } = await getPublicPersonEventContext(db, f.ellis.id, f.now);
+    const get = context.mock.method(db, "get");
+    await recentPerformerSets(db, f.ellis.id, startedCandidates, f.now);
+    const reads = get.mock.calls.map(call => call.arguments[0]);
+    assert.equal(reads.filter(id => id === f.noa.id).length, 1);
+    assert.ok(!reads.includes(f.solo.id));
+  });
+
+  await f.t.run(({ db }) => db.patch(f.noa.id, { publicSurfacingState: "opted_out" }));
+  assert.equal(await eventLabel(), "Slot 1");
+  assert.equal((await f.recent("ellis"))![0].displayLabel, await eventLabel());
+});
+
 test("recent club previews link the public artists in one shared slot without changing upcoming previews", async () => {
   const f = await historyFixture();
   const club = (now: number) => f.t.query(api.profiles.getPublicBySlug, { slug: "concert", now, includeClubPage: true });

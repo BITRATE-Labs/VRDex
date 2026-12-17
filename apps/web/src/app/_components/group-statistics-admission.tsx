@@ -110,7 +110,22 @@ export function GroupStatisticsAdmissionPanel({ profileId, view, actions }: {
     {grant?.phase === "cleanup_pending" && (grant.operation?.outcome === "uncertain" || grant.operation?.kind === "request") ? <p className="mt-3 text-sm">Inspect the assigned bot in VRChat. Withdraw a remaining request manually. Cleanup requires operator reconciliation before capacity can be released.</p> : null}
     {!ongoing && view.blockReason ? <p className="mt-4 text-sm text-muted">{blocks[view.blockReason] ?? "Admission unavailable"}</p> : null}
     <div className="mt-5 flex flex-wrap gap-2">
-      {!ongoing ? <><button ref={trigger} className={buttonVariants()} disabled={!view.eligible || stale || !bot || busy} onClick={() => { setReview(view); setError(""); }}>{view.groupMetadata?.joinPolicy === "invite" ? "Assign bot" : "Request to join"}</button><Button variant="secondary" disabled={busy} onClick={() => void run(actions.refresh)}>Refresh metadata</Button></> : null}
+      {!ongoing ? <>
+        <button
+          ref={trigger}
+          className={buttonVariants()}
+          disabled={!view.eligible || stale || !bot || busy}
+          onClick={event => {
+            // Safari leaves focus on the page when tapped. Give the dialog a return target.
+            event.currentTarget.focus({ preventScroll: true });
+            setReview(view);
+            setError("");
+          }}
+        >
+          {view.groupMetadata?.joinPolicy === "invite" ? "Assign bot" : "Request to join"}
+        </button>
+        <Button variant="secondary" disabled={busy} onClick={() => void run(actions.refresh)}>Refresh metadata</Button>
+      </> : null}
       {attempt && grant?.phase !== "cancelled" ? <Button data-admission-check variant="secondary" disabled={busy} onClick={() => void run(() => actions.check(attempt))}>Check status</Button> : null}
       {attempt && grant?.revokedAt === undefined ? <Button variant="dangerGhost" disabled={busy} onClick={() => void run(() => actions.cancel(attempt))}>Cancel admission</Button> : null}
     </div>

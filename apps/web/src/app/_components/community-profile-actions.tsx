@@ -42,7 +42,7 @@ export function CommunityProfileActions({ slug, canClaim }: {
         ref={options}
         id={optionsId}
         popover="auto"
-        className="fixed inset-auto top-[clamp(4px,anchor(bottom,4rem),100dvh_-_10rem_-_12px)] right-[anchor(right,1rem)] m-0 mt-[4px] max-h-[min(10rem,100dvh_-_16px)] w-max max-w-[calc(100vw-3rem)] overflow-y-auto rounded-control border border-border bg-surface-elevated p-1 text-foreground shadow-lg"
+        className="fixed inset-[clamp(4px,4rem,100dvh_-_10rem_-_12px)_1rem_auto_auto] top-[clamp(4px,anchor(bottom,4rem),100dvh_-_10rem_-_12px)] right-[anchor(right,1rem)] m-0 mt-[4px] max-h-[min(10rem,100dvh_-_16px)] w-max max-w-[calc(100vw-3rem)] overflow-y-auto rounded-control border border-border bg-surface-elevated p-1 text-foreground shadow-lg"
       >
         <Link className={optionClassName} href={`/events/new?community=${encodeURIComponent(slug)}`}>Add event</Link>
         {canClaim ? (

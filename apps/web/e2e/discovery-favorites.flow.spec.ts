@@ -5,14 +5,18 @@ import { waitForPublicSearchHydration } from "./public-search-fixture";
 const club = "fixture-profile-afterglow";
 const dj = "fixture-profile-dj-aurora";
 const path = "/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions";
+const artistSelector = `main a[data-discovery-result^="upcoming_events:${path}:slot:"]`;
 
 test("Discovery uses local club and DJ favorites and restores the filtered keyboard result on Back @flow @fixture", async ({ page, isMobile }) => {
+  // Match fetchDiscovery's fixture clock so an expired schedule doesn't trigger
+  // a router refresh during the filter change or Back navigation.
+  await page.clock.setFixedTime(Date.UTC(2025, 0, 1, 12));
   await page.goto("/discovery");
   await waitForPublicSearchHydration(page);
   const filter = page.getByRole("button", { name: "Favorites only" });
   const event = page.locator(`main a[data-discovery-result="upcoming_events:${path}"]`);
   const host = page.locator(`main a[data-discovery-result="upcoming_events:${path}:host"]`);
-  const artist = page.locator(`main a[data-discovery-result^="upcoming_events:${path}:slot:"]`);
+  const artist = page.locator(artistSelector);
   await expect(filter).toHaveCount(0);
   await expect(event).toBeVisible();
 
@@ -34,11 +38,15 @@ test("Discovery uses local club and DJ favorites and restores the filtered keybo
   await update([...Array.from({ length: 499 }, (_, i) => `other-${i}`), dj]);
   await expect(artist).toHaveAttribute("href", "/playwright-dj-aurora");
   await artist.scrollIntoViewIfNeeded();
-  await artist.press("Enter");
-  await expect(page).toHaveURL(/\/playwright-dj-aurora$/);
+  await artist.focus();
+  await expect(artist).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/\/playwright-dj-aurora$/, { waitUntil: "commit" });
   await expect(page.getByRole("heading", { level: 1, name: "DJ Aurora", exact: true })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/discovery\?favorites=1$/);
+  // A full document return can render the filter before the cards hydrate.
+  await expect(artist).toBeVisible({ timeout: 15_000 });
   await expect(filter).toHaveAttribute("aria-pressed", "true");
   await expect(artist).toBeFocused();
   await expect(artist).toBeInViewport();
@@ -57,6 +65,31 @@ test("Discovery uses local club and DJ favorites and restores the filtered keybo
   await expect(event).toBeVisible();
   await update([]);
   await expect(filter).toHaveCount(0);
+});
+
+test("Discovery keeps a filtered keyboard result when a reload replaces history during hydration @flow @fixture", async ({ page }) => {
+  await page.clock.setFixedTime(Date.UTC(2025, 0, 1, 12));
+  await page.addInitScript(({ key, dj, artistSelector }) => {
+    localStorage.setItem(key, JSON.stringify({ version: 1, plan: [], favoriteProfileIds: [dj] }));
+    if (!history.state?.vrdexDiscoveryResultFocus) return;
+    // Simulate a router refresh dropping custom state as the returning cards mount.
+    const refresh = new MutationObserver(() => {
+      if (!document.querySelector(artistSelector)) return;
+      refresh.disconnect();
+      const state = { ...history.state };
+      delete state.vrdexDiscoveryResultFocus;
+      history.replaceState(state, "");
+    });
+    refresh.observe(document, { childList: true, subtree: true });
+  }, { key: PREFERENCE_STORAGE_KEY, dj, artistSelector });
+  await page.goto("/discovery?favorites=1");
+  const artist = page.locator(artistSelector);
+  await artist.evaluate(link => {
+    history.replaceState({ ...history.state, vrdexDiscoveryResultFocus: link.getAttribute("data-discovery-result") }, "");
+  });
+  await page.reload();
+  await expect(artist).toBeFocused();
+  await expect(artist).toBeInViewport();
 });
 
 test("Discovery lets a visitor clear the favorites filter on an empty schedule @flow @fixture", async ({ page, isMobile }) => {

@@ -22,13 +22,18 @@ let restoreMountedDiscovery: (() => void) | undefined;
 
 function captureDiscoveryReturn(event: PopStateEvent) {
   pendingDiscoveryReturn?.input.abort();
-  pendingDiscoveryReturn = undefined;
-  const position = eventEditorHistoryPosition(event.state);
+  pendingDiscoveryReturn = readDiscoveryReturn(event.state);
+  // A cached return can mount Discovery before this listener receives popstate.
+  if (pendingDiscoveryReturn) restoreMountedDiscovery?.();
+}
+
+function readDiscoveryReturn(state: Record<string, unknown> | null): DiscoveryReturn | undefined {
+  const position = eventEditorHistoryPosition(state);
   if (position === undefined) return;
   const saved = categoryPositions.get(position);
   const href = location.href;
-  const scroll: unknown = event.state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
-  const result: unknown = event.state?.[historyKey];
+  const scroll: unknown = state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
+  const result: unknown = state?.[historyKey];
   if (typeof scroll !== "number" && typeof result !== "string") return;
 
   const input = new AbortController();
@@ -38,13 +43,11 @@ function captureDiscoveryReturn(event: PopStateEvent) {
   for (const type of ["pointerdown", "wheel", "keydown"]) {
     window.addEventListener(type, cancelOnInput, { capture: true, passive: true, signal: input.signal });
   }
-  pendingDiscoveryReturn = {
+  return {
     href, position, input,
     scroll: typeof scroll === "number" ? scroll : undefined,
     result: typeof result === "string" ? result : undefined,
   };
-  // A cached return can mount Discovery before this listener receives popstate.
-  restoreMountedDiscovery?.();
 }
 
 function updateHistoryEntry(state: Record<string, unknown>) {
@@ -124,9 +127,10 @@ export function DiscoveryResultFocus() {
     let settling: AbortController | undefined;
     let pending: MutationObserver | undefined;
     const restore = () => {
-      // Back may reload a filtered schedule before browser preferences are available.
-      // Keep the saved result and offset until the matching cards are in the DOM.
       if (container.querySelector("[data-discovery-pending]")) {
+        // A full document return loses the popstate capture. Save the entry
+        // before a router refresh can replace it while favorites hydrate.
+        pendingDiscoveryReturn ??= readDiscoveryReturn(history.state);
         pending ??= new MutationObserver(restore);
         pending.observe(container, { childList: true, subtree: true });
         return;

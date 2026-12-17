@@ -325,7 +325,9 @@ The title opens `/<community>/events/<code>#set-<slotId>`. Each credited artist
 in a B2B reaches the same row. **Listen** links only to the profiled artist's
 own public recording, using the same billing and ownership checks as the set.
 After withdrawal the confirmed credit remains, with no listening link. History
-does not read tracklists, media workers or unrelated artists' profiles.
+does not load tracklists, media workers or unrelated rosters. For a shared
+set with a generated `Session N` label, it checks the public feed artist on
+that row so the name matches the event page.
 
 ## Participant associations
 

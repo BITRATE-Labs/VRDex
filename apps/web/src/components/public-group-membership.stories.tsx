@@ -29,7 +29,7 @@ type Story = StoryObj<typeof meta>;
 
 function Preview({ value }: { value: PublicProfile }) {
   return <ConvexProviderWithAuth client={client} useAuth={useAuth}>
-    <ProfilePublicPage embedded mediaKitGalleryEnabled profile={value} />
+    <ProfilePublicPage mediaKitGalleryEnabled profile={value} />
   </ConvexProviderWithAuth>;
 }
 
