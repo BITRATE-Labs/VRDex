@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { contrastRatio } from "./helpers/contrast";
 import { gotoComponentStory } from "./storybook-components";
 
 test("compact schedule actions keep their shared weight and touch target @storybook-visual", async ({ page, isMobile }) => {
@@ -67,6 +68,13 @@ for (const motion of ["no-preference", "reduce"] as const) {
         else expect([samples.before[index], samples.after[index]]).not.toContain(color);
       }
       await expect(root).not.toHaveAttribute("data-theme-transition", "true");
+      const notices = await page.locator("[data-notice]").evaluateAll((elements) => elements.map((notice) => {
+        const { color, backgroundColor } = getComputedStyle(notice);
+        return { variant: notice.getAttribute("data-notice"), color, backgroundColor };
+      }));
+      for (const { variant, color, backgroundColor } of notices) {
+        expect(contrastRatio(color, backgroundColor), `${target} ${variant} notice`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 }

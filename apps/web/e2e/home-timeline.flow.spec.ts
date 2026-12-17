@@ -111,7 +111,7 @@ test.describe("continuous schedule @flow @fixture", () => {
       .toEqual([upcoming, ...unavailable]);
   });
 
-  test("a date-only listing is visible without scrolling past empty time slots", async ({ page, timelineFixture }, info) => {
+  test("a date-only listing is visible without scrolling past empty time slots", async ({ page, timelineFixture, isMobile }, info) => {
     await page.goto(`/?at=${Date.UTC(2026, 9, 26)}&tz=UTC`);
     await loadCompleteSchedule(page);
     const marker = page.getByTestId(`date-marker-${timelineFixture.eventIds[7]}`);
@@ -123,8 +123,14 @@ test.describe("continuous schedule @flow @fixture", () => {
       return chart.scrollTop === 0 && rect.top >= top && rect.bottom <= top + chart.clientHeight;
     })).toBe(true);
     await page.getByRole("region", { name: "Timeline chart", exact: true }).screenshot({ path: info.outputPath("schedule-untimed.png") });
-    await marker.getByRole("button", { name: "Open Day Gathering, Time TBA" }).click();
-    await expect(page.getByLabel("Event details", { exact: true })).toBeVisible();
+    const open = marker.getByRole("button", { name: "Open Day Gathering, Time TBA" });
+    // The last pixel of the 44px row used to miss the shorter title button.
+    expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const position = { x: 12, y: 43 };
+    if (isMobile) await open.tap({ position });
+    else await open.click({ position });
+    const panel = page.getByLabel("Event details", { exact: true });
+    await expect(panel.getByRole("heading", { name: "Day Gathering", exact: true })).toBeVisible();
   });
   test("dateOnlyRecordsRemainDiscoverableWithoutAgenda", async ({ page, timelineFixture }) => {
     await page.goto(`/?at=${TIMELINE_NOW - 3600000}&tz=America%2FNew_York&scheduleView=agenda&tag=a&tag=b`);
