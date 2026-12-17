@@ -1,7 +1,7 @@
 import { worldDisplayKeyPattern, WorldDisplayObservationSchema } from "@vrdex/api-contracts";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@convex-generated-api";
-import { groupName, release, sha256, type Channel, type Sheet } from "./release";
+import { displayText, release, sha256, type Channel, type Sheet } from "./release";
 import { render, verifySources, type ReadPoster } from "./render";
 
 type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
@@ -136,7 +136,7 @@ async function observation(request: Request, source: Source, display: string, sl
   const { current, ...channel } = result;
   const now = Date.now();
   const fresh = current && current.observedAt <= now && now < current.expiresAt
-    ? { ...current, labels: current.labels.map(label => groupName(label, 128)) } : null;
+    ? { ...current, labels: current.labels.map(label => displayText(label, 128)) } : null;
   const data = WorldDisplayObservationSchema.parse({ ...channel, current: fresh });
   const body = JSON.stringify(data);
   if (Buffer.byteLength(body) > 8192) return unavailable(503);

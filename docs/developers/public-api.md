@@ -232,7 +232,10 @@ so its existing recap remains attached to the original group. Event updates
 preserve fields and relations that are omitted from the PATCH body. Set an
 optional scalar or `worldSlug` to `null` to clear it. Supply an empty array to clear
 `mediaLinks`; schedule and lineup replacements supply `slotLinks` and
-`participantLinks` together, using two empty arrays to clear both.
+`participantLinks` together, using two empty arrays to clear both. With legacy
+`slotLinks`, a solo artist’s unique booking retains its set ID and recording when
+you update its time or selected stream. For repeated bookings the start time
+distinguishes rows. Use keyed `lineup` edits to move ambiguous recorded sets.
 
 Developer list routes require `developer:read` plus user authority. Developer
 creation and revocation routes require `developer:write` plus user authority.

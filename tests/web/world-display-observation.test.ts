@@ -72,6 +72,18 @@ it("clears the live label on slate, stale output, a second program or a withdraw
   assert.equal((await f.read()).status, 404);
 });
 
+it("preserves plain-text artist names in the observed B2B, including angle brackets", async () => {
+  const f = await setup();
+  const labels = ["<3", "<>"] as const;
+  await f.t.run(({ db }) => db.patch(f.duoId, {
+    displayLabel: labels.join(" b2b "),
+    performers: [{ label: labels[0], personProfileId: f.noa.id }, { label: labels[1], personProfileId: f.ellis.id }],
+  }));
+  const response = await f.read();
+  assert.equal(response.status, 200);
+  assert.deepEqual(WorldDisplayObservationSchema.parse(await response.json()).current?.labels, labels);
+});
+
 it("drops an observation expired in transit, bounds Unicode, and distinguishes a read outage", async () => {
   const f = await setup();
   const saved = await f.source.observed!({ display, slot: 1 });
@@ -82,7 +94,7 @@ it("drops an observation expired in transit, bounds Unicode, and distinguishes a
   f.source.observed = async () => ({ ...saved, current: { ...current, labels: ["<a> " + "🎧".repeat(120)] } });
   const [label] = (await f.data()).current!.labels;
   assert.ok(label.length <= 128 && label.endsWith("🎧"));
-  assert.doesNotMatch(label, /[<>]/);
+  assert.ok(label.startsWith("<a> "));
   f.source.observed = async () => { throw Error("temporary failure"); };
   const outage = await f.read();
   assert.equal(outage.status, 503);

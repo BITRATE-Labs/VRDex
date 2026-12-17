@@ -51,7 +51,7 @@ export const publicOnAir = query({
   handler: async ({ db }, { slug }) => {
     const source = await findEventSets(db, slug);
     if (!source) return null;
-    const onAir = await observedPublicSet(db, source.event, source.rows, Date.now());
+    const onAir = await observedPublicSet(db, source.event, source.rows, Date.now(), "event_page");
     if (!onAir) return null;
     const { setId, observedAt, expiresAt } = onAir;
     return { eventId: source.event._id, setId, observedAt, expiresAt };
@@ -67,25 +67,35 @@ export const forLineup = query({
     const event = await getEventBySlug(db, slug);
     if (!event) return [];
     const verified = actor?.user.email !== undefined && await identityEmailVerified(ctx);
-    const owned = actor && verified ? await db.query("profileOwners").withIndex("by_userId_state",
-      q => q.eq("userId", actor.userId).eq("state", "active")).collect() : [];
-    const permissions = new Set(owned.filter(grant => grant.roleKey === "owner").map(grant => grant.profileId));
-    if (!permissions.size && !(await db.query("eventSetRecordings")
+    if (!verified && !(await db.query("eventSetRecordings")
       .withIndex("by_event_slot_artist", q => q.eq("eventId", event._id)).first())) return [];
     const source = await projectEventSets(db, event);
     if (!source) return [];
     const visible = await visibleRecordings(db, event._id, source.rows);
+    // Check each credited artist once. Withdrawal remains available without a verified email.
+    const owned = new Set<Id<"profiles">>();
+    if (actor) {
+      const candidates = new Set(visible.map(({ link }) => link.artistId));
+      if (verified) {
+        for (const { summary } of source.rows) {
+          for (const { profile } of summary.artists) if (profile) candidates.add(profile.id);
+        }
+      }
+      await Promise.all([...candidates].map(async id => {
+        if ((await artistOwner(db, id))?.userId === actor.userId) owned.add(id);
+      }));
+    }
     const manage = actor && visible.length > 0 && await canUpdateEvent(
       db, event, actor.subject, actor.userId, Boolean(await getBrowserAdminMode(ctx, actor.userId)),
     );
     const result = await Promise.all(source.rows.map(async ({ slot, summary }) => {
       const recordings = visible.filter(item => item.link.slotId === slot._id).map(({ summary: link, link: record }) => ({
         ...link, label: summary.artists.find(p => p.profile?.id === record.artistId)!.label,
-        ...(manage || permissions.has(record.artistId) ? { remove: { id: record._id, version: record.version } } : {}),
+        ...(manage || owned.has(record.artistId) ? { remove: { id: record._id, version: record.version } } : {}),
       }));
       const editors = (await Promise.all(summary.artists.map(async person => {
         const id = person.profile?.id;
-        if (!actor || !id || !permissions.has(id) || (await artistOwner(db, id))?.userId !== actor.userId) return null;
+        if (!verified || !id || !owned.has(id)) return null;
         const entry = await artistLink(db, slot, id);
         return {
           artistId: id, label: person.label, expectedVersion: entry?.version ?? 0,

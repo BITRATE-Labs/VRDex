@@ -56,7 +56,10 @@ export function CopyLineup({ communitySlug, currentSlug, startAt, dateOnly, time
   }
 
   return <>
-    <Button type="button" className="min-h-11" onClick={() => {
+    <Button type="button" className="min-h-11" onClick={event => {
+      // WebKit does not focus a button on a pointer click. Give the native
+      // dialog a consistent return target for Cancel and Escape.
+      event.currentTarget.focus({ preventScroll: true });
       setOpen(true);
       dialog.current?.showModal();
     }}>Copy lineup</Button>

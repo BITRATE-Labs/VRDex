@@ -10,6 +10,8 @@ import { parseProfileLinkDestination } from "../../../../../convex/_profileLinkD
 import { normalizeVrchatTargetId } from "../../../../../convex/_vrchatIdentity";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 
+import type { RecentClubSlot } from "../../../../../convex/_eventPublic";
+import { LineupBilling } from "./lineup-billing";
 import { authoredEventSchedule } from "../../../../../convex/_eventRuntime";
 import { EventPreviewCard, EventScheduleNowLabel, type PublicEventPreview } from "./event-public-page";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
@@ -187,13 +189,15 @@ type PublicPersonProfile = PublicProfileBase & {
   };
 };
 
+type RecentClubPreview = Omit<PublicEventPreview, "nextSlots"> & { nextSlots?: RecentClubSlot[] };
+
 type PublicCommunityProfile = PublicProfileBase & {
   profileType: "community";
   community: {
     subtype?: string;
     categoryTags: string[];
   };
-  recentEvents?: PublicEventPreview[];
+  recentEvents?: RecentClubPreview[];
   groupMembership?: GroupMembership & { recentGrowth?: { value: number; startAt: number; endAt: number; days: number } };
   telemetry?: {
     publicationPolicy?: "automatic_aggregate" | "managed_categories";
@@ -213,6 +217,7 @@ type PublicCommunityProfile = PublicProfileBase & {
     eventRecaps?: Array<{
       event?: { slug: string; title: string };
       startAt: number;
+      currentPopulation?: number;
       peakConcurrency: number;
       playerHours: number;
       durationMinutes: number;
@@ -285,7 +290,7 @@ function roleLabel(role: WorldCreatorRole): string {
 function RecentClubEvent({
   event, peak, yearReferenceAt,
 }: {
-  event: PublicEventPreview;
+  event: RecentClubPreview;
   peak?: number;
   yearReferenceAt?: number;
 }) {
@@ -334,12 +339,25 @@ function RecentClubEvent({
             </Link>
           ) : <span className="text-muted">Lineup</span>}
           <ul className="flex min-w-0 flex-wrap items-center gap-x-4">
-            {slots.map(({ performer, displayLabel, startAt }, index) => {
+            {slots.map(({ performer, performers, displayLabel, startAt }, index) => {
+              const creditKey = `${event.slug ?? event.title}:${index}`;
               const label = performer && /^Session \d+$/.test(displayLabel) ? performer.displayName : displayLabel;
               return (
                 <li key={`${startAt}-${index}`} className="min-w-0 wrap-anywhere font-medium">
-                  {performer ? (
-                    <Link className={action} href={`/${performer.slug}`} data-recent-event={`${event.slug ?? event.title}:${index}`}>
+                  {performers?.length ? (
+                    <LineupBilling
+                      label={displayLabel}
+                      people={performers}
+                      attachPunctuation
+                      renderPerson={(person, punctuation) => person.personSlug ? (
+                        <Link className={action} href={`/${person.personSlug}`} aria-label={person.label}
+                          data-recent-event={`${creditKey}:${performers.indexOf(person)}`}>
+                          {person.label}{punctuation}
+                        </Link>
+                      ) : person.label + punctuation}
+                    />
+                  ) : performer ? (
+                    <Link className={action} href={`/${performer.slug}`} data-recent-event={creditKey}>
                       {label}
                     </Link>
                   ) : label}
@@ -362,7 +380,8 @@ function CommunityActivity({ profile, yearReferenceAt }: { profile: PublicCommun
   const recaps = new Map<string, number>();
   if (telemetry?.publicationPolicy !== "automatic_aggregate") {
     for (const recap of telemetry?.eventRecaps ?? []) {
-      if (recap.event && recap.coverageRatio > 0) recaps.set(recap.event.slug, recap.peakConcurrency);
+      // Only an in-window reading sets currentPopulation. Coverage measures interpolated time.
+      if (recap.event && recap.currentPopulation !== undefined) recaps.set(recap.event.slug, recap.peakConcurrency);
     }
   }
 

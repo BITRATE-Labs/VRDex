@@ -275,7 +275,7 @@ function publicMediaLinkKey(link: PublicEvent["mediaLinks"][number]) {
   return `${link.type}:${link.url.toLowerCase()}`;
 }
 
-function safePublicEventMediaLink(link: PublicEvent["mediaLinks"][number]): PublicEvent["mediaLinks"] {
+export function safePublicEventMediaLink(link: PublicEvent["mediaLinks"][number]): PublicEvent["mediaLinks"] {
     const url = safePublicLinkUrl(link.url);
 
     if (url === undefined) {
@@ -321,7 +321,7 @@ function createProgramEventMediaLinks(program: Doc<"eventMediaPrograms"> | undef
   return program.publicLinks.flatMap(link => publicPlaybackLink(link));
 }
 
-function createPublicEventMediaLinks(
+export function createPublicEventMediaLinks(
   authoredMediaLinks: PublicEvent["mediaLinks"],
   mediaProgram: Doc<"eventMediaPrograms"> | undefined,
   mediaOutputs: Doc<"eventMediaOutputs">[],
@@ -347,7 +347,7 @@ function createPublicEventMediaLinks(
 
 export function toPublicEventPreviewFromRecord(
   record: PublicEventRecord,
-  options: { now?: number } = {},
+  options: { now?: number; includeClubCredits?: boolean } = {},
 ): PublicEventPreview {
   const { community, event, participants, slots, worlds } = record;
   const sourceUrl = safeHttpsUrl(event.sourceUrl);
@@ -391,6 +391,12 @@ export function toPublicEventPreviewFromRecord(
         ...optionalField("endAt", slot.endAt),
         displayLabel: slot.displayLabel,
         roleLabel: slot.roleLabel,
+        ...(options.includeClubCredits && slot.performers ? {
+          performers: slot.performers.map(({ label, personProfileId }) => {
+            const person = personProfileId ? record.visibleLineupPeople?.get(personProfileId) : undefined;
+            return person ? { label, personSlug: person.slug } : { label };
+          }),
+        } : {}),
         ...(profile === undefined || slot.performers !== undefined
           ? {}
           : {
@@ -1102,7 +1108,7 @@ function discoveryProfileIds(record: PublicEventRecord): string[] {
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
-  options: { now?: number; limit?: number; order?: "start" | "input"; includeDiscoveryCredits?: boolean } = {},
+  options: { now?: number; limit?: number; order?: "start" | "input"; includeDiscoveryCredits?: boolean; includeClubCredits?: boolean } = {},
 ): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
   const now = options.now;
   const limit = Math.max(
@@ -1136,14 +1142,14 @@ export async function getPublicEventPreviews(
       selectedEvents.map((event) =>
         getPublicEventRecord(db, event, {
           includeAssociationMediaKits: false,
-          includeLineupPeople: options.includeDiscoveryCredits,
+          includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits,
         }),
       ),
     )
   ).filter((record): record is PublicEventRecord => record !== null);
 
   return records.map((record) => ({
-    ...toPublicEventPreviewFromRecord(record, { now }),
+    ...toPublicEventPreviewFromRecord(record, { now, includeClubCredits: options.includeClubCredits }),
     ...(options.includeDiscoveryCredits ? { discoveryProfileIds: discoveryProfileIds(record) } : {}),
   }));
 }
@@ -1185,11 +1191,13 @@ export async function getPublicCommunityHostedEvents(
   return getPublicEventPreviews(db, events, { now, limit, order: "input" });
 }
 
+export type RecentClubSlot = PublicEventPreview["nextSlots"][number] & Pick<PublicEventLineupEntry, "performers">;
+
 export async function getPublicCommunityRecentEvents(
   db: DatabaseReader,
   communityProfileId: Id<"profiles">,
   now: number,
-): Promise<PublicEventPreview[]> {
+): Promise<Array<Omit<PublicEventPreview, "nextSlots"> & { nextSlots: RecentClubSlot[] }>> {
   const dateField = dateOnlyEventsEnabled() ? "sortAt" : "startAt";
   const started = await db.query("events")
     .withIndex(dateOnlyEventsEnabled() ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt",
@@ -1197,7 +1205,9 @@ export async function getPublicCommunityRecentEvents(
         .eq("eventStatus", "scheduled").lt(dateField, now))
     .order("desc")
     .take(EVENT_ASSOCIATION_SCAN_LIMIT);
-  return getPublicEventPreviews(db, started.filter(event => eventEndsAt(event) < now), { limit: 6, order: "input" });
+  return getPublicEventPreviews(db, started.filter(event => eventEndsAt(event) < now), {
+    limit: 6, order: "input", includeClubCredits: true,
+  });
 }
 
 export async function getPublicPersonUpcomingEvents(

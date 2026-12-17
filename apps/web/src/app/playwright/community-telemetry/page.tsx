@@ -79,7 +79,14 @@ export default async function CommunityTelemetryPreviewPage({
         hostedEvents: [],
         recentEvents: [
           { ...first, nextSlots: first.slots },
-          second,
+          { ...second, nextSlots: second.slots.slice(0, 3).map((slot, index) => index === 2 ? {
+            ...slot, displayLabel: "Lyric b2b Aurora b2b PSIBO",
+            performers: [
+              { label: "Lyric" },
+              { label: "Aurora", personSlug: "playwright-dj-aurora" },
+              { label: "PSIBO", personSlug: "playwright-princess-starlight-interstellar-bassline" },
+            ],
+          } : slot) },
           { ...previousEvent, title: "Open Decks", slug: undefined, startAt: undefined, endAt: undefined,
             scheduleKind: "date_only", eventDate: "2024-09-20" },
         ],
@@ -88,7 +95,10 @@ export default async function CommunityTelemetryPreviewPage({
           publicationPolicy: "managed_categories",
           eventRecaps: [{
             event: { slug: first.slug, title: first.title }, startAt: first.startAt,
-            peakConcurrency: 45, playerHours: 0, durationMinutes: 90, coverageRatio: 0.9,
+            currentPopulation: 45, peakConcurrency: 45, playerHours: 0, durationMinutes: 90, coverageRatio: 0,
+          }, {
+            event: { slug: second.slug, title: second.title }, startAt: second.startAt ?? now,
+            currentPopulation: 0, peakConcurrency: 0, playerHours: 0, durationMinutes: 90, coverageRatio: 0,
           }],
         },
       }} />;
@@ -113,9 +123,9 @@ export default async function CommunityTelemetryPreviewPage({
         freshness: current ? "current" : "stale",
         publicationPolicy: state === "club-automatic" ? "automatic_aggregate" : "managed_categories",
         currentPopulation: { value: 48, activeInstanceCount: 2, observedAt: now },
-        eventRecaps: [...profile.telemetry.eventRecaps ?? [], {
+        eventRecaps: [...(profile.telemetry.eventRecaps ?? []).map(recap => ({ ...recap, currentPopulation: 12 })), {
           event: { slug: "no-coverage", title: "Late Night" }, startAt: now - 3 * 86_400_000,
-          peakConcurrency: 87, playerHours: 0, durationMinutes: 0, coverageRatio: 0,
+          peakConcurrency: 0, playerHours: 1, durationMinutes: 2, coverageRatio: 1,
         }],
       },
       groupMembership: {

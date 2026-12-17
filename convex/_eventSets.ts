@@ -4,8 +4,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import { availableSource } from "./_eventBroadcastControl";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
-import { createOutputEventMediaLinks, getPublicEventMediaRecord, getPublicSetContext, getPublicSetRows, isPublicEventPerformer } from "./_eventPublic";
-import { isInScheduledWatchWindow, timedEventRuntimeEndAt } from "./_eventRuntime";
+import { createOutputEventMediaLinks, createPublicEventMediaLinks, safePublicEventMediaLink, getPublicEventMediaRecord, getPublicSetContext, getPublicSetRows, isPublicEventPerformer } from "./_eventPublic";
+import { parseVrcdnStreamLinks } from "./_vrcdnLinks";
+import { isInScheduledWatchWindow, preferredWatchLink, timedEventRuntimeEndAt } from "./_eventRuntime";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import { setBilling } from "./_eventSetBilling";
 import { getActiveProfileOwner } from "./_profileOwnership";
@@ -107,6 +108,7 @@ export async function readTimeline(db: DatabaseReader, link: Link) {
  * Require independent recent evidence for the encoded set and its public destination. */
 export async function observedPublicSet(
   db: DatabaseReader, event: Doc<"events">, rows: SetRow[], now: number,
+  target: "program" | "event_page" = "program",
 ): Promise<PublicEventSets["onAir"]> {
   if (!event.watchSurfaceEnabled || event.watchMode === "performer_sequence" ||
       event.scheduleKind === "date_only" || event.startAt === undefined ||
@@ -117,6 +119,16 @@ export async function observedPublicSet(
   if (output?.state !== "active" || !eventOutputIsAuthorized(event, output)) return;
   const playbackLinks = createOutputEventMediaLinks(output);
   if (playbackLinks.length === 0) return;
+  if (target === "event_page") {
+    // An authored Watch link can point at a different broadcast. Keep the
+    // program observation available to clients that play its explicit links.
+    const links = createPublicEventMediaLinks((event.mediaLinks ?? []).flatMap(safePublicEventMediaLink), program, mediaOutputs);
+    const watch = preferredWatchLink(links);
+    if (!watch) return;
+    const stream = parseVrcdnStreamLinks(watch.url);
+    if (!playbackLinks.some(link => link.url === watch.url ||
+      (stream && !stream.directVideoUrl && parseVrcdnStreamLinks(link.url)?.streamId === stream.streamId))) return;
+  }
   const session = await db.get(program.activeSessionId);
   if (!session || session.eventId !== event._id || session.programId !== program._id ||
       session.connectionTest || session.controlProtocolVersion !== 2 || session.status !== "live" ||

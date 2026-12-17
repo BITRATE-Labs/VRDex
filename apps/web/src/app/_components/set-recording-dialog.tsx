@@ -49,10 +49,12 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
   const [failed, setFailed] = useState(false);
   const editor = action.kind === "edit" ? action.editor : undefined;
   const existing = action.recording;
-  const url = listeningPage(input.trim());
   const needTracks = action.kind !== "remove" && Boolean(existing?.entryCount) && replacement === undefined;
   const detail = useQuery(api.eventSets.getPublic, needTracks ? { slug, setId: row.setId } : "skip");
-  const previous = detail?.set.recordings.find(item => item.id === existing?.id)?.timeline;
+  const liveRecording = detail?.set.recordings.find(item => item.id === existing?.id);
+  // An artist can replace both the URL and the tracks without changing the recording ID.
+  const url = action.kind === "tracks" ? liveRecording?.url : listeningPage(input.trim());
+  const previous = liveRecording?.timeline;
   const timeline = replacement === undefined ? previous : replacement ?? undefined;
   const waiting = needTracks && detail === undefined;
   const current = row.editors.find(person => person.artistId === editor?.artistId);
@@ -62,7 +64,7 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
       current.expectedSlotUpdatedAt !== editor.expectedSlotUpdatedAt
     : !target || (action.kind === "remove" && (!target.remove || target.remove.version !== existing?.remove?.version));
   const unavailable = changed || (needTracks && !waiting && !previous);
-  const label = editor?.label ?? existing?.label;
+  const label = editor?.label ?? target?.label ?? existing?.label;
   const title = action.kind === "tracks" ? "Tracklist" : action.kind === "remove" ? "Remove recording?"
     : existing ? "Edit recording" : "Link recording";
   const pasting = importState === "paste" || importState === "retryPaste";

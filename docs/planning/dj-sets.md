@@ -39,6 +39,6 @@ The optional tracklist uses 48,000 frames per second and half-open intervals. Ea
 
 ## Boundaries and checks
 
-This slice uses the existing web app and database. It adds no media hosting, paid relay, world command, client polling loop or OAuth grant. The Orbit directory and GitHub Pages export keep their current fields. The [product direction](./product-direction.md#sets-and-performance-artifacts) leaves hosted audio and automatic capture for a separate decision.
+This slice uses the existing web app and database. It adds no media hosting, paid relay, world command, client polling loop or OAuth grant. The direct Orbit directory can advertise an optional [live observation](../developers/world-displays.md). GitHub Pages carries the schedule only. The [product direction](./product-direction.md#sets-and-performance-artifacts) leaves hosted audio and automatic capture for a separate decision.
 
 Check a B2B followed by a solo slot, an early or delayed handoff, slate, stale or withdrawn output, a changed lineup, an unlinked guest and a hidden artist. Exercise a performer publishing and removing a recording, an unrelated account, a stale save and two recordings with different time origins. Use synthetic titles and public link examples throughout.

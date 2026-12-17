@@ -42,6 +42,30 @@ test("each B2B artist links to the same public set but only their own recording"
   assert.equal("recentSets" in (await f.profile("concert"))!, false);
 });
 
+test("recent club previews link the public artists in one shared slot without changing upcoming previews", async () => {
+  const f = await historyFixture();
+  const club = (now: number) => f.t.query(api.profiles.getPublicBySlug, { slug: "concert", now, includeClubPage: true });
+  const recent = async () => (await club(f.now + 2_700_001))!.recentEvents![0]!;
+  const upcoming = (await club(f.now - 3_600_000))!.hostedEvents[0]!;
+  assert.equal("performers" in upcoming.nextSlots[0]!, false);
+  assert.equal("recentEvents" in (await f.profile("concert"))!, false);
+
+  const event = await recent();
+  assert.equal(event.slotCount, 2);
+  assert.equal(event.nextSlots.length, 2);
+  const [duo, solo] = event.nextSlots;
+  assert.equal(duo!.displayLabel, "Noa b2b Ellis");
+  assert.equal(duo!.performer, undefined);
+  assert.deepEqual(duo!.performers, [{ label: "Noa", personSlug: "noa" }, { label: "Ellis", personSlug: "ellis" }]);
+  assert.deepEqual(solo!.performer, { displayName: "Solo", slug: "solo" });
+  assert.equal("performers" in solo!, false);
+
+  await f.t.run(({ db }) => db.patch(f.ellis.id, { publicSurfacingState: "opted_out" }));
+  assert.deepEqual((await recent()).nextSlots[0]!.performers, [{ label: "Noa", personSlug: "noa" }, { label: "Ellis" }]);
+  await f.t.run(({ db }) => db.patch(f.duoId, { reviewState: "disputed" }));
+  assert.deepEqual((await recent()).nextSlots.map(slot => slot.displayLabel), ["Solo"]);
+});
+
 test("recording visibility rechecks the original owner and full billing", async () => {
   const f = await historyFixture();
   await f.publish(f.ellis, "ellis");

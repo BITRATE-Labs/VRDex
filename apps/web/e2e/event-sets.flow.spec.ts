@@ -54,9 +54,12 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
       });
     });
     let visitor = false;
-    await page.exposeBinding("organizerCheckpoint", (_source, request) => send(
-      visitor && request.type === "query" ? { ...request, type: "visitor" } : request,
-    ));
+    let detailGate: Promise<void> | undefined;
+    await page.exposeBinding("organizerCheckpoint", async (_source, request) => {
+      if (!visitor || request.type !== "query") return send(request);
+      if (request.name === "eventSets:getPublic") await detailGate;
+      return send({ ...request, type: "visitor" });
+    });
     const theme = info.project.name.includes("light") ? "light" : "dark";
     await page.addInitScript(value => localStorage.setItem("vrdex-theme", value), theme);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
@@ -158,6 +161,31 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
     await capture("tracks");
     await dialog.getByRole("button", { name: "Close" }).click();
+
+    // Hold the visitor's first detail read while the artist replaces both fields on the same ID.
+    const gate = Promise.withResolvers<void>();
+    detailGate = gate.promise;
+    await page.reload();
+    await enlarge();
+    await page.getByRole("button", { name: "Tracklist for Noa" }).click();
+    await expect(dialog.getByRole("status")).toBeVisible();
+    const updatedUrl = "https://soundcloud.com/example-artist/updated-set";
+    try {
+      const updated = await send({ type: "mutation", name: "eventSets:publish", args: {
+        ...(published[0] as object), expectedVersion: 1,
+        recording: { url: updatedUrl, timeline: { ...recording.timeline,
+          entries: [{ label: "Second Cut", start: 0, end: recording.timeline.frames }] } },
+      } });
+      expect(updated.result).toMatchObject({ version: 2 });
+    } finally {
+      detailGate = undefined;
+      gate.resolve();
+    }
+    await expect(dialog.getByText("Second Cut")).toBeVisible();
+    await expect(dialog.getByText(updatedUrl, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(recording.url, { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText("Night Tide")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
     visitor = false;
     await page.reload();
     await enlarge();
@@ -166,7 +194,8 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     await frame();
     await capture("owner");
     await edit.click();
-    await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
+    await expect(input).toHaveValue(updatedUrl);
+    await expect(dialog.getByText("Second Cut")).toBeVisible();
     await paste.click();
     await box.fill(json);
     await expect(box).toHaveCount(0);

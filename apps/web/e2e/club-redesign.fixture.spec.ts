@@ -68,9 +68,14 @@ test("a club's recent events keep each lineup credit separate and return to the 
   const recent = page.getByRole("region", { name: "Recent events" });
   const event = recent.getByRole("link", { name: /Afterglow Harbor Sessions/ });
   await expect(event).toContainText("45 peak online");
-  await expect(recent.getByText("peak online")).toHaveCount(1);
+  await expect(recent.getByRole("link", { name: /Night Shift/ }).filter({ has: page.locator("time") })).toContainText("0 peak online");
+  await expect(recent.getByText("peak online")).toHaveCount(2);
   await expect(recent.getByText("DJ Lumen")).toHaveCount(2);
-  await expect(recent.getByText("Lyric")).toBeVisible();
+  const shared = recent.getByRole("listitem").filter({ hasText: "Lyric b2b Aurora b2b PSIBO" });
+  const sharedCredit = shared.getByRole("link", { name: "Aurora", exact: true });
+  await expect(sharedCredit).toHaveAttribute("href", "/playwright-dj-aurora");
+  await expect(shared.getByRole("link", { name: "PSIBO" })).toHaveAttribute("href", "/playwright-princess-starlight-interstellar-bassline");
+  await expect(recent.getByRole("link", { name: "Lyric" })).toHaveCount(0);
   await expect(recent.getByRole("link", { name: /DJ Lumen|Open Decks/ })).toHaveCount(0);
   await expect(recent.locator('time[datetime="2024-09-20"]')).toBeVisible();
   await expect(recent.getByText("Time TBA")).toHaveCount(0);
@@ -83,11 +88,11 @@ test("a club's recent events keep each lineup credit separate and return to the 
   await expect(more).toHaveAttribute("href", /club-night-shift#event-lineup$/);
   await expect(more).toHaveText("Full lineup");
   const mobile = testInfo.project.use.isMobile;
-  for (const link of [credit, more]) {
+  for (const link of [credit, sharedCredit, more]) {
     expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    if (mobile) await link.tap();
+    if (mobile) await link.tap({ modifiers: [] });
     else await link.press("Enter");
-    if (link === credit) {
+    if (link !== more) {
       await expect(page.getByRole("heading", { level: 1, name: "DJ Aurora" })).toBeVisible();
     } else {
       await expect(page.locator("#event-lineup")).toBeInViewport();

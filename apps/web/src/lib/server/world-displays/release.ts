@@ -33,12 +33,12 @@ const bankFor = (slot: number, rev: string) => 2 * slot - 1 + parseInt(rev[0], 1
 const filename = (kind: string, bank: number) =>
   kind + "-" + String(bank).padStart(2, "0") + (kind === "lineup" ? ".json" : ".png");
 
-export function groupName(raw: string, maxUnits: number) {
+function groupName(raw: string, maxUnits: number) {
   return displayText(raw.replace(/[<>]/g, " "), maxUnits);
 }
 
 // Udon limits labels by UTF-16 units. Keep whole characters at each boundary.
-function displayText(raw: string, maxUnits: number) {
+export function displayText(raw: string, maxUnits: number) {
   let name = "";
   for (const character of raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim()) {
     if (name.length + character.length > maxUnits) break;

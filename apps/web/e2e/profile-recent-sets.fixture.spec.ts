@@ -16,7 +16,7 @@ test("a DJ profile separates listening from the exact shared and solo rows @fixt
     const link = row.getByRole("link", { name: /^Night Shift/ });
     await expect(row.getByRole("link")).toHaveCount(index === 0 ? 2 : 1);
     await expect(link).toHaveAttribute("href", target);
-    if (isMobile) await link.tap();
+    if (isMobile) await link.tap({ modifiers: [] });
     else {
       await link.focus();
       await page.keyboard.press("Enter");
@@ -51,7 +51,7 @@ test("recent sets coexist with upcoming events and land below the header at enla
     expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   }
   const target = history.getByRole("link", { name: /Noa b2b Ellis/ });
-  if (isMobile) await target.tap();
+  if (isMobile) await target.tap({ modifiers: [] });
   else await target.press("Enter");
   const row = page.locator("#set-duo");
   await expect(row).toBeInViewport({ timeout: 20_000 });

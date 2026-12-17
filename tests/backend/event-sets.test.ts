@@ -109,6 +109,19 @@ test("unpublished, cancelled, discarded and moderated events disclose no sets", 
   }
 });
 
+test("the event page only labels the program if its Watch target matches", async () => {
+  const f = await fixture();
+  const current = () => f.t.query(api.eventSets.publicOnAir, { slug });
+  const select = (url: string) => f.t.run(({ db }) => db.patch(f.eventId, {
+    mediaLinks: [{ type: "watch", label: "Watch", url, presentation: "open" }],
+  }));
+  await select("https://www.twitch.tv/other-event");
+  assert.equal(await current(), null);
+  assert.equal((await f.list())?.onAir?.setId, f.duoId);
+  await select(nowPlaying);
+  assert.equal((await current())?.setId, f.duoId);
+});
+
 test("the lineup subscription returns only public identity and the server's evidence window", async () => {
   const f = await fixture();
   const current = () => f.t.query(api.eventSets.publicOnAir, { slug });
@@ -285,6 +298,25 @@ test("separate B2B recording clocks, read-on-open timelines, retry and withdrawa
   assert.deepEqual((await f.detail())?.set.recordings, []);
   assert.equal((await f.t.run(({ db }) => db.query("eventSetTimelines").collect())).length, 0);
   assert.equal((await f.t.run(({ db }) => db.query("communityActionLog").unique()))?.action, "set_recording_removed");
+});
+
+test("an owner without a currently verified email can withdraw only their own recording and cannot edit", async () => {
+  const f = await fixture();
+  const first = await f.as(f.noa).mutation(api.eventSets.publish, publication(f));
+  const second = await f.as(f.ellis).mutation(api.eventSets.publish, publication(f, f.ellis));
+  const owner = f.t.withIdentity({ ...clerkTestIdentity(f.noa.subject), emailVerified: false });
+  const rows = await owner.query(api.eventSets.forLineup, { slug });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].editors, []);
+  assert.deepEqual(rows[0].recordings.find(item => item.id === first.id)?.remove, first);
+  assert.equal(rows[0].recordings.find(item => item.id === second.id)?.remove, undefined);
+  await assert.rejects(owner.mutation(api.eventSets.publish, {
+    ...publication(f), expectedVersion: first.version, recording: { url: "https://archive.org/details/another" },
+  }), /verified email/);
+  await assert.rejects(owner.mutation(api.eventSets.remove, second), /Recording unavailable/);
+  await owner.mutation(api.eventSets.remove, first);
+  assert.deepEqual((await f.detail())?.set.recordings.map(item => item.id), [second.id]);
+  assert.equal((await f.t.run(({ db }) => db.query("eventSetTimelines").collect())).length, 1);
 });
 
 test("identity, ownership, lineup and recording version each gate edits", async () => {
