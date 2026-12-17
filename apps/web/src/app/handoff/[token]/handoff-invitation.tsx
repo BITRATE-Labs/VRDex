@@ -58,12 +58,12 @@ function fieldDisplayValue(field: HandoffField): string {
 function LoadingInvitation() {
   return (
     <div aria-busy="true" className="py-16" role="status">
-      <p className="text-sm font-medium text-[#16746f]">Opening your invitation</p>
+      <p className="text-sm font-medium text-accent-strong">Opening your invitation</p>
       <h1 className="mt-3 text-4xl font-semibold leading-tight sm:text-5xl">Preparing your review.</h1>
       <div className="mt-8 grid gap-3" aria-hidden="true">
-        <span className="h-16 animate-pulse bg-white/70" />
-        <span className="h-24 animate-pulse bg-white/55" />
-        <span className="h-24 animate-pulse bg-white/40" />
+        <span className="h-16 animate-pulse bg-surface-strong" />
+        <span className="h-24 animate-pulse bg-surface" />
+        <span className="h-24 animate-pulse bg-surface-muted" />
       </div>
     </div>
   );
@@ -86,7 +86,7 @@ const terminalStates = {
 
 function HandoffAccountNavigation() {
   return (
-    <PageActions className="border-b border-[#182f36]/15 pb-5">
+    <PageActions className="border-b border-border pb-5">
       <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href="/account">
         Account
       </Link>
@@ -98,7 +98,7 @@ function TerminalInvitation({ preview }: { preview: Exclude<HandoffPreview, { st
   if (preview.state === "accepted") {
     return (
       <div className="py-16">
-        <p className="text-sm font-medium text-[#16746f]">Handoff complete</p>
+        <p className="text-sm font-medium text-success">Handoff complete</p>
         <h1 className="mt-3 text-4xl font-semibold leading-tight sm:text-5xl">Invitation already accepted</h1>
         <p className="mt-4 max-w-xl text-base leading-7 text-muted">
           This prepared identity has already been transferred to its owner account.
@@ -118,19 +118,16 @@ function TerminalInvitation({ preview }: { preview: Exclude<HandoffPreview, { st
   return (
     <section
       aria-labelledby="handoff-terminal-title"
-      className="mx-auto w-full max-w-xl rounded-panel border border-[#182f36]/15 bg-white/70 p-5 sm:mt-12 sm:p-9"
+      className="mx-auto w-full max-w-xl rounded-panel border border-border bg-surface-strong p-5 sm:mt-12 sm:p-9"
     >
-      <p className="text-sm font-medium text-[#9f3f27]">Handoff unavailable</p>
+      <p className="text-sm font-medium text-danger-strong">Handoff unavailable</p>
       <h1 className="mt-2 text-3xl font-semibold leading-tight text-balance sm:text-4xl" id="handoff-terminal-title">
         {content.title}
       </h1>
       <p className="mt-3 text-base leading-7 text-muted">{content.message}</p>
       <PageActions className="mt-5">
         <Link
-          className={cn(
-            buttonVariants({ size: "lg", variant: "primary" }),
-            "bg-[#105c58] [--inverse:#fff] hover:bg-[#0f4b48] focus-visible:ring-[#105c58] focus-visible:ring-offset-2",
-          )}
+          className={buttonVariants({ size: "lg", variant: "primary" })}
           href="/"
         >
           Return to VRDex
@@ -138,7 +135,7 @@ function TerminalInvitation({ preview }: { preview: Exclude<HandoffPreview, { st
         <Link
           className={cn(
             buttonVariants({ size: "lg", variant: "ghost" }),
-            "underline underline-offset-4 hover:bg-[#dcefed] focus-visible:ring-[#105c58]",
+            "underline underline-offset-4",
           )}
           href="/account"
         >
@@ -153,8 +150,8 @@ function PreparedIdentity({ preview }: { preview: Extract<HandoffPreview, { stat
   const initial = preview.displayName.slice(0, 1).toUpperCase();
 
   return (
-    <section className="grid gap-6 border-y border-[#182f36]/15 bg-white/55 px-5 py-6 sm:grid-cols-[auto_1fr] sm:items-center sm:px-7">
-      <div className="flex h-16 w-16 items-center justify-center rounded-card border border-[#16746f]/25 bg-[#dcefed] font-mono text-xl font-semibold text-[#105c58]">
+    <section className="grid gap-6 border-y border-border bg-surface px-5 py-6 sm:grid-cols-[auto_1fr] sm:items-center sm:px-7">
+      <div className="flex h-16 w-16 items-center justify-center rounded-card border border-accent/25 bg-accent-muted font-mono text-xl font-semibold text-accent-strong">
         {initial}
       </div>
       <div className="min-w-0">
@@ -188,11 +185,11 @@ function FieldChoice({
   const displayValue = fieldDisplayValue(field);
 
   return (
-    <div className="grid min-h-24 grid-cols-[auto_minmax(0,1fr)] gap-4 rounded-card border border-[#182f36]/15 bg-white/75 px-4 py-4 sm:px-5">
+    <div className="grid min-h-24 grid-cols-[auto_minmax(0,1fr)] gap-4 rounded-card border border-border bg-surface-strong px-4 py-4 sm:px-5">
       <input
         aria-label={`Include ${field.label}`}
         checked={checked}
-        className="mt-1 h-5 w-5 accent-[#16746f]"
+        className="control-focus mt-1 size-(--bl-icon-lg) accent-accent"
         disabled={disabled}
         type="checkbox"
         onChange={(event) => onChange(event.currentTarget.checked)}
@@ -204,7 +201,7 @@ function FieldChoice({
             {field.links.map((link) => (
               <li key={`${link.label}:${link.url}`}>
                 <a
-                  className="block break-all text-sm leading-6 text-[#105c58] underline decoration-[#16746f]/35 underline-offset-4 hover:decoration-[#16746f]"
+                  className="control-focus block break-all text-sm leading-6 text-accent-strong underline decoration-accent/35 underline-offset-4 hover:decoration-accent"
                   href={link.url}
                   rel="noreferrer"
                   target="_blank"
@@ -216,7 +213,7 @@ function FieldChoice({
           </ul>
         ) : field.url ? (
           <a
-            className="mt-2 block break-all text-sm leading-6 text-[#105c58] underline decoration-[#16746f]/35 underline-offset-4 hover:decoration-[#16746f]"
+            className="mt-2 control-focus block break-all text-sm leading-6 text-accent-strong underline decoration-accent/35 underline-offset-4 hover:decoration-accent"
             href={field.url}
             rel="noreferrer"
             target="_blank"
@@ -320,7 +317,7 @@ function ReviewInvitation({
         </div>
       </section>
 
-      <aside className="border-t border-[#182f36]/15 pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
+      <aside className="border-t border-border pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
         {viewerState === "signed_out" ? (
           <>
             <h2 className="text-xl font-semibold">Continue to your account</h2>
@@ -431,7 +428,7 @@ class HandoffErrorBoundary extends Component<{ children: ReactNode }, { hasError
         <>
           <HandoffAccountNavigation />
           <div className="py-16">
-            <p className="text-sm font-medium text-[#9f3f27]">Handoff unavailable</p>
+            <p className="text-sm font-medium text-danger-strong">Handoff unavailable</p>
             <h1 className="mt-3 text-4xl font-semibold leading-tight sm:text-5xl">Invitation could not be opened</h1>
             <p className="mt-4 max-w-xl text-base leading-7 text-muted">
               Refresh the page or ask the sender to confirm the invitation.

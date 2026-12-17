@@ -1,5 +1,60 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
+
+test("post actions and fields respond to the shared control scale @storybook-visual", async ({ page }) => {
+  await page.goto("/iframe.html?id=clubs-posts--composer&viewMode=story");
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  const audience = page.getByRole("combobox", { name: "Audience" });
+  const save = page.getByRole("button", { name: "Save draft" });
+  const close = page.getByRole("button", { name: "Close" });
+  await expect(title).toBeVisible();
+  for (const control of [title, audience, save]) {
+    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+    expect((await close.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+
+  // A theme change must reach controls without requiring a React render.
+  await page.addStyleTag({ content: ":root { --bl-control-lg: 56px; --bl-focus-width: 4px; }" });
+  for (const control of [title, audience, save]) await expect(control).toHaveCSS("height", "56px");
+  await close.focus();
+  await page.keyboard.press("Tab");
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS("outline-width", "4px");
+  await expect(title).toHaveCSS("outline-style", "solid");
+});
+
+test("enlarged post controls fit their card without splitting Close @storybook-visual", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/iframe.html?id=clubs-posts--composer&viewMode=story");
+  const close = page.getByRole("button", { name: "Close" });
+  await expect(close).toBeVisible();
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const layout = await close.evaluate(async (button) => {
+    await document.fonts.ready;
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const card = button.closest("section")!;
+    const bounds = card.getBoundingClientRect();
+    return {
+      lines: label.getClientRects().length,
+      outside: Array.from(card.querySelectorAll("input, select, textarea, button")).some((control) => {
+        const rect = control.getBoundingClientRect();
+        return rect.left < bounds.left || rect.right > bounds.right;
+      }),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  expect(layout).toEqual({ lines: 1, outside: false, overflow: false });
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  const columnWidth = (await title.boundingBox())!.width;
+  for (const name of ["Preview", "Save draft", "Publish now"]) {
+    const action = page.getByRole("button", { name, exact: true });
+    expect((await action.boundingBox())!.width).toBeCloseTo(columnWidth, 0);
+  }
+});
+
 test("post confirmation rejects content changed after review @storybook-visual", async ({ page, isMobile }) => {
   await page.goto("/iframe.html?id=clubs-posts--composer&viewMode=story");
   await page.getByRole("button", { name: "Publish now" }).click();

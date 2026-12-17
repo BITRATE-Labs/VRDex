@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { toggleSiteTheme } from "./flow-navigation";
+import { contrastRatio } from "./helpers/contrast";
 
 test("same-label website cards distinguish their paths without displaying query or fragment @fixture", async ({ page }) => {
   await page.goto("/playwright-website-destinations");
@@ -131,16 +132,6 @@ test("an artless occurrence on a sparse profile uses its theme colors @fixture",
   await expect(card.getByText("Afterglow event listing", { exact: true })).toBeVisible();
   await expect(card.getByRole("link", { name: "Afterglow event listing" })).toHaveCount(0);
 
-  const luminance = (color: string) => {
-    const channels = color.match(/[\d.]+/g)?.map(Number);
-    if (channels?.length !== 3) throw new Error(`Expected an opaque RGB color, got ${color}`);
-    const [red, green, blue] = channels.map((channel) => {
-      const value = channel / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-  };
-
   let lightBackdrop: string | undefined;
   for (const theme of ["light", "dark"] as const) {
     if (theme === "dark") {
@@ -157,12 +148,11 @@ test("an artless occurrence on a sparse profile uses its theme colors @fixture",
     if (theme === "light") lightBackdrop = backdrop;
     else expect(backdrop).not.toBe(lightBackdrop);
 
-    const contrast = (color: string) => {
-      const foreground = luminance(color);
-      const background = luminance(backdrop);
-      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    const ratios = {
+      title: contrastRatio(titleColor, backdrop),
+      date: contrastRatio(dateColor, backdrop),
+      host: contrastRatio(hostColor, backdrop),
     };
-    const ratios = { title: contrast(titleColor), date: contrast(dateColor), host: contrast(hostColor) };
     await testInfo.attach(`artless-occurrence-${theme}-contrast`, {
       body: JSON.stringify({ backdrop, titleColor, dateColor, hostColor, ratios }, null, 2),
       contentType: "application/json",

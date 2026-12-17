@@ -92,7 +92,7 @@ export function PostEditor({
   };
   return (
     <Card padding="lg">
-      <div className="flex justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>
           {content.providerPostId ? "Edit post" : "New post"}
         </SectionTitle>
@@ -100,7 +100,7 @@ export function PostEditor({
           Close
         </Button>
       </div>
-      <div className="mt-5 grid gap-4">
+      <div className="mt-5 grid grid-cols-1 gap-4">
         <Field>
           Title
           <Input
@@ -191,7 +191,7 @@ export function PostEditor({
         >
           Notify group members
         </CheckboxField>
-        <div className="flex flex-wrap gap-3">
+        <div className="@container/actions flex flex-wrap gap-3 @max-[11rem]/actions:[&>button]:grow">
           <Button onClick={() => setPreview(!preview)}>
             {preview ? "Hide preview" : "Preview"}
           </Button>

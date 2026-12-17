@@ -161,8 +161,8 @@
 
 @media (width < 40rem), (any-pointer: coarse) {
   .eventLink {
-    min-block-size: 44px;
-    min-inline-size: min(44px, 100%);
+    min-block-size: var(--bl-target-touch);
+    min-inline-size: min(var(--bl-target-touch), 100%);
   }
 }
 
@@ -218,8 +218,8 @@
 
   .standardSearch input[role="combobox"] + button {
     inset-inline-end: 6px;
-    width: 44px;
-    height: 44px;
+    width: var(--bl-target-touch);
+    height: var(--bl-target-touch);
   }
 
   .intro .searchForm > button[type="submit"],
@@ -236,8 +236,8 @@
 }
 
 .standardSearch input[role="combobox"]:focus {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent-strong);
+  outline-offset: var(--focus-ring-offset);
   box-shadow: none;
 }
 
@@ -258,8 +258,7 @@
   }
 }
 
-/* BASIC a5430261: brands/vrdex.tokens.json + tokens/css/ruled-list.css.
-   Keep the title link separate from the actions below it. */
+/* Keep the result link independent from the actions below it. */
 .standardResults {
   container: standard-results / inline-size;
   gap: 0;
@@ -278,8 +277,8 @@
 }
 
 .standardResultLink:focus-visible {
-  outline: 2px solid var(--basic-ring);
-  outline-offset: -2px;
+  outline: var(--focus-ring-width) solid var(--basic-ring);
+  outline-offset: calc(-1 * var(--focus-ring-offset));
 }
 
 @media (hover: hover) {
@@ -290,7 +289,7 @@
 
 .searchFilter[aria-current="page"] {
   background: var(--accent-muted);
-  font-weight: 600;
+  font-weight: var(--bl-control-weight);
 }
 
 @container standard-results (width < 12rem) {
@@ -324,8 +323,8 @@
   content: "";
   position: absolute;
   inset: 0 0 4px;
-  outline: 2px solid var(--foreground);
-  outline-offset: -2px;
+  outline: var(--focus-ring-width) solid var(--foreground);
+  outline-offset: calc(-1 * var(--focus-ring-offset));
   pointer-events: none;
 }
 

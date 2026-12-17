@@ -5,6 +5,7 @@ import { useConvex } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { api } from "@convex-generated-api";
+import { Button } from "@/components/ui/button";
 import type { LiveEntry } from "../../../../../convex/eventLive";
 import type { PublicEvent } from "./event-public-page";
 import { eventLiveSource } from "../../../../../convex/_eventLive";
@@ -59,17 +60,18 @@ export function LiveNowEntries({ entries, owner, loadEvent }: {
     <div className="home-live-entries">{fresh.map(entry => {
       const active = state.request?.eventId === entry.eventId;
       const playing = active && (state.status === "playing" || state.status === "loading");
+      const PlaybackIcon = playing ? Pause : Play;
       const actual = active && state.request?.kind === "performer_sequence" ? state.request.event.slots.find(slot => slot.key === state.lineup?.current) : undefined;
       const performerSlug = actual ? actual.performerId : entry.performer?.slug;
       const performerLabel = actual?.label ?? entry.performerLabel ?? entry.performer?.displayName;
       return <article key={entry.eventId} className="home-live-entry" data-active={active || undefined}>
         {entry.imageUrl && <LiveArtwork key={entry.imageUrl} src={entry.imageUrl} />}
         <div className="home-live-identity">
-          <Link className="home-live-title" href={entry.href}>{entry.title}</Link>
-          {performerLabel && (performerSlug ? <Link className="home-live-performer" href={`/${performerSlug}`}>{performerLabel}</Link> : <span className="home-live-performer">{performerLabel}</span>)}
+          <Link className="home-live-title control-focus" href={entry.href}>{entry.title}</Link>
+          {performerLabel && (performerSlug ? <Link className="home-live-performer control-focus" href={`/${performerSlug}`}>{performerLabel}</Link> : <span className="home-live-performer">{performerLabel}</span>)}
           {(entry.host?.displayName ?? entry.hostName) && <span className="home-live-host">{entry.host?.displayName ?? entry.hostName}</span>}
         </div>
-        <button type="button" className="home-live-play" disabled={pending === entry.eventId} aria-label={`${playing ? "Pause" : "Play"} ${entry.title}`} onClick={async () => {
+        <Button type="button" variant="surface" className="size-(--bl-target-touch) min-h-(--bl-target-touch) shrink-0 bg-surface-muted p-0" disabled={pending === entry.eventId} aria-label={`${playing ? "Pause" : "Play"} ${entry.title}`} onClick={async () => {
           const intent = owner.beginInteraction();
           lookup.current = intent;
           const generation = owner.generation;
@@ -86,7 +88,9 @@ export function LiveNowEntries({ entries, owner, loadEvent }: {
             const request = eventPlaybackRequest(event);
             if (request) { setPending(null); await owner.play(request); }
           } catch { /* A failed fresh projection cannot authorize playback. */ } finally { if (lookup.current === intent) setPending(null); }
-        }}>{playing ? <Pause aria-hidden="true" size={17} fill="currentColor" /> : <Play aria-hidden="true" size={17} fill="currentColor" />}</button>
+        }}>
+          <PlaybackIcon aria-hidden="true" className="size-[min(var(--bl-icon-md),50%)]" fill="currentColor" />
+        </Button>
       </article>;
     })}</div>
   </section>;

@@ -27,8 +27,8 @@
 
   .entrySearch input[role="combobox"] + button {
     inset-inline-end: 6px;
-    width: 44px;
-    height: 44px;
+    width: var(--bl-target-touch);
+    height: var(--bl-target-touch);
   }
 
   .searchForm input:placeholder-shown {
@@ -112,7 +112,7 @@
   }
 
   .entrySearch > div > :has(> [role="listbox"]) > a {
-    min-height: 44px;
+    min-height: var(--bl-target-touch);
     padding-block: 6px;
     line-height: 1.15;
   }

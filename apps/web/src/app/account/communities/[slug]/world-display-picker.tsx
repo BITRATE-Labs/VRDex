@@ -127,7 +127,7 @@ export function PosterPicker({ channel, title, selected, unavailable, assets, sa
       className="ph-no-capture fixed inset-0 m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-lg overflow-y-auto rounded-panel border border-border bg-background p-[min(4vw,24px)] text-foreground [overflow-wrap:anywhere] backdrop:bg-black/60" data-ph-no-capture>
       <div className="mb-4 flex items-start justify-between gap-2">
         <h3 id={name} className="text-xl font-semibold">{title}</h3>
-        <Button type="button" aria-label="Close" onClick={close} variant="ghost" className="min-h-[44px] min-w-[44px] shrink-0 p-1"><X size={20} aria-hidden /></Button>
+        <Button type="button" aria-label="Close" onClick={close} variant="ghost" className="min-h-(--bl-target-touch) min-w-(--bl-target-touch) shrink-0 p-1"><X size={20} aria-hidden /></Button>
       </div>
       {error ? <Notice variant="error" role="alert">{error}</Notice> : null}
       <fieldset className="grid min-w-0 grid-cols-1 gap-4" disabled={working}>
