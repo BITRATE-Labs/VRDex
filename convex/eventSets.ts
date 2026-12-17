@@ -72,18 +72,15 @@ export const forLineup = query({
     const source = await projectEventSets(db, event);
     if (!source) return [];
     const visible = await visibleRecordings(db, event._id, source.rows);
-    // Check each credited artist once. Withdrawal remains available without a verified email.
     const owned = new Set<Id<"profiles">>();
     if (actor) {
-      const candidates = new Set(visible.map(({ link }) => link.artistId));
-      if (verified) {
-        for (const { summary } of source.rows) {
-          for (const { profile } of summary.artists) if (profile) candidates.add(profile.id);
-        }
+      const grants = await db.query("profileOwners")
+        .withIndex("by_userId_state", q => q.eq("userId", actor.userId).eq("state", "active")).collect();
+      const credits = new Set(source.rows.flatMap(row => row.summary.artists.map(a => a.profile?.id)));
+      for (const grant of grants) {
+        const id = grant.profileId;
+        if (credits.has(id) && (await artistOwner(db, id))?._id === grant._id) owned.add(id);
       }
-      await Promise.all([...candidates].map(async id => {
-        if ((await artistOwner(db, id))?.userId === actor.userId) owned.add(id);
-      }));
     }
     const manage = actor && visible.length > 0 && await canUpdateEvent(
       db, event, actor.subject, actor.userId, Boolean(await getBrowserAdminMode(ctx, actor.userId)),

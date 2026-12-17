@@ -353,6 +353,7 @@ test("identity, ownership, lineup and recording version each gate edits", async 
   });
   assert.deepEqual((await f.detail())?.set.recordings, []);
   await assert.rejects(publish(), /ownership/);
+  assert.deepEqual(await artist.query(api.eventSets.forLineup, { slug }), []);
   await assert.rejects(artist.mutation(api.eventSets.remove, newest), /Recording unavailable/);
 });
 
