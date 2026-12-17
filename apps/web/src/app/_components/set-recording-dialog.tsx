@@ -62,10 +62,11 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
   const changed = editor
     ? !current || current.expectedVersion !== editor.expectedVersion ||
       current.expectedSlotUpdatedAt !== editor.expectedSlotUpdatedAt
-    : !target || (action.kind === "remove" && (!target.remove || target.remove.version !== existing?.remove?.version));
+    : !target || (action.kind === "remove" && (!target.remove || target.block !== existing?.block ||
+      target.remove.version !== existing?.remove?.version));
   const unavailable = changed || (needTracks && !waiting && !previous);
   const label = editor?.label ?? target?.label ?? existing?.label;
-  const title = action.kind === "tracks" ? "Tracklist" : action.kind === "remove" ? "Remove recording?"
+  const title = action.kind === "tracks" ? "Tracklist" : action.kind === "remove" ? (existing?.block ? "Block relinking?" : "Remove recording?")
     : existing ? "Edit recording" : "Link recording";
   const pasting = importState === "paste" || importState === "retryPaste";
   const invalid = importState === "invalid" || importState === "retryPaste";
@@ -202,7 +203,7 @@ export default function RecordingDialog({ slug, row, action, close }: Props) {
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" className="min-h-11" onClick={() => close()} disabled={saving}>Cancel</Button>
             <Button type="button" className="min-h-11" variant={editor ? "primary" : "danger"} disabled={disabled}
-              onClick={() => void submit()}>{saving ? "Saving…" : editor ? "Publish" : "Remove"}</Button>
+              onClick={() => void submit()}>{saving ? "Saving…" : editor ? "Publish" : existing?.block ? "Remove & block" : "Remove"}</Button>
           </div>
         ) : null}
       </div>

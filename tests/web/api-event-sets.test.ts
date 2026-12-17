@@ -4,10 +4,9 @@ import { test } from "node:test";
 test("the set API serves the public response, strips expired observations and never caches missing or withdrawn data", () => {
   execFileSync(process.execPath, ["--import", "tsx", "-e", `
     import assert from "node:assert/strict";
-    import { readFileSync } from "node:fs";
+    import { catalog, detail as selected } from "./packages/api-contracts/tests/fixtures/event-sets.ts";
     import { GET as list } from "./apps/web/src/app/api/v0/events/[slug]/sets/route.ts";
     import { GET as detail } from "./apps/web/src/app/api/v0/events/[slug]/sets/[setId]/route.ts";
-    const { catalog, detail: selected } = JSON.parse(readFileSync("packages/api-contracts/tests/fixtures/event-sets.json", "utf8"));
     const slug = catalog.slug;
     const setId = selected.set.id;
     const url = "https://example.test/api/v0/events/" + slug + "/sets";

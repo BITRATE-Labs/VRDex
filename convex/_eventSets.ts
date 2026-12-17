@@ -36,7 +36,7 @@ export async function artistOwner(db: DatabaseReader, id: Id<"profiles">) {
   return getActiveProfileOwner(db, id);
 }
 
-export async function visibleRecordings(
+export async function readRecordings(
   db: DatabaseReader, eventId: Id<"events">, rows: SetRow[], only?: Id<"eventSlots">, artistId?: Id<"profiles">,
 ) {
   const slots = new Map(rows.map(row => [row.slot._id, row]));
@@ -49,7 +49,7 @@ export async function visibleRecordings(
   }).take(only ? 8 : EVENT_PARTICIPANT_MAX_COUNT * 8);
   const visible = await Promise.all(links.map(async link => {
     const row = slots.get(link.slotId);
-    if (!row || !link.url || listeningPage(link.url) !== link.url ||
+    if (!row || link.paused || !link.url || listeningPage(link.url) !== link.url ||
         link.billing !== setBilling(row.slot) ||
         !row.summary.artists.some(person => person.profile?.id === link.artistId)) return null;
     let owner = owners.get(link.artistId);
@@ -60,7 +60,7 @@ export async function visibleRecordings(
     };
     return { summary, link };
   }));
-  return visible.filter(item => item !== null);
+  return { links, visible: visible.filter(item => item !== null) };
 }
 
 /** Reuse the profile's indexed participant scan. A second B2B credit need
@@ -87,7 +87,7 @@ export async function recentPerformerSets(
   const recent = events.flat().sort((a, b) => b.row.summary.startAt - a.row.summary.startAt).slice(0, 16);
   const sets = await Promise.all(recent.map(async ({ row, community, slug, title }) => {
     const { id, displayLabel, startAt } = row.summary;
-    const [recording] = await visibleRecordings(db, row.slot.eventId, [row], id, artistId);
+    const { visible: [recording] } = await readRecordings(db, row.slot.eventId, [row], id, artistId);
     return {
       slug, title, communitySlug: community.slug, communityName: community.name,
       setId: id, displayLabel, startAt, ...(recording ? { recordingUrl: recording.summary.url } : {}),

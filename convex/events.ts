@@ -741,9 +741,9 @@ async function matchOwnerSlots(
     }
     if (after.every(slot => matched.has(slot.position))) continue;
     for (const previous of unmatched) {
-      const recording = await db.query("eventSetRecordings").withIndex("by_event_slot_artist",
-        q => q.eq("eventId", previous.eventId).eq("slotId", previous._id)).first();
-      if (recording?.url) throw new Error("Use the lineup field to reschedule repeated sets with recordings.");
+      const links = await db.query("eventSetRecordings").withIndex("by_event_slot_artist",
+        q => q.eq("eventId", previous.eventId).eq("slotId", previous._id)).collect();
+      if (links.some(link => link.url || link.paused)) throw new Error("Use the lineup field to reschedule repeated sets with recordings.");
     }
   }
   return matched;

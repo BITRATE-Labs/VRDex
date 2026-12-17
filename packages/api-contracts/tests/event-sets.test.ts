@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import * as fixture from "./fixtures/event-sets";
 import { test } from "node:test";
 import { PublicEventSetSchema, PublicEventSetsSchema } from "../src/event-sets";
 import { SetTimelineSchema, trimSetTimeline, listeningPage } from "../src/set-timeline";
 
-const fixture = JSON.parse(readFileSync(new URL("./fixtures/event-sets.json", import.meta.url), "utf8"));
 const catalog = PublicEventSetsSchema.parse(fixture.catalog);
 const detail = PublicEventSetSchema.parse(fixture.detail);
 const timeline = detail.set.recordings[0]!.timeline!;

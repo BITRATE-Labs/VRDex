@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api, internal } from "../../convex/_generated/api";
 import { fixture, slug } from "./helpers/event-sets-fixture";
+import { recording } from "../../packages/api-contracts/tests/fixtures/event-sets";
 
 async function soloShow(repeated = false) {
   const f = await fixture();
@@ -18,13 +19,10 @@ async function soloShow(repeated = false) {
   const [editor] = await artist.query(api.eventSets.forLineup, { slug });
   const { setId } = editor;
   assert.equal((await sets())[0].id, setId);
-  const timeline = {
-    version: 1 as const, sampleRate: 48000 as const, frames: 48000,
-    entries: [{ label: "Night Tide", start: 0, end: 48000 }],
-  };
-  await artist.mutation(api.eventSets.publish, {
+  const { timeline } = recording;
+  const link = await artist.mutation(api.eventSets.publish, {
     eventId, setId, artistId: f.noa.id, expectedSlotUpdatedAt: editor.editors[0].expectedSlotUpdatedAt,
-    expectedVersion: 0, recording: { url: "https://soundcloud.com/example-artist/example-set", timeline },
+    expectedVersion: 0, recording,
   });
   const detail = () => f.detail(setId, slug);
   const checkTimeline = async () => assert.deepEqual((await detail())!.set.recordings[0].timeline, timeline);
@@ -32,7 +30,7 @@ async function soloShow(repeated = false) {
     f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
       ...f.owner, currentSlug: slug, participantLinks: participants, slotLinks,
     });
-  return { f, slots, sets, detail, update, setId, timeline, checkTimeline, slug };
+  return { f, slots, sets, detail, update, setId, timeline, checkTimeline, slug, link };
 }
 
 test("legacy owner replacements keep a credited set and its timeline on retry and rescheduling", async () => {
@@ -52,11 +50,16 @@ test("legacy owner replacements keep a credited set and its timeline on retry an
 });
 
 test("legacy replacements use the time for repeated artists and refuse ambiguous recording moves", async () => {
-  const { slots, update, checkTimeline } = await soloShow(true);
+  const { f, slots, update, checkTimeline, link, slug } = await soloShow(true);
   await update([...slots].reverse());
   await checkTimeline();
-  await assert.rejects(update(slots.map(slot => ({ ...slot, startAt: slot.startAt + 300_000 }))), /lineup/i);
+  const shifted = slots.map(slot => ({ ...slot, startAt: slot.startAt + 300_000 }));
+  await assert.rejects(update(shifted), /lineup/i);
   await checkTimeline();
+  const manager = f.as(f.club);
+  await manager.mutation(api.eventSets.remove, link);
+  await assert.rejects(update(shifted), /lineup/i);
+  assert.equal((await manager.query(api.eventSets.forLineup, { slug }))[0].paused[0].id, link.id);
 });
 
 for (const newOpener of [false, true]) {

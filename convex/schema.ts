@@ -1559,6 +1559,7 @@ export default defineSchema({
     url: v.optional(v.string()),
     entryCount: v.number(),
     timelineId: v.optional(v.id("eventSetTimelines")),
+    paused: v.optional(v.literal(true)),
   }).index("by_event_slot_artist", ["eventId", "slotId", "artistId"]),
   // Read a tracklist only when opening that set, never to list the whole event.
   eventSetTimelines: defineTable({

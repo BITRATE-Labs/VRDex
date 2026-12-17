@@ -1,10 +1,11 @@
 "use client";
 
 import type { FunctionReturnType } from "convex/server";
+import { useMutation } from "convex/react";
 import { ExternalLink, Headphones, ListMusic, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
-import type { api } from "@convex-generated-api";
+import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import styles from "./event-public-page.module.css";
 
@@ -23,6 +24,25 @@ function service(url: string) {
     case "www.youtube.com": return "YouTube";
     default: return "Listen";
   }
+}
+
+function AllowRecording({ entry }: { entry: RecordingRow["paused"][number] }) {
+  const allow = useMutation(api.eventSets.allow);
+  const [state, setState] = useState<"saving" | "failed">();
+  return (
+    <Button type="button" data-recording-artist={entry.artistId} variant="secondary" size="sm"
+      className="min-h-11 max-w-full justify-self-start whitespace-normal" disabled={state === "saving"}
+      onClick={async () => {
+        setState("saving");
+        try {
+          await allow({ id: entry.id, version: entry.version });
+        } catch {
+          setState("failed");
+        }
+      }}>
+      {state === "failed" ? "Retry" : "Allow recording"} · {entry.label}
+    </Button>
+  );
 }
 
 export function SetRecordings({ slug, row }: { slug: string; row: RecordingRow }) {
@@ -82,6 +102,7 @@ export function SetRecordings({ slug, row }: { slug: string; row: RecordingRow }
           </div>
         );
       })}
+      {row.paused?.map(entry => <AllowRecording key={entry.id} entry={entry} />)}
       {row.editors.filter(person => !row.recordings.some(item => item.artistId === person.artistId)).map(editor => (
         <Button key={editor.artistId} type="button" data-recording-artist={editor.artistId} variant="secondary" size="sm" className="min-h-11 max-w-full justify-self-start gap-2 px-[10px]"
           aria-label={"Link recording for " + editor.label} onClick={event => open(event, { kind: "edit", editor })}>

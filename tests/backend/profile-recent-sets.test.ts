@@ -8,17 +8,17 @@ import { fixture, slug } from "./helpers/event-sets-fixture";
 
 async function historyFixture() {
   const f = await fixture();
-  const { now, eventId, t } = f;
+  const { now, t } = f;
   const start = now - 2_700_000;
   const end = now + 2_700_000;
-  const credit = {
+  const source = { sourceType: "manual", sourceLabel: "Host", updatedAt: now } as const;
+  const credit = (artist: typeof f.noa, eventId: typeof f.eventId, startAt: number, endAt?: number) => ({
+    ...source, eventId, personProfileId: artist.id, roleLabel: "DJ",
+    eventStartAt: startAt, eventSortAt: startAt, eventEndAt: endAt,
     eventPublicationState: "published", eventStatus: "scheduled", confirmationState: "confirmed",
-    sourceType: "manual", sourceLabel: "Host", roleLabel: "DJ", updatedAt: now,
-  } as const;
+  } as const);
   const [noaCredit] = await t.run(({ db }) => Promise.all([f.noa, f.ellis, f.solo].map(artist =>
-    db.insert("eventParticipants", {
-      ...credit, eventId, personProfileId: artist.id, eventStartAt: start, eventSortAt: start, eventEndAt: end,
-    }),
+    db.insert("eventParticipants", credit(artist, f.eventId, start, end)),
   )));
   const profile = (slug: string, at = now) => t.query(api.profiles.getPublicBySlug, { slug, now: at, includeRecentSets: true });
   const recent = async (slug: string, at?: number) => {
@@ -26,7 +26,7 @@ async function historyFixture() {
     return page && "recentSets" in page ? page.recentSets : undefined;
   };
   const publish = (name: "noa" | "ellis") => f.as(f[name]).mutation(api.eventSets.publish, {
-    eventId, setId: f.duoId, artistId: f[name].id, expectedSlotUpdatedAt: now, expectedVersion: 0,
+    ...f.duoCredit(f[name]),
     recording: { url: `https://soundcloud.com/${name}/night-shift` },
   });
   const traceHistory = (context: TestContext) => t.run(async ({ db }) => {
@@ -36,7 +36,7 @@ async function historyFixture() {
     const sets = await recentPerformerSets(db, f.ellis.id, startedCandidates, now);
     return { sets, reads: get.mock.calls.map(c => c.arguments[0]), tables: query.mock.calls.map(c => c.arguments[0]) };
   });
-  return { ...f, start, end, credit, noaCredit, profile, recent, publish, traceHistory };
+  return { ...f, start, end, source, credit, noaCredit, profile, recent, publish, traceHistory };
 }
 
 test("each B2B artist links to the same public set but only their own recording", async () => {
@@ -45,14 +45,17 @@ test("each B2B artist links to the same public set but only their own recording"
     slug, title: "Night Shift", communityName: "Concert", communitySlug: "concert", setId: f.duoId,
     displayLabel: "Noa b2b Ellis", startAt: f.start,
   };
-  assert.deepEqual(await f.recent("ellis"), [row]);
+  async function checkSet(artist: "noa" | "ellis", recordingUrl?: string) {
+    assert.deepEqual(await f.recent(artist), [recordingUrl === undefined ? row : { ...row, recordingUrl }]);
+  }
+  await checkSet("ellis");
   await f.publish("noa");
-  assert.deepEqual(await f.recent("ellis"), [row]);
+  await checkSet("ellis");
   const ellis = await f.publish("ellis");
-  assert.deepEqual(await f.recent("ellis"), [{ ...row, recordingUrl: "https://soundcloud.com/ellis/night-shift" }]);
+  await checkSet("ellis", "https://soundcloud.com/ellis/night-shift");
   await f.as(f.ellis).mutation(api.eventSets.remove, ellis);
-  assert.deepEqual(await f.recent("ellis"), [row]);
-  assert.deepEqual(await f.recent("noa"), [{ ...row, recordingUrl: "https://soundcloud.com/noa/night-shift" }]);
+  await checkSet("ellis");
+  await checkSet("noa", "https://soundcloud.com/noa/night-shift");
   assert.equal("recentSets" in (await f.t.query(api.profiles.getPublicBySlug, { slug: "noa" }))!, false);
   assert.equal("recentSets" in (await f.profile("concert"))!, false);
 });
@@ -78,7 +81,7 @@ test("shared Session labels match the public event for the other artist without 
   const { reads } = await f.traceHistory(context);
   assert.equal(reads.filter(id => id === f.noa.id).length, 1);
   assert.ok(!reads.includes(f.solo.id));
-  await f.t.run(({ db }) => db.patch(f.noa.id, { publicSurfacingState: "opted_out" }));
+  await f.patch(f.noa.id, { publicSurfacingState: "opted_out" });
   await checkLabel("Slot 1");
 });
 
@@ -104,9 +107,9 @@ test("recent club previews link the public artists in one shared slot without ch
   assert.deepEqual(solo!.performer, { displayName: "Solo", slug: "solo" });
   assert.equal("performers" in solo!, false);
 
-  await f.t.run(({ db }) => db.patch(f.ellis.id, { publicSurfacingState: "opted_out" }));
+  await f.patch(f.ellis.id, { publicSurfacingState: "opted_out" });
   assert.deepEqual((await recent()).nextSlots[0]!.performers, [{ label: "Noa", personSlug: "noa" }, { label: "Ellis" }]);
-  await f.t.run(({ db }) => db.patch(f.duoId, { reviewState: "disputed" }));
+  await f.patch(f.duoId, { reviewState: "disputed" });
   assert.deepEqual((await recent()).nextSlots.map(slot => slot.displayLabel), ["Solo"]);
 });
 
@@ -128,7 +131,7 @@ test("recording visibility rechecks the original owner and full billing", async 
   const f = await historyFixture();
   const ellis = { label: "Ellis", personProfileId: f.ellis.id };
   await f.publish("ellis");
-  await f.t.run(({ db }) => db.patch(f.duoId, { performers: [{ label: "Solo", personProfileId: f.solo.id }, ellis] }));
+  await f.patch(f.duoId, { performers: [{ label: "Solo", personProfileId: f.solo.id }, ellis] });
   assert.deepEqual(await f.recent("noa"), []);
   assert.equal((await f.recent("ellis"))![0].recordingUrl, undefined);
   await f.t.run(async ({ db }) => {
@@ -143,32 +146,32 @@ test("recording visibility rechecks the original owner and full billing", async 
 
 test("only confirmed completed rows with a live public artist, event and community survive", async () => {
   const f = await historyFixture();
+  const afterEvent = (artist = "ellis") => f.recent(artist, f.end + 1);
   assert.deepEqual(await f.recent("noa", f.now - 15_000), []);
   assert.deepEqual(await f.recent("solo"), []);
-  assert.equal((await f.recent("solo", f.end + 1))![0].setId, f.soloId);
+  assert.equal((await afterEvent("solo"))![0].setId, f.soloId);
   await f.t.run(({ db }) => db.delete(f.soloId));
-  assert.deepEqual(await f.recent("solo", f.end + 1), []);
-  await f.t.run(({ db }) => db.patch(f.noaCredit, { confirmationState: "unconfirmed" }));
-  assert.deepEqual(await f.recent("noa", f.end + 1), []);
-  const later = () => f.recent("ellis", f.end + 1);
-  assert.equal((await later())!.length, 1);
-  await f.t.run(({ db }) => db.patch(f.duoId, { reviewState: "disputed" }));
-  assert.deepEqual(await later(), []);
-  await f.t.run(({ db }) => db.patch(f.duoId, { reviewState: "confirmed" }));
+  assert.deepEqual(await afterEvent("solo"), []);
+  await f.patch(f.noaCredit, { confirmationState: "unconfirmed" });
+  assert.deepEqual(await afterEvent("noa"), []);
+  assert.equal((await afterEvent())!.length, 1);
+  await f.patch(f.duoId, { reviewState: "disputed" });
+  assert.deepEqual(await afterEvent(), []);
+  await f.patch(f.duoId, { reviewState: "confirmed" });
   for (const patch of [
-    { eventStatus: "cancelled" as const }, { publicationState: "draft_private" as const }, { moderationRemovedAt: f.now },
-    { scheduleKind: "date_only" as const, eventDate: "2026-12-16", startAt: undefined },
-  ]) {
-    await f.t.run(({ db }) => db.patch(f.eventId, {
+    { eventStatus: "cancelled" }, { publicationState: "draft_private" }, { moderationRemovedAt: f.now },
+    { scheduleKind: "date_only", eventDate: "2026-12-16", startAt: undefined },
+  ] as const) {
+    await f.patch(f.eventId, {
       eventStatus: "scheduled", publicationState: "published", moderationRemovedAt: undefined, ...patch,
-    }));
-    assert.deepEqual(await later(), []);
+    });
+    assert.deepEqual(await afterEvent(), []);
   }
-  await f.t.run(({ db }) => db.patch(f.eventId, { scheduleKind: "timed", startAt: f.start }));
-  assert.equal((await later())!.length, 1);
-  await f.t.run(({ db }) => db.patch(f.club.id, { publicSurfacingState: "opted_out" }));
-  assert.deepEqual(await later(), []);
-  await f.t.run(({ db }) => db.patch(f.ellis.id, { publicSurfacingState: "opted_out" }));
+  await f.patch(f.eventId, { scheduleKind: "timed", startAt: f.start });
+  assert.equal((await afterEvent())!.length, 1);
+  await f.patch(f.club.id, { publicSurfacingState: "opted_out" });
+  assert.deepEqual(await afterEvent(), []);
+  await f.patch(f.ellis.id, { publicSurfacingState: "opted_out" });
   assert.equal(await f.profile("ellis"), null);
 });
 
@@ -178,8 +181,7 @@ test("a public recording leads newer completed rows without collapsing repeat ap
   const ids = await f.t.run(async ({ db }) => Promise.all(Array.from({ length: 5 }, (_, i) =>
     db.insert("eventSlots", {
       eventId: f.eventId, position: i + 3, startAt: f.now + i * 60_000, endAt: f.now + (i + 1) * 60_000,
-      displayLabel: "Noa", personProfileId: f.noa.id, roleLabel: "DJ", sourceType: "manual",
-      sourceLabel: "Host", confidence: 1, reviewState: "confirmed", updatedAt: f.now,
+      ...f.source, displayLabel: "Noa", personProfileId: f.noa.id, roleLabel: "DJ", confidence: 1, reviewState: "confirmed",
     }),
   )));
   const history = await f.recent("noa", f.now + 360_000);
@@ -194,13 +196,10 @@ test("history reuses the profile scan without loading every old event or the oth
       const startAt = f.now - (i + 1) * 86_400_000;
       const eventId = await db.insert("events", {
         slug: "older-" + i, title: "Older", sortTitle: "older", communityProfileId: f.club.id,
-        startAt, sourceType: "manual", sourceLabel: "Host", publicationState: "published",
-        eventStatus: "scheduled", updatedAt: f.now,
+        ...f.source, startAt, publicationState: "published", eventStatus: "scheduled",
       });
       older.push(eventId);
-      await db.insert("eventParticipants", {
-        ...f.credit, eventId, personProfileId: f.ellis.id, eventStartAt: startAt, eventSortAt: startAt,
-      });
+      await db.insert("eventParticipants", f.credit(f.ellis, eventId, startAt));
     }
     return older;
   });

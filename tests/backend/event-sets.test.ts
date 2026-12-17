@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { recording } from "../../packages/api-contracts/tests/fixtures/event-sets";
 import { test } from "node:test";
 import type { FunctionArgs } from "convex/server";
 import { api } from "../../convex/_generated/api";
@@ -241,10 +241,6 @@ test("a watch opt-out, closed window or withdrawn output beats even fresh succes
   assert.equal(await f.onAir(), undefined);
 });
 
-const example = JSON.parse(readFileSync(new URL("../../packages/api-contracts/tests/fixtures/event-sets.json", import.meta.url), "utf8"));
-const sample = PublicEventSetSchema.parse(example.detail).set.recordings[0]!;
-const recording = { url: sample.url, timeline: sample.timeline! };
-
 async function recordingFixture() {
   const f = await fixture();
   const args = { ...f.duoCredit(), recording };
@@ -291,12 +287,36 @@ test("separate B2B recording clocks, read-on-open timelines, retry and withdrawa
   assert.deepEqual((await f.detail())?.set.recordings.map(r => r.id), [two.id]);
   assert.equal((await f.timelines()).length, 1);
   const admin = f.as(f.club);
+  await assert.rejects(admin.mutation(api.eventSets.remove, one), /Recording changed/);
   const adminRows = await admin.query(api.eventSets.forLineup, { slug });
   assert.deepEqual(adminRows[0].recordings[0].remove, two);
   await admin.mutation(api.eventSets.remove, two);
   assert.deepEqual((await f.detail())?.set.recordings, []);
   assert.equal((await f.timelines()).length, 0);
   assert.equal((await f.t.run(({ db }) => db.query("communityActionLog").unique()))?.action, "set_recording_removed");
+});
+
+test("manager withdrawal pauses one credit until a manager reopens it", async () => {
+  const { as, club, artist, publish, publishPartner, detail, timelines } = await recordingFixture();
+  const manager = as(club);
+  const link = await publish();
+  const other = await publishPartner();
+  await manager.mutation(api.eventSets.remove, link);
+  const [row] = await manager.query(api.eventSets.forLineup, { slug });
+  const { id, version } = row.paused[0];
+  assert.equal(id, link.id);
+  assert.equal((await timelines()).length, 1);
+  const [view] = await artist.query(api.eventSets.forLineup, { slug });
+  assert.deepEqual(view.editors, []);
+  assert.deepEqual(view.paused, []);
+  await assert.rejects(publish({ expectedVersion: version }), /Recording unavailable/);
+  await assert.rejects(artist.mutation(api.eventSets.allow, { id, version }), /Recording unavailable/);
+  await assert.rejects(manager.mutation(api.eventSets.allow, link), /Recording changed/);
+  await manager.mutation(api.eventSets.allow, { id, version });
+  await assert.rejects(manager.mutation(api.eventSets.remove, link), /Recording changed/);
+  assert.deepEqual((await detail())!.set.recordings.map(r => r.id), [other.id]);
+  await assert.rejects(publish({ expectedVersion: version }), /Recording changed/);
+  assert.equal((await publish({ expectedVersion: version + 1 })).id, id);
 });
 
 test("an owner without a currently verified email can withdraw only their own recording and cannot edit", async () => {

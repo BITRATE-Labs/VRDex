@@ -20,7 +20,7 @@ export const nowPlaying = "https://example.test/public";
 export const hiddenInput = "private_dj_feed";
 export const ref = "event-media/vrcdn/test-output";
 
-export async function fixture() {
+export async function fixture({ bindOutput = true } = {}) {
   const t = convexTest({ schema, modules });
   const now = Date.now();
   const keys = await t.run(async ({ db }) => {
@@ -79,7 +79,7 @@ export async function fixture() {
     await db.patch(programId, { currentSourceId: sourceId, currentOutputId: outputId, activeSessionId: sessionId });
     return { club, noa, ellis, solo, eventId, duoId, soloId, programId, sourceId, outputId, health, sessionId };
   });
-  bindVrcdnTestAccount(keys.club.id, ref);
+  if (bindOutput) bindVrcdnTestAccount(keys.club.id, ref);
   const list = (eventSlug = slug) => t.query(api.eventSets.listPublic, { slug: eventSlug });
   return {
     ...keys, t, now, list,

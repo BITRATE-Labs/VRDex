@@ -288,10 +288,12 @@ visibility and inferred ends. Only confirmed timed slots have set IDs.
 A credited public profile's verified owner can publish one link per set.
 `eventSetRecordings` binds it to that grant and billing. Edits check the slot
 timestamp and recording version. Identical retries return the saved version.
-Only the original active owner or an event manager can withdraw it. Manager
-removals are logged. Withdrawal clears the URL and optional `eventSetTimelines`
-row and advances the version. Moving a set keeps its recordings. Rebilling
-or deleting it removes them atomically. New owners never inherit links.
+The original active owner can withdraw and relink. If a manager removes
+another artist's recording, only a manager can allow that credit to link again.
+Both manager actions are logged. Withdrawal deletes the URL and tracklist.
+Allowing a new link never restores them. Each action advances the version.
+Moving the set preserves links and pauses. Rebilling or deleting it clears both.
+New owners never inherit recordings.
 
 With `includeRecentSets`, `profiles.getPublicBySlug` checks eight started events
 for completed, confirmed sets with public club routes. Missing ends use the runtime

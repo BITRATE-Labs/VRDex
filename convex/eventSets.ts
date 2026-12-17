@@ -9,7 +9,7 @@ import { identityEmailVerified } from "./_identity";
 import { getBrowserAdminMode } from "./adminMode";
 import { canUpdateEvent } from "./events";
 import { setBilling } from "./_eventSetBilling";
-import { artistOwner, findEventSets, observedPublicSet, projectEventSets, readTimeline, visibleRecordings } from "./_eventSets";
+import { artistOwner, findEventSets, observedPublicSet, projectEventSets, readRecordings, readTimeline } from "./_eventSets";
 
 export const listPublic = query({
   args: { slug: v.string() },
@@ -17,8 +17,8 @@ export const listPublic = query({
     const source = await findEventSets(db, slug);
     if (!source) return null;
     const { event, header, rows } = source;
-    const [visible, onAir] = await Promise.all([
-      visibleRecordings(db, event._id, rows),
+    const [{ visible }, onAir] = await Promise.all([
+      readRecordings(db, event._id, rows),
       observedPublicSet(db, event, rows, Date.now()),
     ]);
     const sets = rows.map(({ summary }) => ({
@@ -35,7 +35,7 @@ export const getPublic = query({
     const source = await findEventSets(db, slug);
     const row = source?.rows.find(item => item.slot._id === setId);
     if (!source || !row) return null;
-    const visible = await visibleRecordings(db, source.event._id, [row], row.slot._id);
+    const { visible } = await readRecordings(db, source.event._id, [row], row.slot._id);
     const recordings = await Promise.all(visible.map(async ({ summary, link }) => {
       const timeline = await readTimeline(db, link);
       return { ...summary, ...(timeline ? { timeline } : {}) };
@@ -71,7 +71,7 @@ export const forLineup = query({
       .withIndex("by_event_slot_artist", q => q.eq("eventId", event._id)).first())) return [];
     const source = await projectEventSets(db, event);
     if (!source) return [];
-    const visible = await visibleRecordings(db, event._id, source.rows);
+    const { visible, links } = await readRecordings(db, event._id, source.rows);
     const owned = new Set<Id<"profiles">>();
     if (actor) {
       const grants = await db.query("profileOwners")
@@ -82,27 +82,30 @@ export const forLineup = query({
         if (credits.has(id) && (await artistOwner(db, id))?._id === grant._id) owned.add(id);
       }
     }
-    const manage = actor && visible.length > 0 && await canUpdateEvent(
+    const manage = actor && links.some(l => l.url || l.paused) && await canUpdateEvent(
       db, event, actor.subject, actor.userId, Boolean(await getBrowserAdminMode(ctx, actor.userId)),
     );
-    const result = await Promise.all(source.rows.map(async ({ slot, summary }) => {
+    return source.rows.flatMap(({ slot, summary }) => {
       const recordings = visible.filter(item => item.link.slotId === slot._id).map(({ summary: link, link: record }) => ({
         ...link, label: summary.artists.find(p => p.profile?.id === record.artistId)!.label,
-        ...(manage || owned.has(record.artistId) ? { remove: { id: record._id, version: record.version } } : {}),
+        ...(manage || owned.has(record.artistId) ? {
+          remove: { id: record._id, version: record.version }, block: !owned.has(record.artistId),
+        } : {}),
       }));
-      const editors = (await Promise.all(summary.artists.map(async person => {
-        const id = person.profile?.id;
-        if (!verified || !id || !owned.has(id)) return null;
-        const entry = await artistLink(db, slot, id);
-        return {
-          artistId: id, label: person.label, expectedVersion: entry?.version ?? 0,
-          expectedSlotUpdatedAt: slot.updatedAt,
-        };
-      }))).filter(editor => editor !== null);
-      if (!recordings.length && !editors.length) return null;
-      return { eventId: event._id, setId: slot._id, recordings, editors };
-    }));
-    return result.filter(row => row !== null);
+      const editors = [], paused = [];
+      for (const { profile, label } of summary.artists) {
+        const artistId = profile?.id;
+        if (!artistId || !(manage || owned.has(artistId))) continue;
+        const entry = links.find(l => l.slotId === slot._id && l.artistId === artistId);
+        if (entry?.paused) {
+          if (manage) paused.push({ artistId, label, id: entry._id, version: entry.version });
+        } else if (verified && owned.has(artistId)) {
+          editors.push({ artistId, label, expectedVersion: entry?.version ?? 0, expectedSlotUpdatedAt: slot.updatedAt });
+        }
+      }
+      return recordings.length || editors.length || paused.length
+        ? [{ eventId: event._id, setId: slot._id, recordings, editors, paused }] : [];
+    });
   },
 });
 
@@ -145,6 +148,7 @@ export const publish = mutation({
     if (!parsed.success) throw Error("Invalid recording.");
     const url = listeningPage(parsed.data.url)!;
     const previous = await artistLink(db, row.slot, args.artistId);
+    if (previous?.paused) throw Error("Recording unavailable.");
     const billing = setBilling(row.slot);
     const version = previous?.version ?? 0;
     if (previous && previous.ownershipId === owner._id && previous.url === url && previous.billing === billing &&
@@ -167,7 +171,7 @@ export const publish = mutation({
   },
 });
 
-export const remove = mutation({
+const recordingAction = (action: "remove" | "allow") => mutation({
   args: { id: v.id("eventSetRecordings"), version: v.number() },
   handler: async (ctx, { id, version }) => {
     const { db } = ctx;
@@ -177,21 +181,27 @@ export const remove = mutation({
     const owner = await db.get(link.ownershipId);
     const event = await db.get(link.eventId);
     const activation = await getBrowserAdminMode(ctx, actor.userId);
-    const self = owner?.state === "active" && owner.userId === actor.userId && owner.profileId === link.artistId;
+    const allow = action === "allow";
+    const self = !allow && owner?.state === "active" && owner.userId === actor.userId && owner.profileId === link.artistId;
     if (!self && !(event && await canUpdateEvent(db, event, actor.subject, actor.userId, Boolean(activation)))) {
       throw Error("Recording unavailable.");
     }
-    if (!link.url) return;
-    if (version !== link.version) throw Error("Recording changed.");
+    if (!allow && !link.url && (self || link.paused)) return;
+    if (version !== link.version || (allow ? !link.paused : !link.url)) throw Error("Recording changed.");
     if (link.timelineId) await db.delete(link.timelineId);
-    // Retain only the version guard so a delayed save cannot resurrect a withdrawn link.
-    await db.patch(id, { url: undefined, timelineId: undefined, entryCount: 0, version: version + 1 });
+    await db.patch(id, {
+      url: undefined, timelineId: undefined, entryCount: 0, version: version + 1,
+      paused: !self && !allow ? true : undefined,
+    });
     if (!self && event?.communityProfileId) {
       await db.insert("communityActionLog", {
         communityProfileId: event.communityProfileId, actorSubject: actor.subject,
-        action: "set_recording_removed", createdAt: Date.now(),
+        action: allow ? "set_recording_allowed" : "set_recording_removed", createdAt: Date.now(),
         details: { targetId: id, eventId: event._id, adminModeActivationId: activation?._id ?? null },
       });
     }
   },
 });
+
+export const remove = recordingAction("remove");
+export const allow = recordingAction("allow");
