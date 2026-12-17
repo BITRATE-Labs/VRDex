@@ -23,7 +23,7 @@ export const buttonVariants = cva(
         inversePrimary: "bg-white !text-media hover:bg-white/90 forced-colors:not-focus-visible:[outline:1px_solid_ButtonText]",
       },
       size: {
-        sm: "min-h-(--bl-control-sm) px-[min(var(--bl-field-padding-x),4vw)] py-1.5 pointer-coarse:min-h-[max(var(--bl-control-sm),var(--bl-target-touch))] pointer-coarse:min-w-(--bl-target-touch)",
+        sm: "min-h-(--bl-control-sm) px-[min(var(--bl-field-padding-x),4vw)] py-1.5 any-pointer-coarse:min-h-[max(var(--bl-control-sm),var(--bl-target-touch))] any-pointer-coarse:min-w-(--bl-target-touch)",
         md: "min-h-(--bl-control-lg) px-[min(var(--bl-control-padding-x),5vw)] py-2",
         lg: "min-h-(--bl-control-xl) px-[min(1.25rem,6.25vw)] py-2.5",
       },

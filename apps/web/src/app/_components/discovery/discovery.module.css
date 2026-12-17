@@ -38,7 +38,7 @@
   outline: var(--focus-ring-width) solid var(--accent-strong);
   outline-offset: var(--focus-ring-offset);
 }
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .browse { min-height: var(--bl-target-touch); }
 }
 .browse:hover {

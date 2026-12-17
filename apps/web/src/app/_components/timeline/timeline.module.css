@@ -714,7 +714,7 @@
     }
   }
 }
-@media (max-width: 600px), (pointer: coarse) {
+@media (max-width: 600px), (any-pointer: coarse) {
   .toolbar button {
     min-width: var(--bl-target-touch);
   }
