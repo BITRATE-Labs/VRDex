@@ -5,6 +5,9 @@ import { gotoComponentStory } from "./storybook-components";
 test("compact schedule actions keep their shared weight and touch target @storybook-visual", async ({ page, isMobile }) => {
   await gotoComponentStory(page, "design-system-primitives--event-schedule-primitive");
   const action = page.getByRole("button", { name: "Open full schedule" });
+  const rem = await page.locator("html").evaluate((root) => parseFloat(getComputedStyle(root).fontSize));
+  const actions = page.locator(".gap-3").filter({ has: action });
+  await expect(actions).toHaveCSS("column-gap", `${0.75 * rem}px`);
   await expect(action).toHaveCSS("font-weight", "600");
   await page.addStyleTag({ content: ":root { --bl-control-weight: 700; }" });
   await expect(action).toHaveCSS("font-weight", "700");

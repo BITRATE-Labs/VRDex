@@ -75,6 +75,28 @@ test("several live events stay in one compact scrolling row @fixture", async ({ 
   await expect(page.locator("video,iframe")).toHaveCount(0);
 });
 
+test("Live now keeps the complete entry and Play in view at 320px with doubled text @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/playwright/home-live-now");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const row = page.getByRole("region", { name: "Live now", exact: true });
+  const title = row.getByRole("link", { name: "Harbor Sessions", exact: true });
+  const play = row.getByRole("button", { name: "Play Harbor Sessions", exact: true });
+  await expect(title).toHaveCSS("font-size", "28px");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(await title.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+  expect(await row.getByRole("article").evaluate((card) => card.parentElement!.scrollWidth - card.parentElement!.clientWidth)).toBe(0);
+  const target = await play.boundingBox();
+  expect(target!.width).toBeGreaterThanOrEqual(44);
+  expect(target!.height).toBeGreaterThanOrEqual(44);
+
+  await page.getByLabel("Fixture state").selectOption("removed");
+  await play.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-live-lookups", "1");
+  await expect(play).toBeEnabled();
+  await expect(page.locator("video,iframe")).toHaveCount(0);
+});
+
 test("a slow earlier lookup cannot replace the later Play selection @fixture", async ({ page }) => {
   let requests = 0;
   await page.route("http://127.0.0.1:6799/**", route => { requests++; return route.fulfill({ path: path.resolve("e2e/fixtures/persistent-synthetic.mpegts"), contentType: "video/mp2t", headers: { "access-control-allow-origin": "*" } }); });
