@@ -342,6 +342,7 @@ export function buildSyntheticLiveControlFfmpegArgs({
 export class ProgramController {
   constructor(commandClient, options = {}) {
     this.commandClient = commandClient;
+    this.signal = options.signal;
     this.commandLog = options.commandLog ?? [];
     this.preset = { ...DEFAULT_LIVE_CONTROL_PRESET, ...(options.preset ?? {}) };
     this.startedAt = options.startedAt ?? performance.now();
@@ -368,6 +369,7 @@ export class ProgramController {
   async sendFilterCommand({ target, command, value, kind }) {
     const message = `${target} ${command} ${value}`;
     const response = await this.sendZmq(message);
+    this.signal?.throwIfAborted();
     const event = {
       elapsedSeconds: this.elapsedSeconds(),
       kind,
@@ -385,6 +387,7 @@ export class ProgramController {
     let lastError;
 
     for (let attempt = 1; attempt <= retries; attempt += 1) {
+      this.signal?.throwIfAborted();
       try {
         const response = await this.commandClient.send(message);
         const status = Number(response.split(/\s+/)[0]);
@@ -395,6 +398,7 @@ export class ProgramController {
 
         throw new Error(`FFmpeg ZMQ command failed: ${message} -> ${response}`);
       } catch (error) {
+        this.signal?.throwIfAborted();
         lastError = error;
         await sleep(150);
       }
