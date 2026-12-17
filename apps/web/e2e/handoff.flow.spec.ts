@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
+import { contrastRatio } from "./helpers/contrast";
 import { prepareVisualPage } from "./public-routes";
 
 test.beforeEach(async ({ page }) => {
@@ -70,6 +71,11 @@ for (const state of [
 test("handoff shows the accepted state and owner destination @flow @fixture", async ({ page }) => {
   await page.goto("/handoff/playwright-accepted");
   await expect(page.getByRole("heading", { name: "Invitation already accepted" })).toBeVisible();
+  const status = page.getByText("Handoff complete", { exact: true });
+  await expect(status).toBeVisible();
+  const color = await status.evaluate((element) => getComputedStyle(element).color);
+  const backdrop = await page.getByRole("main").evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(contrastRatio(color, backdrop)).toBeGreaterThanOrEqual(4.5);
   await expect(page.getByRole("link", { name: "Open account" })).toHaveAttribute(
     "href",
     "/account/privacy?profileId=playwright-profile",

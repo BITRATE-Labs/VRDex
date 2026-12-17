@@ -32,13 +32,18 @@ and control scales. The shared package also supplies the search result
 
 Use `Button` or `buttonVariants` for actions and the field primitives for forms.
 Default buttons and single-line fields share the 2.75rem minimum. Dense
-buttons use 2.25rem and keep a 44px minimum on coarse pointers. Enlarged
-labels can wrap. The header and schedule keep their more compact desktop
-layout, and event bars reserve fixed space for their inline shortcuts.
+buttons use 2.25rem. On touchscreens, including those with a trackpad, they
+keep a 44px minimum. Labels can wrap. The header and schedule keep their
+compact desktop layout. Event bars reserve space for inline shortcuts.
 
 Map shared palette roles in the theme layer. VRDex uses `muted` for secondary
 text and `accent` for actions. Use `border-field-border` for input edges and
-`border-border` for dividers. Invitations keep the shared light palette even in dark mode.
+`border-border` for dividers. Invitations keep the shared light palette even
+in dark mode. The `success` and `danger` roles work as small text on the
+light page and card backgrounds. For informational text on the page, use
+`info-strong`. Notices pair their own foreground and fill. Check those pairs
+and the invitation completion label when updating the palette.
+
 The `control-focus` class supplies the keyboard outline, including forced
 colors. Keep the outline inset when the parent clips overflow.
 
