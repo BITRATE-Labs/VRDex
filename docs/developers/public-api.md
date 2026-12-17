@@ -119,7 +119,7 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/people/:slug/events` | Read public upcoming events for a person profile. |
 | `GET /api/v0/communities/:slug` | Read a public community profile. |
 | `GET /api/v0/communities/:slug/events` | Read public upcoming hosted events for a community profile. |
-| `GET /api/v0/events/:slug` | Read a public event. |
+| `GET /api/v0/events/:slug` | Read an event and its [playback links](#dj-sets-and-recordings). |
 | `GET /api/v0/events/:slug/sets` | List confirmed timed sets, linked performers, published recordings and the observed public program. |
 | `GET /api/v0/events/:slug/sets/:setId` | Read one confirmed timed set and its published tracklists. |
 | `GET /api/v0/events/upcoming` | List upcoming public events from discovery data. |
@@ -233,12 +233,10 @@ preserve fields and relations that are omitted from the PATCH body. Set an
 optional scalar or `worldSlug` to `null` to clear it. Supply an empty array to clear
 `mediaLinks`; schedule and lineup replacements supply `slotLinks` and
 `participantLinks` together, using two empty arrays to clear both. With legacy
-`slotLinks`, a solo artist’s unique booking retains its set ID and recording when
-you update its time or selected stream. For repeated bookings the start time
-distinguishes rows. Use keyed `lineup` edits to move ambiguous recorded sets.
-Pass each existing row's public `lineup[].key` as its `clientKey`, even when
-the same performer is booked twice. Reusing a stored editor key and the public
-ID for the same row in one update is rejected.
+`slotLinks`, a solo artist's single booking keeps its ID and recording across
+time or stream changes. Start times distinguish repeat bookings. To move those
+sets, pass each public `lineup[].key` as `clientKey` in a `lineup` edit.
+Don't send both the editor key and public ID for one row.
 
 Developer list routes require `developer:read` plus user authority. Developer
 creation and revocation routes require `developer:write` plus user authority.
@@ -369,21 +367,24 @@ Current token validation behavior:
 
 ## DJ sets and recordings
 
-Both set routes are read-only and return `Cache-Control: no-store`.
+`GET /api/v0/events/:slug` and `vrdex_get_event` can now return separate
+`vrcdn` entries in `mediaLinks` for PC (`rtspt://`) and Quest (HTTPS transport
+stream). Follow `presentation` for both `mediaLinks` and `onAir.playbackLinks`.
+For `copy`, copy the exact URL for a player. Only `open` links go to a browser.
 
-- For `GET /api/v0/events/:slug/sets`, keep `eventId` with `sets[].id`. This ID
-  matches the event's timed `lineup[].key` through a move. Recheck artist IDs
-  after edits. No confirmed timed rows gives an empty list.
-- Link to `/<communitySlug>/events/<slug>#set-<setId>` when a public path exists.
-  Keep shared `artists` in order under one time range. Display each label.
-  Only link a supplied `profile`. For an optional picture, check the ID and
-  visibility returned by `GET /api/v0/people/:slug` against that profile.
-- Match `onAir.setId` to this response. A pending switch or timetable cannot
-  identify live output. Respect each `playbackLinks` presentation. Use only
-  supplied targets, RTSPT for PC, HTTPS transport stream for Quest and HTTPS
-  for browsers. Clear the live status and links at `expiresAt` in Unix ms,
-  on missing evidence or a failed read (including 503). Both samples must
-  be under 15 seconds old. Respect rate limits.
+Both set routes are read-only with `Cache-Control: no-store`.
+
+- `GET /api/v0/events/:slug/sets` lists confirmed timed sets or `sets: []`. Keep
+  `eventId` and `sets[].id` together. Set IDs match `lineup[].key` across
+  moves. Recheck artist IDs after edits.
+- Link to `/<communitySlug>/events/<slug>#set-<setId>` if public. Show shared
+  `artists` in order under one time range. Link a label only with a `profile`.
+  Before using a picture, check its profile ID and visibility via
+  `GET /api/v0/people/:slug`.
+- Match `onAir.setId` to this list. A schedule or pending switch cannot prove
+  live output. Both samples must be under 15 seconds old. Clear status and
+  links at `expiresAt` (Unix ms), on missing evidence or a failed read
+  (including 503). Respect rate limits.
 - `GET /api/v0/events/:slug/sets/:setId` adds the optional `timeline` to each
   recording's `artistId`, URL and `entryCount`. Missing, private or removed
   sets return 404. Credited owners review links on the event page. VRDex
