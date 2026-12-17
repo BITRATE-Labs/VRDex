@@ -102,31 +102,28 @@ test("Discovery keeps a filtered keyboard result when a reload replaces history 
   await expect(artist).toBeInViewport();
 });
 
-test("Discovery lets a visitor clear the favorites filter on an empty schedule @flow @fixture", async ({ page, isMobile }) => {
-  await page.addInitScript(({ key, newValue }) => localStorage.setItem(key, newValue), preferences([club]));
-  await page.goto("/discovery?fixture=empty-schedule&favorites=1&source=test#discovery-events");
-  await waitForPublicSearchHydration(page);
-  const { clear, filter, heading, add } = discovery(page);
-  const empty = page.getByText("No events", { exact: true });
-  await expect(empty).toBeVisible();
-  await expect(filter).toHaveCount(0);
-  await expect(add).toBeVisible();
-  if (isMobile) await clear.tap();
-  else await clear.press("Enter");
-  await expect(page).toHaveURL(/\/discovery\?fixture=empty-schedule&source=test#discovery-events$/);
-  await expect(heading).toBeFocused();
-  await expect(clear).toHaveCount(0);
-  await expect(empty).toBeVisible();
-});
-
-test("Discovery lets an anonymous visitor clear a shared filter with no local favorites @flow @fixture", async ({ page, isMobile }) => {
-  await page.goto("/discovery?favorites=1&source=test");
-  const { clear, filter, heading, event } = discovery(page);
-  await expect(clear).toBeVisible();
-  if (isMobile) await clear.tap();
-  else await clear.click();
-  await expect(page).toHaveURL(/\/discovery\?source=test$/);
-  await expect(heading).toBeFocused();
-  await expect(filter).toHaveCount(0);
-  await expect(event).toBeVisible();
-});
+for (const fixture of ["empty-schedule", "no-credits", ""]) {
+  test(`Discovery clears a shared filter with ${fixture || "no local favorites"} @flow @fixture`, async ({ page, isMobile }) => {
+    await page.clock.setFixedTime(now);
+    if (fixture) await page.addInitScript(({ key, newValue }) => localStorage.setItem(key, newValue), preferences([club]));
+    const path = fixture ? "/discovery?fixture=" + fixture + "&" : "/discovery?";
+    const suffix = fixture ? "source=test#discovery-events" : "source=test";
+    await page.goto(path + "favorites=1&" + suffix);
+    await waitForPublicSearchHydration(page);
+    const { clear, filter, heading, add, event } = discovery(page);
+    const result = fixture === "empty-schedule" ? page.getByText("No events", { exact: true }) : event;
+    await expect(result).toBeVisible({ visible: !!fixture });
+    if (fixture) await expect(filter).toHaveCount(0);
+    await expect(add).toBeVisible();
+    await expect(clear).toBeVisible();
+    await page.evaluate(() => history.replaceState({ ...history.state, vrdexDiscoveryResultScroll: 10 }, ""));
+    if (isMobile) await clear.tap();
+    else await clear.press("Enter");
+    await expect(page).toHaveURL(path + suffix);
+    await expect(heading).toBeFocused();
+    await expect(filter).toHaveCount(0);
+    await expect(clear).toHaveCount(0);
+    await expect(result).toBeVisible();
+    expect(await page.evaluate(() => history.state.vrdexDiscoveryResultScroll)).toBe(10);
+  });
+}

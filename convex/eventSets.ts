@@ -66,20 +66,19 @@ export const forLineup = query({
     const actor = await activeBrowserSessionSubjectOrNull(ctx);
     const event = await getEventBySlug(db, slug);
     if (!event) return [];
-    const verified = actor?.user.email !== undefined && await identityEmailVerified(ctx);
+    const grants = actor ? await db.query("profileOwners")
+      .withIndex("by_userId_state", q => q.eq("userId", actor.userId).eq("state", "active")).collect() : [];
+    const verified = grants.length > 0 && actor?.user.email !== undefined && await identityEmailVerified(ctx);
     if (!verified && !(await db.query("eventSetRecordings")
       .withIndex("by_event_slot_artist", q => q.eq("eventId", event._id)).first())) return [];
     const source = await projectEventSets(db, event);
     if (!source) return [];
     const { visible, links } = await readRecordings(db, event._id, source.rows);
     const owned = new Set<Id<"profiles">>();
-    if (actor) {
-      const grants = await db.query("profileOwners")
-        .withIndex("by_userId_state", q => q.eq("userId", actor.userId).eq("state", "active")).collect();
+    if (grants.length) {
       const credits = new Set(source.rows.flatMap(row => row.summary.artists.map(a => a.profile?.id)));
-      for (const grant of grants) {
-        const id = grant.profileId;
-        if (credits.has(id) && (await artistOwner(db, id))?._id === grant._id) owned.add(id);
+      for (const { profileId, _id } of grants) {
+        if (credits.has(profileId) && (await artistOwner(db, profileId))?._id === _id) owned.add(profileId);
       }
     }
     const manage = actor && links.some(l => l.url || l.paused) && await canUpdateEvent(

@@ -8,14 +8,19 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
     fetchHomeActiveWorlds(),
     fetchDiscovery(),
   ]);
-  const emptySchedule = process.env.NODE_ENV !== "production" && process.env.VRDEX_ENABLE_PLAYWRIGHT_FIXTURES === "true"
-    && (await searchParams).fixture === "empty-schedule";
+  const fixture = process.env.NODE_ENV !== "production" && process.env.VRDEX_ENABLE_PLAYWRIGHT_FIXTURES === "true"
+    ? (await searchParams).fixture : null;
+  const empty = fixture === "empty-schedule";
+  const { data } = discovery;
+  const schedule = fixture === "no-credits"
+    ? data.eventSchedule.map(row => ({ ...row, discoveryProfileIds: undefined }))
+    : data.eventSchedule;
 
   return (
     <DiscoveryLandingPage
       activeWorldStatus={activeWorlds.kind}
-      activeWorlds={emptySchedule ? [] : activeWorlds.worlds}
-      data={emptySchedule ? { ...discovery.data, featured: [], eventSchedule: [], upcomingEvents: [] } : discovery.data}
+      activeWorlds={empty ? [] : activeWorlds.worlds}
+      data={empty ? { ...data, featured: [], eventSchedule: [], upcomingEvents: [] } : { ...data, eventSchedule: schedule }}
       now={discovery.now}
       status={discovery.kind}
     />

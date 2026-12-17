@@ -50,7 +50,7 @@ With `includeDiscoveryCredits`, `events.listPublicUpcoming` reuses its roster
 cache for the first 12 events. API and MCP defaults stay unchanged. The browser
 matches up to 500 local favorites against each host and all public performers,
 including shared and untimed credits outside the preview. Only `?favorites=1`
-enters the URL. Incomplete credit data leaves the list unfiltered.
+enters the URL. With incomplete credits, all events stay visible and a visitor can clear the filter.
 
 ## Home recommendation reads
 

@@ -19,12 +19,10 @@ export function DiscoveryEventsHeading({ title, addEvent, filter }: HeadingProps
       <SectionTitle id="discovery-events" tabIndex={-1} className={cn(styles.sectionTitle, "wrap-anywhere")}>
         {title}
       </SectionTitle>
-      {filter ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-          {filter}
-          {addEvent}
-        </div>
-      ) : addEvent}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+        {filter ?? <ClearDiscoveryFilter />}
+        {addEvent}
+      </div>
     </div>
   );
 }
@@ -33,22 +31,16 @@ function changeFilter(enabled: boolean, keepToggle = false) {
   const url = new URL(window.location.href);
   if (enabled) url.searchParams.set("favorites", "1");
   else url.searchParams.delete("favorites");
-  // Back restores the filter with the selected result. No favorite IDs leave the browser.
-  if (!enabled) {
-    document.getElementById(keepToggle ? "discovery-favorites" : "discovery-events")?.focus();
-  }
-  window.history.replaceState(null, "", url);
+  if (!enabled) document.getElementById(keepToggle ? "discovery-favorites" : "discovery-events")?.focus();
+  // Keep return positions. Passing Next's router keys back skips search-param updates.
+  const entries = Object.entries(history.state ?? {}).filter(([key]) => key.startsWith("vrdex"));
+  history.replaceState(Object.fromEntries(entries), "", url);
 }
 
 export function ClearDiscoveryFilter({ keepToggle = false }: { keepToggle?: boolean }) {
   const requested = useSearchParams()?.get("favorites") === "1";
   return requested ? (
-    <Button
-      className="min-h-11"
-      size="sm"
-      type="button"
-      onClick={() => changeFilter(false, keepToggle)}
-    >
+    <Button className="min-h-11" size="sm" type="button" onClick={() => changeFilter(false, keepToggle)}>
       Clear filter
     </Button>
   ) : null;
