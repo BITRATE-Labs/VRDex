@@ -114,6 +114,30 @@ export class ZmqCommandClient {
   }
 }
 
+export function recordFfmpegProgress(state, chunk) {
+  state.progressBuffer += chunk;
+  const lines = state.progressBuffer.split(/\r?\n/);
+  state.progressBuffer = lines.pop() ?? "";
+
+  for (const line of lines) {
+    const match = line.match(/^out_time_ms=(\d+)$/);
+
+    if (match) {
+      const outputMs = Number(match[1]) / 1000;
+
+      if (outputMs > state.progressMs) {
+        const wallElapsedMs = performance.now() - state.startedAt;
+        state.progressMs = outputMs;
+        state.progressSamples.push({
+          wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
+          outputMs: Number(outputMs.toFixed(3)),
+          delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
+        });
+      }
+    }
+  }
+}
+
 export class FFmpegProcess {
   constructor(args, options = {}) {
     this.args = args;
@@ -141,27 +165,7 @@ export class FFmpegProcess {
   }
 
   readProgress(chunk) {
-    this.progressBuffer += chunk;
-    const lines = this.progressBuffer.split(/\r?\n/);
-    this.progressBuffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const match = line.match(/^out_time_ms=(\d+)$/);
-
-      if (match) {
-        const outputMs = Number(match[1]) / 1000;
-
-        if (outputMs > this.progressMs) {
-          const wallElapsedMs = performance.now() - this.startedAt;
-          this.progressMs = outputMs;
-          this.progressSamples.push({
-            wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
-            outputMs: Number(outputMs.toFixed(3)),
-            delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
-          });
-        }
-      }
-    }
+    recordFfmpegProgress(this, chunk);
   }
 
   logs() {

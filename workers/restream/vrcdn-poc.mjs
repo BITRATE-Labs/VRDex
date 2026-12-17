@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 
-import { ProgramController, ZmqCommandClient } from "./live-control.mjs";
+import { ProgramController, recordFfmpegProgress, ZmqCommandClient } from "./live-control.mjs";
 
 import { VIDEO_PROFILES as QUALITY_PROFILES } from './broadcast-profiles.mjs';
 const POC_MODES = new Set(["source-pusher", "output-restream", "single-output-smoke"]);
@@ -497,34 +497,10 @@ class SafeFfmpegProcess {
       });
     });
 
-    this.child.stdout.on("data", (chunk) => this.readProgress(chunk));
+    this.child.stdout.on("data", (chunk) => recordFfmpegProgress(this, chunk));
     this.child.stderr.on("data", (chunk) => {
       this.stderr += sanitizeLog(String(chunk), this.redactValues);
     });
-  }
-
-  readProgress(chunk) {
-    this.progressBuffer += chunk;
-    const lines = this.progressBuffer.split(/\r?\n/);
-    this.progressBuffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const match = line.match(/^out_time_ms=(\d+)$/);
-
-      if (match) {
-        const outputMs = Number(match[1]) / 1000;
-
-        if (outputMs > this.progressMs) {
-          const wallElapsedMs = performance.now() - this.startedAt;
-          this.progressMs = outputMs;
-          this.progressSamples.push({
-            wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
-            outputMs: Number(outputMs.toFixed(3)),
-            delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
-          });
-        }
-      }
-    }
   }
 
   getProgressMs() {
