@@ -2,7 +2,6 @@ import {
   DeveloperTokenCreateRequestSchema,
   DeveloperTokenCreateResponseSchema,
   DeveloperTokensResponseSchema,
-  parseDeveloperCredentialListQueryParams,
 } from "@vrdex/api-contracts";
 import { internal } from "@convex-generated-api";
 import type { Id } from "../../../../../../../../convex/_generated/dataModel";
@@ -10,7 +9,7 @@ import type { Id } from "../../../../../../../../convex/_generated/dataModel";
 import { apiJson, rejectBearerTokenQuery } from "@/lib/server/api-v0";
 import {
   canCreatePersonalApiToken,
-  evaluateDeveloperReadRequest,
+  evaluateDeveloperListRequest,
   evaluateDeveloperWriteRequest,
 } from "@/lib/server/api-developer-read";
 import {
@@ -23,24 +22,13 @@ import { convexAdminHttpClient } from "@/lib/server/convex-http";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const rejected = rejectBearerTokenQuery(request);
-  if (rejected !== null) {
-    return rejected;
-  }
+  const list = await evaluateDeveloperListRequest(request);
+  if (!list.ok) return list.response;
 
-  const evaluation = await evaluateDeveloperReadRequest(request);
-  if (!evaluation.ok) {
-    return evaluation.response;
-  }
-
-  const url = new URL(request.url);
-  const { includeRevoked, limit } = parseDeveloperCredentialListQueryParams(url.searchParams);
-  const tokens = await convexAdminHttpClient().query(internal.apiTokens.listDeveloperTokensForApiOwner, {
-    ownerUserId: evaluation.ownerUserId as Id<"users">,
-    includeRevoked,
-    limit,
-  });
-
+  const tokens = await convexAdminHttpClient().query(
+    internal.apiTokens.listDeveloperTokensForApiOwner,
+    list.args,
+  );
   return apiJson(DeveloperTokensResponseSchema, { tokens });
 }
 

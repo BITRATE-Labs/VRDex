@@ -1,20 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { convexTest } from "convex-test";
-
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
+import { createProfileTest } from "./_profileTest";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
 import { activeOwner } from "./_communityRecords";
 
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/profiles.ts": () => import("../../convex/profiles"),
-};
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const NOW = Date.parse("2026-08-11T12:00:00.000Z");
 const KEY_HASH = "c".repeat(64);
 const FINGERPRINT = "d".repeat(64);
@@ -41,7 +34,7 @@ function errorCode(error: unknown) {
     : null;
 }
 
-async function seedUser(t: ReturnType<typeof convexTest>, suffix: string) {
+async function seedUser(t: ReturnType<typeof createProfileTest>, suffix: string) {
   return t.run(async (ctx) =>
     ctx.db.insert("users", {
       clerkUserId: newClerkUserId(),
@@ -53,7 +46,7 @@ async function seedUser(t: ReturnType<typeof convexTest>, suffix: string) {
 }
 
 async function seedProfile(
-  t: ReturnType<typeof convexTest>,
+  t: ReturnType<typeof createProfileTest>,
   suffix: string,
   claimState: "unclaimed" | "claimed_verified",
 ) {
@@ -80,7 +73,7 @@ async function seedProfile(
 
 describe("profile write authority", () => {
   it("lets an API credential correct an unclaimed profile it does not own", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "unclaimed");
     const profileId = await seedProfile(t, "unclaimed", "unclaimed");
 
@@ -104,7 +97,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses a community correction from a credential without profile:contribute", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "no-contribute");
     await seedProfile(t, "no-contribute", "unclaimed");
 
@@ -126,7 +119,7 @@ describe("profile write authority", () => {
   });
 
   it("answers not-found before naming the missing scope on a hidden profile", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "hidden-leak");
     const profileId = await seedProfile(t, "hidden-leak", "unclaimed");
 
@@ -152,7 +145,7 @@ describe("profile write authority", () => {
   });
 
   it("answers a structured not-found the route can still read in production", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "missing");
 
     // The code, not the sentence. Convex redacts plain error messages on a
@@ -188,7 +181,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses a second contributor whose links were written against an older revision", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const firstUserId = await seedUser(t, "race-first");
     const secondUserId = await seedUser(t, "race-second");
     const profileId = await seedProfile(t, "race", "unclaimed");
@@ -243,7 +236,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses an owner's stale replacement, because owning is not writing alone", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "self-race");
     const profileId = await seedProfile(t, "self-race", "claimed_verified");
 
@@ -282,7 +275,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses any update that pins no revision at all", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "unpinned");
     const profileId = await seedProfile(t, "unpinned", "unclaimed");
 
@@ -305,7 +298,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses an API credential on a profile somebody else claimed", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "claimed");
     await seedProfile(t, "claimed", "claimed_verified");
 
@@ -324,7 +317,7 @@ describe("profile write authority", () => {
   });
 
   it("replays a hosted MCP profile update instead of applying it twice", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "replay");
     const profileId = await seedProfile(t, "replay", "unclaimed");
     const args = {
@@ -352,7 +345,7 @@ describe("profile write authority", () => {
   });
 
   it("reports a profile with no public surface as written but unviewable", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "hidden");
     const profileId = await seedProfile(t, "hidden", "unclaimed");
 
@@ -377,7 +370,7 @@ describe("profile write authority", () => {
   });
 
   it("reports an ordinary update as publicly viewable, so a 404 stays a warning", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "visible");
     await seedProfile(t, "visible", "unclaimed");
 
@@ -397,7 +390,7 @@ describe("profile write authority", () => {
   });
 
   it("replays an API submission carrying the same idempotency key", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "api-replay");
     const args = {
       actorKind: "personal_api_token" as const,
@@ -433,7 +426,7 @@ describe("profile write authority", () => {
   });
 
   it("refuses an idempotency key reused for a different submission", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "api-reuse");
     const base = {
       actorKind: "personal_api_token" as const,
@@ -460,7 +453,7 @@ describe("profile write authority", () => {
   });
 
   it("replays a receipt through the profile's current slug after a rename", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "renamed");
     const profileId = await seedProfile(t, "renamed", "unclaimed");
     const args = {
@@ -488,7 +481,7 @@ describe("profile write authority", () => {
   });
 
   it("keeps a renamed but no-longer-public profile's new slug out of a replay", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "gone-private");
     const profileId = await seedProfile(t, "gone-private", "unclaimed");
     const args = {
@@ -518,7 +511,7 @@ describe("profile write authority", () => {
   });
 
   it("replays the current slug of a renamed private profile to its own owner", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "owner-rename");
     const profileId = await seedProfile(t, "owner-rename", "claimed_verified");
 
@@ -557,7 +550,7 @@ describe("profile write authority", () => {
   });
 
   it("keeps one user's two OAuth apps in separate receipt namespaces", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "two-apps");
     const base = {
       actorKind: "user_delegated_oauth" as const,
@@ -583,7 +576,7 @@ describe("profile write authority", () => {
   });
 
   it("relays a fixable refusal instead of flattening it into a denial", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "fixable");
     await seedProfile(t, "fixable", "unclaimed");
 
@@ -604,7 +597,7 @@ describe("profile write authority", () => {
   });
 
   it("replays a hosted MCP submission instead of creating a duplicate profile", async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "submit");
     const args = {
       ...mcpWriteContext(ownerUserId, "token-2", "request-2"),
@@ -633,7 +626,7 @@ describe("profile write authority", () => {
 
 for (const claimState of ["unclaimed", "claimed_verified"] as const) {
   it(`superadmin routine enrichment respects claim state ${claimState}`, async () => {
-    const t = convexTest(schema, modules);
+    const t = createProfileTest();
     const ownerUserId = await seedUser(t, "superadmin");
     const profileId = await seedProfile(t, "superadmin", claimState);
     await t.run(ctx => ctx.db.insert("accountFeatureGrants", {

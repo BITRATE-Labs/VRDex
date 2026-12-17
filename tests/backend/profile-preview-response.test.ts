@@ -1,20 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { createProfileAssetTest, createProfileTest } from "./_profileTest";
 import { newClerkUserId } from "./_clerkTestIdentity";
 import { activeOwner, publishedCommunity } from "./_communityRecords";
 
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/profiles.ts": () => import("../../convex/profiles"),
-};
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-
 it("previews public community activity without exposing disabled metrics or saving the draft", async (context) => {
-  const t = convexTest({ schema, modules });
+  const t = createProfileTest();
   const now = Date.now();
   context.mock.timers.enable({ apis: ["Date"], now });
   const clerkUserId = newClerkUserId();
@@ -86,7 +79,7 @@ it("previews public community activity without exposing disabled metrics or savi
 
 it("uses authenticated asset routes for hidden owner previews without widening public access", async () => {
   process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
-  const t = convexTest({ schema, modules: { ...modules, "../../convex/profileAssets.ts": () => import("../../convex/profileAssets") } });
+  const t = createProfileAssetTest();
   const now = Date.now();
   const ownerId = newClerkUserId();
   const otherId = newClerkUserId();

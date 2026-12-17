@@ -31,10 +31,12 @@ function missingBearerResponse(requiredScope: ApiScope) {
   });
 }
 
-function insufficientUserAuthorityResponse(requiredScope: ApiScope) {
+function insufficientUserAuthorityResponse(requiredScope: ApiScope, routeClass: ApiRouteClass) {
   return apiProblemResponse({
     type: "about:blank",
-    title: "User authority is insufficient",
+    title: routeClass === "developer_credential_management"
+      ? "Developer authority is insufficient"
+      : "User authority is insufficient",
     status: 403,
     detail:
       `This route requires a user-owned personal API token or a user-delegated API-resource OAuth access token with ${requiredScope} scope.`,
@@ -99,7 +101,10 @@ async function evaluateApiUserCredentialRequest(
   const authority = apiUserAuthorityForCredential(evaluation.context.credential);
 
   if (!authority.ok) {
-    return { ok: false, response: insufficientUserAuthorityResponse(options.requiredScope) };
+    return {
+      ok: false,
+      response: insufficientUserAuthorityResponse(options.requiredScope, options.routeClass),
+    };
   }
 
   return {
@@ -108,6 +113,19 @@ async function evaluateApiUserCredentialRequest(
     ownerUserId: authority.ownerUserId,
     source: authority.source,
   };
+}
+
+export async function evaluateDeveloperCredentialRequest(
+  request: Request,
+  requiredScope: "developer:read" | "developer:write",
+) {
+  const result = await evaluateApiUserCredentialRequest(request, {
+    requiredScope,
+    routeClass: "developer_credential_management",
+  });
+  if (!result.ok) return result;
+
+  return { ok: true, context: result.context, ownerUserId: result.ownerUserId } as const;
 }
 
 export async function evaluateApiUserReadRequest(

@@ -9,16 +9,12 @@ import {
   normalizeOAuthOptionalUrl,
   normalizeOAuthRedirectUris,
   normalizeOAuthScopes,
-  parseDeveloperCredentialListQueryParams,
 } from "@vrdex/api-contracts";
 import { internal } from "@convex-generated-api";
 import type { Id } from "../../../../../../../../convex/_generated/dataModel";
 
-import {
-  apiJson,
-  rejectBearerTokenQuery,
-} from "@/lib/server/api-v0";
-import { evaluateDeveloperReadRequest } from "@/lib/server/api-developer-read";
+import { apiJson } from "@/lib/server/api-v0";
+import { evaluateDeveloperListRequest } from "@/lib/server/api-developer-read";
 import {
   createOAuthAppCredentials,
   readOAuthAppWrite,
@@ -30,27 +26,13 @@ import { convexAdminHttpClient } from "@/lib/server/convex-http";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const rejected = rejectBearerTokenQuery(request);
-  if (rejected !== null) {
-    return rejected;
-  }
+  const list = await evaluateDeveloperListRequest(request);
+  if (!list.ok) return list.response;
 
-  const evaluation = await evaluateDeveloperReadRequest(request);
-  if (!evaluation.ok) {
-    return evaluation.response;
-  }
-
-  const url = new URL(request.url);
-  const { includeRevoked, limit } = parseDeveloperCredentialListQueryParams(url.searchParams);
   const applications = await convexAdminHttpClient().query(
     internal.oauthApps.listDeveloperApplicationsForApiOwner,
-    {
-      ownerUserId: evaluation.ownerUserId as Id<"users">,
-      includeRevoked,
-      limit,
-    },
+    list.args,
   );
-
   return apiJson(DeveloperOAuthAppsResponseSchema, { applications });
 }
 

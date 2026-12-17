@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 
-import { convexTest } from "convex-test";
-
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { schema } from "./_convexTestSchema";
+import { createProfileAssetTest } from "./_profileTest";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
 import { seedOwnedGallery } from "./_profileGalleryFixture";
@@ -13,18 +11,12 @@ process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
 process.env.VRDEX_PROFILE_MEDIA_DIRECT_UPLOAD_ENABLED = "true";
 process.env.VRDEX_PROFILE_MEDIA_ACCESSIBILITY_GENERATION_ENABLED = "true";
 
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
-  "../../convex/profiles.ts": () => import("../../convex/profiles"),
-};
-
 function verifiedIdentity(subject: string, userId: Id<"users">) {
   return { subject, emailVerified: true, issuer: "test", tokenIdentifier: `test|${userId}` };
 }
 
 export async function seedOwnedProfile(assetCount = 2) {
-  const t = convexTest({ schema, modules });
+  const t = createProfileAssetTest();
   const now = Date.now();
   const seeded = await t.run(async (ctx) => {
     const clerkUserId = newClerkUserId();

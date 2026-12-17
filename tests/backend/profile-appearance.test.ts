@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
 
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { createProfileAssetTest } from "./_profileTest";
 import { newClerkUserId } from "./_clerkTestIdentity";
 import { activeOwner, publishedCommunity } from "./_communityRecords";
 
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
-  "../../convex/profiles.ts": () => import("../../convex/profiles"),
-};
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-
 it("saves independent community membership switches for owner and public views only", async () => {
-  const t = convexTest({ schema, modules });
+  const t = createProfileAssetTest();
   const now = Date.now();
   const ownerClerkId = newClerkUserId();
   const otherClerkId = newClerkUserId();
