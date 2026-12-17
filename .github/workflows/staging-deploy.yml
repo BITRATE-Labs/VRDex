@@ -360,13 +360,22 @@ jobs:
 
           exit "$status"
 
+      - name: Install Chromium system dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        timeout-minutes: 6
+        run: |
+          # The completed main run can predate the helper.
+          if [[ -f .github/scripts/install-browser-deps.sh ]]; then
+            bash .github/scripts/install-browser-deps.sh chromium
+          else
+            sudo "$(command -v node)" .github/scripts/configure-ubuntu-mirror.mjs --browser
+            pnpm --dir apps/web exec playwright install-deps chromium
+          fi
       - name: Install Playwright Chromium
         if: steps.gate.outputs.enabled == 'true'
         working-directory: apps/web
-        timeout-minutes: 10
-        run: |
-          sudo "$(command -v node)" "${{ github.workspace }}/.github/scripts/configure-ubuntu-mirror.mjs" --browser
-          pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 4
+        run: pnpm exec playwright install chromium
 
       - name: Run hosted staging data-flow health
         if: steps.gate.outputs.enabled == 'true'

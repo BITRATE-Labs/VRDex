@@ -268,7 +268,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(workflow.on.workflow_dispatch, undefined);
     assert.equal(workflow.jobs["visual-selection"].outputs.browsers, "${{ steps.selection.outputs.browsers }}");
     assert.equal(workflow.jobs["visual-selection"].outputs.visuals, "${{ steps.selection.outputs.visuals }}");
-    const selectable = new Set(["playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
+    const selectable = new Set(["playwright-data-flow", "playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
     assert.ok(workflow.jobs["ci-selector"].if.includes("github.run_attempt == '1'"));
     for (const name of selectable) {
       const job = workflow.jobs[name];
@@ -368,9 +368,9 @@ describe("optional browser and visual evidence contract", () => {
     const steps = browser.steps;
     const evidenceUpload = steps.find((step: { name?: string }) => step.name === "Upload candidate evidence");
     assert.equal(evidenceUpload.with["retention-days"], 7);
-    const mirror = steps.findIndex((step: { run?: string }) => step.run?.includes("configure-ubuntu-mirror.mjs"));
+    const prerequisites = steps.findIndex((step: { run?: string }) => step.run?.includes("bash .github/scripts/install-browser-deps.sh chromium"));
     const chromium = steps.findIndex((step: { name?: string }) => step.name === "Install Chromium");
-    assert.ok(mirror >= 0 && chromium >= mirror, "Preserve main's signed-mirror prerequisite before browser installation");
+    assert.ok(prerequisites >= 0 && chromium === prerequisites + 1, "Prepare the signed Ubuntu dependencies before installing Chromium");
     const preflight = steps.findIndex((step: { run?: string }) => step.run?.includes("candidate-preview-acceptance.mjs preflight"));
     const mutation = steps.findIndex((step: { run?: string }) => step.run?.includes("profile-submission.flow.spec.ts"));
     const report = steps.findIndex((step: { run?: string }) => step.run?.includes("candidate-preview-acceptance.mjs report"));
@@ -385,7 +385,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.ok(selector.if.includes("needs.visual-selection.outputs.restream == 'true'"));
     assert.ok(selector.if.includes("needs.visual-selection.outputs.full == 'false'"));
     assert.deepEqual(JSON.parse(selector.with["patch-paths"]), [
-      ".github/workflows/baseline-checks.yml", ".github/scripts/ci-scopes.cjs", "tests/scripts/workflow-definitions.test.ts",
+      ".github/workflows/baseline-checks.yml", ".github/scripts/ci-scopes.cjs", "tests/scripts/workflow-definitions.test.ts", "convex/schema.ts",
     ]);
     assert.ok(JSON.parse(selector.with.checks)["restream-local"]);
     const restream = workflow.jobs["restream-local-checks"];
@@ -401,16 +401,18 @@ describe("optional browser and visual evidence contract", () => {
     }
   });
   it("requires real current-branch claim coverage on a local backend without exposing keys to forks", () => {
-    assert.equal(workflow.jobs["playwright-data-flow"]["timeout-minutes"], "${{ needs.visual-selection.outputs.flowPattern == '.*' && needs.visual-selection.outputs.media == 'true' && 70 || 45 }}", "Only full data-flow runs with media need the larger job budget");
+    assert.equal(workflow.jobs["playwright-data-flow"]["timeout-minutes"], 45);
     const steps = workflow.jobs["playwright-data-flow"].steps;
     const audioPrepare = steps.findIndex((step: { name?: string }) => step.name === "Prepare local browser audio backend");
     const media = steps.findIndex((step: { name?: string }) => step.name === "Run isolated composed media acceptance");
     const audioCleanup = steps.findIndex((step: { name?: string }) => step.name === "Stop job-owned browser audio backend");
     assert.ok(audioPrepare >= 0 && audioPrepare < media && audioCleanup > media);
-    assert.equal(steps[audioCleanup].if, "always() && needs.visual-selection.outputs.media == 'true'");
+    assert.equal(steps[media].if, "matrix.part == 'media'");
+    assert.equal(steps[audioPrepare].if, steps[media].if);
+    assert.equal(steps[audioCleanup].if, "always() && matrix.part == 'media'");
     const claim = steps.find((step: { id?: string }) => step.id === "claim-auth");
     assert.ok(claim, "The current-branch signed-in claim regression must have a CI execution target");
-    assert.equal(claim.if, "needs.visual-selection.outputs.claimAuth == 'true' && github.event.pull_request.head.repo.fork == false");
+    assert.equal(claim.if, "startsWith(matrix.part, '1/') && needs.visual-selection.outputs.claimAuth == 'true' && github.event.pull_request.head.repo.fork == false");
     assert.equal(claim.env.PLAYWRIGHT_BASE_URL, undefined, "Do not route the new contract to stale hosted staging");
     assert.equal(claim.env.VRDEX_ENABLE_E2E_CLERK_AUTH, "true");
     assert.equal(claim.env.VRDEX_ENABLE_E2E_AUTH_HELPERS, "true");
@@ -435,16 +437,33 @@ describe("optional browser and visual evidence contract", () => {
     const { FLOW_AREA_SPECS } = createRequire(import.meta.url)("../../.github/scripts/ci-scopes.cjs");
     assert.deepEqual(areas.sort(), Object.keys(FLOW_AREA_SPECS).sort());
     const dataFlow = workflow.jobs["playwright-data-flow"];
-    assert.ok(dataFlow.needs.includes("ci-selector"));
+    assert.equal(dataFlow.strategy["fail-fast"], false);
+    assert.equal(dataFlow.strategy.matrix.include, "${{ fromJSON(needs.browser-job-plan.outputs.flow-plan).parts }}");
     assert.ok(dataFlow.if.includes("!cancelled()"));
-    for (const job of ["build-web", "visual-selection"]) {
-      assert.ok(dataFlow.if.includes(`needs.${job}.result == 'success'`), job);
+    const planner = workflow.jobs["browser-job-plan"];
+    assert.equal(planner.outputs["flow-plan"], "${{ steps.plan.outputs.flow-plan }}");
+    const plan = planner.steps.find((step: { id?: string }) => step.id === "plan");
+    assert.ok(plan.env.LUNA_SKIPS.includes("needs.ci-selector.result == 'success'"));
+    assert.equal(plan.env.FLOW_PATTERN, "${{ needs.visual-selection.outputs.flowPattern }}");
+    assert.equal(plan.env.MEDIA, "${{ needs.visual-selection.outputs.media }}");
+    const flow = dataFlow.steps.find((step: { id?: string }) => step.id === "flow");
+    assert.equal(flow.if, "matrix.part != 'media'");
+    assert.equal(flow.env.CI_FLOW_PATTERN, "${{ fromJSON(needs.browser-job-plan.outputs.flow-plan).pattern }}");
+    assert.equal(flow.env.CI_SHARD, "${{ matrix.part }}");
+    assert.ok(flow.run.includes('--workers=1 --shard="$CI_SHARD"'));
+    const upload = dataFlow.steps.find((step: { id?: string }) => step.id === "upload");
+    assert.match(upload.with.name, /matrix\.artifact/);
+    assert.match(upload.with.name, /steps\.evidence\.outcome/);
+    assert.ok(workflow.jobs["pr-verification-report"].needs.includes("playwright-data-flow"));
+  });
+  it("overlaps local browser checks with the web build and still requires all results", () => {
+    assert.ok(!workflow.jobs["playwright-public-smoke"].needs.includes("build-web"));
+    const flow = workflow.jobs["playwright-data-flow"];
+    assert.deepEqual(flow.needs, ["lint-web", "verify-api-mcp", "verify-backend-local", "visual-selection", "browser-job-plan"]);
+    assert.ok(!flow.if.includes("needs.build-web"));
+    for (const job of ["build-web", "playwright-public-smoke", "playwright-data-flow"]) {
+      assert.ok(workflow.jobs["pr-verification-report"].needs.includes(job));
     }
-    const planner = dataFlow.steps.find((step: { id?: string }) => step.id === "flow-plan");
-    assert.ok(planner.env.LUNA_SKIPS.includes("needs.ci-selector.result == 'success'"));
-    const browserPlanner = workflow.jobs["browser-job-plan"].steps.find((step: { id?: string }) => step.id === "plan");
-    assert.equal(planner.env.LUNA_SKIPS, browserPlanner.env.LUNA_SKIPS, "Execution and reporting must use the same Luna waivers");
-    assert.equal(dataFlow.steps.find((step: { id?: string }) => step.id === "flow").env.CI_FLOW_PATTERN, "${{ steps.flow-plan.outputs.pattern }}");
   });
   it("keeps existing functional diagnostic captures independent of review selection", () => {
     for (const name of ["playwright-public-smoke", "playwright-data-flow", "broadcast-native-acceptance", "playwright-hosted-data-flow"]) {
@@ -481,7 +500,7 @@ describe("optional browser and visual evidence contract", () => {
     assert.equal(api.needs, "visual-selection");
     assert.equal(api.steps.find((step: { name?: string }) => step.name === "Verify web source contracts").run, "pnpm test:scripts:web");
     assert.deepEqual(broad.needs, ["visual-selection", "browser-job-plan"]);
-    assert.equal(broad.if, "${{ !cancelled() && needs.visual-selection.result == 'success' }}");
+    assert.equal(broad.if, "${{ !cancelled() }}");
     assert.equal(broad.env.RUN_BROAD_SCRIPTS, "${{ needs.visual-selection.outputs.scripts == 'true' && (needs.browser-job-plan.result != 'success' || needs.browser-job-plan.outputs.scripts-waived != 'true') }}");
     assert.equal(broad.outputs["broad-scripts-result"], "${{ steps.broad-contracts.outcome }}");
     assert.equal(broad.steps.find((step: { id?: string }) => step.id === "broad-contracts").if, "env.RUN_BROAD_SCRIPTS == 'true'");

@@ -82,6 +82,39 @@ const SURFACES = [
     storybook: true },
 ];
 
+// Only the broad @flow fallback may shrink. Keep direct tests, mapped surfaces
+// and shared test infrastructure independent of the model's answer.
+function narrowableFlowAreas(files, flows, media) {
+  const sharedInputs = [
+    /^convex\/(?:_identity|auth\.config|users|accounts|_browserSessionAuthority)\.ts$/,
+    /(?:^|\/)(?:package\.json|pnpm-(?:lock|workspace)\.yaml|tsconfig[^/]*\.json|\.nvmrc)$/,
+    /^apps\/web\/(?:playwright\.|next\.config\.|src\/(?:middleware\.|app\/(?:layout\.|globals\.css|auth\/)))/,
+    /^apps\/web\/e2e\/(?!__screenshots__\/|[^/]+\.spec\.ts$)/,
+    /^\.github\/scripts\/(?:ci-scopes|visual-ci|install-browser-deps)\./,
+    /^scripts\/(?:run-convex-local|run-next-with-convex-local-admin|sync-convex-local-env)\./,
+  ];
+  if (!files.length || files.some(file => sharedInputs.some(input => input.test(file)))) return [];
+  const retained = new Set();
+  const direct = flows.size ? new RegExp([...flows].join("|")) : null;
+  if (media) retained.add("flow-broadcast-playback");
+  for (const [area, specs] of Object.entries(FLOW_AREA_SPECS)) {
+    if (specs.some(spec => direct?.test(spec) || files.includes("apps/web/e2e/" + spec))) retained.add(area);
+  }
+  // These backend and account paths do not have a focused browser job.
+  for (const file of files) {
+    if (/^(?:convex|apps\/web\/src)\/.*(?:access|auth|claim|identity|invit|member|operator|ownership|permission|role|verification)/i.test(file)) {
+      retained.add("flow-events-clubs");
+      retained.add("flow-profiles-contributions");
+    }
+    if (/^convex\/_?(?:event|club)|^apps\/web\/src\/app\/(?:api\/)?account\/communities\//i.test(file)) retained.add("flow-events-clubs");
+    if (/^convex\/_?(?:profile|contribution)/i.test(file)) retained.add("flow-profiles-contributions");
+    if (/^convex\/_?(?:home|timeline|discovery)/i.test(file)) retained.add("flow-home-discovery");
+    if (/^convex\/_?search/i.test(file)) retained.add("flow-search");
+    if (/^convex\/_?(?:broadcast|eventMedia|playback)|^apps\/web\/.*(?:broadcast|host-view|stream-settings)/i.test(file)) retained.add("flow-broadcast-playback");
+  }
+  return Object.keys(FLOW_AREA_SPECS).filter(area => !retained.has(area));
+}
+
 function narrowableScriptAreas(files) {
   if (!files.length) return [];
   const retained = new Set();
@@ -106,10 +139,10 @@ function narrowableScriptAreas(files) {
 
 function coreCoverage(files, full) {
   const tooling = file => (!file.includes("/") && !file.endsWith(".md")) || file.startsWith("scripts/");
-  const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror))/;
+  const nativeInputs = /^(?:workers\/restream\/|apps\/discord-gateway\/|packages\/|convex\/(?:_?eventMedia|schema|migrations)|tests\/(?:backend|scripts)\/.*(?:broadcast|restream|captured-transport|event-media)|infra\/terraform\/(?:restream-worker|media-relay)\/|\.github\/scripts\/(?:restream-native|configure-ubuntu-mirror|install-ffmpeg))/;
   const broadScriptInputs = /^(?:\.github\/|scripts\/|workers\/|packages\/|convex\/|infra\/|tests\/(?:backend|fixtures|native|scripts)\/)/;
   const hasNativeInputs = files.some(file => tooling(file) || nativeInputs.test(file) || restreamPackageFiles.has(file));
-  const scripts = full || files.some(file => tooling(file) || /^(\.github\/|tests\/scripts\/|workers\/|packages\/|convex\/)/.test(file));
+  const scripts = full || files.some(file => tooling(file) || /^(\.github\/|tests\/(?:fixtures|scripts)\/|workers\/|packages\/|convex\/)/.test(file));
   return {
     scripts,
     scriptNarrowable: scripts && !full ? narrowableScriptAreas(files) : [],
@@ -136,7 +169,7 @@ function selectCoverage({ eventName, labels, files }) {
   const narrowable = [];
   if (browsers) {
     for (const file of files) {
-      if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) { broad = true; continue; }
+      if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) broad = true;
       const surfaces = SURFACES.filter(area => area.path.test(file));
       for (const surface of surfaces) {
         if (surface.flows) flows.add(surface.flows);
@@ -153,10 +186,9 @@ function selectCoverage({ eventName, labels, files }) {
     if (broad && !keepPathPlan) {
       if (!storybook) narrowable.push("storybook");
       if (!previews.size) narrowable.push("public-preview", "public-smoke");
-      // A mixed change must keep the spec coverage that an existing path rule selected.
-      if (!flows.size) narrowable.push(...Object.keys(FLOW_AREA_SPECS));
     }
     if (broad) {
+      if (!full) narrowable.push(...narrowableFlowAreas(files, flows, media));
       flows.clear(); flows.add(".*");
       previews.clear(); previews.add(".*");
       media = true; storybook = true;
@@ -225,4 +257,21 @@ function selectFlowSpecs({ flowPattern, narrowable }, skipList = "") {
   return { pattern, skipped };
 }
 
-module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts };
+function planFlowRuns(coverage, skipList) {
+  const { pattern, skipped } = selectFlowSpecs(coverage, skipList);
+  const parts = [];
+  if (pattern) {
+    // Size the matrix after deduplication. Playwright partitions the actual
+    // @flow tests, including unmapped files, using the same filter on every runner.
+    const selected = new RegExp(pattern);
+    const files = new Set(Object.values(FLOW_AREA_SPECS).flat().filter(spec => selected.test(spec)));
+    const total = files.size >= 12 ? 3 : files.size >= 5 ? 2 : 1;
+    for (let i = 1; i <= total; i++) {
+      parts.push({ part: i + "/" + total, artifact: "playwright-data-flow-" + i + "-of-" + total });
+    }
+  }
+  if (coverage.media) parts.push({ part: "media", artifact: "playwright-data-flow-media" });
+  return { pattern, skipped, parts };
+}
+
+module.exports = { focusedCiWiring, focusedScriptWaiverInputs, OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, planFlowRuns, waiveCoreCheck, waiveScriptContracts };

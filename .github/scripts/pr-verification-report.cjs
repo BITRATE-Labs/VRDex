@@ -161,7 +161,16 @@ function buildReport({
       label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
     }
     let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
-    if (artifact) {
+    if (row.job === "playwright-data-flow" && evaluation.flowParts.length) {
+      if (evaluation.flowParts.every(item => item.part === "media")) label = "Media playback";
+      evidence = evaluation.flowParts.map(({ part, artifact: name }) => {
+        const proof = artifactByName.get(name);
+        const diagnostic = artifactByName.get(name + "-diagnostics");
+        if (!proof && !diagnostic) return `Missing evidence for ${part}`;
+        const text = proof ? part : `${part} diagnostics`;
+        return `[${text}](${artifactUrl({ artifact: proof || diagnostic, owner, repo, runId })})`;
+      }).join(" · ");
+    } else if (artifact) {
       evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
     } else if (result === "skipped") {
       evidence = "Not generated (unexpected skip)";
@@ -181,6 +190,7 @@ function buildReport({
     jobs: evaluation.jobs,
     full: needs["visual-selection"]?.outputs?.full === "true",
     waivedFlowSpecs: evaluation.waivedFlowSpecs,
+    flowParts: evaluation.flowParts.map(item => item.part),
     waivedScriptTests: evaluation.waivedScriptTests,
     restreamWaived: evaluation.waived.includes("restream-local-checks"),
     scriptsWaived: evaluation.scriptsWaived,

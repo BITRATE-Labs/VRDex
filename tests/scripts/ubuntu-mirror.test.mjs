@@ -65,6 +65,15 @@ test("browser jobs use the existing Ubuntu fallback first without duplicating so
       assert.equal(await readFile(legacy,"utf8"),"deb https://security.ubuntu.com/ubuntu/ noble main\n");
       assert.equal(await readFile(src,"utf8"),original.replace("archive.ubuntu.com","security.ubuntu.com"));
     }
+    for(let i=0;i<2;i++){
+      await configureUbuntuMirror(root, { browser: true, fallback: true });
+      assert.equal(await readFile(file,"utf8"),"https://archive.ubuntu.com/ubuntu/\tpriority:1\n"+another);
+      assert.equal(await readFile(legacy,"utf8"),"deb https://archive.ubuntu.com/ubuntu/ noble main\n");
+      assert.equal(await readFile(src,"utf8"),original);
+    }
+    await configureUbuntuMirror(root, { browser: true });
+    assert.equal(await readFile(file,"utf8"),"https://security.ubuntu.com/ubuntu/\tpriority:1\nhttps://mirrors.mit.edu/ubuntu/\tpriority:2\n"+another);
+    assert.equal(await readFile(src,"utf8"),original.replace("archive.ubuntu.com","security.ubuntu.com"));
   } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
 });
 
@@ -86,6 +95,25 @@ test("Ubuntu mirror lists handle absence, empty files, missing final newlines an
       if(initial.split("\n").some(line=>line===fallback))assert.ok(first.split("\n").some(line=>line===fallback));
       await configureUbuntuMirror(root);
       assert.equal(await readFile(file,"utf8"),first);
+    }
+  } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
+});
+
+test("the signed fallback replaces the preferred mirror in lists and direct sources",async()=>{
+  const root=await mkdtemp(path.join(tmpdir(),"vrdex-apt-"));
+  try {
+    const list=path.join(root,"apt-mirrors.txt");
+    const direct=path.join(root,"sources.list");
+    const ubuntu="https://security.ubuntu.com/ubuntu/";
+    const entry=`deb [signed-by=/etc/key.gpg] ${ubuntu} noble main universe\n`;
+    await writeFile(list,`${ubuntu}\tpriority:3\n`);
+    await writeFile(direct,entry);
+    await configureUbuntuMirror(root);
+    assert.match(await readFile(direct,"utf8"),/mirrors\.mit\.edu/);
+    for(let i=0;i<2;i++){
+      await configureUbuntuMirror(root,{fallback:true});
+      assert.equal(await readFile(direct,"utf8"),entry);
+      assert.equal((await readFile(list,"utf8")).trim(),`${ubuntu}\tpriority:1`);
     }
   } finally {assert.ok(root.startsWith(path.join(tmpdir(),"vrdex-apt-")));await rm(root,{recursive:true,force:true});}
 });

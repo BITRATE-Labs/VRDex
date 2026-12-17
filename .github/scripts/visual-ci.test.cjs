@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { selectEvidence, evaluateVerification } = require("./visual-ci.cjs");
+const { planFlowRuns } = require("./ci-scopes.cjs");
 test("an unselected broadcast rehearsal needs a successful selector but no native artifact", () => {
   const input = fixture({ browsers: true });
   input.needs["broadcast-native-acceptance"].result = "skipped";
@@ -27,7 +28,10 @@ function fixture({ browsers = false, visuals = false } = {}) {
   needs["build-storybook"] = { result: browsers ? "success" : "skipped" };
   for (const job of browserJobs) needs[job] = { result: browsers ? "success" : "skipped" };
   for (const job of comparisons) needs[job] = { result: visuals ? "success" : "skipped" };
-  const artifacts = [...(browsers ? browserJobs : []), ...(visuals ? comparisons : [])].map(name => ({ name, id: name, expired: false }));
+  const flowPlan = planFlowRuns({ flowPattern: browsers ? ".*" : "", media: browsers, narrowable: [] });
+  needs["browser-job-plan"].outputs["flow-plan"] = JSON.stringify(flowPlan);
+  const browserArtifacts = browserJobs.flatMap(job => job === "playwright-data-flow" ? flowPlan.parts.map(p => p.artifact) : [job]);
+  const artifacts = [...(browsers ? browserArtifacts : []), ...(visuals ? comparisons : [])].map(name => ({ name, id: name, expired: false }));
   return { needs, artifacts };
 }
 
@@ -47,7 +51,7 @@ test("PR labels select three modes, with visuals implying browsers", () => {
 });
 
 test("default runs require core checks and expect all browsers and Storybook build to skip", () => {
-  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], waivedFlowSpecs: [], waivedScriptTests: [], scriptsWaived: false });
+  assert.deepEqual(evaluateVerification(fixture()), { browsers: false, visuals: false, errors: [], jobs: [], waived: [], flowParts: [], waivedFlowSpecs: [], waivedScriptTests: [], scriptsWaived: false });
   for (const job of [...coreJobs, "visual-selection"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const input = fixture(); input.needs[job].result = result;
@@ -87,9 +91,28 @@ test("browsers-only requires every assertion producer and Storybook build but sk
     }
   }
   for (const job of browserJobs) {
-    const input = fixture({ browsers: true }); input.artifacts = input.artifacts.filter(a => a.name !== job);
+    const input = fixture({ browsers: true }); input.artifacts = input.artifacts.filter(a => a.name !== job && !a.name.startsWith(job + "-"));
     assert.match(evaluateVerification(input).errors.join(" "), new RegExp(`${job}.*artifact`));
   }
+});
+
+test("missing, expired or failed group evidence cannot pass the matrix gate", () => {
+  const expected = fixture({ browsers: true });
+  const parts = JSON.parse(expected.needs["browser-job-plan"].outputs["flow-plan"]).parts;
+  assert.equal(parts.length, 4);
+  for (const { artifact } of parts) {
+    for (const scenario of ["missing", "expired", "diagnostics"]) {
+      const input = fixture({ browsers: true });
+      const entry = input.artifacts.find(a => a.name === artifact);
+      if (scenario === "missing") input.artifacts.splice(input.artifacts.indexOf(entry), 1);
+      if (scenario === "expired") entry.expired = true;
+      if (scenario === "diagnostics") entry.name += "-diagnostics";
+      assert.ok(evaluateVerification(input).errors.some(e => e.includes(artifact)), scenario + " " + artifact);
+    }
+  }
+  const altered = fixture({ browsers: true });
+  altered.needs["browser-job-plan"].outputs["flow-plan"] = JSON.stringify({ parts: parts.slice(1) });
+  assert.match(evaluateVerification(altered).errors.join(" "), /selection/i);
 });
 
 test("visuals requires both comparisons and their current artifacts", () => {

@@ -362,11 +362,11 @@ It also requires Clerk credentials in the runner, which are repository settings 
 
 These must be the **development** instance backing the hosted target, not production. `clerkSetup()` rejects a production secret key outright, and `apps/web/scripts/check-vercel-env.mjs` already requires `pk_test`/`sk_test` on every non-production Vercel build, so the correct pair is the one the target itself runs on.
 
-The `Playwright Data Flow` job also runs the dated-connection claim regression
-and the host-only staff grant/revocation flow
-against the current PR's local Next and Convex servers for same-repository PRs.
-It runs before the broad flow suite so that the auth startup and test receive
-the available job budget. Local Next and Playwright both use `localhost`; Next
+When selected, the first `Playwright Data Flow` shard runs the dated-connection
+claim regression and the host-only staff grant and revocation flow once on a
+same-repository PR. These run against the PR's local Next and Convex servers
+before that shard starts its ordinary flows.
+Local Next and Playwright both use `localhost`. Next
 normalizes loopback IP URLs to that host, and Clerk preserves it in its middleware
 rewrite. Mixing `127.0.0.1` as the browser origin with that rewrite causes Next
 to proxy the request back to itself. The isolated Convex URL remains unchanged.
@@ -441,27 +441,64 @@ Each data-flow run uses a unique `VRDEX_E2E_RUN_ID` prefix and creates only `e2e
 
 ## CI behavior
 
-Standalone FFmpeg downloads for script checks, backend tests and restream
-verification allow MIT 60 seconds before retrying on Ubuntu's HTTPS mirror.
-The retry has 150 seconds for backend and 190 for script and restream jobs.
-Browser jobs prefer the same Ubuntu mirror from the first request, with MIT
-second on runners that use mirror lists. Shared mirror setup removes the
-kernel mirror and Azure archive entries while preserving other fallbacks.
+Typecheck Backend runs all backend tests except the three broadcast files
+that execute FFmpeg.
+Verify Media and Script Contracts runs those tests (output, poster and renderer)
+even when the broad script suite is waived. Local `pnpm test:backend` still runs
+every file. New backend test files run in Typecheck Backend by default. If a
+test uses FFmpeg or ffprobe, add it to the media group in
+`.github/scripts/run-backend-tests.cjs`. The workflow contract checks unit
+files for executable names and skip messages.
+
+The broadcast script tests share `tests/fixtures/marker-positive-program-helpers.mjs`.
+Importing another test file registers all its tests in the importing process, so
+keep shared setup in the fixture. The positive program checks run once when
+their area is selected. A change to `tests/fixtures/` alone selects the entire
+script suite. If the visual plan fails, backend media tests still run with a
+three-minute limit unless the workflow was canceled. The failed plan still
+blocks PR verification.
+
+When broad scripts run, the Node test runner starts `restream-image.test.mjs`
+first so its sequential image checks can overlap the other files. It keeps
+Node’s normal parallelism and runs each file in its own process. The runner
+checks file discovery against Git and requires a successful final summary.
+
 APT HTTP and HTTPS connection/data inactivity timeouts are 15 seconds with one
-retry. Ubuntu package signature checks remain enabled. Standalone FFmpeg
-installation steps allow up to six minutes for script checks, five for backend
-tests and eight for restream. The native transport gate uses its packaged runtime.
+retry. These are acquisition bounds, not total transaction deadlines. Ubuntu
+package-signature verification and existing job time limits remain in place.
+Media allows six minutes for FFmpeg and Restream allows eight.
+The native transport gate and broadcast acceptance build the packaged worker
+with BuildKit’s bundled Dockerfile parser. The base image comes from Docker’s
+public ECR repository at the same pinned digest, so neither build needs a
+Docker Hub pull.
 Docker container creation has a 30-second startup bound within a seven-minute outer
 deadline and an eight-minute CI step. This preserves the native suite's full allowance.
-Playwright installs in baseline, deployed health, staging and Vercel preview
-workflows, including synthetic media, prepare the browser mirrors through
-`.github/scripts/configure-ubuntu-mirror.mjs` before installing dependencies. These install
-steps have a ten-minute timeout for system dependencies and browser downloads. The helper logs the effective mirror list and
-retains Ubuntu package signature verification and the existing HTTPS fallbacks.
-Runners without a mirror-list file explicitly report that their configured sources
-remain in use.
-Linux tests execute the helper against disposable missing, empty, unterminated and
-repeated mirror lists, including preservation of existing fallbacks.
+Chromium jobs allow six minutes for Ubuntu packages. The independent media
+runner allows nine minutes for Firefox and audio packages.
+The first audio download gets 75 seconds. After a mirror switch, the retry
+can use the time left in the first eight minutes of the step. This leaves
+a minute for installing the packages. Playwright has four minutes to download
+the browser.
+
+Both steps use the same selection condition. Chromium skips package setup when
+Playwright confirms all dependencies are present. The browser download and
+selected tests still run.
+
+`.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
+[`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.
+When packages are needed, it prepares the signed Ubuntu mirror, refreshes the index
+and downloads the packages before installation. Broadcast also needs FFmpeg, and
+synthetic media needs FFmpeg and PulseAudio. Only a clear success message with
+no missing packages allows Chromium to skip setup. If a CLI just prints a
+command, Playwright installs the dependencies on the existing mirror. A failed
+probe with an unreadable list or a stalled transfer triggers the standard
+installer on the Ubuntu archive. Firefox downloads the audio packages with
+their recommended dependencies in a separate timed transfer. A failed transfer
+switches to the other mirror and refreshes the package index before retrying.
+If browser setup already switched to the archive, audio retries on the primary
+Ubuntu mirror. Package installation uses the downloaded files.
+A failed installation blocks the job.
+Browser checks keep their existing snapshot and assertion rules.
 
 Default PR CI runs lint, types, unit tests, docs, API/MCP checks, media relay tests, backend bootstrap, and the web build. Verify Media and Script Contracts runs alongside Build Web and adds the broad script suite when selected. Native Restream and broad script coverage remain required for relevant changes, `ci:full`, and main pushes.
 
@@ -478,9 +515,14 @@ The selector snapshots changed paths and labels. Timeline changes select home/ti
 
 Selected candidate preview acceptance requires a same-repository PR and nonempty passing browser/backend evidence, including full commit and both Convex URLs. Select Visual Evidence, Build Web and Verify Media and Script Contracts must all pass. If the optional Evaluate CI coverage job fails or skips, the selected preview still runs. Cancelling the workflow blocks the preview. It never uses shared staging as PR evidence. Forks do not receive private browser credentials and cannot claim this acceptance. See [candidate preview acceptance](../deployment/vercel-preview.md).
 
-Only selected jobs run. Storybook is not built for an unrelated timeline fix. Auth and media steps inside the data-flow job are selected independently; its ordinary flow invocation receives a quoted filename pattern. Main pushes skip PR-only browser jobs. Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
+Each selected flow shard runs one Playwright worker on a fresh runner with its own Next and Convex servers. A separate runner handles composed media playback, including Firefox and the audio backend. A player-only change can run media without any flow shards. Each runner has 45 minutes. A failure leaves the other runners collecting evidence.
 
-The local data-flow job allows 70 minutes when it runs the full serial flow suite and composed-media acceptance together. Other selections have 45 minutes. A run of the combined suite reached the 45-minute limit after the serial flows and the first four playback tests passed.
+Public smoke starts its own local servers as soon as the browser plan is available.
+Data Flow and media playback also use their own servers. They wait for web lint,
+Verify API and MCP, and the local backend check before starting. These tests can
+run while Build Web is pending. The verification report still requires Build Web
+and every selected browser result. Main pushes skip PR-only browser jobs.
+Production Convex deployment waits for both Build Web and Verify Media and Script Contracts.
 
 In browsers-only mode, selected Storybook component assertions run with `PLAYWRIGHT_CAPTURE_SCREENSHOTS=false`. Affected public-route assertions also run without review captures. Review captures and image-diff jobs require `ci:visuals` or `ci:full`. Functional flows keep their existing failure screenshots, traces, and videos; those do not establish that review screenshots were collected.
 
@@ -848,4 +890,10 @@ The controller owns whole-branch review and selected browser/visual CI.
 
 ### Ubuntu package prerequisites
 
-Baseline browser and media jobs use `.github/scripts/configure-ubuntu-mirror.mjs` before APT dependency installation. For browser installations, `--browser` selects `https://security.ubuntu.com/ubuntu/` for direct sources and lists it first in mirror files, followed by MIT. The helper retains distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.
+The media and Restream checks share `.github/scripts/install-ffmpeg.sh`.
+If FFmpeg and ffprobe both work, the step finishes immediately. Otherwise the
+index refresh and download have 60 seconds on MIT and a 190-second retry on
+Ubuntu. Installation only runs after a complete download. Both binaries must
+work before the tests can run.
+
+Browser setup and FFmpeg refreshes use `.github/scripts/configure-ubuntu-mirror.mjs`. For browser installations, `--browser` selects `https://security.ubuntu.com/ubuntu/` for direct sources and lists it first in mirror files, followed by MIT. A retry with `--fallback` switches to `https://archive.ubuntu.com/ubuntu/` for browsers or `https://security.ubuntu.com/ubuntu/` for standalone FFmpeg. The helper retains distribution suites, components and signing configuration. Regional EC2 Ubuntu mirrors are rewritten or removed too, so APT cannot retain them as equally ranked alternatives. The helper also disables the runner's Ubuntu 26.04 Microsoft package feed for these jobs. Browser and media prerequisites come from signed Ubuntu repositories. `tests/scripts/ubuntu-mirror.test.mjs` covers both source formats, regional mirrors, third-party preservation and idempotence.

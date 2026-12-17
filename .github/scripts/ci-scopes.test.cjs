@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { OPTIONAL_JOBS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
+const { OPTIONAL_JOBS, SELECTOR_GROUPS, FLOW_AREA_SPECS, SCRIPT_TEST_AREAS, selectScriptTests, selectBrowserJobs, selectCoverage, selectFlowSpecs, planFlowRuns, waiveCoreCheck, waiveScriptContracts } = require("./ci-scopes.cjs");
 const select = (files, names = ["ci:browsers"]) => selectCoverage({ eventName: "pull_request", labels: names.map(name => ({ name })), files });
 
 test("an unlabeled Restream path plan can be waived only by an explicit whole-job skip", () => {
@@ -16,7 +16,7 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
   }
   assert.equal(waiveRestream(select(files, ["ci:full"]), ",restream-local,"), false);
   assert.equal(waiveRestream(select(["docs/readme.md"], []), ",restream-local,"), false);
-  for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
+  for (const path of ["workers/restream/Dockerfile", ".github/scripts/restream-native.mjs", ".github/scripts/install-ffmpeg.sh", "apps/discord-gateway/src/index.ts", "packages/media-relay/package.json"]) {
     assert.equal(waiveRestream(select([path], []), ",restream-local,"), false, path);
   }
   for (const path of [
@@ -26,6 +26,7 @@ test("an unlabeled Restream path plan can be waived only by an explicit whole-jo
     "workers/restream/Dockerfile",
     ".github/workflows/restream-image.yml",
     ".github/scripts/configure-ubuntu-mirror.mjs",
+    ".github/scripts/install-ffmpeg.sh",
     "infra/terraform/restream-worker/rehearsal.tf",
     "tests/fixtures/event-encoded-continuing-train.json",
     "tests/native/event-media-timing.test.mjs",
@@ -72,6 +73,21 @@ test("profile and event changes select their own flows; host authority keeps bro
   assert.equal(select(["apps/web/src/app/events/[slug]/host/page.tsx"]).claimAuth, true);
 });
 
+test("a shared fixture alone requires the complete script suite", () => {
+  for (const path of ["tests/fixtures/marker-positive-program-helpers.mjs", "tests/fixtures/event-encoded-continuing-train.json"]) {
+    const coverage = select([path], []);
+    assert.equal(coverage.scripts, true, path);
+    assert.equal(coverage.scriptsWaivable, false, path);
+    assert.deepEqual(coverage.scriptNarrowable, [], path);
+  }
+});
+
+test("browser setup changes protect broadcast even when Restream is waived", () => {
+  const coverage = select([".github/scripts/install-browser-deps.sh"]);
+  const jobs = selectBrowserJobs(coverage, ",restream-local," + Object.keys(SELECTOR_GROUPS).join(",") + ",");
+  assert.ok(jobs.includes("broadcast-native-acceptance"));
+});
+
 test("player selects media while shared controls retain broad coverage", () => {
   const player = select(["apps/web/src/lib/now-playing.ts"]);
   assert.equal(player.media, true); assert.equal(player.flows, false);
@@ -93,8 +109,9 @@ test("full opt-in selects every optional job and heavy core checks even for docs
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: "success" }]));
   needs["verify-script-contracts"].outputs = { "broad-scripts-result": "success", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(full).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
-  const artifacts = full.jobs.map(name => ({ name, expired: false }));
+  const flowPlan = planFlowRuns(full);
+  needs["browser-job-plan"] = { result: "success", outputs: { "flow-plan": JSON.stringify(flowPlan), jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
+  const artifacts = [...full.jobs, ...flowPlan.parts.map(part => part.artifact)].map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["visual-selection"].outputs.flowPattern = "only-one-test";
   assert.match(evaluateVerification({ needs, artifacts }).errors.join(" "), /selection/i);
@@ -125,8 +142,9 @@ test("a narrow run's report requires exactly its selected jobs and rejects malfo
   const needs = Object.fromEntries([...CORE_JOBS, ...OPTIONAL_JOBS].map(job => [job, { result: CORE_JOBS.includes(job) || coverage.jobs.includes(job) ? "success" : "skipped" }]));
   needs["verify-script-contracts"].outputs = { "broad-scripts-result": coverage.scripts ? "success" : "skipped", "skipped-script-tests": "[]" };
   needs["visual-selection"] = { result: "success", outputs: Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)])) };
-  needs["browser-job-plan"] = { result: "success", outputs: { jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
-  const artifacts = coverage.jobs.map(name => ({ name, expired: false }));
+  const flowPlan = planFlowRuns(coverage);
+  needs["browser-job-plan"] = { result: "success", outputs: { "flow-plan": JSON.stringify(flowPlan), jobs: needs["visual-selection"].outputs.jobs, skips: JSON.stringify(""), "restream-waived": "false", "scripts-waived": "false" } };
+  const artifacts = [...coverage.jobs, ...flowPlan.parts.map(part => part.artifact)].map(name => ({ name, expired: false }));
   assert.deepEqual(evaluateVerification({ needs, artifacts }).errors, []);
   needs["playwright-data-flow"].result = "skipped";
   assert.match(evaluateVerification({ needs, artifacts }).errors.join(" "), /playwright-data-flow/);
@@ -221,6 +239,7 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
     ["apps/web/src/app/events/loading.tsx", ["ci:visuals"]],
     ["apps/web/src/app/opengraph-image.png", ["ci:visuals"]],
     [".github/workflows/baseline-checks.yml", ["ci:visuals"]],
+    [".github/scripts/install-browser-deps.sh", ["ci:browsers"]],
     ["apps/web/src/app/layout.tsx", ["ci:visuals"]],
     ["apps/web/src/app/globals.css", ["ci:visuals"]],
     ["tsconfig.base.json", ["ci:visuals"]],
@@ -233,7 +252,7 @@ test("Luna narrows only eligible groups, keeping their dependent jobs together",
     ["apps/web/e2e/public-routes.visual.spec.ts", ["ci:visuals"]],
   ]) {
     const coverage = select([file], labels);
-    assert.deepEqual(coverage.narrowable, [], file);
+    assert.deepEqual(coverage.narrowable.filter(group => Object.hasOwn(SELECTOR_GROUPS, group)), [], file);
     assert.deepEqual(selectBrowserJobs(coverage, skips), coverage.jobs, file);
   }
 
@@ -264,7 +283,7 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   for (const spec of allSkipped.skipped) {
     assert.match(readFileSync(join("apps/web/e2e", spec), "utf8"), /@flow/, spec);
   }
-  for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
+  for (const spec of ["auth-claim.flow.spec.ts", "club-invitation.flow.spec.ts", "handoff.flow.spec.ts", "new-unmapped.flow.spec.ts"]) {
     assert.ok(new RegExp(allSkipped.pattern).test(`/runner/vrdex/apps/web/e2e/${spec}`), spec);
   }
   const retainedPattern = new RegExp(allSkipped.pattern);
@@ -278,12 +297,95 @@ test("mutation specs skip only when every assigned area explicitly skips", () =>
   }
   for (const protectedPlan of [
     select(["docs/readme.md"], ["ci:full"]),
-    select(["convex/schema.ts"]),
-    select(["apps/web/src/lib/timeline/geometry.ts", "infra/terraform/example/notes.md"]),
+    select(["apps/web/playwright.config.mjs"]),
+    select(["apps/web/e2e/shared-fixture.ts"]),
+    select(["pnpm-lock.yaml"]),
+    select([]),
     select(["apps/web/src/lib/timeline/geometry.ts"]),
   ]) {
     assert.deepEqual(selectFlowSpecs(protectedPlan, all), { pattern: protectedPlan.flowPattern, skipped: [] });
   }
+});
+
+const skipEveryFlow = "," + Object.keys(FLOW_AREA_SPECS).join(",") + ",";
+
+test("broad product edits retain direct coverage and allow unrelated flow areas to skip", () => {
+  const scenarios = [
+    {
+      paths: ["apps/web/e2e/event-lineup.flow.spec.ts", "apps/web/src/app/_components/lineup-billing.tsx"],
+      keep: ["event-lineup.flow.spec.ts", "event-intake-source.flow.spec.ts"],
+      skip: "homepage-search.flow.spec.ts",
+    },
+    {
+      paths: ["apps/web/e2e/world-displays.flow.spec.ts", "convex/schema.ts", "apps/web/src/app/account/communities/[slug]/world-displays.tsx"],
+      keep: ["world-displays.flow.spec.ts", "club-analytics.flow.spec.ts"],
+      skip: "home-discovery.flow.spec.ts",
+    },
+    {
+      paths: ["apps/web/src/lib/timeline/geometry.ts", "infra/terraform/example/notes.md"],
+      keep: ["home-timeline.flow.spec.ts", "homepage-search.flow.spec.ts"],
+      skip: "event-intake-source.flow.spec.ts",
+    },
+    {
+      paths: ["convex/profileClaims.ts", "apps/web/src/app/_components/profile-role-editor.tsx"],
+      keep: ["profile-submission.flow.spec.ts", "public-media-details.flow.spec.ts"],
+      skip: "home-timeline.flow.spec.ts",
+    },
+  ];
+  for (const { paths, keep, skip } of scenarios) {
+    const coverage = select(paths, ["ci:visuals"]);
+    assert.equal(coverage.flowPattern, ".*");
+    assert.deepEqual(selectBrowserJobs(coverage, ",storybook,public-preview,public-smoke,"), coverage.jobs);
+    assert.deepEqual(selectFlowSpecs(coverage, ""), { pattern: ".*", skipped: [] });
+    const plan = selectFlowSpecs(coverage, skipEveryFlow);
+    assert.ok(plan.skipped.includes(skip), paths.join(", "));
+    for (const name of keep) assert.match("/e2e/" + name, new RegExp(plan.pattern));
+    assert.equal(coverage.media, true);
+    assert.equal(coverage.claimAuth, true);
+    assert.deepEqual(selectFlowSpecs(select(paths, ["ci:full"]), skipEveryFlow).skipped, []);
+  }
+});
+
+test("identity and permissions keep both club and profile coverage despite unanimous skips", () => {
+  for (const path of [
+    "convex/_clubMembership.ts", "convex/_communityAuthority.ts", "convex/_profilePermissions.ts",
+    "convex/_claimSession.ts", "convex/_profileOwnership.ts", "convex/clubInvitations.ts",
+    "convex/_contributionAuth.ts", "convex/_vrchatIdentity.ts", "convex/_clubAccess.ts",
+    "apps/web/src/app/_components/profile-role-editor.tsx", "apps/web/src/lib/member-invite.ts",
+  ]) {
+    const coverage = select([path]);
+    const plan = planFlowRuns(coverage, skipEveryFlow);
+    for (const area of ["flow-events-clubs", "flow-profiles-contributions"]) {
+      assert.ok(!coverage.narrowable.includes(area), path);
+      for (const spec of FLOW_AREA_SPECS[area]) assert.match("/e2e/" + spec, new RegExp(plan.pattern), path);
+    }
+    assert.ok(plan.skipped.includes("home-timeline.flow.spec.ts"), path);
+    assert.equal(coverage.claimAuth, true, path);
+  }
+  for (const file of ["convex/_identity.ts", "convex/auth.config.ts", "convex/users.ts", "convex/_browserSessionAuthority.ts"]) {
+    assert.deepEqual(planFlowRuns(select([file]), skipEveryFlow).skipped, [], file);
+  }
+});
+
+test("an edited flow spec cannot be waived, including when shared across areas", () => {
+  for (const spec of new Set(Object.values(FLOW_AREA_SPECS).flat())) {
+    const coverage = select(["apps/web/e2e/" + spec, "convex/other.ts"]);
+    assert.match("/e2e/" + spec, new RegExp(selectFlowSpecs(coverage, skipEveryFlow).pattern), spec);
+  }
+});
+
+test("flow planning keeps media independent and only splits substantial selections", () => {
+  const plan = (paths, skips, labels) => planFlowRuns(select(paths, labels), skips);
+  const full = plan(["README.md"], skipEveryFlow, ["ci:full"]);
+  assert.deepEqual(full.parts.map(p => p.part), ["1/3", "2/3", "3/3", "media"]);
+  assert.equal(new Set(full.parts.map(p => p.artifact)).size, 4);
+  assert.equal(full.pattern, ".*");
+  assert.deepEqual(plan(["workers/restream/index.ts"], skipEveryFlow).parts.map(p => p.part), ["1/1", "media"]);
+  assert.deepEqual(plan(["apps/web/src/lib/timeline/geometry.ts"]).parts.map(p => p.part), ["1/2", "2/2"]);
+  assert.deepEqual(plan(["apps/web/src/app/profile/page.tsx"]).parts.map(p => p.part), ["1/1"]);
+  assert.deepEqual(plan(["apps/web/src/lib/now-playing.ts"]).parts.map(p => p.part), ["media"]);
+  assert.deepEqual(plan(["docs/help.md"]).parts, []);
+  assert.deepEqual(plan(["convex/schema.ts"], "malformed"), full);
 });
 
 test("all four script areas run unless every assigned area is eligible and explicitly skipped", () => {
@@ -315,11 +417,18 @@ test("all four script areas run unless every assigned area is eligible and expli
   assert.ok(!select([combined], []).scriptNarrowable.includes("scripts-broadcasting"));
 });
 
-test("the narrowed script runner rejects incomplete discovery and reports only its actual omissions", () => {
+test("script scheduling keeps coverage, reports actual omissions and propagates failures", () => {
   const directory = mkdtempSync(join(tmpdir(), "vrdex-script-runner-"));
   const preload = join(directory, "probe.cjs");
   const output = join(directory, "output");
+  const fixture = join(directory, "fixture.cjs");
+  const passing = join(directory, "passing.cjs");
+  const plan = join(directory, "plan.json");
   try {
+    writeFileSync(passing, 'require("node:test")("passing neighbor", () => {});');
+    writeFileSync(fixture, `require("node:test")("runner proof", () => {
+      if (process.env.PROBE_FAIL) throw new Error("expected failure");
+    });`);
     writeFileSync(preload, String.raw`
 const fs = require("node:fs");
 const glob = fs.globSync;
@@ -327,14 +436,23 @@ if (process.env.PROBE_MISSING) {
   fs.globSync = (...args) => glob(...args).filter(file =>
     file.replaceAll("\\", "/") !== "tests/scripts/restream-image.test.mjs");
 }
-require("node:child_process").spawnSync = (_command, args) => {
-  console.log(JSON.stringify(args.slice(3)));
-  return { status: 7 };
+// Exercise the real runner on a mix of passing and failing files.
+const runner = require("node:test");
+const run = runner.run;
+runner.run = options => {
+  fs.writeFileSync(process.env.PROBE_PLAN, JSON.stringify(options));
+  const files = [process.env.PROBE_PASSING, process.env.PROBE_FIXTURE];
+  const results = run({ ...options, files, execArgv: [] });
+  // An earlier success with no file must not mask the real failing aggregate.
+  if (process.env.PROBE_EARLY_SUCCESS) process.nextTick(() =>
+    results.emit("test:summary", { success: true, counts: { tests: 1 } }));
+  return results;
 };
 `);
     const run = extra => spawnSync(process.execPath, ["--require", preload, ".github/scripts/run-script-contracts.cjs"], {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PROBE_PLAN: plan, PROBE_FIXTURE: fixture, PROBE_PASSING: passing,
+        GITHUB_OUTPUT: output, SCRIPT_AREAS: '["scripts-playback-media"]',
         LUNA_SKIPS: '",scripts-playback-media,"', ...extra },
     });
     const incomplete = run({ PROBE_MISSING: "1" });
@@ -343,9 +461,13 @@ require("node:child_process").spawnSync = (_command, args) => {
     assert.ok(!existsSync(output));
 
     const complete = run({ PROBE_MISSING: "" });
-    assert.equal(complete.status, 7);
-    const selected = JSON.parse(complete.stdout.trim().split(/\r?\n/).at(-1));
-    assert.ok(selected.includes("tests/scripts/restream-image.test.mjs"));
+    assert.equal(complete.status, 0, complete.stdout + complete.stderr);
+    assert.match(complete.stdout, /runner proof/);
+    const { files: selected, concurrency, execArgv } = JSON.parse(readFileSync(plan, "utf8"));
+    assert.equal(concurrency, true);
+    assert.deepEqual(execArgv, ["--import", "tsx"]);
+    assert.equal(selected[0], "tests/scripts/restream-image.test.mjs");
+    assert.equal(new Set(selected).size, selected.length);
     assert.ok(selected.includes("tests/scripts/media-relay-proof.test.ts"));
     const omitted = JSON.parse(readFileSync(output, "utf8").trim().slice("skipped=".length));
     assert.deepEqual(omitted, [
@@ -353,6 +475,19 @@ require("node:child_process").spawnSync = (_command, args) => {
       "tests/scripts/playwright-audio-backend.test.ts",
     ]);
     assert.ok(omitted.every(file => !selected.includes(file)));
+
+    const failure = run({ PROBE_FAIL: "1", SCRIPT_AREAS: "[]" });
+    assert.equal(failure.status, 1);
+    assert.match(failure.stdout, /passing neighbor/);
+    assert.match(failure.stdout, /expected failure/);
+    const full = JSON.parse(readFileSync(plan, "utf8")).files;
+    assert.equal(full[0], selected[0]);
+    assert.deepEqual(full.sort(), [...selected, ...omitted].sort());
+
+    const mixed = run({ PROBE_FAIL: "1", PROBE_EARLY_SUCCESS: "1" });
+    assert.match(mixed.stdout, /passing neighbor/);
+    assert.match(mixed.stdout, /expected failure/);
+    assert.equal(mixed.status, 1, "the final failed summary must win");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
