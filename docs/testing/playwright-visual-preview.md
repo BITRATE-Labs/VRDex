@@ -484,9 +484,11 @@ Both steps use the same selection condition. Chromium skips package setup when
 Playwright confirms all dependencies are present. The browser download and
 selected tests still run.
 
-Public smoke, Data Flow and deployed health jobs download the Chromium headless
-shell and try launching it first. A failed launch runs the usual package setup
-and a second launch check. Preview and image comparison jobs keep their fonts.
+Data Flow and deployed health jobs use the runner's fonts. They download the
+Chromium headless shell and try launching it first. A failed launch runs the
+usual package setup and a second launch check. Public smoke keeps the full font
+setup for enlarged text and overflow assertions, as do previews and image
+comparisons.
 
 For package setup, `.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
 [`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.

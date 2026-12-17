@@ -8,7 +8,7 @@ const helper = '.github/scripts/install-browser-deps.sh';
 
 test('only functional checks can launch Chromium before preparing system packages', async () => {
   const profiles = [];
-  const functional = new Set(['playwright-public-smoke', 'playwright-data-flow', 'hosted-data-flow', 'production-smoke', 'hosted-mcp-smoke']);
+  const functional = new Set(['playwright-data-flow', 'hosted-data-flow', 'production-smoke', 'hosted-mcp-smoke']);
   for (const file of ['baseline-checks.yml', 'deployed-health.yml', 'staging-deploy.yml', 'vercel-preview-deploy.yml']) {
     const workflow = parse(await readFile(`.github/workflows/${file}`, 'utf8'), { uniqueKeys: true });
     for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -35,7 +35,7 @@ test('only functional checks can launch Chromium before preparing system package
       }
     }
   }
-  assert.deepEqual(profiles.sort(), ['broadcast', ...Array(6).fill('chromium'), 'firefox', ...Array(5).fill('functional')]);
+  assert.deepEqual(profiles.sort(), ['broadcast', ...Array(7).fill('chromium'), 'firefox', ...Array(4).fill('functional')]);
   const mirror = await readFile('.github/scripts/configure-ubuntu-mirror.mjs', 'utf8');
   assert.match(mirror, /priority:1/);
   assert.doesNotMatch(mirror + await readFile(helper, 'utf8'), /allow-unauthenticated|AllowInsecureRepositories|Check-Valid-Until=false|trusted=yes/);
@@ -107,6 +107,7 @@ test('functional Chromium requires a successful launch, even after repairing dep
   for (const scenario of ['cold', 'broken']) {
     const output = await runInstall(scenario, 'functional');
     assert.match(output, /^probe\n[\s\S]*--no-download[\s\S]*\nprobe\n/);
+    assert.equal(output.includes('::error::Chromium still cannot launch'), scenario === 'broken');
   }
   assert.match(await runInstall('blocked', 'functional'), /ordinary --dir apps\/web exec playwright install-deps chromium/);
 });

@@ -11,11 +11,12 @@ deps=(pnpm --dir apps/web exec playwright install-deps "$browser")
 install=(apt-get install --no-install-recommends --yes)
 packages=("${extra[@]}")
 
-# Only functional jobs download the shell first. Screenshot jobs need the fonts.
+# Data Flow and health checks use default headless Chromium. A headed
+# project or custom channel also needs a matching download and probe.
 probe_chromium() {
   pnpm --dir apps/web exec node --input-type=module -e '
     import { chromium } from "@playwright/test";
-    const browser = await chromium.launch({ timeout: 15000 });
+    const browser = await chromium.launch();
     await browser.close();
   '
 }
@@ -105,8 +106,9 @@ else
   fi
 fi
 
-if [[ "$1" == functional ]]; then
-  probe_chromium
+if [[ "$1" == functional ]] && ! probe_chromium; then
+  echo "::error::Chromium still cannot launch after installing system dependencies." >&2
+  exit 1
 fi
 
 # Keep recommended audio packages. Time out only the transfer, never dpkg.
