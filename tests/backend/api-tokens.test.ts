@@ -51,9 +51,10 @@ describe("API token helpers", () => {
       "mcp:read",
     ]);
     assert.equal(normalizeApiTokenExpiry(2_000, 1_000), 2_000);
+    assert.equal(normalizeApiTokenExpiry(1_001, 1_000), 1_001);
     assert.equal(normalizeApiTokenExpiry(2_000.9, 1_000), 2_000);
     assert.equal(normalizeApiTokenExpiry(undefined, 1_000), undefined);
-    for (const invalid of [NaN, Infinity, -Infinity, 999]) {
+    for (const invalid of [NaN, Infinity, -Infinity, 999, 1_000.5]) {
       assert.throws(() => normalizeApiTokenExpiry(invalid, 1_000), /future/);
     }
     assert.equal(timingSafeEqualString("abc", "abc"), true);

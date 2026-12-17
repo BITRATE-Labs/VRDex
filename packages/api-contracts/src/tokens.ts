@@ -94,9 +94,10 @@ export function normalizeApiTokenExpiry(expiresAt: number | undefined, now = Dat
     return undefined;
   }
 
-  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+  const timestamp = Number.isFinite(expiresAt) ? Math.floor(expiresAt) : undefined;
+  if (timestamp === undefined || timestamp <= now) {
     throw new Error("API token expiry must be a future timestamp.");
   }
 
-  return Math.floor(expiresAt);
+  return timestamp;
 }

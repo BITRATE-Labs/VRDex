@@ -22,7 +22,7 @@ function optionalExpiry(value: unknown) {
     throw new Error("Token expiry must be a timestamp in milliseconds.");
   }
 
-  return normalizeApiTokenExpiry(Math.floor(value));
+  return normalizeApiTokenExpiry(value);
 }
 
 function tokenFields(body: Record<string, unknown>) {

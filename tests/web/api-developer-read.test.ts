@@ -135,14 +135,15 @@ describe("developer read API authority", () => {
 
       process.env.VRDEX_API_TOKEN_PEPPER = "fixture";
       const calls = [];
+      let ownerUserId, item;
       globalThis.listClient = {
         async mutation(ref, { requiredScopes, routeClass }) {
           calls.push([getFunctionName(ref), requiredScopes, routeClass]);
-          return { ok: true, ownerKind: "user", ownerUserId: "owner", tokenId: "id", scopes: requiredScopes, trustTier: "personal" };
+          return { ok: true, ownerKind: "user", ownerUserId, tokenId: "id", scopes: requiredScopes, trustTier: "personal" };
         },
         async query(ref, args) {
           calls.push([getFunctionName(ref), args]);
-          return [];
+          return item ? [{ ...item, internalOnly: "not a response field" }] : [];
         },
       };
       const sources = {
@@ -151,22 +152,37 @@ describe("developer read API authority", () => {
       await withRouteModules(sources, async () => {
         const tokens = await import("./apps/web/src/app/api/v0/developer/tokens/route.ts");
         const apps = await import("./apps/web/src/app/api/v0/developer/oauth-apps/route.ts");
-        const headers = { authorization: "Bearer " + createApiTokenValue().tokenValue };
-        for (const [route, path, key] of [
-          [tokens, "tokens", "tokens"],
-          [apps, "oauth-apps", "applications"],
+        const routes = [
+          {
+            get: tokens.GET, path: "tokens", key: "tokens", query: "apiTokens:listDeveloperTokensForApiOwner",
+            row: { id: "token", tokenPrefix: "prefix", label: "Test", scopes: ["developer:read"], trustTier: "personal" },
+          },
+          {
+            get: apps.GET, path: "oauth-apps", key: "applications", query: "oauthApps:listDeveloperApplicationsForApiOwner",
+            row: {
+              id: "app", clientId: "test", clientType: "public", displayName: "Test", trustTier: "standard",
+              redirectUris: [], allowedScopes: [], allowedGrants: [], activeSecretPrefixes: [],
+            },
+          },
+        ];
+        for (const [owner, options, includeRevoked, limit, empty] of [
+          ["first", "?includeRevoked=true&limit=501", true, 100, false],
+          ["second", "", false, 50, false],
+          ["empty", "?limit=2", false, 2, true],
         ]) {
-          const url = "https://example.test/api/v0/developer/" + path + "?includeRevoked=true&limit=501";
-          const response = await route.GET(new Request(url, { headers }));
-          assert.equal(response.status, 200);
-          assert.deepEqual(await response.json(), { [key]: [] });
+          ownerUserId = owner;
+          const headers = { authorization: "Bearer " + createApiTokenValue().tokenValue };
+          for (const { get, path, key, query, row } of routes) {
+            item = empty ? undefined : { ...row, ownerUserId, ownerKind: "user", status: "active", createdAt: 1000, updatedAt: 2000 };
+            const response = await get(new Request("https://example.test/api/v0/developer/" + path + options, { headers }));
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { [key]: empty ? [] : [item] });
+            assert.deepEqual(calls.splice(0), [
+              ["apiTokens:validateBearerTokenHash", ["developer:read"], "developer_credential_management"],
+              [query, { ownerUserId, includeRevoked, limit }],
+            ]);
+          }
         }
-        const validation = ["apiTokens:validateBearerTokenHash", ["developer:read"], "developer_credential_management"];
-        const filter = { ownerUserId: "owner", includeRevoked: true, limit: 100 };
-        assert.deepEqual(calls, [
-          validation, ["apiTokens:listDeveloperTokensForApiOwner", filter],
-          validation, ["oauthApps:listDeveloperApplicationsForApiOwner", filter],
-        ]);
       });
     `);
   });
