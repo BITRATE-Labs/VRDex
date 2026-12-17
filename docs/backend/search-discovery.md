@@ -46,18 +46,11 @@ flowchart LR
   F -->|Clear filter or toggle off| D
 ```
 
-Discovery filters the existing schedule of up to 12 public events. A favorite
-host or any publicly credited performer qualifies the event once, including
-untimed credits and either DJ in a shared set beyond the three-slot preview.
-The button appears when the browser has favorites or the link requests the
-filter. With no matches, **Clear filter** restores all listed events.
-
-The web request opts into `includeDiscoveryCredits` on
-`events.listPublicUpcoming`. It reuses the public roster and its profile cache
-for shared credits. The default API and MCP previews keep their existing fields.
-A schedule without complete credit data keeps its ordinary unfiltered view.
-The browser matches up to 500 locally saved profile IDs without a sign-in or
-another lookup. Only the filter flag (`?favorites=1`) goes into the URL.
+With `includeDiscoveryCredits`, `events.listPublicUpcoming` reuses its roster
+cache for the first 12 events. API and MCP defaults stay unchanged. The browser
+matches up to 500 local favorites against each host and all public performers,
+including shared and untimed credits outside the preview. Only `?favorites=1`
+enters the URL. Incomplete credit data leaves the list unfiltered.
 
 ## Home recommendation reads
 

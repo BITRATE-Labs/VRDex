@@ -2,18 +2,18 @@ import { z } from "zod";
 import { PublicEventMediaLinkSchema } from "./schemas";
 import { MAX_AUDIBLE_SPANS, SetTimelineSchema, listeningPage } from "./set-timeline";
 
-const id = z.string().min(1).max(128);
-const ms = z.number().int();
+const id = z.string().min(1).max(128).meta({ id: "PublicEntityId" });
+const ms = z.number().int().meta({ id: "UnixMilliseconds" });
 const artist = z.strictObject({
   label: z.string(),
   profile: z.strictObject({ id, slug: z.string().min(1) }).optional(),
-});
+}).meta({ id: "PublicSetArtist" });
 export const SetRecordingSummarySchema = z.strictObject({
   id,
   artistId: id,
   url: z.string().refine(value => listeningPage(value) === value),
   entryCount: z.number().int().min(0).max(MAX_AUDIBLE_SPANS),
-});
+}).meta({ id: "SetRecordingSummary" });
 const summary = z.strictObject({
   id,
   position: z.number().int().nonnegative(),
@@ -23,9 +23,10 @@ const summary = z.strictObject({
   endAt: ms.optional(),
   artists: z.array(artist).max(8),
   recordings: z.array(SetRecordingSummarySchema).max(8),
-});
+}).meta({ id: "PublicSetSummary" });
 const recording = SetRecordingSummarySchema.extend({ timeline: SetTimelineSchema.optional() })
-  .refine(item => item.entryCount === (item.timeline?.entries.length ?? 0));
+  .refine(item => item.entryCount === (item.timeline?.entries.length ?? 0))
+  .meta({ id: "PublicSetRecording" });
 
 const event = z.strictObject({ eventId: id, slug: z.string().min(1), title: z.string() });
 const onAir = z.strictObject({
@@ -33,7 +34,8 @@ const onAir = z.strictObject({
   observedAt: ms,
   expiresAt: ms,
   playbackLinks: z.array(PublicEventMediaLinkSchema.strict()).min(1),
-}).refine(item => item.expiresAt > item.observedAt && item.expiresAt - item.observedAt <= 15_000);
+}).refine(item => item.expiresAt > item.observedAt && item.expiresAt - item.observedAt <= 15_000)
+  .meta({ id: "PublicSetObservation" });
 export const PublicEventSetsSchema = event.extend({
   sets: z.array(summary),
   onAir: onAir.optional(),
@@ -41,7 +43,7 @@ export const PublicEventSetsSchema = event.extend({
   .meta({ id: "PublicEventSets", description: "Confirmed timed lineup rows. The optional program observation expires even if the client cannot refresh." });
 
 export const PublicEventSetSchema = event.extend({
-  set: summary.extend({ recordings: z.array(recording).max(8) }),
+  set: summary.extend({ recordings: z.array(recording).max(8) }).meta({ id: "PublicSetDetails" }),
 }).meta({ id: "PublicEventSet", description: "One confirmed timed set, with any public recordings and selected audible spans." });
 
 export type PublicEventSets = z.infer<typeof PublicEventSetsSchema>;

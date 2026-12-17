@@ -161,7 +161,9 @@ Category visibility takes precedence over legacy `publicMetrics` booleans once a
 
 Public community profile reads include `telemetry.populationSeries` when population history is public. Automatic groups use the strict `PublicAutomaticGroupStatisticsSchema`: counts, bounded population series and aggregate hourly rollups, with no worlds, instance sessions, events or named membership details. Managed groups retain their existing category permissions and managed rollup schema. `populationHistory` remains the longer hourly view; the new series does not replace it.
 
-The public club page shows a fresh population count and a compact membership total. It labels net membership change with the number of days the available readings cover, capped at 30. Recent published events can show the peak from a confirmed public recap with measured coverage.
+Club pages request summary data. The member count and history switches work
+independently. Net change uses up to 30 days, labels the measured span and
+requires a full day and a fresh poll, even if the count stayed the same.
 
 The existing `profiles.getPublicBySlug`, REST profile GET routes, hosted `vrdex_get_profile`, and stdio tool share `PublicStatisticsRangeInputSchema` through `PublicProfileReadInputSchema`. Omit both `statisticsStartAt` and `statisticsEndAt` for the last 24 elapsed hours. Explicit bounds must be paired nonnegative integers, ordered, no more than 24 elapsed hours apart, and end no later than now. A 25-hour DST calendar day is therefore invalid. Person-profile reads keep their default behavior and reject statistics ranges.
 
@@ -169,14 +171,13 @@ Series use half-open `[startAt, endAt)` windows with at most 720 chronological b
 
 Span `startAt` and `endAt` name the first and last in-window observations of the complete continuous segment. Every bucket fragment of that segment repeats those bounds while retaining only its own bucket's points. Public charts join fragments only when both bounds match. Distinct spans remain separate even across neighboring buckets with a short failure between them. Bounds never identify an out-of-window sample.
 
-The detailed population series stays available in the public statistics API and authorized club analytics. The club landing page shows recent events in place of the population chart. Recent event rows link to the public event and show its published artwork and lineup when available. Each public performer profile is a separate link. A lineup describes scheduled slots and makes no claim about who actually performed. Returning to the club restores the selected event or credit, even if an artist appears in multiple events. On public club pages, visitors can add an event from Club options. The header features the event in its published time window before the next event. If a club has only past events, the page omits the empty hosted schedule. The member count and member history appearance controls remain independent.
+The statistics API and operator charts retain population history. Public clubs
+show fresh activity, prioritize an active event over the next one and show recent
+events instead of an empty schedule. Peaks need measured data in a confirmed
+public recap. Scheduled credits link separately. Back restores the exact credit.
 
-The member delta uses observations from the past 30 days. It shows the shorter
-measured span when history is limited and disappears without a full observed day
-or a recent membership poll. An unchanged count can still have a fresh poll.
-Imported clubs use the same Unverified label as public search. Only a community
-submission gets the Community submitted label. Claim and edit actions stay in
-Club options.
+Club options includes Add event and eligible claim and edit actions. Imported
+clubs show Unverified. Only community submissions show Community submitted.
 
 Reads use the canonical group policy, immutable integration identity and public-history boundary. A single indexed page reads at most 5,000 observations, including the six-minute integration margins; a nonterminal page rejects the request instead of truncating the graph. Coverage reads are separately bounded and also reject overflow. Current population still expires after six minutes; historical ranges do not redefine current freshness.
 

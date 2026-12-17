@@ -1,50 +1,32 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
-
 import { api } from "../../convex/_generated/api";
 import { replaceEventLineup } from "../../convex/_eventLineup";
-import schemaModule from "../../convex/schema";
-
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/events.ts": () => import("../../convex/events"),
-};
+import { connectorFixture } from "./_eventConnectorFixture";
 
 it("matches public hosts, legacy participants, untimed acts and both DJs after the preview cutoff", async () => {
-  const t = convexTest({ schema, modules });
+  const { t, communityProfileId: host, as } = await connectorFixture({ flag: false });
   const now = Date.UTC(2026, 8, 25, 20);
-  const { eventId, host, first, second, untimed, guest } = await t.run(async ({ db }) => {
-    const common = {
-      aliases: [], tags: [], claimState: "unclaimed" as const, publicationState: "published" as const,
-      publicSurfacingState: "public" as const, creationSource: "community" as const, updatedAt: now,
-    };
-    const host = await db.insert("profiles", {
-      ...common, slug: "harbor", displayName: "Harbor", sortName: "harbor",
-      profileType: "community", community: { categoryTags: [] },
-    });
-    const person = (slug: string) => db.insert("profiles", {
-      ...common, slug, displayName: slug, sortName: slug, profileType: "person", person: { roleTags: [] },
-    });
-    const first = await person("aurora");
-    const second = await person("kite");
-    const untimed = await person("dawn");
-    const guest = await person("guest");
-    const other = await person("other");
-    const eventId = await db.insert("events", {
-      communityProfileId: host, slug: "harbor-night", title: "Harbor Night", sortTitle: "harbor night",
-      startAt: now, endAt: now + 7200000, timezone: "UTC", sourceType: "community", sourceLabel: "Fixture",
-      eventStatus: "scheduled", publicationState: "published", createdAt: now, updatedAt: now,
-    });
-    await replaceEventLineup(db, (await db.get(eventId))!, [
+  const [first, second, untimed, guest, other] = await t.run(({ db }) => Promise.all(
+    ["aurora", "kite", "dawn", "guest", "other"].map(slug => db.insert("profiles", {
+      slug, displayName: slug, sortName: slug, profileType: "person", person: { roleTags: [] },
+      aliases: [], tags: [], claimState: "unclaimed", publicationState: "published",
+      publicSurfacingState: "public", creationSource: "community", updatedAt: now,
+    })),
+  ));
+  const { eventId } = await as("owner").mutation(api.events.createCommunityEvent, {
+    communitySlug: "club", title: "Harbor Night", published: true, timezone: "UTC",
+    startAt: now, endAt: now + 7_200_000,
+    lineup: [
       ...[0, 1, 2].map(position => ({
         clientKey: "guest-" + position, position, startAt: now + position * 600000, performerLabel: "other",
       })),
       { clientKey: "shared", position: 3, startAt: now + 1800000, performerLabel: "Aurora b2b Kite",
         performers: [{ label: "Aurora", personSlug: "aurora" }, { label: "Kite", personSlug: "kite" }] },
       { clientKey: "dawn", position: 4, performerLabel: "Dawn", personSlug: "dawn" },
-    ], now);
+    ],
+  });
+  await t.run(async ({ db }) => {
     // A public slot can link a DJ without a separate confirmed participant row.
     const secondCredit = (await db.query("eventParticipants").collect()).find(row => row.personProfileId === second)!;
     await db.patch(secondCredit._id, { confirmationState: "unconfirmed" });
@@ -55,7 +37,6 @@ it("matches public hosts, legacy participants, untimed acts and both DJs after t
         confirmationState: personProfileId === guest ? "confirmed" : "unconfirmed", updatedAt: now,
       });
     }
-    return { eventId, host, first, second, untimed, guest };
   });
   const upcoming = () => t.query(api.events.listPublicUpcoming, { now, limit: 12, includeDiscoveryCredits: true });
   const [event] = await upcoming();

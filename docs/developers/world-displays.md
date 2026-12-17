@@ -68,31 +68,21 @@ reuse a URL, so check the revision even if the bank stays the same.
 
 ### Showing the current DJ
 
-Request `observed-01.json` through `observed-08.json` only on the direct
-origin when `groups[i].lineup.observed` is true and the selected event is
-eligible. The flag means the origin offers current-set reads. It stays the
-same across handoffs, even when nobody is on air. Older deployments and the
-mirror omit it. Treat a missing or false flag as disabled. The file number
-is the group's permanent slot. This optional read uses
-the same club permission as the public lineup. The static mirror carries no
-current set. It can still display a schedule.
+For an eligible event, read `observed-01.json` through `observed-08.json` on the
+direct origin only when `groups[i].lineup.observed` is true. Use the permanent
+slot number. This capability follows lineup permission, persists between acts
+and stays off the Pages mirror. Reads never start or probe streams.
 
-Each response contains `version: 1`, `display`, `code`, `slot`, `communitySlug`
-and `current`. A null current means there is no single confirmed public
-program for the club. A missing or withdrawn channel returns 404.
+Match `version: 1`, `display`, `code`, `slot` and `communitySlug` before reading
+`current`. Match its [eventId and setId](./public-api.md#dj-sets-and-recordings)
+to the selection. Keep shared `labels` in order as plain text. The response
+allows 8 KiB and eight labels of up to 128 UTF-16 units each.
 
-1. Match the display, group, slot, community and chosen event. Ignore a late response after a change.
-2. Read `current.eventId`, `current.setId` and the ordered public `current.labels`.
-   Keep a B2B together. The two IDs refer to the [event sets API](./public-api.md#dj-sets-and-recordings).
-3. Check `observedAt <= now < expiresAt` using UTC milliseconds. The older
-   program or output observation can be at most 15 seconds old. A lease or
-   event end can shorten that time.
-4. Clear the indicator on expiry, read failure, mismatch, withdrawal or null.
-   Leave the schedule in place. Never infer a live performer from scheduled time.
-
-Responses are at most 8 KiB and contain up to eight labels of 128 UTF-16
-units each. Render plain text. Keep an expiry timer even for a manual refresh.
-An observation read neither starts a broadcast nor contacts a stream provider.
+Require `observedAt <= now < expiresAt` in UTC milliseconds. The older program
+or output sample expires within 15 seconds, sooner if the lease or event ends.
+Set a timer even for manual refresh. Clear on expiry, failure, mismatch, null
+or withdrawal (404). Ignore late replies after switching. Keep the schedule
+separate.
 
 ### Directory and lineup
 

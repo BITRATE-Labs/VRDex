@@ -1,4 +1,5 @@
 import { convexTest } from "convex-test";
+import type { Doc, Id, TableNames } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
 import schemaModule from "../../../convex/schema";
 import { bindVrcdnTestAccount } from "../_eventOutputAccountFixture";
@@ -79,10 +80,20 @@ export async function fixture() {
     return { club, noa, ellis, solo, eventId, duoId, soloId, programId, sourceId, outputId, health, sessionId };
   });
   bindVrcdnTestAccount(keys.club.id, ref);
+  const list = (eventSlug = slug) => t.query(api.eventSets.listPublic, { slug: eventSlug });
   return {
-    ...keys, t, now,
-    as: (who: { subject: string }) => t.withIdentity(clerkTestIdentity(who.subject)),
-    list: () => t.query(api.eventSets.listPublic, { slug }),
-    detail: (setId: string = keys.duoId) => t.query(api.eventSets.getPublic, { slug, setId }),
+    ...keys, t, now, list,
+    as: (who: { subject: string }, emailVerified = true) =>
+      t.withIdentity({ ...clerkTestIdentity(who.subject), emailVerified }),
+    patch: <T extends TableNames>(id: Id<T>, fields: Partial<Doc<T>>) => t.run(({ db }) => db.patch(id, fields)),
+    current: (eventSlug = slug) => t.query(api.eventSets.publicOnAir, { slug: eventSlug }),
+    onAir: async () => (await list())?.onAir,
+    detail: (setId: string = keys.duoId, eventSlug = slug) =>
+      t.query(api.eventSets.getPublic, { slug: eventSlug, setId }),
+    timelines: () => t.run(({ db }) => db.query("eventSetTimelines").collect()),
+    owner: { actorKind: "personal_api_token" as const, ownerUserId: keys.club.userId },
+    duoCredit: (artist = keys.noa) => ({
+      eventId: keys.eventId, setId: keys.duoId, artistId: artist.id, expectedSlotUpdatedAt: now, expectedVersion: 0,
+    }),
   };
 }

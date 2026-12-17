@@ -1,99 +1,116 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
-test("club visitors see the banner above identity, next event, and only permitted peaks @fixture", async ({ page }, testInfo) => {
+const clubUrl = (state: string) => `/playwright/community-telemetry?state=club-${state}`;
+const clubHeader = (page: Page) => page.getByRole("region", { name: "Afterglow Social" });
+const recentEvents = (page: Page) => page.getByRole("region", { name: "Recent events" });
+const bannerImage = '[style*="background-image"]';
+const population = "In group instances · 48";
+
+function clubActions(scope: Page | Locator) {
+  const link = (name: string) => scope.getByRole("link", { name });
+  return {
+    options: scope.getByRole("button", { name: "Club options" }),
+    add: link("Add event"),
+    claim: link("Claim profile"),
+    suggest: link("Suggest an edit"),
+  };
+}
+
+test("club visitors see the banner above identity, next event, and only permitted peaks @fixture", async ({ page, isMobile }, testInfo) => {
   await page.clock.install({ time: new Date() });
-  await page.goto("/playwright/community-telemetry?state=club-group");
-  const hero = page.getByRole("region", { name: "Afterglow Social" });
-  const banner = hero.locator('[style*="background-image"]').first();
+  await page.goto(clubUrl("group"));
+  const hero = clubHeader(page);
+  const banner = hero.locator(bannerImage).first();
   await expect(banner).toBeVisible();
   const [artwork, title] = await Promise.all([banner.boundingBox(), hero.getByRole("heading", { level: 1 }).boundingBox()]);
   expect(artwork!.y + artwork!.height).toBeLessThan(title!.y);
   await expect(hero.getByRole("link", { name: /Next event.*Afterglow Harbor Sessions/ })).toBeVisible();
   await expect(hero.getByText("Unclaimed", { exact: true })).toHaveCount(0);
   await expect(hero.getByText("Unverified", { exact: true })).toBeVisible();
-  const options = hero.getByRole("button", { name: "Club options" });
-  const optionsBox = await options.boundingBox();
-  expect(optionsBox!.y).toBeGreaterThan(artwork!.y);
-  expect(optionsBox!.x + optionsBox!.width).toBeGreaterThan(artwork!.x + artwork!.width - 16);
-  const claim = hero.getByRole("link", { name: "Claim profile" });
+  const { options, claim, suggest } = clubActions(hero);
+  const { x, y, width } = (await options.boundingBox())!;
+  expect(y).toBeGreaterThan(artwork!.y);
+  expect(x + width).toBeGreaterThan(artwork!.x + artwork!.width - 16);
   await expect(claim).toBeHidden();
   await options.press("Enter");
   await expect(claim).toBeVisible();
-  await expect(hero.getByRole("link", { name: "Suggest an edit" })).toBeVisible();
+  await expect(suggest).toBeVisible();
   await claim.press("Escape");
   await expect(claim).toBeHidden();
   await expect(options).toBeFocused();
 
   const activity = page.getByRole("region", { name: "Group activity" });
-  await expect(activity.getByText("In group instances · 48")).toBeVisible();
-  await expect(activity.getByText("125 members")).toBeVisible();
-  await expect(activity.getByText("+5 (2 days)")).toBeVisible();
+  for (const text of [population, "125 members", "+5 (2 days)"]) {
+    await expect(activity.getByText(text)).toBeVisible();
+  }
   await expect(page.getByRole("img", { name: "Population history" })).toHaveCount(0);
-  const recent = page.getByRole("region", { name: "Recent events" });
+
+  const recent = recentEvents(page);
   await expect(recent.getByRole("link").locator("div > strong")).toHaveText(["Afterglow night", "Open Decks", "Late Night"]);
   const recentLink = recent.getByRole("link", { name: /Afterglow night/ });
   const row = recent.getByRole("listitem").first();
   expect((await recentLink.boundingBox())?.width).toBe((await row.boundingBox())?.width);
   await expect(recentLink.locator("time")).toBeVisible();
-  if (!testInfo.project.use.isMobile) {
-    const unhoveredBackground = await recentLink.evaluate(link => getComputedStyle(link).backgroundColor);
+  if (!isMobile) {
+    const background = () => recentLink.evaluate(link => getComputedStyle(link).backgroundColor);
+    const before = await background();
     await recentLink.hover({ position: { x: 4, y: 4 } });
-    await expect.poll(() => recentLink.evaluate(link => getComputedStyle(link).backgroundColor)).not.toBe(unhoveredBackground);
+    await expect.poll(background).not.toBe(before);
   }
-  await expect(recent.getByRole("listitem").first()).toContainText("45 peak online");
+  await expect(row).toContainText("45 peak online");
   await expect(recent.getByText("peak online")).toHaveCount(1);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   await page.screenshot({ path: testInfo.outputPath("club-redesign.png"), fullPage: true });
 
   await page.clock.fastForward(7 * 60_000);
-  await expect(activity.getByText("In group instances · 48")).toHaveCount(0);
+  await expect(activity.getByText(population)).toHaveCount(0);
 });
 
 test("club page handles authored artwork, stale activity, automatic policy, and empty schedules @fixture", async ({ page }) => {
-  await page.goto("/playwright/community-telemetry?state=club-owner");
+  await page.goto(clubUrl("owner"));
   await expect(page.getByText("Community submitted", { exact: true })).toBeVisible();
   await expect(page.getByText("Unverified", { exact: true })).toHaveCount(0);
-  const hero = page.getByRole("region", { name: "Afterglow Social" });
-  await expect(hero.locator('[style*="background-image"]').first()).toHaveAttribute("style", /profile-image\.png/);
-  await expect(page.getByText("In group instances · 48")).toHaveCount(0);
-  await page.goto("/playwright/community-telemetry?state=club-automatic");
-  await expect(page.getByText("In group instances · 48")).toBeVisible();
+  const banners = clubHeader(page).locator(bannerImage);
+  await expect(banners.first()).toHaveAttribute("style", /profile-image\.png/);
+  await expect(page.getByText(population)).toHaveCount(0);
+  await page.goto(clubUrl("automatic"));
+  await expect(page.getByText(population)).toBeVisible();
   await expect(page.getByText("peak online")).toHaveCount(0);
-  await page.goto("/playwright/community-telemetry?state=club-sparse");
-  await expect(hero.locator('[style*="background-image"]')).toHaveCount(0);
+  await page.goto(clubUrl("sparse"));
+  await expect(banners).toHaveCount(0);
   await expect(page.getByText("No events", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent events" })).toHaveCount(0);
 });
 
-test("a club's recent events keep each lineup credit separate and return to the right one @fixture", async ({ page }, testInfo) => {
-  const url = "/playwright/community-telemetry?state=club-lineup";
+test("a club's recent events keep each lineup credit separate and return to the right one @fixture", async ({ page, isMobile }) => {
+  const url = clubUrl("lineup");
   await page.goto(url);
-  const recent = page.getByRole("region", { name: "Recent events" });
-  const event = recent.getByRole("link", { name: /Afterglow Harbor Sessions/ });
-  await expect(event).toContainText("45 peak online");
-  await expect(recent.getByRole("link", { name: /Night Shift/ }).filter({ has: page.locator("time") })).toContainText("0 peak online");
+  const recent = recentEvents(page);
+  const linkNamed = (name: string | RegExp) => recent.getByRole("link", { name });
+  await expect(linkNamed(/Afterglow Harbor Sessions/)).toContainText("45 peak online");
+  await expect(linkNamed(/Night Shift/).filter({ has: page.locator("time") })).toContainText("0 peak online");
   await expect(recent.getByText("peak online")).toHaveCount(2);
   await expect(recent.getByText("DJ Lumen")).toHaveCount(2);
   const shared = recent.getByRole("listitem").filter({ hasText: "Lyric b2b Aurora b2b PSIBO" });
   const sharedCredit = shared.getByRole("link", { name: "Aurora", exact: true });
-  await expect(sharedCredit).toHaveAttribute("href", "/playwright-dj-aurora");
-  await expect(shared.getByRole("link", { name: "PSIBO" })).toHaveAttribute("href", "/playwright-princess-starlight-interstellar-bassline");
-  await expect(recent.getByRole("link", { name: "Lyric" })).toHaveCount(0);
-  await expect(recent.getByRole("link", { name: /DJ Lumen|Open Decks/ })).toHaveCount(0);
+  await expect(shared.getByRole("link", { name: "PSIBO" }))
+    .toHaveAttribute("href", "/playwright-princess-starlight-interstellar-bassline");
+  await expect(linkNamed("Lyric")).toHaveCount(0);
+  await expect(linkNamed(/DJ Lumen|Open Decks/)).toHaveCount(0);
   await expect(recent.locator('time[datetime="2024-09-20"]')).toBeVisible();
   await expect(recent.getByText("Time TBA")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Hosted events" })).toHaveCount(0);
-  const credit = recent.getByRole("link", { name: "Aurora on vinyl" });
+  const credit = linkNamed("Aurora on vinyl");
   const other = recent.getByRole("link", { name: "DJ Aurora", exact: true });
-  await expect(other).toHaveAttribute("href", "/playwright-dj-aurora");
-  await expect(credit).toHaveAttribute("href", "/playwright-dj-aurora");
-  const more = recent.getByRole("link", { name: "Full lineup for Night Shift" });
+  for (const artist of [credit, sharedCredit, other]) {
+    await expect(artist).toHaveAttribute("href", "/playwright-dj-aurora");
+  }
+  const more = linkNamed("Full lineup for Night Shift");
   await expect(more).toHaveAttribute("href", /club-night-shift#event-lineup$/);
   await expect(more).toHaveText("Full lineup");
-  const mobile = testInfo.project.use.isMobile;
   for (const link of [credit, sharedCredit, more]) {
     expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    if (mobile) await link.tap({ modifiers: [] });
+    if (isMobile) await link.tap({ modifiers: [] });
     else await link.press("Enter");
     if (link !== more) {
       await expect(page.getByRole("heading", { level: 1, name: "DJ Aurora" })).toBeVisible();
@@ -111,14 +128,13 @@ test("a club's recent events keep each lineup credit separate and return to the 
 
 test("club options remain reachable without CSS anchor positioning @fixture", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto("/playwright/community-telemetry?state=club-lineup");
-  const options = page.getByRole("button", { name: "Club options" });
+  await page.goto(clubUrl("lineup"));
+  const { options } = clubActions(page);
   await expect(options).toBeVisible();
-  // Simulate an engine discarding declarations it cannot parse. Popovers are in
-  // the top layer, so document scrollWidth alone cannot catch off-screen links.
+  // Strip unsupported anchors. The top-layer menu can overflow without widening the page.
   await page.evaluate(() => {
     function stripAnchors(sheet: CSSStyleSheet | CSSGroupingRule) {
-      for (const rule of Array.from(sheet.cssRules)) {
+      for (const rule of sheet.cssRules) {
         if (rule instanceof CSSStyleRule) {
           for (const side of ["top", "right"]) {
             if (rule.style.getPropertyValue(side).includes("anchor(")) rule.style.removeProperty(side);
@@ -144,31 +160,28 @@ test("club options remain reachable without CSS anchor positioning @fixture", as
   await expect(options).toBeFocused();
 });
 
-test("when only past events remain, club options keep Add event and respect profile ownership @fixture", async ({ page }, testInfo) => {
+test("when only past events remain, club options keep Add event and respect profile ownership @fixture", async ({ page, isMobile }) => {
   await page.setViewportSize({ width: 320, height: 844 });
-  for (const state of ["club-lineup", "club-claimed"]) {
-    await page.goto(`/playwright/community-telemetry?state=${state}`);
+  for (const state of ["lineup", "claimed"]) {
+    await page.goto(clubUrl(state));
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
-    if (state === "club-lineup") {
+    if (state === "lineup") {
       const archive = page.getByRole("link", { name: /Afterglow event archive/ });
       const label = archive.getByText("Afterglow event archive", { exact: true });
       await expect(label).toBeVisible();
-      const box = await label.boundingBox();
-      expect(box!.width).toBeGreaterThan(180);
-      expect(box!.height).toBeLessThanOrEqual(140);
+      const { width, height } = (await label.boundingBox())!;
+      expect(width).toBeGreaterThan(180);
+      expect(height).toBeLessThanOrEqual(140);
     }
-    const options = page.getByRole("button", { name: "Club options" });
-    const add = page.getByRole("link", { name: "Add event" });
+    const { options, add, claim, suggest } = clubActions(page);
     await expect(add).toBeHidden();
-    if (testInfo.project.use.isMobile) await options.tap();
+    if (isMobile) await options.tap();
     else await options.click();
     await expect(add).toHaveAttribute("href", "/events/new?community=playwright-group-population-managed");
     await expect(add).toBeInViewport({ ratio: 1 });
-    const count = state === "club-claimed" ? 0 : 1;
-    await expect(page.getByText("Unverified", { exact: true })).toHaveCount(count);
-    await expect(page.getByRole("link", { name: "Claim profile" })).toHaveCount(count);
-    const suggest = page.getByRole("link", { name: "Suggest an edit" });
-    await expect(suggest).toHaveCount(count);
+    const count = state === "claimed" ? 0 : 1;
+    const unverified = page.getByText("Unverified", { exact: true });
+    for (const item of [unverified, claim, suggest]) await expect(item).toHaveCount(count);
     if (count) {
       await page.setViewportSize({ width: 568, height: 320 });
       await expect(add).toBeInViewport({ ratio: 1 });
@@ -178,6 +191,7 @@ test("when only past events remain, club options keep Add event and respect prof
     await page.keyboard.press("Escape");
     await expect(add).toBeHidden();
     await expect(options).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
   }
 });

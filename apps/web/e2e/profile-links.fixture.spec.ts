@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { toggleSiteTheme } from "./flow-navigation";
+import { toggleSiteTheme, waitForSiteMenuHydration } from "./flow-navigation";
 
 test("same-label website cards distinguish their paths without displaying query or fragment @fixture", async ({ page }) => {
   await page.goto("/playwright-website-destinations");
@@ -470,6 +470,7 @@ test("a rich community confirms when its hosted event list is empty @fixture", a
     await heading.scrollIntoViewIfNeeded();
     await expect(status).toBeVisible();
     await expect(addEvent).toHaveCount(0);
+    await waitForSiteMenuHydration(options);
     await options.click();
     await expect(addEvent).toHaveAttribute("href", `/events/new?community=${slug}`);
     await expect(addEvent).toBeInViewport({ ratio: 1 });
@@ -535,25 +536,35 @@ test("a sparse community highlights its group and confirms empty hosted events @
   expect((await page.goto(`/${slug}`))?.status()).toBe(200);
 
   const identity = page.getByRole("region", { name: "Sparse Community", exact: true });
-  await expect(identity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
   await expect(identity.getByText("Unverified", { exact: true })).toBeVisible();
   const group = identity.getByRole("link", { name: "VRChat group", exact: true });
   await expect(group).toHaveAttribute("href", groupUrl);
   await expect(group).toBeInViewport({ ratio: 1 });
   await expect(identity.getByRole("link", { name: "Hosted events", exact: true, includeHidden: true })).toHaveCount(0);
-  const options = identity.getByRole("button", { name: "Club options" });
   const groupBounds = await group.boundingBox();
   if (!groupBounds) throw new Error("Missing community group link bounds");
-  await options.click();
-  const claim = identity.getByRole("link", { name: "Claim profile", exact: true });
-  await expect(claim).toHaveAttribute("href", `/claim/${slug}?source=profile`);
-  const suggestion = identity.getByRole("link", { name: "Suggest an edit", exact: true });
-  await expect(suggestion).toHaveAttribute("href", `/${slug}/edit?intent=suggest`);
-  expect((await options.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  expect((await claim.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  expect((await suggestion.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  await expect(identity.getByRole("link", { name: "Add event", exact: true })).toHaveAttribute("href", `/events/new?community=${slug}`);
-  await options.click();
+
+  async function checkClubOptions(hero: Locator, slug: string) {
+    await expect(hero.getByText("Unclaimed", { exact: true })).toHaveCount(0);
+    const options = hero.getByRole("button", { name: "Club options" });
+    await waitForSiteMenuHydration(options);
+    await options.click();
+    const link = (name: string) => hero.getByRole("link", { name, exact: true });
+    const addEvent = link("Add event");
+    const claim = link("Claim profile");
+    const suggest = link("Suggest an edit");
+    await expect(claim).toHaveAttribute("href", `/claim/${slug}?source=profile`);
+    await expect(suggest).toHaveAttribute("href", `/${slug}/edit?intent=suggest`);
+    await expect(addEvent).toHaveAttribute("href", `/events/new?community=${slug}`);
+    for (const control of [options, claim, suggest, addEvent]) {
+      expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(addEvent).toBeInViewport({ ratio: 1 });
+    await options.click();
+    await expect(addEvent).toBeHidden();
+  }
+
+  await checkClubOptions(identity, slug);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const events = page.getByRole("heading", { name: "Hosted events", exact: true }).locator("xpath=ancestor::section[1]");
@@ -595,16 +606,7 @@ test("a sparse community highlights its group and confirms empty hosted events @
   await page.setViewportSize({ width: 320, height: 720 });
   expect((await page.goto("/playwright-afterglow-social"))?.status()).toBe(200);
   await expect(richGroup).toHaveCount(0);
-  await expect(richIdentity.getByText("Unclaimed", { exact: true })).toHaveCount(0);
-  const richOptions = richIdentity.getByRole("button", { name: "Club options" });
-  await richOptions.click();
-  await expect(richIdentity.getByRole("link", { name: "Claim profile", exact: true })).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
-  await expect(richIdentity.getByRole("link", { name: "Suggest an edit", exact: true })).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
-  const richAddEvent = richIdentity.getByRole("link", { name: "Add event", exact: true });
-  await expect(richAddEvent).toHaveAttribute("href", "/events/new?community=playwright-afterglow-social");
-  expect((await richAddEvent.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  await expect(richAddEvent).toBeInViewport({ ratio: 1 });
-  await richOptions.click();
+  await checkClubOptions(richIdentity, "playwright-afterglow-social");
   await expect(page.getByRole("heading", { name: "Hosted events", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add event", exact: true })).toHaveCount(0);
   const visitorContent = [

@@ -23,7 +23,14 @@ const profile: PublicProfile = {
   },
 };
 
-const meta = { title: "Profiles/Public group membership", parameters: { layout: "padded" } } satisfies Meta;
+const meta = {
+  title: "Profiles/Public group membership",
+  parameters: { layout: "padded" },
+  // Data examples open the graph. Visibility examples start as the visitor sees them.
+  play: async ({ canvas, parameters }) => {
+    if (!parameters.collapsed) canvas.queryByText("Total group membership", { selector: "summary" })?.click();
+  },
+} satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -33,9 +40,9 @@ function Preview({ value }: { value: PublicProfile }) {
   </ConvexProviderWithAuth>;
 }
 
-export const Both: Story = { render: () => <Preview value={profile} /> };
+export const Both: Story = { parameters: { collapsed: true }, render: () => <Preview value={profile} /> };
 export const CountOnly: Story = { render: () => <Preview value={{ ...profile, appearance: { sectionOrder: [], showMemberCount: true, showMemberHistory: false } }} /> };
-export const GraphOnly: Story = { render: () => <Preview value={{ ...profile, appearance: { sectionOrder: [], showMemberCount: false, showMemberHistory: true } }} /> };
+export const GraphOnly: Story = { parameters: { collapsed: true }, render: () => <Preview value={{ ...profile, appearance: { sectionOrder: [], showMemberCount: false, showMemberHistory: true } }} /> };
 export const Neither: Story = { render: () => <Preview value={{ ...profile, telemetry: { freshness: "stale", groupMemberCount: { observedAt: Date.UTC(2026, 8, 28), value: 1234 }, groupMemberGrowth: { value: 20, startAt: Date.UTC(2026, 8, 20), endAt: Date.UTC(2026, 8, 28) } }, appearance: { sectionOrder: [], showMemberCount: false, showMemberHistory: false } }} /> };
 export const SingleObservation: Story = { render: () => <Preview value={{ ...profile, groupMembership: { ...profile.groupMembership!, points: [profile.groupMembership!.latest] } }} /> };
 export const UnknownCreation: Story = { render: () => <Preview value={{ ...profile, groupMembership: { ...profile.groupMembership!, groupCreatedAt: undefined } }} /> };

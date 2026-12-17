@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const storageKey = "event-lineup-fixture-v1";
 const startAt = Date.UTC(2027, 9, 15, 23, 30);
@@ -18,10 +18,6 @@ const sources = [
 
 const nav = (page: Page, step: string) =>
   page.getByRole("navigation", { name: "Event editor" }).getByRole("button", { name: step, exact: true });
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const applied = (page: Page) => page.locator("[data-lineup-row]");
-const draft = (page: Page) => page.locator("form[data-event-dirty]");
-const saved = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key + "-submission") ?? "null"), storageKey);
 
 async function openEditor(page: Page, mode: "create" | "edit" = "edit") {
   await page.addInitScript(({ storageKey, startAt, hour, sources }) => {
@@ -39,86 +35,91 @@ async function openEditor(page: Page, mode: "create" | "edit" = "edit") {
     await page.getByLabel("Starts", { exact: true }).fill("2027-10-15T23:30");
   }
   await nav(page, "Lineup").click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  return {
+    copy: button("Copy lineup"), apply: button("Use lineup"), button,
+    harbor: page.getByRole("button", { name: /Harbor Sessions/ }),
+    dialog: page.getByRole("dialog"),
+    rows: page.locator("[data-lineup-row]"),
+    draft: page.locator("form[data-event-dirty]"),
+    saved: () => page.evaluate(key => JSON.parse(localStorage.getItem(key + "-submission") ?? "null"), storageKey),
+  };
 }
 
 test("copy previews stay out of the draft until accepted and clear on lost access @flow @fixture", async ({ page }) => {
-  await openEditor(page);
-  const opener = button(page, "Copy lineup");
-  await opener.press("Enter");
-  const source = (title: string) => page.getByRole("list", { name: "From event" }).getByRole("button", { name: new RegExp(title) });
-  await source("Open night").click();
-  await expect(button(page, "Use lineup")).toBeDisabled();
-  await button(page, "Change").click();
-  await source("Harbor Sessions").click();
-  await expect(page.getByRole("dialog")).toContainText("Aurora b2b Lumen");
-  await expect(applied(page)).toHaveCount(0);
-  await expect(draft(page)).toHaveAttribute("data-event-dirty", "false");
+  const { copy, apply, button, dialog, rows, draft, saved } = await openEditor(page);
+  await copy.press("Enter");
+  const from = page.getByRole("list", { name: "From event" });
+  const source = (name: RegExp) => from.getByRole("button", { name });
+  await source(/Open night/).click();
+  await expect(apply).toBeDisabled();
+  await button("Change").click();
+  await source(/Harbor Sessions/).click();
+  await expect(dialog).toContainText("Aurora b2b Lumen");
+  await expect(rows).toHaveCount(0);
+  await expect(draft).toHaveAttribute("data-event-dirty", "false");
   await page.keyboard.press("Escape");
-  await expect(opener).toBeFocused();
-  await opener.click();
-  await expect(source("Harbor Sessions")).toBeVisible();
-  await source("Sunrise").click();
-  await expect(page.getByRole("dialog")).toContainText("23:45");
-  await button(page, "Cancel").click();
-  await expect(opener).toBeFocused();
-  await opener.click();
-  await source("Harbor Sessions").click();
-  await expect(button(page, "Use lineup")).toBeEnabled();
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await expect(source(/Harbor Sessions/)).toBeVisible();
+  await source(/Sunrise/).click();
+  await expect(dialog).toContainText("23:45");
+  await button("Cancel").click();
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await source(/Harbor Sessions/).click();
+  await expect(apply).toBeEnabled();
   await page.evaluate(() => {
     localStorage.setItem("fixture-lineup-revoked", "yes");
     window.dispatchEvent(new Event("event-lineup-fixture-refresh"));
   });
-  await expect(button(page, "Use lineup")).toBeDisabled();
-  await expect(page.getByRole("dialog")).not.toContainText("Aurora");
-  await button(page, "Cancel").click();
-  await expect(draft(page)).toHaveAttribute("data-event-dirty", "false");
-  expect(await saved(page)).toBeNull();
+  await expect(apply).toBeDisabled();
+  await expect(dialog).not.toContainText("Aurora");
+  await button("Cancel").click();
+  await expect(draft).toHaveAttribute("data-event-dirty", "false");
+  expect(await saved()).toBeNull();
 });
 
 test("copy keeps show titles and billed rows within a narrow enlarged editor @flow @fixture", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
-  await openEditor(page);
+  const { copy, apply, dialog, rows, harbor } = await openEditor(page);
   await page.addStyleTag({ content: "html { font-size: 200% !important }" });
-  await button(page, "Copy lineup").click();
-  const source = page.getByRole("button", { name: /Harbor Sessions/ });
-  await expect(source).toBeVisible();
-  const dialogWidth = () => page.getByRole("dialog").evaluate(element => element.scrollWidth - element.clientWidth);
-  expect(await dialogWidth()).toBe(0);
-  await source.click();
-  await expect(button(page, "Use lineup")).toBeEnabled();
-  expect(await dialogWidth()).toBe(0);
-  await button(page, "Use lineup").click();
-  await expect(applied(page)).toHaveCount(3);
-  await expect(applied(page).first().getByLabel("Feed from")).toBeVisible();
+  await copy.click();
+  await expect(harbor).toBeVisible();
+  const overflow = () => dialog.evaluate(element => element.scrollWidth - element.clientWidth);
+  expect(await overflow()).toBe(0);
+  await harbor.click();
+  await expect(apply).toBeEnabled();
+  expect(await overflow()).toBe(0);
+  await apply.click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first().getByLabel("Feed from")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
 for (const mode of ["create", "edit"] as const) {
   test(mode + " copies shared billing across midnight and saves only via the regular editor @flow @fixture", async ({ page }, info) => {
-    await openEditor(page, mode);
+    const { copy, apply, button, rows, draft, saved, harbor } = await openEditor(page, mode);
     const touch = info.project.name === "mobile-chromium";
-    const activate = (name: string) => touch ? button(page, name).tap() : button(page, name).press("Enter");
-    await activate("Copy lineup");
-    const source = page.getByRole("button", { name: /Harbor Sessions/ });
-    if (touch) await source.tap(); else await source.press("Enter");
+    const activate = (control: Locator) => touch ? control.tap() : control.press("Enter");
+    await activate(copy);
+    await activate(harbor);
     const preview = page.getByRole("list", { name: "Lineup preview" });
     await expect(preview.getByRole("listitem")).toHaveCount(3);
-    await expect(preview).toContainText("23:30");
-    await expect(preview).toContainText("00:30");
-    await expect(preview).toContainText("Untimed");
-    await activate("Use lineup");
-    await expect(applied(page)).toHaveCount(3);
-    await expect(applied(page).first()).toBeFocused();
-    await expect(button(page, "Copy lineup")).toHaveCount(0);
-    await expect(draft(page)).toHaveAttribute("data-event-dirty", "true");
-    await expect(applied(page).first().getByLabel("Feed from")).toHaveValue("");
-    await expect(applied(page).nth(1).getByLabel("Role", { exact: true })).toHaveValue("VJ");
+    for (const label of ["23:30", "00:30", "Untimed"]) await expect(preview).toContainText(label);
+    await activate(apply);
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toBeFocused();
+    await expect(copy).toHaveCount(0);
+    await expect(draft).toHaveAttribute("data-event-dirty", "true");
+    await expect(rows.first().getByLabel("Feed from")).toHaveValue("");
+    await expect(rows.nth(1).getByLabel("Role", { exact: true })).toHaveValue("VJ");
     await nav(page, "Review").click();
     await expect(page.getByRole("complementary", { name: "Event preview" })).toContainText("Aurora b2b Lumen");
-    expect(await saved(page)).toBeNull();
-    await activate("Save draft");
-    await expect(draft(page)).toHaveAttribute("data-event-dirty", "false");
-    const submission = await saved(page);
+    expect(await saved()).toBeNull();
+    await activate(button("Save draft"));
+    await expect(draft).toHaveAttribute("data-event-dirty", "false");
+    const submission = await saved();
     expect(submission).toMatchObject({ title: "Next night", startAt, communitySlug: "afterglow", published: false });
     if (mode === "edit") expect(submission).toMatchObject({ currentSlug: "next-night", expectedUpdatedAt: 123, sharedLineup: true });
     expect(submission.lineup).toMatchObject([

@@ -1,13 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function recentSets(page: Page) {
+  await expect(page.getByRole("heading", { name: "Recent sets", exact: true })).toHaveCount(1);
+  return page.getByRole("list", { name: "Recent sets" });
+}
 
 test("a DJ profile separates listening from the exact shared and solo rows @fixture", async ({ page, isMobile }) => {
   await page.goto("/playwright-ellis");
-  const section = page.getByRole("heading", { name: "Recent sets", exact: true });
-  await expect(section).toHaveCount(1);
+  const history = await recentSets(page);
   await expect(page.getByText("No events", { exact: true })).toHaveCount(0);
-  const history = page.getByRole("list", { name: "Recent sets" });
+  const recording = "https://soundcloud.com/ellis/night-shift";
   const listen = history.getByRole("link", { name: "Listen to Ellis at Night Shift" });
-  await expect(listen).toHaveAttribute("href", "https://soundcloud.com/ellis/night-shift");
+  await expect(listen).toHaveAttribute("href", recording);
   await expect(listen).toHaveAttribute("rel", /noreferrer/);
   const event = "/playwright-afterglow-social/events/playwright-night-shift";
   for (const [index, id] of ["duo", "solo"].entries()) {
@@ -27,7 +31,6 @@ test("a DJ profile separates listening from the exact shared and solo rows @fixt
     await expect(link).toBeVisible();
     if (!isMobile) await expect(link).toBeFocused();
   }
-  const recording = "https://soundcloud.com/ellis/night-shift";
   await page.context().route(recording, route => route.fulfill({ status: 200, body: "Fixture recording" }));
   const popup = page.waitForEvent("popup");
   if (isMobile) await listen.tap();
@@ -42,12 +45,12 @@ test("recent sets coexist with upcoming events and land below the header at enla
   if (isMobile) await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/playwright-ellis-upcoming");
   await page.addStyleTag({ content: "html {font-size:200% !important}" });
-  await expect(page.getByRole("heading", { name: "Recent sets", exact: true })).toHaveCount(1);
+  const history = await recentSets(page);
   await expect(page.getByRole("heading", { name: "Afterglow Harbor Sessions" })).toBeVisible();
-  const history = page.getByRole("list", { name: "Recent sets" });
-  await expect(history.getByRole("link")).toHaveCount(3);
+  const links = history.getByRole("link");
+  await expect(links).toHaveCount(3);
   expect(await history.evaluate(list => list.scrollWidth <= list.clientWidth + 1)).toBe(true);
-  for (const link of await history.getByRole("link").all()) {
+  for (const link of await links.all()) {
     expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   }
   const target = history.getByRole("link", { name: /Noa b2b Ellis/ });

@@ -289,7 +289,7 @@ export function ProfileVrcdnStreams({
                     )}>
                       {link.kind && link.artworkUrl ? <ProfileDestinationArtwork kind={link.kind} src={link.artworkUrl} /> : <LinkTypeIcon type={link.kind === "discord_guild" ? "discord" : vrchat ? "vrchat_profile" : link.type ?? "website"} />}
                     </span>
-                    <span className={cn(styles.linkText, "min-w-0 flex-1 [overflow-wrap:anywhere]", compactLinks && "[&_.text-muted]:text-inherit")}>
+                    <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", compactLinks && "[&_.text-muted]:text-inherit")}>
                       <span className={cn("block", compactLinks ? "font-semibold" : "font-medium")}>{service ?? label}</span>
                       {service && !link.hideCaption ? <span className="mt-0.5 block text-xs font-normal text-muted">{label}</span> : null}
                       {link.live ? <span className="mt-0.5 block text-xs font-normal text-success">Live now</span> : null}
@@ -302,7 +302,7 @@ export function ProfileVrcdnStreams({
               {discordHandles.map(({ handle, key }) => (
                 <CopyValueRow actionOnly className={linkCardClassName} key={key} label="Discord" value={handle}>
                   <span aria-hidden="true" className={cn(profileLinkIconClassName, "[&>svg]:size-6")}><LinkTypeIcon type="discord" /></span>
-                  <span className={cn(styles.linkText, "min-w-0 flex-1 [overflow-wrap:anywhere]")}>
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                     <span className="block font-medium">Discord</span>
                     <span className="mt-0.5 block text-xs font-normal text-muted">{handle}</span>
                   </span>

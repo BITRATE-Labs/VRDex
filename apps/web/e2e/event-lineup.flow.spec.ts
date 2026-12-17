@@ -43,15 +43,15 @@ test("public lineup follows the observed set through handoff, expiry and disconn
   const startAt = Date.UTC(2029, 4, 20, 20);
   const hour = 3_600_000;
   const now = startAt + hour + 120_000;
-  const lineup = ["Noa b2b Ellis", "Lumen", "Nova", "River", "Echo"].map((displayLabel, position) => ({
+  const artists = ["Noa b2b Ellis", "Lumen", "Nova", "River", "Echo"];
+  const lineup = artists.map((displayLabel, position) => ({
     key: "slot-" + position, position, displayLabel, roleLabel: "DJ", startAt: startAt + position * hour,
     endAt: startAt + (position + 1) * hour, authoredEndAt: startAt + (position + 1) * hour,
-    performers: position === 0 ? [{ label: "Noa", personSlug: "noa" }, { label: "Ellis", personSlug: "ellis" }]
-      : [{ label: displayLabel, personSlug: displayLabel.toLowerCase() }],
+    performers: displayLabel.split(" b2b ").map(label => ({ label, personSlug: label.toLowerCase() })),
   }));
   await page.clock.install({ time: now - 60_000 });
   await page.addInitScript(event => localStorage.setItem("event-lineup-fixture-public", JSON.stringify(event)), {
-    id: "night", slug: "night", title: "Harbor Sessions", startAt, endAt: startAt + 5 * hour,
+    id: "night", slug: "night", title: "Harbor Sessions", startAt, endAt: startAt + lineup.length * hour,
     status: "scheduled", watchSurfaceEnabled: true, watchMode: "event_stream",
     source: { sourceType: "community", label: "Fixture" },
     slots: [], participants: [], worlds: [], mediaLinks: [], authoredMediaLinks: [], lineup,

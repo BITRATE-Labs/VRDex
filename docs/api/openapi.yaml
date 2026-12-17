@@ -11237,9 +11237,7 @@ components:
       type: object
       properties:
         eventId:
-          type: string
-          minLength: 1
-          maxLength: 128
+          $ref: "#/components/schemas/PublicEntityId"
         slug:
           type: string
           minLength: 1
@@ -11248,141 +11246,9 @@ components:
         sets:
           type: array
           items:
-            type: object
-            properties:
-              id:
-                type: string
-                minLength: 1
-                maxLength: 128
-              position:
-                type: integer
-                minimum: 0
-                maximum: 9007199254740991
-              displayLabel:
-                type: string
-              roleLabel:
-                type: string
-              startAt:
-                type: integer
-                minimum: -9007199254740991
-                maximum: 9007199254740991
-              endAt:
-                type: integer
-                minimum: -9007199254740991
-                maximum: 9007199254740991
-              artists:
-                maxItems: 8
-                type: array
-                items:
-                  type: object
-                  properties:
-                    label:
-                      type: string
-                    profile:
-                      type: object
-                      properties:
-                        id:
-                          type: string
-                          minLength: 1
-                          maxLength: 128
-                        slug:
-                          type: string
-                          minLength: 1
-                      required:
-                        - id
-                        - slug
-                      additionalProperties: false
-                  required:
-                    - label
-                  additionalProperties: false
-              recordings:
-                maxItems: 8
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id:
-                      type: string
-                      minLength: 1
-                      maxLength: 128
-                    artistId:
-                      type: string
-                      minLength: 1
-                      maxLength: 128
-                    url:
-                      type: string
-                    entryCount:
-                      type: integer
-                      minimum: 0
-                      maximum: 512
-                  required:
-                    - id
-                    - artistId
-                    - url
-                    - entryCount
-                  additionalProperties: false
-            required:
-              - id
-              - position
-              - displayLabel
-              - startAt
-              - artists
-              - recordings
-            additionalProperties: false
+            $ref: "#/components/schemas/PublicSetSummary"
         onAir:
-          type: object
-          properties:
-            setId:
-              type: string
-              minLength: 1
-              maxLength: 128
-            observedAt:
-              type: integer
-              minimum: -9007199254740991
-              maximum: 9007199254740991
-            expiresAt:
-              type: integer
-              minimum: -9007199254740991
-              maximum: 9007199254740991
-            playbackLinks:
-              minItems: 1
-              type: array
-              items:
-                type: object
-                properties:
-                  label:
-                    type: string
-                    minLength: 1
-                  presentation:
-                    type: string
-                    enum:
-                      - open
-                      - copy
-                  type:
-                    type: string
-                    enum:
-                      - event_page
-                      - watch
-                      - stream
-                      - vrcdn
-                      - discord
-                      - ticket
-                      - other
-                  url:
-                    type: string
-                    format: uri
-                required:
-                  - label
-                  - presentation
-                  - type
-                  - url
-                additionalProperties: false
-          required:
-            - setId
-            - observedAt
-            - expiresAt
-            - playbackLinks
-          additionalProperties: false
+          $ref: "#/components/schemas/PublicSetObservation"
       required:
         - eventId
         - slug
@@ -11390,102 +11256,148 @@ components:
         - sets
       additionalProperties: false
       description: Confirmed timed lineup rows. The optional program observation expires even if the client cannot refresh.
+    PublicEntityId:
+      type: string
+      minLength: 1
+      maxLength: 128
+    PublicSetSummary:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        position:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        displayLabel:
+          type: string
+        roleLabel:
+          type: string
+        startAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        endAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        artists:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetArtist"
+        recordings:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/SetRecordingSummary"
+      required:
+        - id
+        - position
+        - displayLabel
+        - startAt
+        - artists
+        - recordings
+      additionalProperties: false
+    UnixMilliseconds:
+      type: integer
+      minimum: -9007199254740991
+      maximum: 9007199254740991
+    PublicSetArtist:
+      type: object
+      properties:
+        label:
+          type: string
+        profile:
+          type: object
+          properties:
+            id:
+              $ref: "#/components/schemas/PublicEntityId"
+            slug:
+              type: string
+              minLength: 1
+          required:
+            - id
+            - slug
+          additionalProperties: false
+      required:
+        - label
+      additionalProperties: false
+    SetRecordingSummary:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        artistId:
+          $ref: "#/components/schemas/PublicEntityId"
+        url:
+          type: string
+        entryCount:
+          type: integer
+          minimum: 0
+          maximum: 512
+      required:
+        - id
+        - artistId
+        - url
+        - entryCount
+      additionalProperties: false
+    PublicSetObservation:
+      type: object
+      properties:
+        setId:
+          $ref: "#/components/schemas/PublicEntityId"
+        observedAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        expiresAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        playbackLinks:
+          minItems: 1
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                minLength: 1
+              presentation:
+                type: string
+                enum:
+                  - open
+                  - copy
+              type:
+                type: string
+                enum:
+                  - event_page
+                  - watch
+                  - stream
+                  - vrcdn
+                  - discord
+                  - ticket
+                  - other
+              url:
+                type: string
+                format: uri
+            required:
+              - label
+              - presentation
+              - type
+              - url
+            additionalProperties: false
+      required:
+        - setId
+        - observedAt
+        - expiresAt
+        - playbackLinks
+      additionalProperties: false
     PublicEventSet:
       type: object
       properties:
         eventId:
-          type: string
-          minLength: 1
-          maxLength: 128
+          $ref: "#/components/schemas/PublicEntityId"
         slug:
           type: string
           minLength: 1
         title:
           type: string
         set:
-          type: object
-          properties:
-            id:
-              type: string
-              minLength: 1
-              maxLength: 128
-            position:
-              type: integer
-              minimum: 0
-              maximum: 9007199254740991
-            displayLabel:
-              type: string
-            roleLabel:
-              type: string
-            startAt:
-              type: integer
-              minimum: -9007199254740991
-              maximum: 9007199254740991
-            endAt:
-              type: integer
-              minimum: -9007199254740991
-              maximum: 9007199254740991
-            artists:
-              maxItems: 8
-              type: array
-              items:
-                type: object
-                properties:
-                  label:
-                    type: string
-                  profile:
-                    type: object
-                    properties:
-                      id:
-                        type: string
-                        minLength: 1
-                        maxLength: 128
-                      slug:
-                        type: string
-                        minLength: 1
-                    required:
-                      - id
-                      - slug
-                    additionalProperties: false
-                required:
-                  - label
-                additionalProperties: false
-            recordings:
-              maxItems: 8
-              type: array
-              items:
-                type: object
-                properties:
-                  id:
-                    type: string
-                    minLength: 1
-                    maxLength: 128
-                  artistId:
-                    type: string
-                    minLength: 1
-                    maxLength: 128
-                  url:
-                    type: string
-                  entryCount:
-                    type: integer
-                    minimum: 0
-                    maximum: 512
-                  timeline:
-                    $ref: "#/components/schemas/SetTimeline"
-                required:
-                  - id
-                  - artistId
-                  - url
-                  - entryCount
-                additionalProperties: false
-          required:
-            - id
-            - position
-            - displayLabel
-            - startAt
-            - artists
-            - recordings
-          additionalProperties: false
+          $ref: "#/components/schemas/PublicSetDetails"
       required:
         - eventId
         - slug
@@ -11493,6 +11405,62 @@ components:
         - set
       additionalProperties: false
       description: One confirmed timed set, with any public recordings and selected audible spans.
+    PublicSetDetails:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        position:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        displayLabel:
+          type: string
+        roleLabel:
+          type: string
+        startAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        endAt:
+          $ref: "#/components/schemas/UnixMilliseconds"
+        artists:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetArtist"
+        recordings:
+          maxItems: 8
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicSetRecording"
+      required:
+        - id
+        - position
+        - displayLabel
+        - startAt
+        - artists
+        - recordings
+      additionalProperties: false
+    PublicSetRecording:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/PublicEntityId"
+        artistId:
+          $ref: "#/components/schemas/PublicEntityId"
+        url:
+          type: string
+        entryCount:
+          type: integer
+          minimum: 0
+          maximum: 512
+        timeline:
+          $ref: "#/components/schemas/SetTimeline"
+      required:
+        - id
+        - artistId
+        - url
+        - entryCount
+      additionalProperties: false
     SetTimeline:
       type: object
       properties:

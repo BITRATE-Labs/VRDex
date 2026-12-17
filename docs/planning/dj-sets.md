@@ -1,44 +1,32 @@
 # DJ sets on VRDex
 
-A DJ can find the exact set they played, share a recording already hosted elsewhere and choose which track names listeners can see. A DJ app can tell which set VRDex is broadcasting even when a switch runs late.
+A performer can share a recording without asking the organizer to edit the event. On a shared set, each artist controls a separate link and tracklist. The lineup keeps one time range and playback source.
 
-## Current behavior
-
-DJ Studio already looks up public profiles and events. A timed lineup row has a key that survives a move in the schedule. A shared set has one row and one playback selection. Today, a client reading only the schedule cannot tell which performer made it to the program output.
-
-## First release candidate
-
-Keep ordinary playback and recording local. Offer two optional actions.
-
-- **Follow the program.** Read confirmed timed rows and linked public profiles for the selected event. Show the observed set only while VRDex has fresh evidence of that source and a publishing public output. Drop the indicator when the evidence expires. Opening someone's profile picture remains optional.
-- **Share a recording.** A credited performer signs in to VRDex, reviews a public listening link and optionally a tracklist, then publishes under their own profile. Each performer in a shared set can link a different recording. Each recording has its own clock. Withdrawal removes the link and tracklist together.
-
-### How does a performer share a set?
+## How does a DJ share a recording?
 
 ```mermaid
 flowchart TD
-  A[DJ app or event page] --> B[Find a timed set]
-  B --> C[Sign in to VRDex]
-  C --> D{Own a credited profile?}
-  D -->|No| E[View public set]
-  D -->|Yes| F[Review listening link and selected tracks]
-  F -->|Publish| E
-  F -->|Cancel| B
-  E -->|Owner removes recording| B
+  A[DJ Studio, profile or lineup] --> B[Open the timed set]
+  B --> C{Signed in?}
+  C -->|No| D[Sign in and return]
+  D --> E{Own a credited profile?}
+  C -->|Yes| E
+  E -->|No| V[View recordings]
+  E -->|Yes| R[Review the link and optional tracklist]
+  R -->|Publish| V
+  R -->|Cancel| B
+  V -->|Owner withdraws| B
 ```
 
-The site checks the public event, current lineup and profile ownership again at save time and on reads. Moving a set preserves the recording. A replacement performer cannot inherit it. Participants listed only at the event level have no set to attach to.
+DJ Studio checks the [event, set and artist IDs](../developers/public-api.md#dj-sets-and-recordings) before opening VRDex. Only the website authorizes a save. The DJ chooses public track labels in Studio. File and paste accept the same JSON with times relative to that recording. Audio, hidden titles, private cues and project data stay local.
 
-## DJ Studio handoff
+## Sandbox rehearsal
 
-The [set endpoints and tracklist example](../developers/public-api.md#dj-sets-and-recordings) are implemented in this candidate. The desktop app can read them without a signed-in session and open the exact row on the website. The DJ Studio development build exports the reviewed timeline as JSON. On VRDex, publish a listening link alone or choose **Add tracklist** for the file or **Paste JSON** for the same export. The paste field only handles text the user pastes there. Both paths show the public labels and times before publication. Cancelling the paste keeps the previous tracklist.
+Use a synthetic shared set followed by a solo DJ.
 
-Use the event ID and timed slot ID together. Check the artist IDs before applying a saved selection. A room code, display code, copied playback link or scheduled time grants no authority.
+- Open the same row from both profiles. Publish and withdraw each recording independently. Try cancel, a stale save, an unrelated account and a hidden credit.
+- Move the set, replace an artist and [copy the lineup](../engineering/event-contribution-browser.md) into an empty draft. Check the recordings and playback selections after each change.
+- Check favorites, signed-out links and Back with touch, keyboard, enlarged text and both themes.
+- Switch late. The pinned display and event should follow the [observed output](../developers/world-displays.md) until slate, withdrawal or expiry. The Pages mirror keeps the schedule.
 
-The optional tracklist uses 48,000 frames per second and half-open intervals. Each entry carries only the chosen public label and start and end frames. The DJ app rebases a trim to the first frame of the shared recording. Keep overlaps, gaps and repeated plays. Exclude private cue, hidden titles, local IDs, paths, deck controls, room details and audio. Never submit a recorder project.
-
-## Boundaries and checks
-
-This slice uses the existing web app and database. It adds no media hosting, paid relay, world command, client polling loop or OAuth grant. The direct Orbit directory can advertise an optional [live observation](../developers/world-displays.md). GitHub Pages carries the schedule only. The [product direction](./product-direction.md#sets-and-performance-artifacts) leaves hosted audio and automatic capture for a separate decision.
-
-Check a B2B followed by a solo slot, an early or delayed handoff, slate, stale or withdrawn output, a changed lineup, an unlinked guest and a hidden artist. Exercise a performer publishing and removing a recording, an unrelated account, a stale save and two recordings with different time origins. Use synthetic titles and public link examples throughout.
+Record desktop, browser, Unity simulation and in-world results separately. Use local media without paid workers, notifications or production edits. Check whether DJs can finish unaided before considering desktop authorization, automatic publishing or [hosted audio](./product-direction.md#sets-and-performance-artifacts).

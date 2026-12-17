@@ -21,7 +21,9 @@ export function CommunityProfileActions({ slug, canClaim }: {
     <div
       className="absolute top-[8px] right-[8px] z-20"
       onBlur={event => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+        // WebKit briefly focuses <main> on a second click. Let the native popover handle that toggle.
+        const next = event.relatedTarget;
+        if (next instanceof HTMLElement && next.tabIndex >= 0 && !event.currentTarget.contains(next)) {
           options.current?.hidePopover();
         }
       }}

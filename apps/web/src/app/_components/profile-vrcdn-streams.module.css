@@ -8,7 +8,8 @@
     margin-inline-end: auto;
   }
 
-  .linkCard > .linkText {
+  /* Both link and copy cards keep their decorative icons on the first row. */
+  .linkCard > span:not([aria-hidden]) {
     order: 1;
     flex: 1 0 100%;
   }

@@ -245,22 +245,14 @@ flowchart LR
   Review -->|Save draft| Draft
 ```
 
-The staff picker calls `events.listLineupSources` on open, then
-`events.previewLineupSource` for the selected show. Both require current
-event management authority on the public community. The list scans up to
-16 started and eight future published, scheduled shows. Both reads exclude
-the target, discarded drafts and moderation removals. The preview returns
-public billing in order, roles and elapsed offsets from the source start.
-Only confirmed, visible participants retain profile links. An unconfirmed
-match stays as the billed text.
-The preview uses authored ends, so a gap or the previous show's
-closing time cannot supply a missing duration. A date-only destination
-receives untimed rows.
+Both `events.listLineupSources` and `events.previewLineupSource` require current
+event management rights. The picker scans 16 started and eight future public,
+scheduled shows from that club, excluding the target and removed or discarded
+events. It copies billing order, roles, relative times and authored ends.
+Only confirmed public profiles retain links. Date-only targets get untimed rows.
 
-Accepting creates fresh editor keys in the current draft. No source associations,
-media choices, private notes or recording keys travel with the copy. The
-ordinary event save rechecks authority, public profile links and the target
-revision. Each night in a series still owns its lineup.
+Fresh keys leave source media, associations, recordings and notes behind.
+Saving each night rechecks permissions, profile visibility and draft revision.
 
 The event banner retains the start date/time and compact authored Doors open
 and End values in the viewer's local timezone, including events without a poster
@@ -290,44 +282,25 @@ flowchart LR
 
 ## Set recordings
 
-`eventSets.listPublic` and `eventSets.getPublic` reuse the public lineup's
-visibility checks and inferred ends. Only confirmed timed `eventSlots` have
-set IDs. Untimed credits and participant rows remain on the event page.
-The list exposes the observed set only while a published output, its worker
-lease, the source revision, slot and watch window agree. A new slot revision
-needs another observation. The web lineup reads recording controls separately
-so a visitor does not subscribe to media worker heartbeats.
+`eventSets.listPublic` and `eventSets.getPublic` follow the public lineup's
+visibility and inferred ends. Only confirmed timed slots have set IDs.
 
-A verified browser user who owns a credited public person profile can publish
-one listening link per slot and profile. A B2B can have two independent links.
-The recording references the current ownership grant and the full artist
-list. The slot timestamp and recording version protect edits against stale
-previews. An identical retry returns the stored version. An event manager can
-take down a link, with an audit entry, but cannot publish on an artist's behalf.
+A verified owner of a credited public profile can publish one link per set.
+`eventSetRecordings` binds it to the ownership grant and full billing. Edits
+check slot time of last update and recording version. Identical retries return
+the saved version. Managers can remove a recording with an audit entry.
 
-`eventSetRecordings` holds the summary. `eventSetTimelines` holds only the
-opted-in intervals and labels, read when the listener opens that set. A
-withdrawal deletes the timeline, clears the URL and advances the version so an
-old save cannot restore it. Moving the same artists preserves recordings.
-Replacing the billed artists or deleting a slot removes its recordings in the
-lineup transaction. A new profile owner never inherits a previous owner's link.
-See the [public set format](../developers/public-api.md#dj-sets-and-recordings).
+Withdrawing clears the URL, deletes the optional `eventSetTimelines` row and
+advances the version. Moving the same artists preserves recordings. Rebilling
+or deleting a slot removes them atomically. New owners never inherit links.
 
-Public person pages request `includeRecentSets` on `profiles.getPublicBySlug`.
-They reuse the confirmed participant scan, checking up to eight distinct started
-events. Only completed, confirmed timed rows with a current credit for that
-person and a public community route qualify. Unknown ends fall back to the
-event's runtime window. The query checks the newest 16 eligible rows and
-returns up to four, prioritizing the artist's visible recordings and sorting
-each group newest first. These bounds make the list a preview of recent sets.
-
-The title opens `/<community>/events/<code>#set-<slotId>`. Each credited artist
-in a B2B reaches the same row. **Listen** links only to the profiled artist's
-own public recording, using the same billing and ownership checks as the set.
-After withdrawal the confirmed credit remains, with no listening link. History
-does not load tracklists, media workers or unrelated rosters. For a shared
-set with a generated `Session N` label, it checks the public feed artist on
-that row so the name matches the event page.
+With `includeRecentSets`, `profiles.getPublicBySlug` scans up to eight started
+events for confirmed, completed timed credits with public club routes. Missing
+ends use the runtime window. Of the newest 16 eligible rows it returns four at
+most, prioritizing the artist's public recordings, then recency within each group.
+It skips timelines, workers and unrelated artists. A generic `Session N` uses the
+same public feed artist as the event. Both DJs reach the [same row](../developers/public-api.md#dj-sets-and-recordings).
+Listen opens only the profiled artist's recording. Withdrawal leaves the credit.
 
 ## Participant associations
 
@@ -1032,19 +1005,14 @@ The viewer's local set time appears before the billing on every timed row.
 Distinct roles stay visible. If all DJ rows have times, repeated DJ labels remain
 available to screen readers.
 
-During the event stream's watch window, the public lineup uses
-`eventSets.publicOnAir` to mark the observed set `On air`. It matches the event
-ID and timed slot key, so a shared set keeps both credits and a pending switch
-leaves the observed performer in place. If a replacement uses the same feed,
-VRDex also checks the performer ID on the worker source before showing the
-new name. The [same checks as the public sets
-API](../developers/public-api.md#dj-sets-and-recordings) apply. The mark clears
-on withdrawal, on a failed read or disconnect, or at the server's expiry, even
-if no further update arrives.
+During the watch window, `eventSets.publicOnAir` matches a fresh program and
+output, worker lease, event, slot, source revision and artist ID. The observed
+set keeps both shared credits until a switch is confirmed. Expiry, disconnect,
+withdrawal or a failed read clears it. The web lineup reads recording controls
+separately from worker heartbeats.
 
-Without a current observation, only a single active set with an explicit start
-and end gets the `Scheduled now` cue. Lineups with more than four rows summarize
-the highlighted set above the list. Row times always show the published schedule.
+Otherwise only one active, explicitly timed set can show `Scheduled now`.
+Lineups over four rows summarize the highlighted set. Row times stay as published.
 
 ## Performer streams and roster links
 
