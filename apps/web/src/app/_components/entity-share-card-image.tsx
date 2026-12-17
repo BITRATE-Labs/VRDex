@@ -9,17 +9,19 @@ import {
 
 export const entityShareImageSize = { width: 1200, height: 630 } as const;
 
-export function EntityShareCardImage({ profile }: { profile: PublicProfileShareCard | null }) {
+function shareCardContent(profile: PublicProfileShareCard | null) {
   const displayName = profile?.displayName ?? "VRDex";
   const summary = profile ? profileShareImageDescription(profile) : undefined;
   const trustNote = profile ? profileShareTrustNote(profile) : undefined;
-  const avatarImageUrl = profile?.avatarImageUrl
-    ? absolutePublicUrl(profile.avatarImageUrl)
-    : undefined;
-  const bannerImageUrl = profile?.bannerImageUrl
-    ? absolutePublicUrl(profile.bannerImageUrl)
-    : undefined;
+  const avatarImageUrl = profile?.avatarImageUrl ? absolutePublicUrl(profile.avatarImageUrl) : undefined;
+  const bannerImageUrl = profile?.bannerImageUrl ? absolutePublicUrl(profile.bannerImageUrl) : undefined;
   const avatarObjectFit = profile?.avatarImageKind === "logo" ? "contain" : "cover";
+  return { displayName, summary, trustNote, avatarImageUrl, bannerImageUrl, avatarObjectFit } as const;
+}
+
+export function EntityShareCardImage({ profile }: { profile: PublicProfileShareCard | null }) {
+  const { displayName, summary, trustNote, avatarImageUrl, bannerImageUrl, avatarObjectFit } =
+    shareCardContent(profile);
 
   return (
     <div
@@ -67,7 +69,15 @@ export function EntityShareCardImage({ profile }: { profile: PublicProfileShareC
           width: "100%",
         }}
       >
-        <div style={{ alignItems: "center", display: "flex", fontSize: 25, fontWeight: 700, letterSpacing: "0.18em" }}>
+        <div
+          style={{
+            alignItems: "center",
+            display: "flex",
+            fontSize: 25,
+            fontWeight: 700,
+            letterSpacing: "0.18em",
+          }}
+        >
           <span style={{ color: "#8ed8ff", display: "flex" }}>VR</span>
           <span style={{ display: "flex" }}>DEX</span>
         </div>

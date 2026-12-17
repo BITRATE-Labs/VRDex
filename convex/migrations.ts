@@ -39,19 +39,14 @@ export const backfillProfileNameSearch = migrations.define({
   },
 });
 
-export const runBackfillProfileNameSearch = migrations.runner(
-  internal.migrations.backfillProfileNameSearch,
-);
+export const runBackfillProfileNameSearch = migrations.runner(internal.migrations.backfillProfileNameSearch);
 
 export const backfillProfilePublicSurfacingState = migrations.define({
   table: "profiles",
   migrateOne: async (_ctx, profile) => {
     const legacyProfile = profile as LegacyProfile;
 
-    if (
-      legacyProfile.publicSurfacingState !== undefined &&
-      legacyProfile.publicSurfacingUpdatedAt !== undefined
-    ) {
+    if (legacyProfile.publicSurfacingState !== undefined && legacyProfile.publicSurfacingUpdatedAt !== undefined) {
       return;
     }
 
@@ -140,9 +135,7 @@ export const publishGatedProfiles = migrations.define({
     // while its private review link is live.
     const activeInvitations = await ctx.db
       .query("seedHandoffInvitations")
-      .withIndex("by_profileId_state", (query) =>
-        query.eq("profileId", profile._id).eq("state", "active"),
-      )
+      .withIndex("by_profileId_state", (query) => query.eq("profileId", profile._id).eq("state", "active"))
       .collect();
 
     if (activeInvitations.some((invitation) => isLiveHandoffInvitation(invitation, Date.now()))) {
@@ -195,7 +188,6 @@ export const publishGatedProfiles = migrations.define({
         upsertSearchDocument(ctx.db, createProfileSearchDocument(published)),
         recordVocabularyTerms(ctx.db, vocabularyForProfile(published), now),
       ]);
-
     }
   },
 });
@@ -251,15 +243,21 @@ export const runAll = migrations.runner([
   internal.migrations.backfillDiscordWatermarkAppliedAt,
 ]);
 
-
 export const backfillClubDataVisibility = migrations.define({
   table: "communityVrchatIntegrations",
   migrateOne: async (ctx, integration) => {
     const subject = readCollectionSubject(integration);
     if (subject.kind !== "managed") return;
-    const saved = await ctx.db.query("communityDataVisibility").withIndex("by_communityProfileId", q => q.eq("communityProfileId", subject.communityProfileId)).unique();
+    const saved = await ctx.db
+      .query("communityDataVisibility")
+      .withIndex("by_communityProfileId", (q) => q.eq("communityProfileId", subject.communityProfileId))
+      .unique();
     if (saved) return;
-    await ctx.db.insert("communityDataVisibility", {communityProfileId:subject.communityProfileId,categories:await readClubVisibility(ctx.db,subject.communityProfileId),updatedAt:Date.now()});
+    await ctx.db.insert("communityDataVisibility", {
+      communityProfileId: subject.communityProfileId,
+      categories: await readClubVisibility(ctx.db, subject.communityProfileId),
+      updatedAt: Date.now(),
+    });
   },
 });
 export const runBackfillClubDataVisibility = migrations.runner(internal.migrations.backfillClubDataVisibility);
@@ -276,6 +274,14 @@ export const repairCommunityStatisticsV2 = migrations.define({
 });
 export const runRepairCommunityStatisticsV2 = migrations.runner(internal.migrations.repairCommunityStatisticsV2);
 
+function policyReason(conflict: boolean, canonical: Doc<"communityVrchatIntegrations"> | undefined) {
+  if (conflict) return "managed_conflict" as const;
+  if (canonical?.state === "disconnected" || canonical?.state === "disconnecting") return "disconnected" as const;
+  if (canonical?.state === "blocked") return "blocked" as const;
+  if (canonical?.killSwitchEnabled) return "kill_switch" as const;
+  if (canonical && !enabledClubFeatures(canonical).includes("analytics")) return "analytics_disabled" as const;
+}
+
 // Run explicitly after review. Registration never changes membership, visibility or allocation.
 export const backfillGroupObservationPolicies = migrations.define({
   table: "communityVrchatIntegrations",
@@ -284,32 +290,42 @@ export const backfillGroupObservationPolicies = migrations.define({
     const subject = readCollectionSubject(integration);
     if (subject.kind !== "managed") return;
     if (!integration.collectionScope) await ctx.db.patch(integration._id, { collectionScope: subject });
-    const existing = await ctx.db.query("vrchatGroupObservationPolicies")
-      .withIndex("by_vrchatGroupId", q => q.eq("vrchatGroupId", integration.vrchatGroupId)).unique();
+    const existing = await ctx.db
+      .query("vrchatGroupObservationPolicies")
+      .withIndex("by_vrchatGroupId", (q) => q.eq("vrchatGroupId", integration.vrchatGroupId))
+      .unique();
     if (existing) return;
     // shortcut: more than 100 duplicates require reconciliation instead of scanning an unbounded group.
-    const siblings = await ctx.db.query("communityVrchatIntegrations")
-      .withIndex("by_vrchatGroupId", q => q.eq("vrchatGroupId", integration.vrchatGroupId)).take(101);
-    const active = siblings.filter(row => row.state !== "disconnected");
+    const siblings = await ctx.db
+      .query("communityVrchatIntegrations")
+      .withIndex("by_vrchatGroupId", (q) => q.eq("vrchatGroupId", integration.vrchatGroupId))
+      .take(101);
+    const active = siblings.filter((row) => row.state !== "disconnected");
     const conflict = active.length > 1 || siblings.length > 100;
-    const canonical = conflict ? undefined : active[0] ?? siblings.sort((a, b) =>
-      b.createdAt - a.createdAt || b._id.localeCompare(a._id))[0];
+    const canonical = conflict
+      ? undefined
+      : (active[0] ?? siblings.sort((a, b) => b.createdAt - a.createdAt || b._id.localeCompare(a._id))[0]);
     const now = Date.now();
-    const reason = conflict ? "managed_conflict" : canonical?.state === "disconnected" || canonical?.state === "disconnecting"
-      ? "disconnected" : canonical?.state === "blocked" ? "blocked" : canonical?.killSwitchEnabled ? "kill_switch"
-      : canonical && !enabledClubFeatures(canonical).includes("analytics") ? "analytics_disabled" : undefined;
+    const reason = policyReason(conflict, canonical);
     await ctx.db.insert("vrchatGroupObservationPolicies", {
       vrchatGroupId: integration.vrchatGroupId,
       ...(canonical ? { integrationId: canonical._id } : {}),
-      decision: reason === "analytics_disabled"
-        ? { kind: "admission_blocked", reason, actor: "migration", at: now }
-        : reason ? { kind: "stopped", reason, actor: "migration", at: now } : { kind: "enabled", at: now },
-      createdAt: now, updatedAt: now,
+      decision:
+        reason === "analytics_disabled"
+          ? { kind: "admission_blocked", reason, actor: "migration", at: now }
+          : reason
+            ? { kind: "stopped", reason, actor: "migration", at: now }
+            : { kind: "enabled", at: now },
+      createdAt: now,
+      updatedAt: now,
     });
-    if (conflict) await ctx.db.insert("communityTelemetryAuditEvents", {
-      action: "group_observation.reconciliation_required", result: "managed_conflict",
-      detail: integration.vrchatGroupId, createdAt: now,
-    });
+    if (conflict)
+      await ctx.db.insert("communityTelemetryAuditEvents", {
+        action: "group_observation.reconciliation_required",
+        result: "managed_conflict",
+        detail: integration.vrchatGroupId,
+        createdAt: now,
+      });
   },
 });
 
@@ -319,17 +335,25 @@ export const backfillGroupTelemetryRollupIntegrations = migrations.define({
   migrateOne: async (ctx, rollup) => {
     if (rollup.integrationId) return;
     const mapping = await readLegacyRollupMapping(ctx.db, rollup.communityProfileId);
-    if (mapping.kind === "resolved" &&
-        rollup.bucketStartAt >= (mapping.integration.telemetryEpochStartedAt ?? mapping.integration.createdAt)) {
+    if (
+      mapping.kind === "resolved" &&
+      rollup.bucketStartAt >= (mapping.integration.telemetryEpochStartedAt ?? mapping.integration.createdAt)
+    ) {
       return { integrationId: mapping.integration._id };
     }
     const action = "group_observation.rollup_reconciliation_required";
-    const existing = await ctx.db.query("communityTelemetryAuditEvents")
-      .withIndex("by_rollupId_action", q => q.eq("rollupId", rollup._id).eq("action", action)).unique();
-    if (!existing) await ctx.db.insert("communityTelemetryAuditEvents", {
-      rollupId: rollup._id, communityProfileId: rollup.communityProfileId,
-      action, result: mapping.kind === "resolved" ? "pre_epoch" : mapping.kind, createdAt: Date.now(),
-    });
+    const existing = await ctx.db
+      .query("communityTelemetryAuditEvents")
+      .withIndex("by_rollupId_action", (q) => q.eq("rollupId", rollup._id).eq("action", action))
+      .unique();
+    if (!existing)
+      await ctx.db.insert("communityTelemetryAuditEvents", {
+        rollupId: rollup._id,
+        communityProfileId: rollup.communityProfileId,
+        action,
+        result: mapping.kind === "resolved" ? "pre_epoch" : mapping.kind,
+        createdAt: Date.now(),
+      });
   },
 });
 
@@ -338,6 +362,15 @@ export const runBackfillGroupObservationPolicies = migrations.runner([
   internal.migrations.backfillGroupTelemetryRollupIntegrations,
 ]);
 
+function canGroupLinks(connector: Doc<"eventConnectors"> | null): connector is Doc<"eventConnectors"> {
+  return (
+    connectorSeriesEnabled() &&
+    connector?.state === "active" &&
+    connector.mode !== "hold" &&
+    connector.direction !== "export" &&
+    connector.direction !== "off"
+  );
+}
 /**
  * Plan 11: groups one connector's phase-one occurrence links into series, one external series at a time. Not
  * migrations.define, because it reads each series from its source. Idempotent: a grouped night link carries its seriesId
@@ -350,19 +383,37 @@ export const groupOccurrenceLinks = internalAction({
     const connector = await ctx.runQuery(internal.eventSeriesSync.readConnector, { connectorId });
     // As series import: an inactive, held (R3), or export-only connector reads nothing. Provider errors carry only a status
     // code; one that throws stops the run, and a rerun picks up where it stopped.
-    if (!connectorSeriesEnabled() || connector?.state !== "active" || connector.mode === "hold" || connector.direction === "export" || connector.direction === "off") return result;
-    const fetchSeries = connector.kind === "google_calendar" ? fetchGoogleSeries
-      : connector.kind === "discord_scheduled_events" ? fetchDiscordSeries : null;
+    if (!canGroupLinks(connector)) return result;
+    const fetchSeries =
+      connector.kind === "google_calendar"
+        ? fetchGoogleSeries
+        : connector.kind === "discord_scheduled_events"
+          ? fetchDiscordSeries
+          : null;
     if (!fetchSeries) return result;
-    for (const { externalSeriesId, eventIds } of await ctx.runQuery(internal.eventSeriesSync.occurrenceLinkGroups, { connectorId })) {
+    for (const { externalSeriesId, eventIds } of await ctx.runQuery(internal.eventSeriesSync.occurrenceLinkGroups, {
+      connectorId,
+    })) {
       const external: ExternalSeries = await fetchSeries(ctx, connector, externalSeriesId);
-      const outcome = external.deleted || !external.fields ? null : await ctx.runMutation(internal.eventSeriesSync.groupLinks, {
-        connectorId, externalSeriesId, externalUpdatedAt: external.externalUpdatedAt, fields: external.fields, eventIds,
-      });
+      const outcome =
+        external.deleted || !external.fields
+          ? null
+          : await ctx.runMutation(internal.eventSeriesSync.groupLinks, {
+              connectorId,
+              externalSeriesId,
+              externalUpdatedAt: external.externalUpdatedAt,
+              fields: external.fields,
+              eventIds,
+            });
       if (!outcome) result.unparseable.push(externalSeriesId);
       else if (outcome.wrote) result.grouped.push(externalSeriesId);
       // IDs only: the nights stay one-offs for staff to place.
-      if (outcome?.skipped.length) console.warn("grouping left nights outside their series", { connectorId, externalSeriesId, eventIds: outcome.skipped });
+      if (outcome?.skipped.length)
+        console.warn("grouping left nights outside their series", {
+          connectorId,
+          externalSeriesId,
+          eventIds: outcome.skipped,
+        });
     }
     return result;
   },

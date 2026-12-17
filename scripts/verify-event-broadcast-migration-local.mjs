@@ -81,17 +81,43 @@ export function createLogCapture(limit = 128 * 1024) {
     receipt() { return { policy: "raw output discarded; byte counts and hashes only", bytes, overflow, streams: Object.fromEntries(Object.entries(streams).map(([key, value]) => [key, { bytes: value.bytes, sha256: value.hash.copy().digest("hex") }])) }; },
   };
 }
+function admissionStayedBlocked(receipt) {
+  const blocked = receipt.evidence?.filter((item) => item.label === "production-admission-blocked");
+  return (
+    receipt.failedStage === null &&
+    Number.isInteger(receipt.migrationCalls) &&
+    receipt.migrationCalls > 50 &&
+    receipt.migrationCalls <= 256 &&
+    receipt.evidence.some((item) => item.label === "historical-result") &&
+    !receipt.evidence.some((item) => item.label === "real-admission") &&
+    blocked.length === 1 &&
+    blockedEvidenceMatches(blocked[0].data)
+  );
+}
+
+function blockedEvidenceMatches(data) {
+  return (
+    data?.reason === "unproved-broadcast-configuration" &&
+    data.unchanged === true &&
+    data.noSessionWrites === true &&
+    data.noStartCommandWrites === true
+  );
+}
+
 function driverPassed(receipt, input) {
   const scope = input.scope ?? "whole-flow";
   if (scope !== "whole-flow" && scope !== "migration-admission-blocked") return false;
-  if (!(receipt?.status === "passed" && receipt.scope === scope && receipt.cleanup?.status === "passed" && receipt.sourceSha === input.sourceSha && receipt.backendVersion === input.backendVersion && receipt.runId === input.runId)) return false;
+  if (!(
+    receipt?.status === "passed" &&
+    receipt.scope === scope &&
+    receipt.cleanup?.status === "passed" &&
+    receipt.sourceSha === input.sourceSha &&
+    receipt.backendVersion === input.backendVersion &&
+    receipt.runId === input.runId
+  ))
+    return false;
   if (scope === "whole-flow") return true;
-  const blocked = receipt.evidence?.filter(item => item.label === "production-admission-blocked");
-  return receipt.failedStage === null && Number.isInteger(receipt.migrationCalls) && receipt.migrationCalls > 50 && receipt.migrationCalls <= 256 &&
-    receipt.evidence.some(item => item.label === "historical-result") &&
-    !receipt.evidence.some(item => item.label === "real-admission") && blocked.length === 1 &&
-    blocked[0].data?.reason === "unproved-broadcast-configuration" && blocked[0].data.unchanged === true &&
-    blocked[0].data.noSessionWrites === true && blocked[0].data.noStartCommandWrites === true;
+  return admissionStayedBlocked(receipt);
 }
 const EMPTY_TABLE_NOTICE = Buffer.from("There are no documents in this table.\n");
 function manifestRows(result) {
@@ -163,21 +189,51 @@ function cleanupPassed(proof) {
   return proof?.fixtureCleanup && proof.manifestEmpty && BINDINGS.every(name => proof.bindingsRemoved?.[name]) && proof.privateFileRemoved;
 }
 /** Keep run-sh (and therefore the backend) alive until interrupted work is recovered. */
+function nativePhasePassed(nativeResult) {
+  return (
+    nativeResult.code === 0 &&
+    nativeResult.close &&
+    !nativeResult.signal &&
+    !nativeResult.timedOut &&
+    !nativeResult.overflow
+  );
+}
+
 export async function supervisePhase(deadline, deps) {
   while (!deps.closed() && !deps.cancelled() && deps.now() < deadline - 65_000) await deps.pause(25);
   const interrupted = deps.cancelled() || !deps.closed();
   const workClosure = await deps.stopWork();
   const nativeResult = await deps.nativeResult();
   let phaseProof;
-  try { phaseProof = deps.phaseProof(); } catch { /* Missing phase proof needs independent recovery. */ }
+  try {
+    phaseProof = deps.phaseProof();
+  } catch {
+    /* Missing phase proof needs independent recovery. */
+  }
   let recovery;
   if (cleanupPassed(phaseProof)) recovery = { ...phaseProof, status: "passed", independent: false };
   else {
-    try { recovery = { ...await deps.recover(deadline - 20_000), independent: true }; }
-    catch { recovery = { status: "failed", independent: true, fixtureCleanup: false, manifestEmpty: false, bindingsRemoved: {}, privateFileRemoved: false }; }
+    try {
+      recovery = { ...(await deps.recover(deadline - 20_000)), independent: true };
+    } catch {
+      recovery = {
+        status: "failed",
+        independent: true,
+        fixtureCleanup: false,
+        manifestEmpty: false,
+        bindingsRemoved: {},
+        privateFileRemoved: false,
+      };
+    }
   }
   deps.saveRecovery(recovery);
-  const passed = !interrupted && !deps.cancelled() && workClosure.passed && nativeResult.code === 0 && nativeResult.close && !nativeResult.signal && !nativeResult.timedOut && !nativeResult.overflow && phaseProof?.status === "passed" && recovery.status === "passed";
+  const passed =
+    !interrupted &&
+    !deps.cancelled() &&
+    workClosure.passed &&
+    nativePhasePassed(nativeResult) &&
+    phaseProof?.status === "passed" &&
+    recovery.status === "passed";
   return { status: passed ? "passed" : "failed", interrupted, workClosure, nativeResult, recovery };
 }
 /** Dependency boundary is the real HTTP/CLI/file I/O; default whole-flow acceptance stays intact. */
@@ -452,93 +508,198 @@ export function acceptEvidence(proof, evidence, input, now) {
     return true;
   } catch { return false; }
 }
+// The isolated owner tests evaluate run and its collaborators up to EXPECTED_ARTIFACTS.
 async function run(scope = "whole-flow") {
   check(scope === "whole-flow" || scope === "migration-admission-blocked");
-  const started = Date.now(), deadline = started + 330_000;
-  const id = identity(), ownership = readOwnership(ROOT, id), artifact = artifactDir(ROOT);
+  const started = Date.now(),
+    deadline = started + 330_000;
+  const id = identity(),
+    ownership = readOwnership(ROOT, id),
+    artifact = artifactDir(ROOT);
   check(!present(path.join(privateDir(ROOT), "attempt.json")));
-  writeJson(path.join(privateDir(ROOT), "attempt.json"), { ownerId: ownership.ownerId, started, deadline, scope });
-  const proof = { status: "failed", scope, ...id, ownerId: ownership.ownerId, backendVersion: BACKEND_VERSION, started, deadline, closure: null, generated: null };
+  writeJson(path.join(privateDir(ROOT), "attempt.json"), {
+    ownerId: ownership.ownerId,
+    started,
+    deadline,
+    scope,
+  });
+  const proof = {
+    status: "failed",
+    scope,
+    ...id,
+    ownerId: ownership.ownerId,
+    backendVersion: BACKEND_VERSION,
+    started,
+    deadline,
+    closure: null,
+    generated: null,
+  };
   writeJson(path.join(artifact, "result.json"), proof);
-  let child, childClosed = false, nativeStatus = null, owner, cancelled = false, finalProof = false;
+  let child,
+    childClosed = false,
+    nativeStatus = null,
+    owner,
+    cancelled = false,
+    finalProof = false;
   const logs = createLogCapture(2 * 1024);
   const cancel = () => {
-    cancelled = true; proof.cancelled = true; proof.status = "failed"; process.exitCode = 1;
-    if (finalProof) { try { writeJson(path.join(artifact, "result.json"), proof); } catch { /* Native failure remains authoritative. */ } }
+    cancelled = true;
+    proof.cancelled = true;
+    proof.status = "failed";
+    process.exitCode = 1;
+    if (finalProof) {
+      try {
+        writeJson(path.join(artifact, "result.json"), proof);
+      } catch {
+        /* Native failure remains authoritative. */
+      }
+    }
   };
-  process.on("SIGTERM", cancel); process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  process.on("SIGINT", cancel);
   try {
     check(process.platform === "linux" && listeners().length === 0);
     loadConfig();
-    child = spawn(process.execPath, [SCRIPT, "group"], { cwd: ROOT, env: cleanEnv(), detached: true, stdio: ["pipe", "pipe", "pipe"] });
-    child.on("error", () => {}); child.stdin.on("error", () => {});
-    child.stdout.on("data", bytes => logs.add("stdout", bytes));
-    child.stderr.on("data", bytes => logs.add("stderr", bytes));
-    child.on("close", (code, signal) => { childClosed = true; nativeStatus = { code, signal, close: true }; });
+    child = spawn(process.execPath, [SCRIPT, "group"], {
+      cwd: ROOT,
+      env: cleanEnv(),
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.stdout.on("data", (bytes) => logs.add("stdout", bytes));
+    child.stderr.on("data", (bytes) => logs.add("stderr", bytes));
+    child.on("close", (code, signal) => {
+      childClosed = true;
+      nativeStatus = { code, signal, close: true };
+    });
     check(child.pid > 1);
-    const row = processView().find(row => row.pid === child.pid);
+    const row = processView().find((row) => row.pid === child.pid);
     check(row && row.group === child.pid);
     owner = { pid: row.pid, group: row.group, start: row.start };
     writeJson(path.join(privateDir(ROOT), "group.json"), owner);
     writeJson(path.join(artifact, "group.json"), owner);
     child.stdin.end(`${ownership.ownerId}\n`);
-    while (!childClosed && Date.now() < deadline - 15_000) {
-      if ((cancelled || logs.receipt().overflow) && !present(path.join(privateDir(ROOT), "cancel.json"))) writeJson(path.join(privateDir(ROOT), "cancel.json"), { ownerId: ownership.ownerId });
-      await pause(50);
-    }
-  } catch { if (child && !owner) child.kill("SIGKILL"); /* Unreleased child cannot spawn backend. */ }
-  finally {
-    try {
-      if (present(path.join(privateDir(ROOT), "work-group.json"))) {
-        const workOwner = json(path.join(privateDir(ROOT), "work-group.json"));
-        check(workOwner.ownerId === ownership.ownerId);
-        proof.workClosure = await closeOwnedGroup(workOwner, Math.min(Date.now() + 2000, deadline - 13_000), { ...processOps, listeners: () => [] });
-      }
-    } catch { proof.workClosure = { passed: false }; }
+    await waitForDriver(ownership, deadline, logs, () => childClosed, () => cancelled);
+  } catch {
+    if (child && !owner) child.kill("SIGKILL"); /* Unreleased child cannot spawn backend. */
+  } finally {
+    await closeWorkGroup(proof, ownership, deadline);
     if (owner) proof.closure = await closeOwnedGroup(owner, Math.min(Date.now() + 5000, deadline - 10_000));
     while (child && !childClosed && Date.now() < deadline - 10_000) await pause(25);
-    proof.native = nativeStatus; proof.logs = logs.receipt(); proof.cancelled = cancelled;
-    // Final generated check runs only after physical closure and within the original ceiling.
-    if (proof.closure?.passed && childClosed) {
-      const diff = await native("git", ["diff", "--exit-code", "--", "convex/_generated"], { deadline: Math.min(Date.now() + 9000, deadline - 500), logs }).done;
-      proof.generated = { code: diff.code, signal: diff.signal, close: diff.close, timedOut: diff.timedOut, overflow: diff.overflow };
-    }
-    try {
-      const phaseProof = json(path.join(artifact, "phase.json"));
-      const phaseNative = json(path.join(artifact, "phase-native.json"));
-      const parentNative = json(path.join(artifact, "parent-native.json"));
-      const driver = json(path.join(artifact, "driver.json"));
-      const runtime = json(path.join(artifact, "runtime.json"));
-      const recovery = json(path.join(artifact, "recovery.json"));
-      check(recovery.status === "passed" && proof.workClosure?.passed);
-      const input = { sourceSha: id.sourceSha, backendVersion: BACKEND_VERSION, runId: `ci-${ownership.ownerId.slice(0, 24)}`, scope };
-      proof.logs = logs.receipt();
-      check(acceptEvidence(proof, { phase: phaseProof, phaseNative, parentNative, driver, runtime }, input, Date.now()));
-      proof.status = "passed";
-    } catch { /* Missing artifacts, native exits, admission or closure can never pass. */ }
-    // Owned database/cache remain excluded from artifacts and are disposed with the job.
-    // Recursive deletion here could exceed the absolute cutoff; no unrelated state is removed.
-    try {
-      readOwnership(ROOT, id);
-      check(json(path.join(privateDir(ROOT), "attempt.json")).ownerId === ownership.ownerId);
-      for (const name of ["loopback.env", "recovery.env"]) rmSync(path.join(privateDir(ROOT), name), { force: true });
-      proof.privateFileRemoved = ["loopback.env", "recovery.env"].every(name => !present(path.join(privateDir(ROOT), name)));
-    } catch { proof.privateFileRemoved = false; proof.status = "failed"; }
+    proof.native = nativeStatus;
     proof.logs = logs.receipt();
-    proof.finished = Date.now();
-    if (proof.finished >= deadline || cancelled) proof.status = "failed";
     proof.cancelled = cancelled;
+    await checkGenerated(proof, childClosed, deadline, logs);
+    verifyPhaseArtifacts(proof, artifact, logs, ownership);
+    removePrivateFiles(proof, id, ownership);
+    proof.logs = logs.receipt();
     finalProof = true;
-    writeJson(path.join(artifact, "result.json"), proof);
+    saveFinalResult(proof, artifact, cancelled);
     // Deliver signals queued during synchronous proof I/O before making acceptance final.
     await pause(0);
-    proof.finished = Date.now(); proof.cancelled = cancelled;
-    if (cancelled || proof.finished >= deadline) proof.status = "failed";
-    writeJson(path.join(artifact, "result.json"), proof);
+    saveFinalResult(proof, artifact, cancelled);
     // Keep the latch until process exit: a later signal also changes native exit and proof.
   }
   check(proof.status === "passed");
 }
+
+async function closeWorkGroup(proof, ownership, deadline) {
+  try {
+    if (present(path.join(privateDir(ROOT), "work-group.json"))) {
+      const workOwner = json(path.join(privateDir(ROOT), "work-group.json"));
+      check(workOwner.ownerId === ownership.ownerId);
+      proof.workClosure = await closeOwnedGroup(workOwner, Math.min(Date.now() + 2000, deadline - 13_000), {
+        ...processOps,
+        listeners: () => [],
+      });
+    }
+  } catch {
+    proof.workClosure = { passed: false };
+  }
+}
+
+async function checkGenerated(proof, childClosed, deadline, logs) {
+  // Final generated check runs only after physical closure and within the original ceiling.
+  if (proof.closure?.passed && childClosed) {
+    const diff = await native("git", ["diff", "--exit-code", "--", "convex/_generated"], {
+      deadline: Math.min(Date.now() + 9000, deadline - 500),
+      logs,
+    }).done;
+    proof.generated = {
+      code: diff.code,
+      signal: diff.signal,
+      close: diff.close,
+      timedOut: diff.timedOut,
+      overflow: diff.overflow,
+    };
+  }
+}
+
+function verifyPhaseArtifacts(proof, artifact, logs, ownership) {
+  const { sourceSha, scope } = proof;
+  try {
+    const phaseProof = json(path.join(artifact, "phase.json"));
+    const phaseNative = json(path.join(artifact, "phase-native.json"));
+    const parentNative = json(path.join(artifact, "parent-native.json"));
+    const driver = json(path.join(artifact, "driver.json"));
+    const runtime = json(path.join(artifact, "runtime.json"));
+    const recovery = json(path.join(artifact, "recovery.json"));
+    check(recovery.status === "passed" && proof.workClosure?.passed);
+    const input = {
+      sourceSha,
+      backendVersion: BACKEND_VERSION,
+      runId: `ci-${ownership.ownerId.slice(0, 24)}`,
+      scope,
+    };
+    proof.logs = logs.receipt();
+    check(
+      acceptEvidence(
+        proof,
+        { phase: phaseProof, phaseNative, parentNative, driver, runtime },
+        input,
+        Date.now(),
+      ),
+    );
+    proof.status = "passed";
+  } catch {
+    /* Missing artifacts, native exits, admission or closure can never pass. */
+  }
+}
+
+function removePrivateFiles(proof, id, ownership) {
+  // Owned database/cache remain excluded from artifacts and are disposed with the job.
+  // Recursive deletion here could exceed the absolute cutoff; no unrelated state is removed.
+  try {
+    readOwnership(ROOT, id);
+    check(json(path.join(privateDir(ROOT), "attempt.json")).ownerId === ownership.ownerId);
+    for (const name of ["loopback.env", "recovery.env"])
+      rmSync(path.join(privateDir(ROOT), name), { force: true });
+    proof.privateFileRemoved = ["loopback.env", "recovery.env"].every(
+      (name) => !present(path.join(privateDir(ROOT), name)),
+    );
+  } catch {
+    proof.privateFileRemoved = false;
+    proof.status = "failed";
+  }
+}
+
+async function waitForDriver(ownership, deadline, logs, closed, isCancelled) {
+  while (!closed() && Date.now() < deadline - 15_000) {
+    if ((isCancelled() || logs.receipt().overflow) && !present(path.join(privateDir(ROOT), "cancel.json")))
+      writeJson(path.join(privateDir(ROOT), "cancel.json"), { ownerId: ownership.ownerId });
+    await pause(50);
+  }
+}
+
+function saveFinalResult(proof, artifact, cancelled) {
+  proof.finished = Date.now();
+  proof.cancelled = cancelled;
+  if (cancelled || proof.finished >= proof.deadline) proof.status = "failed";
+  writeJson(path.join(artifact, "result.json"), proof);
+}
+
 const EXPECTED_ARTIFACTS = ["preflight.json", "result.json", "group.json", "runtime.json", "driver.json", "phase.json", "phase-native.json", "parent-native.json", "work-group.json", "recovery.json"];
 export function stageArtifacts(root, stagingParent) {
   const directory = mkdtempSync(path.join(realpathSync(stagingParent), "migration-proof-"));

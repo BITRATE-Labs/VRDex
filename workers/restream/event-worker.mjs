@@ -93,7 +93,8 @@ export function createEventWorker({
   let lastOutput = 0,
     outputProgressAt = 0,
     silenceThresholdDb,
-    outputConfiguration, testReadback=false;
+    outputConfiguration,
+    testReadback = false;
   async function controlOperation(name, operation) {
     try {
       return await bounded(operation, Math.min(requestTimeoutMs, RESOURCE_REQUEST_ALLOWANCE_MS));
@@ -205,15 +206,7 @@ export function createEventWorker({
     published ||= publishing;
     return { ...state, publishing };
   }
-  async function report() {
-    const destinations = outputs?.getState().destinations;
-    if (destinations) {
-      const result = await request("observeOutputs", { destinations });
-      if (!result.accepted) throw new ControlRequestError("observeOutputs", "authority-denied");
-    }
-    const state = actual();
-    if (state.error || !state.running) throw Error("Renderer failed");
-    if (!state.publishing) return;
+  function programObservation(state) {
     const { current, mode, pending, ordinaryReceiptPending, intentSequence } =
       operator.getState();
     // Do not advance the backend watermark past unresolved ordinary evidence.
@@ -227,7 +220,7 @@ export function createEventWorker({
       )
     )
       return;
-    const result = await request("observeProgram", {
+    return {
       state: state.renderedSourceId ? "live" : "hold",
       sourceId: state.renderedSourceId,
       outputId: config.outputId,
@@ -238,10 +231,169 @@ export function createEventWorker({
       sourceRevision: state.renderedSourceRevision,
       slotKey: state.renderedSlotKey,
       openingSource: state.renderedSourceId ? undefined : operator.openingReady(),
-    });
+    };
+  }
+  async function report() {
+    const destinations = outputs?.getState().destinations;
+    if (destinations) {
+      const result = await request("observeOutputs", { destinations });
+      if (!result.accepted) throw new ControlRequestError("observeOutputs", "authority-denied");
+    }
+    const state = actual();
+    if (state.error || !state.running) throw Error("Renderer failed");
+    if (!state.publishing) return;
+    const observation = programObservation(state);
+    if (!observation) return;
+    const result = await request("observeProgram", observation);
     if (result.kind === "fenced" || (!result.kind && !result.accepted))
       throw new ControlRequestError("observeProgram", "authority-denied");
   }
+
+  function acceptEnabled(enabled) {
+    if (!enabled) throw new ControlRequestError("checkEnabled", "disabled");
+    enabledUntil = clock() + 10000;
+  }
+
+  function applyOperatorConfiguration() {
+    operator.applyConfiguration({
+      ...config,
+      epoch: identity.epoch,
+      sessionId: identity.sessionId,
+    });
+  }
+
+  function destinationConfiguration() {
+    return JSON.stringify({
+      outputId: config.outputId,
+      outputs: config.outputs,
+    });
+  }
+
+  function initializeSession(lease, sent) {
+    acceptLease(lease, sent);
+    config = lease.configuration;
+    const allocation = validateConfiguration(config);
+    if (allocation) {
+      resourceSampler = createResourceSampler({
+        allocation,
+        readCounters,
+        clock,
+      });
+      resourceAt = clock();
+      sampleResources();
+    }
+    outputConfiguration = destinationConfiguration();
+    started = true;
+    startupUntil = clock() + 15000;
+    runtimeUntil = Math.min(
+      sent + maxSessionMs,
+      sent + config.sessionDeadline - lease.serverNow,
+    );
+    if (!config.outputs.some((output) => output.id === config.outputId))
+      throw Error("Selected output unavailable");
+    silenceThresholdDb = config.policy.silence?.thresholdDb;
+    inputs.bindSettings?.(config.mediaSettings);
+    renderer ??= createRenderer({
+      mediaSettings: config.mediaSettings,
+      quality: config.mediaSettings?.videoPreset,
+      audioBitrateKbps: config.mediaSettings?.audioBitrateKbps,
+      silenceThresholdDb,
+      connectionTest: config.connectionTest,
+      posterImageUrl: config.posterImageUrl,
+    });
+    if (!config.connectionTest) operator = createOperatorControl({
+      control: request,
+      renderer,
+      inputs,
+      clock,
+    });
+    if (!config.connectionTest) applyOperatorConfiguration();
+  }
+
+  function acceptConfiguration(fresh) {
+    if (!fresh.granted) throw new ControlRequestError("refreshConfiguration", "authority-denied");
+    config = fresh.configuration;
+    validateConfiguration(config);
+    serverTime = fresh.serverNow;
+    sampledAt = clock();
+  }
+
+  function checkConnectionPlayback() {
+    actual();
+    if (testReadback) return;
+    testReadback = true;
+    const link = config.outputs.find(o => o.id === config.outputId)
+      ?.playbackLinks?.find(l => ["browser", "pc"].includes(l.platform))?.url;
+    void readConnectionTest({
+      url: link,
+      marker: config.connectionTest.marker,
+      mediaSettings: config.mediaSettings,
+      timeoutMs: Math.min(10000, Math.max(1, config.connectionTest.deadlineAt - Date.now())),
+    }).then(async matched => {
+      if (matched && !stopped) {
+        const proof = await request("recordConnectionTestProof", {
+          jobId: config.connectionTest.jobId,
+          marker: config.connectionTest.marker,
+          decodedAt: Date.now(),
+        });
+        if (proof.accepted) fence("connection-test-complete");
+      }
+    }).catch(() => {}).finally(() => { testReadback = false; });
+  }
+
+  function renewSession() {
+    const sample = resourceSampler?.latest();
+    return request("renewSession", sample ? { sample } : {});
+  }
+
+  function verifyClaims(claims) {
+    if (!claims.granted) throw new ControlRequestError("claimCommands", "authority-denied");
+  }
+
+  function stopFromClaims(claims) {
+    verifyClaims(claims);
+    const stop = claims.commands.find((command) => command.commandType === "stop_program");
+    if (stop) return acknowledgeStop(stop);
+    fence("event-stopped");
+  }
+
+  function advanceOperator(claims) {
+    verifyClaims(claims);
+    let stopAcknowledgement;
+    operator.advance({
+      epoch: identity.epoch,
+      sessionId: identity.sessionId,
+      scheduleNow: scheduleNow(),
+      commands: claims.commands,
+      state: actual(),
+      onFence: fence,
+      onStop(command) {
+        stopAcknowledgement = acknowledgeStop(command);
+      },
+    });
+    return stopAcknowledgement;
+  }
+
+  function handleTickFailure(error) {
+    watchdog();
+    const retrying = !stopped && error instanceof ControlRequestError && error.retryable;
+    try {
+      metric({
+        event: "event_worker_control_failure",
+        operation: error instanceof ControlRequestError ? error.operation : "worker-tick",
+        category: error instanceof ControlRequestError ? error.category : "rejected",
+        retrying,
+        remainingAuthorityMs: Math.max(0, Math.min(authorityUntil, runtimeUntil, enabledUntil) - clock()),
+      });
+    } catch {}
+    if (retrying) retryAt = clock() + 1000;
+    else fence("control-failed");
+  }
+
+  function skipTick() {
+    return stopped || busy || !started || clock() < retryAt;
+  }
+
   return {
     watchdog,
     getState: () => ({ stopped, ...operator?.getState(), authorityUntil }),
@@ -249,56 +401,10 @@ export function createEventWorker({
       try {
         if (!outputs && !createOutputs)
           throw Error("Output sender is unavailable");
-        if (!(await controlOperation("checkEnabled", checkEnabled)))
-          throw new ControlRequestError("checkEnabled", "disabled");
-        enabledUntil = clock() + 10000;
+        acceptEnabled(await controlOperation("checkEnabled", checkEnabled));
         const sent = clock();
         const lease = await request("acquireSession");
-        acceptLease(lease, sent);
-        config = lease.configuration;
-        const allocation = validateConfiguration(config);
-        if (allocation) {
-          resourceSampler = createResourceSampler({
-            allocation,
-            readCounters,
-            clock,
-          });
-          resourceAt = clock();
-          sampleResources();
-        }
-        outputConfiguration = JSON.stringify({
-          outputId: config.outputId,
-          outputs: config.outputs,
-        });
-        started = true;
-        startupUntil = clock() + 15000;
-        runtimeUntil = Math.min(
-          sent + maxSessionMs,
-          sent + config.sessionDeadline - lease.serverNow,
-        );
-        if (!config.outputs.some((output) => output.id === config.outputId))
-          throw Error("Selected output unavailable");
-        silenceThresholdDb = config.policy.silence?.thresholdDb;
-        inputs.bindSettings?.(config.mediaSettings);
-        renderer ??= createRenderer({
-          mediaSettings: config.mediaSettings,
-          quality: config.mediaSettings?.videoPreset,
-          audioBitrateKbps: config.mediaSettings?.audioBitrateKbps,
-          silenceThresholdDb,
-          connectionTest:config.connectionTest,
-          posterImageUrl: config.posterImageUrl,
-        });
-        if (!config.connectionTest) operator = createOperatorControl({
-          control: request,
-          renderer,
-          inputs,
-          clock,
-        });
-        if(!config.connectionTest) operator.applyConfiguration({
-          ...config,
-          epoch: identity.epoch,
-          sessionId: identity.sessionId,
-        });
+        initializeSession(lease, sent);
         outputs ??= await bounded(
           () => createOutputs({ configuration: config, clock }),
           requestTimeoutMs,
@@ -322,76 +428,33 @@ export function createEventWorker({
     },
     async tick() {
       watchdog();
-      if (stopped || busy || !started || clock() < retryAt) return;
+      if (skipTick()) return;
       busy = true;
       try {
         // Refresh halfway through the unchanged 10s authority window. A
         // 1s poll plus bounded 3s request must fit before watchdog expiry.
         if (clock() >= enabledUntil - 5000) {
-          if (!(await controlOperation("checkEnabled", checkEnabled)))
-            throw new ControlRequestError("checkEnabled", "disabled");
-          enabledUntil = clock() + 10000;
+          acceptEnabled(await controlOperation("checkEnabled", checkEnabled));
         }
         if (clock() >= renewAt) {
           const sent = clock();
-          const sample = resourceSampler?.latest();
-          acceptLease(await request("renewSession", sample ? { sample } : {}), sent);
+          acceptLease(await renewSession(), sent);
         }
-        const fresh = await request("refreshConfiguration");
-        if (!fresh.granted) throw new ControlRequestError("refreshConfiguration", "authority-denied");
-        config = fresh.configuration;
-        validateConfiguration(config);
-        serverTime = fresh.serverNow;
-        sampledAt = clock();
+        acceptConfiguration(await request("refreshConfiguration"));
         if (config.stopped) {
           // Stop publication before the bounded command claim and acknowledgement.
           stopPublication();
-          const claims = await request("claimCommands");
-          if (!claims.granted) throw new ControlRequestError("claimCommands", "authority-denied");
-          const stop = claims.commands.find((command) => command.commandType === "stop_program");
-          if (stop) await acknowledgeStop(stop);
-          else fence("event-stopped");
+          const acknowledgement = stopFromClaims(await request("claimCommands"));
+          if (acknowledgement) await acknowledgement;
           return;
         }
-        if(config.connectionTest) {
-          actual();
-          if(!testReadback) {
-            testReadback=true;
-            const link=config.outputs.find(o=>o.id===config.outputId)?.playbackLinks?.find(l=>["browser","pc"].includes(l.platform))?.url;
-            void readConnectionTest({url:link,marker:config.connectionTest.marker,mediaSettings:config.mediaSettings,timeoutMs:Math.min(10000,Math.max(1,config.connectionTest.deadlineAt-Date.now()))})
-              .then(async matched=>{if(matched&&!stopped){const proof=await request("recordConnectionTestProof",{jobId:config.connectionTest.jobId,marker:config.connectionTest.marker,decodedAt:Date.now()});if(proof.accepted)fence("connection-test-complete");}})
-              .catch(()=>{}).finally(()=>{testReadback=false;});
-          }
-          return;
-        }
-        operator.applyConfiguration({
-          ...config,
-          epoch: identity.epoch,
-          sessionId: identity.sessionId,
-        });
-        if (
-          JSON.stringify({
-            outputId: config.outputId,
-            outputs: config.outputs,
-          }) !== outputConfiguration
-        )
+        if (config.connectionTest) return checkConnectionPlayback();
+        applyOperatorConfiguration();
+        if (destinationConfiguration() !== outputConfiguration)
           throw Error("Destination configuration changed");
         watchdog();
         if (stopped) return;
-        const claims = await request("claimCommands");
-        if (!claims.granted) throw new ControlRequestError("claimCommands", "authority-denied");
-        let stopAcknowledgement;
-        operator.advance({
-          epoch: identity.epoch,
-          sessionId: identity.sessionId,
-          scheduleNow: scheduleNow(),
-          commands: claims.commands,
-          state: actual(),
-          onFence: fence,
-          onStop(command) {
-            stopAcknowledgement = acknowledgeStop(command);
-          },
-        });
+        const stopAcknowledgement = advanceOperator(await request("claimCommands"));
         if (stopAcknowledgement) await stopAcknowledgement;
         watchdog();
         if (!stopped) await report();
@@ -401,17 +464,7 @@ export function createEventWorker({
           remainingMs: Math.max(0, runtimeUntil - clock()),
         });
       } catch (error) {
-        watchdog();
-        const retrying = !stopped && error instanceof ControlRequestError && error.retryable;
-        try { metric({
-          event: "event_worker_control_failure",
-          operation: error instanceof ControlRequestError ? error.operation : "worker-tick",
-          category: error instanceof ControlRequestError ? error.category : "rejected",
-          retrying,
-          remainingAuthorityMs: Math.max(0, Math.min(authorityUntil, runtimeUntil, enabledUntil) - clock()),
-        }); } catch {}
-        if (retrying) retryAt = clock() + 1000;
-        else fence("control-failed");
+        handleTickFailure(error);
       } finally {
         busy = false;
       }
@@ -425,6 +478,25 @@ export function createEventWorker({
     },
   };
 }
+function validateControlResponse(name, response) {
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 429) throw new ControlRequestError(name, "rate-limit", true);
+    if (response.status === 408) throw new ControlRequestError(name, "timeout", true);
+    if (response.status >= 500 && response.status <= 599) throw new ControlRequestError(name, "server-error", true);
+    throw new ControlRequestError(name, "request-rejected");
+  }
+  if (!response.body) throw new ControlRequestError(name, "invalid-response");
+}
+
+function decodeControlResponse(name, text) {
+  let body;
+  try { body = JSON.parse(text); }
+  catch { throw new ControlRequestError(name, "invalid-response"); }
+  if (body?.status !== "success") throw new ControlRequestError(name, "request-rejected");
+  return body.value;
+}
+
 export function createHttpControl({ url, token, fetcher = fetch }) {
   const base = new URL(url);
   if (
@@ -454,14 +526,7 @@ export function createHttpControl({ url, token, fetcher = fetch }) {
       if (error instanceof TypeError) throw new ControlRequestError(name, "network", true);
       throw new ControlRequestError(name, "unexpected");
     }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      if (response.status === 429) throw new ControlRequestError(name, "rate-limit", true);
-      if (response.status === 408) throw new ControlRequestError(name, "timeout", true);
-      if (response.status >= 500 && response.status <= 599) throw new ControlRequestError(name, "server-error", true);
-      throw new ControlRequestError(name, "request-rejected");
-    }
-    if (!response.body) throw new ControlRequestError(name, "invalid-response");
+    validateControlResponse(name, response);
     let text = "",
       bytes = 0;
     const reader = response.body.getReader();
@@ -480,11 +545,7 @@ export function createHttpControl({ url, token, fetcher = fetch }) {
       text += decoder.decode(value, { stream: true });
     }
     text += decoder.decode();
-    let body;
-    try { body = JSON.parse(text); }
-    catch { throw new ControlRequestError(name, "invalid-response"); }
-    if (body?.status !== "success") throw new ControlRequestError(name, "request-rejected");
-    return body.value;
+    return decodeControlResponse(name, text);
   };
 }
 export async function checkHostedEnabled({

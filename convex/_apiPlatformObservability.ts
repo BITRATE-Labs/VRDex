@@ -4,22 +4,13 @@ type CountValue = string | undefined;
 type CountFields = Record<string, CountValue>;
 type CountEntry<T extends CountFields> = T & { count: number };
 
-type ApiTokenEvent = Pick<
-  Doc<"apiTokenEvents">,
-  "eventType" | "result" | "routeClass" | "statusCodeClass"
->;
-type ApiRateLimitEvent = Pick<
-  Doc<"apiRateLimitEvents">,
-  "identityKind" | "quotaTier" | "routeClass"
->;
+type ApiTokenEvent = Pick<Doc<"apiTokenEvents">, "eventType" | "result" | "routeClass" | "statusCodeClass">;
+type ApiRateLimitEvent = Pick<Doc<"apiRateLimitEvents">, "identityKind" | "quotaTier" | "routeClass">;
 type ApiWriteAuditEvent = Pick<
   Doc<"apiWriteAuditEvents">,
   "action" | "actorKind" | "resourceType" | "result" | "routeClass"
 >;
-type OAuthClientEvent = Pick<
-  Doc<"oauthClientEvents">,
-  "eventType" | "result" | "routeClass" | "validationResult"
->;
+type OAuthClientEvent = Pick<Doc<"oauthClientEvents">, "eventType" | "result" | "routeClass" | "validationResult">;
 type McpToolEvent = Pick<Doc<"mcpToolEvents">, "routeClass" | "toolName">;
 
 function countKey(fields: CountFields) {
@@ -69,6 +60,44 @@ function oauthGrantForEvent(event: OAuthClientEvent) {
   return null;
 }
 
+function summarizeOAuthEvents(events: OAuthClientEvent[]) {
+  const oauthClientEvents = new Map<
+    string,
+    CountEntry<{ eventType: string; result: string; routeClass: string; validationResult?: string }>
+  >();
+  const oauthGrantEvents = new Map<string, CountEntry<{ grantType: string; result: string; routeClass: string }>>();
+  const oauthAccessTokenValidationEvents = new Map<string, CountEntry<{ result: string; routeClass: string }>>();
+  for (const event of events) {
+    increment(oauthClientEvents, {
+      eventType: event.eventType,
+      result: event.result,
+      routeClass: event.routeClass,
+      ...(event.validationResult === undefined ? {} : { validationResult: event.validationResult }),
+    });
+
+    const grantType = oauthGrantForEvent(event);
+    if (grantType !== null) {
+      increment(oauthGrantEvents, {
+        grantType,
+        result: event.result,
+        routeClass: event.routeClass,
+      });
+    }
+
+    if (event.eventType === "validation_accepted" || event.eventType === "validation_rejected") {
+      increment(oauthAccessTokenValidationEvents, {
+        result: event.validationResult ?? event.result,
+        routeClass: event.routeClass,
+      });
+    }
+  }
+  return {
+    oauthAccessTokenValidationEvents: sortedCounts(oauthAccessTokenValidationEvents),
+    oauthClientEvents: sortedCounts(oauthClientEvents),
+    oauthGrantEvents: sortedCounts(oauthGrantEvents),
+  };
+}
+
 export function summarizeApiPlatformEventRows(input: {
   apiRateLimitEvents: ApiRateLimitEvent[];
   apiTokenEvents: ApiTokenEvent[];
@@ -93,18 +122,6 @@ export function summarizeApiPlatformEventRows(input: {
     CountEntry<{ action: string; actorKind: string; resourceType: string; result: string; routeClass: string }>
   >();
   const mcpToolInvocations = new Map<string, CountEntry<{ routeClass: string; toolName: string }>>();
-  const oauthClientEvents = new Map<
-    string,
-    CountEntry<{ eventType: string; result: string; routeClass: string; validationResult?: string }>
-  >();
-  const oauthGrantEvents = new Map<
-    string,
-    CountEntry<{ grantType: string; result: string; routeClass: string }>
-  >();
-  const oauthAccessTokenValidationEvents = new Map<
-    string,
-    CountEntry<{ result: string; routeClass: string }>
-  >();
 
   for (const event of input.apiRateLimitEvents) {
     increment(apiRateLimitBlocks, {
@@ -148,39 +165,12 @@ export function summarizeApiPlatformEventRows(input: {
     });
   }
 
-  for (const event of input.oauthClientEvents) {
-    increment(oauthClientEvents, {
-      eventType: event.eventType,
-      result: event.result,
-      routeClass: event.routeClass,
-      ...(event.validationResult === undefined ? {} : { validationResult: event.validationResult }),
-    });
-
-    const grantType = oauthGrantForEvent(event);
-    if (grantType !== null) {
-      increment(oauthGrantEvents, {
-        grantType,
-        result: event.result,
-        routeClass: event.routeClass,
-      });
-    }
-
-    if (event.eventType === "validation_accepted" || event.eventType === "validation_rejected") {
-      increment(oauthAccessTokenValidationEvents, {
-        result: event.validationResult ?? event.result,
-        routeClass: event.routeClass,
-      });
-    }
-  }
-
   return {
     apiRateLimitBlocks: sortedCounts(apiRateLimitBlocks),
     apiTokenEvents: sortedCounts(apiTokenEvents),
     apiTokenValidationEvents: sortedCounts(apiTokenValidationEvents),
     apiWriteAuditEvents: sortedCounts(apiWriteAuditEvents),
     mcpToolInvocations: sortedCounts(mcpToolInvocations),
-    oauthAccessTokenValidationEvents: sortedCounts(oauthAccessTokenValidationEvents),
-    oauthClientEvents: sortedCounts(oauthClientEvents),
-    oauthGrantEvents: sortedCounts(oauthGrantEvents),
+    ...summarizeOAuthEvents(input.oauthClientEvents),
   };
 }

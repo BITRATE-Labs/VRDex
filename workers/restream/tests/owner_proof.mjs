@@ -2,6 +2,30 @@
 import { run } from "node:test";
 import { pathToFileURL } from "node:url";
 import { nativeFailureType } from "../../../scripts/event-marker-native132-receipt.mjs";
+function ownerTestResult(event) {
+  const data = event.data;
+  const name =
+    typeof data.name === "string" &&
+    /^[A-Za-z0-9 ,'/\-]{1,180}$/.test(data.name)
+      ? data.name
+      : "invalid_test_identifier";
+  const cause = data.details?.error?.cause;
+  const type = event.type === "test:fail" && !data.skip && !data.todo
+    ? nativeFailureType(cause?.code) ?? nativeFailureType(cause?.message)
+    : undefined;
+  return {
+    test: name,
+    outcome: data.skip
+      ? "skipped"
+      : data.todo
+        ? "todo"
+        : event.type === "test:pass"
+          ? "passed"
+          : "failed",
+    ...(type === undefined ? {} : { type }),
+  };
+}
+
 export async function summarizeOwnerProof(events) {
   const outcomes = [];
   let overflow = false;
@@ -11,27 +35,7 @@ export async function summarizeOwnerProof(events) {
       overflow = true;
       continue;
     }
-    const data = event.data;
-    const name =
-      typeof data.name === "string" &&
-      /^[A-Za-z0-9 ,'/\-]{1,180}$/.test(data.name)
-        ? data.name
-        : "invalid_test_identifier";
-    const cause = data.details?.error?.cause;
-    const type = event.type === "test:fail" && !data.skip && !data.todo
-      ? nativeFailureType(cause?.code) ?? nativeFailureType(cause?.message)
-      : undefined;
-    outcomes.push({
-      test: name,
-      outcome: data.skip
-        ? "skipped"
-        : data.todo
-          ? "todo"
-          : event.type === "test:pass"
-            ? "passed"
-            : "failed",
-      ...(type === undefined ? {} : { type }),
-    });
+    outcomes.push(ownerTestResult(event));
   }
   return {
     testsRun: outcomes.length,

@@ -1,13 +1,7 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
-import {
-  internalMutation,
-  mutation,
-  query,
-  type MutationCtx,
-  type QueryCtx,
-} from "./_generated/server";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getActiveProfileOwner, approveProfileClaimForUser } from "./_profileOwnership";
 import { findAvailableProfileSlug } from "./_profileSlugs";
 import { createProfileSortName } from "./_profileSubmissions";
@@ -24,10 +18,7 @@ import {
   selectHandoffFields,
 } from "./_seedHandoffs";
 import { seedImportAuthSubjectValidator } from "./_seedImportValidators";
-import {
-  activeBrowserSessionOrNull,
-  requireActiveBrowserSessionSubject,
-} from "./_browserSessionAuthority";
+import { activeBrowserSessionOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { identityEmailVerified } from "./_identity";
 
 type PersonProfile = Extract<Doc<"profiles">, { profileType: "person" }>;
@@ -53,10 +44,7 @@ function assertReusableConciergeProfile(profile: Doc<"profiles">): asserts profi
   }
 }
 
-async function getInvitationByToken(
-  ctx: QueryCtx | MutationCtx,
-  token: string,
-) {
+async function getInvitationByToken(ctx: QueryCtx | MutationCtx, token: string) {
   const tokenHash = await hashHandoffToken(token);
   return await ctx.db
     .query("seedHandoffInvitations")
@@ -64,23 +52,54 @@ async function getInvitationByToken(
     .unique();
 }
 
-async function getOfferedFields(
-  ctx: QueryCtx | MutationCtx,
-  invitation: Doc<"seedHandoffInvitations">,
-) {
-  const fields = await Promise.all(
-    invitation.offeredFieldIds.map((fieldId) => ctx.db.get(fieldId)),
-  );
+async function getOfferedFields(ctx: QueryCtx | MutationCtx, invitation: Doc<"seedHandoffInvitations">) {
+  const fields = await Promise.all(invitation.offeredFieldIds.map((fieldId) => ctx.db.get(fieldId)));
 
   if (fields.some((field) => field === null)) {
     throw new Error("A prepared handoff field no longer exists.");
   }
 
-  return fields.filter(
-    (field): field is Doc<"seedImportCandidateFields"> => field !== null,
-  );
+  return fields.filter((field): field is Doc<"seedImportCandidateFields"> => field !== null);
 }
 
+async function validateOfferedFields(
+  ctx: MutationCtx,
+  candidate: Doc<"seedImportCandidateProfiles">,
+  offeredFieldIds: Id<"seedImportCandidateFields">[],
+) {
+  const fields = await Promise.all(offeredFieldIds.map((fieldId) => ctx.db.get(fieldId)));
+  for (const field of fields) {
+    if (field === null || field.candidateId !== candidate._id) {
+      throw new Error("Every offered field must belong to the handoff candidate.");
+    }
+    if (projectSafePrivateSeedField(field) === null) {
+      throw new Error("Handoff invitations may offer only safe profile fields.");
+    }
+  }
+}
+async function availableProfileId(
+  ctx: MutationCtx,
+  candidate: Doc<"seedImportCandidateProfiles">,
+  profileId?: Id<"profiles">,
+) {
+  const preparedProfileId = profileId ?? candidate.matchedProfileId;
+  if (profileId !== undefined) {
+    if (candidate.matchedProfileId !== profileId) {
+      throw new Error("The concierge profile is not matched to this seed candidate.");
+    }
+  }
+  if (preparedProfileId !== undefined) {
+    const profile = await ctx.db.get(preparedProfileId);
+    if (profile === null) {
+      throw new Error("Concierge profile not found.");
+    }
+    assertReusableConciergeProfile(profile);
+    if (await getActiveProfileOwner(ctx.db, profile._id)) {
+      throw new Error("The concierge profile already has an active owner.");
+    }
+  }
+  return preparedProfileId;
+}
 export const createInvitation = internalMutation({
   args: {
     token: v.string(),
@@ -113,9 +132,7 @@ export const createInvitation = internalMutation({
 
     const activeInvitations = await ctx.db
       .query("seedHandoffInvitations")
-      .withIndex("by_candidateId_state", (query) =>
-        query.eq("candidateId", candidate._id).eq("state", "active"),
-      )
+      .withIndex("by_candidateId_state", (query) => query.eq("candidateId", candidate._id).eq("state", "active"))
       .collect();
     if (activeInvitations.some((invitation) => isLiveHandoffInvitation(invitation, now))) {
       throw new Error("This seed candidate already has an active handoff invitation.");
@@ -132,34 +149,8 @@ export const createInvitation = internalMutation({
       ),
     );
 
-    const fields = await Promise.all(
-      args.offeredFieldIds.map((fieldId) => ctx.db.get(fieldId)),
-    );
-    for (const field of fields) {
-      if (field === null || field.candidateId !== candidate._id) {
-        throw new Error("Every offered field must belong to the handoff candidate.");
-      }
-      if (projectSafePrivateSeedField(field) === null) {
-        throw new Error("Handoff invitations may offer only safe profile fields.");
-      }
-    }
-
-    const preparedProfileId = args.profileId ?? candidate.matchedProfileId;
-    if (args.profileId !== undefined) {
-      if (candidate.matchedProfileId !== args.profileId) {
-        throw new Error("The concierge profile is not matched to this seed candidate.");
-      }
-    }
-    if (preparedProfileId !== undefined) {
-      const profile = await ctx.db.get(preparedProfileId);
-      if (profile === null) {
-        throw new Error("Concierge profile not found.");
-      }
-      assertReusableConciergeProfile(profile);
-      if (await getActiveProfileOwner(ctx.db, profile._id)) {
-        throw new Error("The concierge profile already has an active owner.");
-      }
-    }
+    await validateOfferedFields(ctx, candidate, args.offeredFieldIds);
+    const preparedProfileId = await availableProfileId(ctx, candidate, args.profileId);
 
     const tokenHash = await hashHandoffToken(args.token);
     const existing = await ctx.db
@@ -218,6 +209,23 @@ export const revokeInvitation = internalMutation({
   },
 });
 
+async function previewAccepted(ctx: QueryCtx, invitation: Doc<"seedHandoffInvitations">) {
+  const viewer = (await activeBrowserSessionOrNull(ctx))?.user ?? null;
+  if (!canRevealAcceptedHandoffDestination(invitation.acceptedByUserId, viewer?._id)) {
+    return { state: "accepted" as const };
+  }
+  if (invitation.profileId === undefined) {
+    return { state: "invalid" as const };
+  }
+  const profile = await ctx.db.get(invitation.profileId);
+  return profile !== null && profile.profileType === "person"
+    ? {
+        state: "accepted" as const,
+        ownerDestination: ownerDestination(profile._id),
+      }
+    : { state: "invalid" as const };
+}
+
 export const previewInvitation = query({
   args: { token: v.string() },
   handler: async (ctx, args) => {
@@ -233,22 +241,7 @@ export const previewInvitation = query({
       return { state: "invalid" as const };
     }
 
-    if (invitation.state === "accepted") {
-      const viewer = (await activeBrowserSessionOrNull(ctx))?.user ?? null;
-      if (!canRevealAcceptedHandoffDestination(invitation.acceptedByUserId, viewer?._id)) {
-        return { state: "accepted" as const };
-      }
-      if (invitation.profileId === undefined) {
-        return { state: "invalid" as const };
-      }
-      const profile = await ctx.db.get(invitation.profileId);
-      return profile !== null && profile.profileType === "person"
-          ? {
-            state: "accepted" as const,
-            ownerDestination: ownerDestination(profile._id),
-          }
-        : { state: "invalid" as const };
-    }
+    if (invitation.state === "accepted") return previewAccepted(ctx, invitation);
 
     if (invitation.state === "revoked") {
       return { state: "revoked" as const };
@@ -307,9 +300,7 @@ export const previewInvitation = query({
       profileType: "person" as const,
       sourceName: batch?.sourceName,
       expiresAt: invitation.expiresAt,
-      fields: fields
-        .map(projectHandoffPreviewField)
-        .filter((field) => field !== null),
+      fields: fields.map(projectHandoffPreviewField).filter((field) => field !== null),
     };
   },
 });
@@ -348,10 +339,7 @@ async function createOrReuseConciergeProfile(
     return updated;
   }
 
-  const slug = await findAvailableProfileSlug(
-    ctx.db,
-    candidate.proposedSlug ?? candidate.proposedDisplayName,
-  );
+  const slug = await findAvailableProfileSlug(ctx.db, candidate.proposedSlug ?? candidate.proposedDisplayName);
   const fieldPatch = buildConciergeProfileFieldPatch(selectedFields);
   const profileId = await ctx.db.insert("profiles", {
     ...fieldPatch,
@@ -378,6 +366,21 @@ async function createOrReuseConciergeProfile(
   return profile;
 }
 
+async function acceptedDestination(ctx: MutationCtx, invitation: Doc<"seedHandoffInvitations">, userId: Id<"users">) {
+  if (invitation.state === "accepted" && invitation.acceptedByUserId === userId && invitation.profileId !== undefined) {
+    const profile = await ctx.db.get(invitation.profileId);
+    if (profile !== null && profile.profileType === "person") {
+      return {
+        state: "already_accepted" as const,
+        profileId: profile._id,
+        claimState: profile.claimState,
+        ownerDestination: ownerDestination(profile._id),
+        profilePath: `/${profile.slug}`,
+      };
+    }
+  }
+  return null;
+}
 export const acceptInvitation = mutation({
   args: {
     token: v.string(),
@@ -390,35 +393,16 @@ export const acceptInvitation = mutation({
     ]);
     const { subject: actor, user } = activeSession;
 
-    if (
-      user.email === undefined ||
-      !(await identityEmailVerified(ctx))
-    ) {
-      throw new Error(
-        "A verified email address is required before claim-level actions.",
-      );
+    if (user.email === undefined || !(await identityEmailVerified(ctx))) {
+      throw new Error("A verified email address is required before claim-level actions.");
     }
 
     if (invitation === null) {
       throw new Error("Handoff invitation is unavailable.");
     }
 
-    if (
-      invitation.state === "accepted" &&
-      invitation.acceptedByUserId === user._id &&
-      invitation.profileId !== undefined
-    ) {
-      const profile = await ctx.db.get(invitation.profileId);
-      if (profile !== null && profile.profileType === "person") {
-        return {
-          state: "already_accepted" as const,
-          profileId: profile._id,
-          claimState: profile.claimState,
-          ownerDestination: ownerDestination(profile._id),
-          profilePath: `/${profile.slug}`,
-        };
-      }
-    }
+    const accepted = await acceptedDestination(ctx, invitation, user._id);
+    if (accepted) return accepted;
 
     const now = Date.now();
     if (invitation.state !== "active" || invitation.expiresAt <= now) {
@@ -444,13 +428,7 @@ export const acceptInvitation = mutation({
       throw new Error("Handoff invitation is unavailable.");
     }
     const selectedFields = selectHandoffFields(offeredFields, args.selectedFieldIds);
-    const profile = await createOrReuseConciergeProfile(
-      ctx,
-      invitation,
-      candidate,
-      selectedFields,
-      now,
-    );
+    const profile = await createOrReuseConciergeProfile(ctx, invitation, candidate, selectedFields, now);
     const claimRequestId = await ctx.db.insert("profileClaimRequests", {
       profileId: profile._id,
       profileSlug: profile.slug,
@@ -467,9 +445,7 @@ export const acceptInvitation = mutation({
     });
     const siblingInvitations = await ctx.db
       .query("seedHandoffInvitations")
-      .withIndex("by_candidateId_state", (query) =>
-        query.eq("candidateId", candidate._id).eq("state", "active"),
-      )
+      .withIndex("by_candidateId_state", (query) => query.eq("candidateId", candidate._id).eq("state", "active"))
       .collect();
 
     await approveProfileClaimForUser(ctx.db, {

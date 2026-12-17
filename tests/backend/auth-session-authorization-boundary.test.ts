@@ -32,6 +32,44 @@ function relative(absolutePath: string) {
   return path.relative(root, absolutePath).replaceAll("\\", "/");
 }
 
+function assertMediaControlAccess(file: string) {
+  const page = source(file);
+  assert.match(page, /\{ token \}/);
+  assert.match(page, /if \(status\.eventPath !==/);
+  assert.ok(page.indexOf("api.events.getEventMediaControlStatus") < page.indexOf("if (status.eventPath"));
+  if (file.endsWith("/page.tsx")) {
+    assert.match(page, /if \(!token\) redirect\(signInPath/);
+    assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("const result = await fetchPublicEventBySlug"));
+    assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("<EventOperatorView"));
+  } else {
+    assert.match(page, /if \(!token\) return Response\.json\(\{\}, \{ status: 401, headers \}\)/);
+    assert.match(page, /"Cache-Control": "private, no-store"/);
+    assert.match(page, /if \(status\.eventPath !== `\/\$\{slug\}\/events\/\$\{eventSlug\}`\)\s*return Response\.json\(\{\}, \{ status: 404, headers \}\)/);
+    assert.match(page, /const source = status\.sources\.find\(\(row\) => row\.sourceId === id\)/);
+    assert.match(page, /const target = eventDjTarget\(source\.publicUrl\)/);
+    assert.match(page, /await getEventSourceStatuses\(sources\)/);
+    assert.ok(page.indexOf("if (!token)") < page.indexOf("status = await fetchQuery("));
+    assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("const source = status.sources.find("));
+    assert.ok(page.indexOf("const target = eventDjTarget(") < page.indexOf("await getEventSourceStatuses(sources)"));
+  }
+}
+
+
+function assertGuardedClaimQuery(file: string, name: string, actionFile: string, action: string) {
+  const handler = source(actionFile).split(`export const ${action} = action({`)[1];
+  assert.ok(handler, `Missing public action ${action} in ${actionFile}`);
+  const firstStatement = handler.split("handler: async (ctx, args)")[1]?.split("=> {")[1]?.trimStart().split(";")[0];
+  assert.ok(firstStatement?.includes(`await ctx.runQuery(internal.profileClaims.${name},`));
+
+  const query = source(file).split(`export const ${name} = internalQuery({`)[1];
+  assert.ok(query, `Missing internal query ${name} in ${file}`);
+  assert.match(
+    query.split("\n});")[0],
+    /handler: async \(ctx, args\) => \{\s*const \{ user \} = await requireVerifiedActiveBrowserSession\(ctx\);/,
+    `${name} must verify the session before reading proof data`,
+  );
+}
+
 describe("browser auth-session authorization boundary", () => {
   it("centralizes raw Convex browser identity access in reviewed auth modules", () => {
     const approvedIdentityReads = new Set([
@@ -43,12 +81,11 @@ describe("browser auth-session authorization boundary", () => {
       const name = relative(file);
       const contents = fs.readFileSync(file, "utf8");
 
-      if (/\bgetAuthUserId\s*\(/.test(contents)) {
-        assert.ok(
-          approvedGetAuthUserId.has(name),
-          `${name} must use requireActiveAuthSession instead of getAuthUserId`,
-        );
-      }
+      assert.doesNotMatch(
+        contents,
+        /\bgetAuthUserId\s*\(/,
+        `${name} must use requireActiveAuthSession instead of getAuthUserId`,
+      );
 
       if (/ctx\.auth\.getUserIdentity\s*\(/.test(contents)) {
         assert.ok(
@@ -63,7 +100,7 @@ describe("browser auth-session authorization boundary", () => {
     const approvedLegacyAccountAuthority = new Set([
       "convex/accounts.ts",
       "convex/apiTokens.ts",
-      "convex/oauthApps.ts",
+      "convex/oauthApps.ownership.ts",
     ]);
 
     for (const file of filesBelow(convexRoot)) {
@@ -143,12 +180,12 @@ describe("browser auth-session authorization boundary", () => {
         ["internal.googleCalendarConnector.ownCredential", "requireActiveBrowserSessionSubject(ctx)"],
       ],
       [
-        "convex/profileClaims.ts",
-        [
-          "internal.profileClaims.getDiscordCommunityClaimForAdapter",
-          "internal.profileClaims.getVerificationAttemptForAdapter",
-          "requireVerifiedActiveBrowserSession(ctx)",
-        ],
+        "convex/profileClaims.adapter.ts",
+        ["ctx.runQuery(internal.profileClaims.getVerificationAttemptForAdapter,"],
+      ],
+      [
+        "convex/profileClaims.discordVerification.ts",
+        ["ctx.runQuery(internal.profileClaims.getDiscordCommunityClaimForAdapter,"],
       ],
     ]);
     const publicActionFiles = filesBelow(convexRoot)
@@ -157,6 +194,16 @@ describe("browser auth-session authorization boundary", () => {
       .sort();
 
     assert.deepEqual(publicActionFiles, [...actionInventory.keys()].sort());
+
+    // The VRChat action and its guarded query live in separate modules.
+    assertGuardedClaimQuery(
+      "convex/profileClaims.vrchat.ts", "getVerificationAttemptForAdapter",
+      "convex/profileClaims.adapter.ts", "verifyVrchatProofViaAdapter",
+    );
+    assertGuardedClaimQuery(
+      "convex/profileClaims.discordVerification.ts", "getDiscordCommunityClaimForAdapter",
+      "convex/profileClaims.discordVerification.ts", "verifyDiscordCommunityAdminClaim",
+    );
 
     for (const [file, requiredMarkers] of actionInventory) {
       const contents = source(file);
@@ -285,25 +332,7 @@ describe("browser auth-session authorization boundary", () => {
         assert.match(source("convex/conciergeOwnership.ts"), /assignProfile = internalMutation/);
       }
       if (guardedCall === "api.events.getEventMediaControlStatus") {
-        const page = source(file);
-        assert.match(page, /\{ token \}/);
-        assert.match(page, /if \(status\.eventPath !==/);
-        assert.ok(page.indexOf("api.events.getEventMediaControlStatus") < page.indexOf("if (status.eventPath"));
-        if (file.endsWith("/page.tsx")) {
-          assert.match(page, /if \(!token\) redirect\(signInPath/);
-          assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("const result = await fetchPublicEventBySlug"));
-          assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("<EventOperatorView"));
-        } else {
-          assert.match(page, /if \(!token\) return Response\.json\(\{\}, \{ status: 401, headers \}\)/);
-          assert.match(page, /"Cache-Control": "private, no-store"/);
-          assert.match(page, /if \(status\.eventPath !== `\/\$\{slug\}\/events\/\$\{eventSlug\}`\)\s*return Response\.json\(\{\}, \{ status: 404, headers \}\)/);
-          assert.match(page, /const source = status\.sources\.find\(\(row\) => row\.sourceId === id\)/);
-          assert.match(page, /const target = eventDjTarget\(source\.publicUrl\)/);
-          assert.match(page, /await getEventSourceStatuses\(sources\)/);
-          assert.ok(page.indexOf("if (!token)") < page.indexOf("status = await fetchQuery("));
-          assert.ok(page.indexOf("if (status.eventPath") < page.indexOf("const source = status.sources.find("));
-          assert.ok(page.indexOf("const target = eventDjTarget(") < page.indexOf("await getEventSourceStatuses(sources)"));
-        }
+        assertMediaControlAccess(file);
       }
       if (guardedCall === "viewerQuery" || guardedCall === "ensureViewer") {
         assert.match(source(file), /if \(viewer === null\)/);

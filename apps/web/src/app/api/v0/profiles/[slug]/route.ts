@@ -35,80 +35,84 @@ function problem(status: 400 | 403 | 404 | 409 | 500, title: string, detail: str
 
 const IDENTITY_SUPPRESSED_DETAIL = "This profile cannot be submitted.";
 
+function insufficientUpdateAuthority(data: { message?: string }, fallback: string) {
+  return problem(403, "Profile update authority is insufficient", data.message ?? fallback);
+}
+
 function profileUpdateErrorResponse(error: unknown) {
   // Structured data first: Convex redacts plain error messages on production
   // deployments, so reading only Error.message returns the serialized payload or
   // generic Convex text instead of the intended reason.
   const data = (error as { data?: { code?: string; message?: string } } | null)?.data;
 
-  if (data?.code === "INVALID_PROFILE_LINK") {
-    return problem(400, "Invalid profile update request", data.message ?? "The outbound links are invalid.");
-  }
+  switch (data?.code) {
+    case "INVALID_PROFILE_LINK":
+      return problem(
+        400,
+        "Invalid profile update request",
+        data.message ?? "The outbound links are invalid.",
+      );
 
-  // Profile field validation answers structured now, the way links already did.
-  // Without this an API caller gets the Convex wrapper text for "Display name
-  // must be at least 2 characters" -- a redacted message for the one class of
-  // failure they could have acted on from the response.
-  if (data?.code === "PROFILE_INPUT_INVALID") {
-    return problem(
-      400,
-      "Invalid profile update request",
-      data.message ?? "The profile update request is invalid.",
-    );
-  }
+    // Profile field validation answers structured now, the way links already did.
+    // Without this an API caller gets the Convex wrapper text for "Display name
+    // must be at least 2 characters" -- a redacted message for the one class of
+    // failure they could have acted on from the response.
+    case "PROFILE_INPUT_INVALID":
+      return problem(
+        400,
+        "Invalid profile update request",
+        data.message ?? "The profile update request is invalid.",
+      );
 
-  // A claimed profile is an authority answer, not a malformed request: the
-  // caller cannot fix it by correcting the body, and a 400 invites them to try.
-  if (data?.code === "PROFILE_CONTRIBUTE_SCOPE_REQUIRED") {
-    return problem(
-      403,
-      "Profile update authority is insufficient",
-      data.message ?? "Editing a profile you do not own requires the profile:contribute scope.",
-    );
-  }
+    // A claimed profile is an authority answer, not a malformed request: the
+    // caller cannot fix it by correcting the body, and a 400 invites them to try.
+    case "PROFILE_CONTRIBUTE_SCOPE_REQUIRED":
+      return insufficientUpdateAuthority(
+        data,
+        "Editing a profile you do not own requires the profile:contribute scope.",
+      );
 
-  if (data?.code === "PROFILE_FIELD_FORBIDDEN") {
-    return problem(
-      403,
-      "Profile update authority is insufficient",
-      data.message ?? "That field cannot be edited by this writer.",
-    );
-  }
+    case "PROFILE_FIELD_FORBIDDEN":
+      return insufficientUpdateAuthority(
+        data,
+        "That field cannot be edited by this writer.",
+      );
 
-  if (data?.code === "PROFILE_CLAIMED") {
-    return problem(
-      403,
-      "Profile update authority is insufficient",
-      data.message ?? "This profile has been claimed, so only its owner can edit it.",
-    );
-  }
+    case "PROFILE_CLAIMED":
+      return insufficientUpdateAuthority(
+        data,
+        "This profile has been claimed, so only its owner can edit it.",
+      );
 
-  if (data?.code === "IDENTITY_SUPPRESSED") {
-    // Reuses the existing 400 title rather than introducing a 409 with a new one:
-    // that would mean unapproved public copy, and a new response in both OpenAPI
-    // artifacts. The approved message still reaches the caller as the problem
-    // detail, which is the part that matters.
-    return problem(400, "Invalid profile update request", data.message ?? IDENTITY_SUPPRESSED_DETAIL);
-  }
+    case "IDENTITY_SUPPRESSED":
+      // Reuses the existing 400 title rather than introducing a 409 with a new one:
+      // that would mean unapproved public copy, and a new response in both OpenAPI
+      // artifacts. The approved message still reaches the caller as the problem
+      // detail, which is the part that matters.
+      return problem(
+        400,
+        "Invalid profile update request",
+        data.message ?? IDENTITY_SUPPRESSED_DETAIL,
+      );
 
-  // Structured, not matched out of `Error.message`. This branch used to read the
-  // text, which meant it never fired on a production deployment: Convex redacts
-  // those messages, so a hidden or missing profile fell past every branch and
-  // answered 500 -- reporting a backend failure for a request that was simply
-  // addressed at nothing this caller can read.
-  if (data?.code === "PROFILE_NOT_FOUND") {
-    return problem(404, "Profile not found", "The requested profile was not found.");
-  }
+    // Structured, not matched out of `Error.message`. This branch used to read the
+    // text, which meant it never fired on a production deployment: Convex redacts
+    // those messages, so a hidden or missing profile fell past every branch and
+    // answered 500 -- reporting a backend failure for a request that was simply
+    // addressed at nothing this caller can read.
+    case "PROFILE_NOT_FOUND":
+      return problem(404, "Profile not found", "The requested profile was not found.");
 
-  // The caller pinned a revision and lost the race. 409 rather than 400: the
-  // body was fine, it was aimed at a version of the profile that has moved on,
-  // and the fix is to re-read and re-send rather than to correct a field.
-  if (data?.code === "PROFILE_CHANGED") {
-    return problem(
-      409,
-      "Profile changed",
-      data.message ?? "This profile changed while you were editing it. Reload to see the current version.",
-    );
+    // The caller pinned a revision and lost the race. 409 rather than 400: the
+    // body was fine, it was aimed at a version of the profile that has moved on,
+    // and the fix is to re-read and re-send rather than to correct a field.
+    case "PROFILE_CHANGED":
+      return problem(
+        409,
+        "Profile changed",
+        data.message ??
+          "This profile changed while you were editing it. Reload to see the current version.",
+      );
   }
 
   // Nothing above recognized this, so there is no evidence the request was

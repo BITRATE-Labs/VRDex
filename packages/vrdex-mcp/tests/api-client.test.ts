@@ -1,3 +1,4 @@
+import { eventPreview, requestBody, servePublicCatalog, writeJson } from "./fixture-http";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
@@ -14,32 +15,6 @@ type FixtureRequest = {
   searchParams: URLSearchParams;
 };
 
-function writeJson(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  response.writeHead(status, { "content-type": "application/json", ...headers });
-  response.end(JSON.stringify(body));
-}
-
-function eventPreview(slug = "club-night") {
-  return {
-    slug,
-    source: { label: "VRDex", sourceType: "manual" },
-    startAt: 1_798_761_600_000,
-    title: "Club Night",
-  };
-}
-
-async function requestBody(request: IncomingMessage) {
-  const chunks: Buffer[] = [];
-
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-
-  const text = Buffer.concat(chunks).toString("utf8");
-
-  return text ? (JSON.parse(text) as unknown) : undefined;
-}
-
 async function handleFixtureRequest(request: IncomingMessage, response: ServerResponse, requests: FixtureRequest[]) {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const body = await requestBody(request);
@@ -52,24 +27,6 @@ async function handleFixtureRequest(request: IncomingMessage, response: ServerRe
     pathname: url.pathname,
     searchParams: url.searchParams,
   });
-
-  if (url.pathname.endsWith("/api/v0/search")) {
-    writeJson(response, 200, {
-      query: url.searchParams.get("q") ?? "",
-      type: url.searchParams.get("type") ?? "all",
-      results: [
-        {
-          entityType: "event",
-          routePath: "/events/club-night",
-          score: 1,
-          slug: "club-night",
-          title: "Club Night",
-        },
-      ],
-    });
-
-    return;
-  }
 
   if (url.pathname.endsWith("/api/v0/profiles/basic-bit")) {
     writeJson(response, 200, {
@@ -133,49 +90,7 @@ async function handleFixtureRequest(request: IncomingMessage, response: ServerRe
     return;
   }
 
-  if (url.pathname.endsWith("/api/v0/events/upcoming")) {
-    writeJson(response, 200, { events: [eventPreview()] });
-
-    return;
-  }
-
-  if (url.pathname.endsWith("/api/v0/worlds/club-world")) {
-    writeJson(response, 200, {
-      creatorAttributions: [],
-      displayName: "Club World",
-      media: [],
-      outboundLinks: [],
-      platformCompatibility: [],
-      slug: "club-world",
-      tags: [],
-      visibilityStatus: "public",
-    });
-
-    return;
-  }
-
-  if (url.pathname.endsWith("/api/v0/worlds/active")) {
-    writeJson(response, 200, {
-      worlds: [
-        {
-          activityLabel: "Hosting upcoming events",
-          displayName: "Club World",
-          nextEvent: eventPreview(),
-          slug: "club-world",
-          tags: [],
-          upcomingEventCount: 1,
-        },
-      ],
-    });
-
-    return;
-  }
-
-  writeJson(response, 404, {
-    status: 404,
-    title: "Not found",
-    type: "about:blank",
-  });
+  servePublicCatalog(url, response);
 }
 
 async function startFixtureServer() {
@@ -202,6 +117,44 @@ async function startFixtureServer() {
     origin: `http://127.0.0.1:${address.port}`,
     requests,
   };
+}
+
+type Requests = Awaited<ReturnType<typeof startFixtureServer>>["requests"];
+
+function assertPublicRequestSequence(requests: Requests) {
+  assert.deepEqual(
+    requests.map((request) => request.pathname),
+    [
+      "/custom-root/api/v0/search",
+      "/custom-root/api/v0/profiles/basic-bit",
+      "/custom-root/api/v0/events/club-night",
+      "/custom-root/api/v0/events/upcoming",
+      "/custom-root/api/v0/worlds/club-world",
+      "/custom-root/api/v0/worlds/active",
+      "/custom-root/api/v0/events",
+      "/custom-root/api/v0/events/created-club-night",
+      "/custom-root/api/v0/events/club-night",
+    ],
+  );
+  assert.equal(requests[0]?.authorization, undefined);
+  assert.equal(requests[0]?.searchParams.get("q"), "club");
+  assert.equal(requests[0]?.searchParams.get("type"), "event");
+  assert.equal(requests[0]?.searchParams.get("limit"), "2");
+}
+
+function assertWritesAndReadback(requests: Requests) {
+  assert.equal(requests[6]?.authorization, "Bearer vrdx_test_token");
+  assert.equal(requests[6]?.contentType, "application/json");
+  assert.equal(requests[6]?.method, "POST");
+  assert.deepEqual(requests[6]?.body, {
+    communitySlug: "basic-bit",
+    startAt: 1_798_761_600_000,
+    title: "Created Club Night",
+  });
+  assert.equal(requests[7]?.authorization, undefined);
+  assert.equal(requests[8]?.authorization, "Bearer vrdx_test_token");
+  assert.equal(requests[8]?.method, "PATCH");
+  assert.deepEqual(requests[8]?.body, { summary: null });
 }
 
 test("calls public API routes with bearer credentials and validates schemas", async () => {
@@ -231,8 +184,8 @@ test("calls public API routes with bearer credentials and validates schemas", as
 
     assert.equal(search.ok, true);
     assert.equal(profile.ok, true);
-    assert.equal(profile.ok ? profile.data.telemetry?.currentPopulation?.value : undefined, 42);
-    assert.deepEqual(profile.ok ? profile.data.verifiedConnections : undefined, [{ assetType: "vrchat_group", assetExternalId: "grp_11111111-1111-1111-1111-111111111111", url: "https://vrchat.com/home/group/grp_11111111-1111-1111-1111-111111111111", displayName: "Exact group", verifiedAt: 1792886400000, linkRole: "primary" }]);
+    assert.equal(profile.data.telemetry?.currentPopulation?.value, 42);
+    assert.deepEqual(profile.data.verifiedConnections, [{ assetType: "vrchat_group", assetExternalId: "grp_11111111-1111-1111-1111-111111111111", url: "https://vrchat.com/home/group/grp_11111111-1111-1111-1111-111111111111", displayName: "Exact group", verifiedAt: 1792886400000, linkRole: "primary" }]);
     assert.equal(event.ok, true);
     assert.equal(upcoming.ok, true);
     assert.equal(world.ok, true);
@@ -240,36 +193,8 @@ test("calls public API routes with bearer credentials and validates schemas", as
     assert.equal(created.ok, true);
     assert.equal(publicReadback.ok, true);
     assert.equal(updated.ok, true);
-    assert.deepEqual(
-      fixture.requests.map((request) => request.pathname),
-      [
-        "/custom-root/api/v0/search",
-        "/custom-root/api/v0/profiles/basic-bit",
-        "/custom-root/api/v0/events/club-night",
-        "/custom-root/api/v0/events/upcoming",
-        "/custom-root/api/v0/worlds/club-world",
-        "/custom-root/api/v0/worlds/active",
-        "/custom-root/api/v0/events",
-        "/custom-root/api/v0/events/created-club-night",
-        "/custom-root/api/v0/events/club-night",
-      ],
-    );
-    assert.equal(fixture.requests[0]?.authorization, undefined);
-    assert.equal(fixture.requests[0]?.searchParams.get("q"), "club");
-    assert.equal(fixture.requests[0]?.searchParams.get("type"), "event");
-    assert.equal(fixture.requests[0]?.searchParams.get("limit"), "2");
-    assert.equal(fixture.requests[6]?.authorization, "Bearer vrdx_test_token");
-    assert.equal(fixture.requests[6]?.contentType, "application/json");
-    assert.equal(fixture.requests[6]?.method, "POST");
-    assert.deepEqual(fixture.requests[6]?.body, {
-      communitySlug: "basic-bit",
-      startAt: 1_798_761_600_000,
-      title: "Created Club Night",
-    });
-    assert.equal(fixture.requests[7]?.authorization, undefined);
-    assert.equal(fixture.requests[8]?.authorization, "Bearer vrdx_test_token");
-    assert.equal(fixture.requests[8]?.method, "PATCH");
-    assert.deepEqual(fixture.requests[8]?.body, { summary: null });
+    assertPublicRequestSequence(fixture.requests);
+    assertWritesAndReadback(fixture.requests);
   } finally {
     await fixture.close();
   }
@@ -316,7 +241,6 @@ test("returns structured failures for API problem responses", async () => {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
-
 
 test("public media REST adapter encodes IDs, omits credentials and rejects private output", async () => {
   let privateOutput = false;

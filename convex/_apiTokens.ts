@@ -291,17 +291,13 @@ export function validateApiTokenRecord(
     tokenId: token._id,
     ownerKind: token.ownerKind,
     ownerUserId: token.ownerUserId,
-    ...(token.ownerCommunityProfileId !== undefined
-      ? { ownerCommunityProfileId: token.ownerCommunityProfileId }
-      : {}),
+    ...(token.ownerCommunityProfileId !== undefined ? { ownerCommunityProfileId: token.ownerCommunityProfileId } : {}),
     trustTier: token.trustTier,
     scopes: token.scopes,
   };
 }
 
-export function apiTokenValidationEventMetadata(
-  result: ApiTokenValidationResult,
-): ApiTokenValidationEventMetadata {
+export function apiTokenValidationEventMetadata(result: ApiTokenValidationResult): ApiTokenValidationEventMetadata {
   if (result.ok) {
     return {
       eventType: "validation_accepted",
@@ -315,4 +311,14 @@ export function apiTokenValidationEventMetadata(
     result: result.reason,
     statusCodeClass: "4xx",
   };
+}
+
+export const personalCredentialListArgs = {
+  includeRevoked: v.optional(v.boolean()),
+  limit: v.optional(v.number()),
+};
+
+export function credentialListLimit(value: number | undefined) {
+  if (value === undefined || !Number.isFinite(value)) return 50;
+  return Math.max(1, Math.min(Math.floor(value), 100));
 }

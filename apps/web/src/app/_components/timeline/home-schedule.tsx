@@ -1,15 +1,9 @@
 "use client";
 import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import type {
-  PlanReference,
-  TimelineRange,
-} from "../../../../../../convex/_eventTimelineTypes";
+import type { PlanReference, TimelineRange } from "../../../../../../convex/_eventTimelineTypes";
 import { Button } from "@/components/ui/button";
-import {
-  formatZonedDateTimeInput,
-  parseZonedDateTimeInput,
-} from "@/lib/calendar/zoned-date-time";
+import { formatZonedDateTimeInput, parseZonedDateTimeInput } from "@/lib/calendar/zoned-date-time";
 import {
   readTimelineNavigation,
   normalizeTimelineAnchor,
@@ -28,7 +22,12 @@ import { TimelineRecent } from "./timeline-recent";
 import { TimelineNight } from "./timeline-night";
 import { type TimelineActions } from "./timeline-event-bar";
 import styles from "./timeline.module.css";
-import { HomeBrowseProvider, useHomeBrowse, useOptionalHomeBrowse, type TimelineSelection } from "../home-browse-provider";
+import {
+  HomeBrowseProvider,
+  useHomeBrowse,
+  useOptionalHomeBrowse,
+  type TimelineSelection,
+} from "../home-browse-provider";
 import { readHomeRailPosition } from "../home-rail-history";
 export type { TimelineSelection } from "../home-browse-provider";
 type Runtime = {
@@ -52,10 +51,42 @@ function ScheduleChartLoading() {
     </div>
   );
 }
-export function HomeSchedule(props: { onSelectionChange?: (selection: TimelineSelection | null) => void } = {}) {
+export function HomeSchedule(
+  props: { onSelectionChange?: (selection: TimelineSelection | null) => void } = {},
+) {
   const browse = useOptionalHomeBrowse();
-  return browse ? <HomeScheduleContent {...props} /> : <HomeBrowseProvider><HomeScheduleContent {...props} /></HomeBrowseProvider>;
+  return browse ? (
+    <HomeScheduleContent {...props} />
+  ) : (
+    <HomeBrowseProvider>
+      <HomeScheduleContent {...props} />
+    </HomeBrowseProvider>
+  );
 }
+
+function canRestoreScroll(top: number, saved: NonNullable<ReturnType<typeof readHomeRailPosition>>) {
+  return !(
+    !Number.isFinite(top) ||
+    top < 0 ||
+    saved.viewportWidth !== window.innerWidth ||
+    saved.viewportHeight !== window.innerHeight ||
+    Math.abs(top - window.scrollY) <= 1
+  );
+}
+
+function restoreRailScroll(
+  root: HTMLElement,
+  saved: NonNullable<ReturnType<typeof readHomeRailPosition>>,
+  top: number,
+) {
+  const rail = document.getElementById(`discovery-${saved.rail}-rail`);
+  const card = Array.from(rail?.children ?? []).find(
+    (item) => item.getAttribute("data-home-rail-item") === saved.itemId,
+  );
+  const maxTop = (document.scrollingElement?.scrollHeight ?? 0) - root.clientHeight;
+  if (card && top <= maxTop) window.scrollTo({ top, behavior: "instant" });
+}
+
 function HomeScheduleContent({
   onSelectionChange,
 }: { onSelectionChange?: (selection: TimelineSelection | null) => void } = {}) {
@@ -85,9 +116,7 @@ function HomeScheduleContent({
     function restore() {
       if (interaction.signal.aborted) return;
       const top = saved?.top;
-      if (top === undefined || !Number.isFinite(top) || top < 0 ||
-        saved?.viewportWidth !== window.innerWidth || saved.viewportHeight !== window.innerHeight ||
-        Math.abs(top - window.scrollY) <= 1) {
+      if (!saved || top === undefined || !canRestoreScroll(top, saved)) {
         release();
         return;
       }
@@ -100,11 +129,7 @@ function HomeScheduleContent({
         }
         return;
       }
-
-      const rail = document.getElementById(`discovery-${saved.rail}-rail`);
-      const card = Array.from(rail?.children ?? []).find(item => item.getAttribute("data-home-rail-item") === saved.itemId);
-      const maxTop = (document.scrollingElement?.scrollHeight ?? 0) - root.clientHeight;
-      if (card && top <= maxTop) window.scrollTo({ top, behavior: "instant" });
+      restoreRailScroll(root, saved, top);
       release();
     }
     for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
@@ -113,7 +138,9 @@ function HomeScheduleContent({
     releaseReturnScroll.current = () => {
       if (frame) return;
       // Keep anchoring off through the first paint of the settled lanes.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore); });
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(restore);
+      });
     };
     return release;
   }, []);
@@ -121,9 +148,7 @@ function HomeScheduleContent({
   useEffect(() => {
     if (browse.kind !== "ready") return;
     const frame = requestAnimationFrame(() => {
-      const navigation = readTimelineNavigation(
-        new URLSearchParams(window.location.search),
-      );
+      const navigation = readTimelineNavigation(new URLSearchParams(window.location.search));
       setRuntime({
         now: Date.now(),
         navigation,
@@ -145,13 +170,18 @@ function HomeScheduleContent({
           onScheduleSettled={onScheduleSettled}
         />
       ) : (
-        <section
-          data-home-schedule
-          className={styles.schedule}
-          aria-label="Schedule"
-        >
-          <TimelineToolbar navigation={{ anchor: null, timeZone: null, favoritesOnly: false }}
-            date="" timeZone="" hour12 disabled onNavigate={() => {}} onDate={() => {}} onPan={() => {}} onNow={() => {}}>
+        <section data-home-schedule className={styles.schedule} aria-label="Schedule">
+          <TimelineToolbar
+            navigation={{ anchor: null, timeZone: null, favoritesOnly: false }}
+            date=""
+            timeZone=""
+            hour12
+            disabled
+            onNavigate={() => {}}
+            onDate={() => {}}
+            onPan={() => {}}
+            onNow={() => {}}
+          >
             <div className={styles.status} />
           </TimelineToolbar>
           <div tabIndex={-1} className={styles.scroller} data-pending-scroller>
@@ -168,15 +198,13 @@ function HomeScheduleContent({
     </>
   );
 }
-function ScheduleContent({
-  runtime,
-  onSelectionChange,
-  onScheduleSettled,
-}: {
+
+type ScheduleProps = {
   runtime: Runtime;
   onSelectionChange?: (selection: TimelineSelection | null) => void;
   onScheduleSettled: () => void;
-}) {
+};
+function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }: ScheduleProps) {
   const [navigation, setNavigation] = useState<TimelineNavigation>({
     ...runtime.navigation,
     anchor: runtime.navigation.anchor ?? runtime.now - HOUR,
@@ -230,7 +258,9 @@ function ScheduleContent({
     });
     const railPosition = push ? undefined : readHomeRailPosition();
     window.history[push ? "pushState" : "replaceState"](
-      railPosition ? { vrdexHomeRailPosition: railPosition } : null, "", href,
+      railPosition ? { vrdexHomeRailPosition: railPosition } : null,
+      "",
+      href,
     );
   }, []);
   const flushReplace = useCallback(() => {
@@ -261,27 +291,17 @@ function ScheduleContent({
   useEffect(() => {
     const pop = () => {
       cancelReplace();
-      const parsed = readTimelineNavigation(
-        new URLSearchParams(window.location.search),
-      );
+      const parsed = readTimelineNavigation(new URLSearchParams(window.location.search));
       setNavigation({ ...parsed, anchor: parsed.anchor ?? Date.now() - HOUR });
       setDisplayTimeZone(parsed.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone);
     };
     // Next can keep Home mounted while a destination loads. Flush before its
     // delegated handlers navigate so Back restores the last viewed anchor.
     const click = (event: MouseEvent) => {
-      if (
-        event.target instanceof Element &&
-        event.target.closest('a[href], [role="option"]')
-      )
-        flushReplace();
+      if (event.target instanceof Element && event.target.closest('a[href], [role="option"]')) flushReplace();
     };
     const key = (event: KeyboardEvent) => {
-      if (
-        event.key === "Enter" &&
-        event.target instanceof Element &&
-        event.target.closest("form")
-      )
+      if (event.key === "Enter" && event.target instanceof Element && event.target.closest("form"))
         flushReplace();
     };
     document.addEventListener("click", click, true);
@@ -306,9 +326,10 @@ function ScheduleContent({
     if (!action) return;
     browse.onPreferenceAction(action);
   };
-  const pastSelections = preference.preferences.plan.length >= PLAN_LIMIT
-    ? data.saved.filter(item => isPastSaved(item, now)).map(item => item.reference)
-    : [];
+  const pastSelections =
+    preference.preferences.plan.length >= PLAN_LIMIT
+      ? data.saved.filter((item) => isPastSaved(item, now)).map((item) => item.reference)
+      : [];
   const actions: TimelineActions = {
     selection,
     plan: preference.preferences.plan,
@@ -317,11 +338,163 @@ function ScheduleContent({
     onSave,
     onFavorite: (profileId) => {
       browse.onPreferenceAction({
-        type: preference.preferences.favoriteProfileIds.includes(profileId) ? "remove-favorite" : "add-favorite",
+        type: preference.preferences.favoriteProfileIds.includes(profileId)
+          ? "remove-favorite"
+          : "add-favorite",
         profileId,
       });
     },
   };
+  return {
+    browse,
+    preference,
+    pastSelections,
+    actions,
+    navigation,
+    data,
+    range,
+    now,
+    anchor,
+    timeZone,
+    setWidth,
+    navigate,
+  };
+}
+
+type Navigation = ReturnType<typeof useScheduleNavigation>;
+function viewportEvents({ data, range, now, actions }: Navigation) {
+  const visible = data.records.filter((event) => inRange(event, range));
+  const recent =
+    range.startAt <= now && now < range.endAt
+      ? data.records.filter((event) => !inRange(event, range) && recentEventTime(event, now) !== undefined)
+      : [];
+  const empty = visible.length === 0 && recent.length === 0;
+  const compactEmpty =
+    data.isCurrentViewport &&
+    (data.kind === "ready" || data.revalidating) &&
+    data.savedState === "ready" &&
+    empty &&
+    actions.plan.length === 0;
+  // Buffered events outside the viewport must not push the only visible
+  // listings (date-only or open-ended) below the chart's scroll boundary.
+  const onlyMarkers =
+    data.isCurrentViewport && visible.length > 0 && visible.every((event) => event.schedule.kind !== "timed");
+  return { visible, recent, empty, compactEmpty, onlyMarkers };
+}
+
+function favoritesState(
+  { data, navigation, actions }: Navigation,
+  { empty, compactEmpty }: ReturnType<typeof viewportEvents>,
+) {
+  const noFavorites =
+    navigation.favoritesOnly && data.isCurrentViewport && data.kind === "ready" && !data.revalidating && empty;
+  const showFavoritesEmptyState = navigation.favoritesOnly && compactEmpty;
+  const showInlineFavoritesRecovery = noFavorites && data.savedState === "ready" && actions.plan.length > 0;
+  return { noFavorites, showFavoritesEmptyState, showInlineFavoritesRecovery };
+}
+
+function loadingState({ data }: Navigation, { visible }: ReturnType<typeof viewportEvents>) {
+  const retainedRefresh = data.revalidating && data.isCurrentViewport;
+  // A pending save or refresh should leave the published schedule readable.
+  const loadingEvents = data.kind === "loading" && !retainedRefresh;
+  const showChartLoading = loadingEvents && visible.length === 0;
+  const backgroundLoading = !showChartLoading && (data.kind === "loading" || data.savedState === "loading");
+  return { loadingEvents, showChartLoading, backgroundLoading };
+}
+
+function upcomingStart({ data, range, timeZone }: Navigation, empty: boolean) {
+  const nextEvent = empty
+    ? data.records
+        .flatMap((event) => {
+          const schedule = event.schedule;
+          if (schedule.kind === "date_only") {
+            const nominal = Date.parse(schedule.eventDate);
+            const day = localDayBands({
+              startAt: nominal - 36 * HOUR,
+              endAt: nominal + 36 * HOUR,
+              timeZone,
+            }).find(
+              (day) => formatZonedDateTimeInput(day.startAt, timeZone).slice(0, 10) === schedule.eventDate,
+            );
+            return day && day.startAt >= range.endAt ? [day.startAt] : [];
+          }
+          return schedule.startAt >= range.endAt ? [schedule.startAt] : [];
+        })
+        .sort((a, b) => a - b)[0]
+    : undefined;
+  return nextEvent;
+}
+function ScheduleStatus({
+  navigation: { data, browse, preference, pastSelections },
+  favorites: { showInlineFavoritesRecovery, noFavorites, showFavoritesEmptyState },
+  clearFavoritesFilter,
+  nextEvent,
+  jumpTo,
+}: {
+  navigation: Navigation;
+  favorites: ReturnType<typeof favoritesState>;
+  clearFavoritesFilter: React.ReactNode;
+  nextEvent: number | undefined;
+  jumpTo: (instant: number) => void;
+}) {
+  return (
+    <div
+      className={styles.status}
+      role="status"
+      aria-label="Schedule data state"
+      data-state={data.kind}
+      data-favorites-recovery={showInlineFavoritesRecovery || undefined}
+    >
+      {data.kind === "error" && (
+        <>
+          Events unavailable{" "}
+          <Button size="sm" onClick={() => void data.retry()}>
+            Retry
+          </Button>
+        </>
+      )}
+      {data.kind === "partial" && (
+        <>
+          More events available{" "}
+          <Button size="sm" onClick={() => void data.loadMore()}>
+            More
+          </Button>
+        </>
+      )}
+      {noFavorites && !showFavoritesEmptyState && (
+        <span className={styles.favoritesSummary}>No events from favorite communities or performers</span>
+      )}
+      {showInlineFavoritesRecovery && clearFavoritesFilter}
+      {nextEvent !== undefined && (
+        <Button size="sm" onClick={() => jumpTo(nextEvent)}>
+          Next event
+        </Button>
+      )}
+      {preference.persistence === "session" && <span>Not saved</span>}
+      {pastSelections.length > 0 && (
+        <Button
+          size="sm"
+          onClick={() => browse.onPreferenceAction({ type: "remove-plans", references: pastSelections })}
+        >
+          Clear past selections
+        </Button>
+      )}
+      {data.savedState === "error" && (
+        <>
+          <span>Events unavailable</span>
+          <Button size="sm" onClick={() => void data.retry()}>
+            Retry
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ScheduleContent(props: ScheduleProps) {
+  const { runtime } = props;
+  const state = useScheduleNavigation(props);
+  const { preference, actions, navigation, data, range, now, anchor, timeZone, setWidth, navigate } = state;
   const chartScroller = useRef<HTMLDivElement>(null);
   // Keep the current row while panning. Explicit jumps start at the saved
   // sets and the first public lane, even when Now keeps the same time.
@@ -333,32 +506,11 @@ function ScheduleContent({
     const next = nextSavedStart(data.saved, range.endAt, now);
     if (next !== undefined) jumpTo(next);
   };
-  const visible = data.records.filter((event) => inRange(event, range));
-  const recent = range.startAt <= now && now < range.endAt
-    ? data.records.filter((event) => !inRange(event, range) && recentEventTime(event, now) !== undefined)
-    : [];
-  const empty = visible.length === 0 && recent.length === 0;
-  const compactEmpty =
-    data.isCurrentViewport &&
-    (data.kind === "ready" || data.revalidating) &&
-    data.savedState === "ready" &&
-    empty &&
-    actions.plan.length === 0;
-  // Buffered events outside the viewport must not push the only visible
-  // listings (date-only or open-ended) below the chart's scroll boundary.
-  const onlyMarkers = data.isCurrentViewport && visible.length > 0 &&
-    visible.every((event) => event.schedule.kind !== "timed");
-  const noFavorites =
-    navigation.favoritesOnly && data.isCurrentViewport &&
-    data.kind === "ready" && !data.revalidating && empty;
-  const retainedRefresh = data.revalidating && data.isCurrentViewport;
-  // A pending save or refresh should leave the published schedule readable.
-  const loadingEvents = data.kind === "loading" && !retainedRefresh;
-  const showChartLoading = loadingEvents && visible.length === 0;
-  const backgroundLoading = !showChartLoading && (data.kind === "loading" || data.savedState === "loading");
-  const showFavoritesEmptyState = navigation.favoritesOnly && compactEmpty;
-  const showInlineFavoritesRecovery =
-    noFavorites && data.savedState === "ready" && actions.plan.length > 0;
+  const viewport = viewportEvents(state);
+  const { recent, empty, compactEmpty, onlyMarkers } = viewport;
+  const favorites = favoritesState(state, viewport);
+  const { showFavoritesEmptyState, showInlineFavoritesRecovery } = favorites;
+  const { loadingEvents, showChartLoading, backgroundLoading } = loadingState(state, viewport);
   const clearFilterFocused = useRef(false);
   useLayoutEffect(() => {
     // The browser moves focus to the body when a focused control is removed.
@@ -367,23 +519,18 @@ function ScheduleContent({
       document.getElementById("schedule-favorites")?.focus();
     }
   }, [showFavoritesEmptyState, showInlineFavoritesRecovery]);
-  const nextEvent = empty ? data.records.flatMap((event) => {
-    const schedule = event.schedule;
-    if (schedule.kind === "date_only") {
-      const nominal = Date.parse(schedule.eventDate);
-      const day = localDayBands({ startAt: nominal - 36 * HOUR, endAt: nominal + 36 * HOUR, timeZone })
-        .find((day) => formatZonedDateTimeInput(day.startAt, timeZone).slice(0, 10) === schedule.eventDate);
-      return day && day.startAt >= range.endAt ? [day.startAt] : [];
-    }
-    return schedule.startAt >= range.endAt ? [schedule.startAt] : [];
-  }).sort((a, b) => a - b)[0] : undefined;
+  const nextEvent = upcomingStart(state, empty);
   const clearFavoritesFilter = (
     <Button
       size="sm"
       type="button"
       variant="primary"
-      onFocus={() => { clearFilterFocused.current = true; }}
-      onBlur={() => { clearFilterFocused.current = false; }}
+      onFocus={() => {
+        clearFilterFocused.current = true;
+      }}
+      onBlur={() => {
+        clearFilterFocused.current = false;
+      }}
       onClick={(event) => {
         if (event.currentTarget === document.activeElement) {
           document.getElementById("schedule-favorites")?.focus();
@@ -394,12 +541,18 @@ function ScheduleContent({
       Clear filter
     </Button>
   );
+  function selectDate(value: string) {
+    try {
+      jumpTo(parseZonedDateTimeInput(`${value}T12:00`, timeZone, "Date"));
+    } catch {
+      jumpTo(Date.now() - HOUR);
+    }
+  }
+  function selectNow() {
+    jumpTo(Date.now() - HOUR);
+  }
   return (
-    <section
-      data-home-schedule
-      className={styles.schedule}
-      aria-labelledby="schedule-heading"
-    >
+    <section data-home-schedule className={styles.schedule} aria-labelledby="schedule-heading">
       <TimelineToolbar
         navigation={navigation}
         loadingEvents={loadingEvents && !showChartLoading}
@@ -407,66 +560,22 @@ function ScheduleContent({
         hour12={runtime.hour12}
         date={formatZonedDateTimeInput(anchor, timeZone).slice(0, 10)}
         onNavigate={navigate}
-        onDate={(value) => {
-          try {
-            jumpTo(parseZonedDateTimeInput(`${value}T12:00`, timeZone, "Date"));
-          } catch {
-            jumpTo(Date.now() - HOUR);
-          }
-        }}
+        onDate={selectDate}
         onPan={(hours) => {
           const visibleHours = (range.endAt - range.startAt) / HOUR;
           const overlappingHours = Math.max(1, Math.ceil(visibleHours) - 1);
           const step = Math.min(Math.abs(hours), overlappingHours);
           navigate({ anchor: anchor + Math.sign(hours) * step * HOUR });
         }}
-        onNow={() => jumpTo(Date.now() - HOUR)}
+        onNow={selectNow}
       >
-        <div
-          className={styles.status}
-          role="status"
-          aria-label="Schedule data state"
-          data-state={data.kind}
-          data-favorites-recovery={showInlineFavoritesRecovery || undefined}
-        >
-          {data.kind === "error" && (
-            <>
-              Events unavailable{" "}
-              <Button size="sm" onClick={() => void data.retry()}>
-                Retry
-              </Button>
-            </>
-          )}
-          {data.kind === "partial" && (
-            <>
-              More events available{" "}
-              <Button size="sm" onClick={() => void data.loadMore()}>
-                More
-              </Button>
-            </>
-          )}
-          {noFavorites && !showFavoritesEmptyState && (
-            <span className={styles.favoritesSummary}>No events from favorite communities or performers</span>
-          )}
-          {showInlineFavoritesRecovery && clearFavoritesFilter}
-          {nextEvent !== undefined && (
-            <Button size="sm" onClick={() => jumpTo(nextEvent)}>Next event</Button>
-          )}
-          {preference.persistence === "session" && <span>Not saved</span>}
-          {pastSelections.length > 0 && (
-            <Button size="sm" onClick={() => browse.onPreferenceAction({ type: "remove-plans", references: pastSelections })}>
-              Clear past selections
-            </Button>
-          )}
-          {data.savedState === "error" && (
-            <>
-              <span>Events unavailable</span>
-              <Button size="sm" onClick={() => void data.retry()}>
-                Retry
-              </Button>
-            </>
-          )}
-        </div>
+        <ScheduleStatus
+          navigation={state}
+          favorites={favorites}
+          clearFavoritesFilter={clearFavoritesFilter}
+          nextEvent={nextEvent}
+          jumpTo={jumpTo}
+        />
       </TimelineToolbar>
       <div className="sr-only" role="status" aria-label="Schedule refresh">
         {backgroundLoading && "Loading events"}
@@ -489,12 +598,14 @@ function ScheduleContent({
         hour12={runtime.hour12}
         viewportLoading={!data.isCurrentViewport || data.kind === "loading"}
         loadingStatus={showChartLoading ? <ScheduleChartLoading /> : undefined}
-        emptyState={showFavoritesEmptyState ? (
-          <div className={styles.emptyState}>
-            <p role="status">No events from favorite communities or performers</p>
-            {clearFavoritesFilter}
-          </div>
-        ) : null}
+        emptyState={
+          showFavoritesEmptyState ? (
+            <div className={styles.emptyState}>
+              <p role="status">No events from favorite communities or performers</p>
+              {clearFavoritesFilter}
+            </div>
+          ) : null
+        }
         range={range}
         now={now}
         slotCoverage={data.slotCoverage}

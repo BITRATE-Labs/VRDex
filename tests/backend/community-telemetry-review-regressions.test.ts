@@ -4,10 +4,13 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
 import { PublicCommunityTelemetrySchema } from "../../packages/api-contracts/src/schemas";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { connectPrivateGroup, connectPublicGroup, grantVisibilityOwner } from "./_communityTelemetryFixture";
+import { publishedCommunity } from "./_communityRecords";
+
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/_communityAuthority.ts": () => import("../../convex/_communityAuthority"),
@@ -15,7 +18,6 @@ const modules = {
   "../../convex/communityTelemetry.ts": () => import("../../convex/communityTelemetry"),
   "../../convex/profiles.ts": () => import("../../convex/profiles"),
 };
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const identity = {
   subject: "telemetry-review-operator",
   issuer: "test",
@@ -26,26 +28,13 @@ async function seedCommunity(t: ReturnType<typeof convexTest>) {
   return t.run(async (ctx) => {
     const now = Date.now();
     const clerkUserId = newClerkUserId();
-    const userId = await ctx.db.insert("users", {
+    await ctx.db.insert("users", {
       clerkUserId: clerkUserId,
       email: "telemetry-review@example.test",
       emailVerificationTime: now,
     });
     identity.subject = clerkUserId;
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "faceless",
-      displayName: "The Faceless",
-      sortName: "the faceless",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
+    const communityProfileId = await ctx.db.insert("profiles", publishedCommunity("faceless", "The Faceless", "the faceless", now));
     await ctx.db.insert("communityAuthorities", {
       communityProfileId,
       subjectTokenIdentifier: identity.tokenIdentifier,
@@ -58,15 +47,6 @@ async function seedCommunity(t: ReturnType<typeof convexTest>) {
       updatedAt: now,
     });
     return communityProfileId;
-  });
-}
-
-async function grantVisibilityOwner(t: ReturnType<typeof convexTest>) {
-  await t.run(async ctx => {
-    const profile = await ctx.db.query("profiles").withIndex("by_slug", q => q.eq("slug", "faceless")).unique();
-    const user = await ctx.db.query("users").withIndex("clerkUserId", q => q.eq("clerkUserId", identity.subject)).unique();
-    const existing = await ctx.db.query("profileOwners").withIndex("by_profileId_roleKey_state", q => q.eq("profileId",profile!._id).eq("roleKey","owner").eq("state","active")).first();
-    if(!existing) await ctx.db.insert("profileOwners", {profileId:profile!._id,userId:user!._id,roleKey:"owner",state:"active",grantedAt:Date.now(),updatedAt:Date.now()});
   });
 }
 
@@ -104,13 +84,8 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "faceless",
-      vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
-      groupVisibility: "public",
-      joinPolicy: "free",
-    });
-    await grantVisibilityOwner(t);
+    await connectPublicGroup(t, identity);
+    await grantVisibilityOwner(t, identity);
     const deferredAt = Date.now() + 60 * 60_000;
     const primaryId = await t.run((ctx) => ctx.db.insert("profileExternalLinks", {
       profileId: communityProfileId,
@@ -137,12 +112,7 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    const integrationId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "faceless",
-      vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
-      groupVisibility: "public",
-      joinPolicy: "free",
-    });
+    const integrationId = await connectPublicGroup(t, identity);
     const read = () => t.query(api.communityTelemetry.getPublicForCommunity, { communitySlug: "faceless" });
     assert.equal(await read(), null);
 
@@ -193,9 +163,11 @@ describe("community telemetry review regressions", () => {
     });
 
     const publicTelemetry = await read();
-    assert.equal(publicTelemetry?.instanceHistory?.length, 20);
-    assert.equal(publicTelemetry?.instanceHistory?.[0]?.world, null);
-    assert.deepEqual(publicTelemetry?.instanceHistory?.[1]?.world, {
+    const history = publicTelemetry?.instanceHistory;
+    assert.ok(history);
+    assert.equal(history.length, 20);
+    assert.equal(history[0]?.world, null);
+    assert.deepEqual(history[1]?.world, {
       slug: "visible-world", displayName: "Visible World",
     });
     assert.equal(JSON.stringify(publicTelemetry).includes("private-instance"), false);
@@ -329,7 +301,7 @@ describe("community telemetry review regressions", () => {
     const reconnected = await t.run((ctx) => ctx.db.get(reconnectedId));
     assert.ok((reconnected?.telemetryEpochStartedAt ?? 0) > firstEpoch);
 
-    await grantVisibilityOwner(t);
+    await grantVisibilityOwner(t, identity);
     await t.withIdentity(identity).mutation(api.communityTelemetry.setPublicMetric, {
       communitySlug: "faceless",
       metric: "currentPopulation",
@@ -350,12 +322,7 @@ describe("community telemetry review regressions", () => {
     const t = convexTest({ schema, modules });
     const communityProfileId = await seedCommunity(t);
     await registerAccount(t);
-    const integrationId = await t.withIdentity(identity).mutation(api.communityTelemetry.connectGroup, {
-      communitySlug: "faceless",
-      vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
-      groupVisibility: "private",
-      joinPolicy: "request",
-    });
+    const integrationId = await connectPrivateGroup(t, "request", identity);
     const epoch = await t.run(async (ctx) => {
       const integration = await ctx.db.get(integrationId);
       assert.ok(integration);

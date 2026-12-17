@@ -31,18 +31,24 @@ export function profileLinkHasCustomLabel(link: PresentableLink): boolean {
   return !generic.includes(label);
 }
 
+function matchingMetadata(link: PresentableLink, target: NonNullable<ReturnType<typeof parseProfileLinkDestination>>) {
+  const metadata =
+    link.destination?.targetKey === target.key && link.destination.kind === target.kind ? link.destination : undefined;
+  const usable = metadata?.status !== "invalid" ? metadata : undefined;
+  return usable;
+}
 export function profileLinkPresentation(link: PresentableLink, fallbackLabel?: string) {
   const target = parseProfileLinkDestination(link);
   if (!target) return { label: link.label ?? link.type };
-  const metadata = link.destination?.targetKey === target.key && link.destination.kind === target.kind
-    ? link.destination : undefined;
-  const usable = metadata?.status !== "invalid" ? metadata : undefined;
+  const usable = matchingMetadata(link, target);
   const platform = PLATFORMS[target.kind];
   const identifier = target.locator.replace(/^(usr_|grp_)/, "");
   const shortIdentifier = identifier.length > 12 ? `${identifier.slice(0, 4)}…${identifier.slice(-4)}` : identifier;
   return {
-    label: profileLinkHasCustomLabel(link) && link.label?.trim()
-      ? link.label.trim() : usable?.name || fallbackLabel || `${platform} ${shortIdentifier}`,
+    label:
+      profileLinkHasCustomLabel(link) && link.label?.trim()
+        ? link.label.trim()
+        : usable?.name || fallbackLabel || `${platform} ${shortIdentifier}`,
     platform,
     kind: target.kind,
     artworkUrl: usable?.artworkUrl,

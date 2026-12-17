@@ -113,68 +113,33 @@ export function parseMediaControlCustomId(customId: string): DiscordMediaControl
   return { action, eventId, panelRevision };
 }
 
-export function routeMediaInteraction(input: DiscordMediaInteractionInput): DiscordMediaInteractionRoute {
-  const customIdRoute = input.customId === undefined ? undefined : parseMediaControlCustomId(input.customId);
-  const action = input.action ?? customIdRoute?.action;
-  const eventId = input.eventId ?? customIdRoute?.eventId;
-  const panelRevision = input.panelRevision ?? customIdRoute?.panelRevision;
+function deferredAck(kind: DiscordInteractionKind): DiscordAckMode {
+  return kind === "button" || kind === "select" ? "defer_message_update" : "defer_ephemeral_reply";
+}
+
+function panelIssue(
+  input: DiscordMediaInteractionInput,
+  customIdRoute: DiscordMediaControlCustomId | undefined,
+  panelRevision: number | undefined,
+): string | undefined {
   const requiresFreshPanel =
-    customIdRoute !== undefined && (input.kind === "button" || input.kind === "select" || input.kind === "modal");
-
-  if (customIdRoute === undefined && input.customId !== undefined) {
-    return unknownRoute("Unrecognized VRDex media control route.");
-  }
-
-  if (requiresFreshPanel && input.currentPanelRevision === undefined) {
-    return {
-      route: "stale_panel",
-      ack: "reply_ephemeral",
-      eventId,
-      action,
-      requiresConfirmation: false,
-      stale: true,
-      reason: "The Discord control panel freshness could not be verified. Refresh before sending live media commands.",
-    };
-  }
-
+    customIdRoute !== undefined &&
+    (input.kind === "button" || input.kind === "select" || input.kind === "modal");
+  if (requiresFreshPanel && input.currentPanelRevision === undefined)
+    return "The Discord control panel freshness could not be verified. Refresh before sending live media commands.";
   const stale =
     panelRevision !== undefined &&
     input.currentPanelRevision !== undefined &&
     panelRevision !== input.currentPanelRevision;
+  if (stale)
+    return "The Discord control panel is stale. Refresh before sending live media commands.";
+}
 
-  if (stale) {
-    return {
-      route: "stale_panel",
-      ack: "reply_ephemeral",
-      eventId,
-      action,
-      requiresConfirmation: false,
-      stale: true,
-      reason: "The Discord control panel is stale. Refresh before sending live media commands.",
-    };
-  }
-
-  if (action === undefined) {
-    return {
-      route: "status",
-      ack: input.kind === "button" || input.kind === "select" ? "defer_message_update" : "defer_ephemeral_reply",
-      eventId,
-      requiresConfirmation: false,
-      stale: false,
-    };
-  }
-
-  if (action === "refresh") {
-    return {
-      route: "refresh",
-      ack: input.kind === "button" || input.kind === "select" ? "defer_message_update" : "defer_ephemeral_reply",
-      eventId,
-      action,
-      requiresConfirmation: false,
-      stale: false,
-    };
-  }
-
+function routeCommand(
+  action: CommandAction,
+  eventId: string | undefined,
+  input: DiscordMediaInteractionInput,
+): DiscordMediaInteractionRoute {
   if (eventId === undefined) {
     return unknownRoute("Discord media commands require an event route.");
   }
@@ -199,13 +164,59 @@ export function routeMediaInteraction(input: DiscordMediaInteractionInput): Disc
 
   return {
     route: "command",
-    ack: input.kind === "button" || input.kind === "select" ? "defer_message_update" : "defer_ephemeral_reply",
+    ack: deferredAck(input.kind),
     eventId,
     action,
     command,
     requiresConfirmation: false,
     stale: false,
   };
+}
+
+export function routeMediaInteraction(
+  input: DiscordMediaInteractionInput,
+): DiscordMediaInteractionRoute {
+  const customIdRoute =
+    input.customId === undefined ? undefined : parseMediaControlCustomId(input.customId);
+  const action = input.action ?? customIdRoute?.action;
+  const eventId = input.eventId ?? customIdRoute?.eventId;
+  const panelRevision = input.panelRevision ?? customIdRoute?.panelRevision;
+  if (customIdRoute === undefined && input.customId !== undefined) {
+    return unknownRoute("Unrecognized VRDex media control route.");
+  }
+  const reason = panelIssue(input, customIdRoute, panelRevision);
+  if (reason)
+    return {
+      route: "stale_panel",
+      ack: "reply_ephemeral",
+      eventId,
+      action,
+      requiresConfirmation: false,
+      stale: true,
+      reason,
+    };
+  if (action === undefined) {
+    return {
+      route: "status",
+      ack: deferredAck(input.kind),
+      eventId,
+      requiresConfirmation: false,
+      stale: false,
+    };
+  }
+
+  if (action === "refresh") {
+    return {
+      route: "refresh",
+      ack: deferredAck(input.kind),
+      eventId,
+      action,
+      requiresConfirmation: false,
+      stale: false,
+    };
+  }
+
+  return routeCommand(action, eventId, input);
 }
 
 function buildEventMediaCommand(

@@ -20,11 +20,7 @@ function empty(value) {
   return Array.isArray(value) && value.length === 0;
 }
 
-function checkEcs(ecs, scope, family) {
-  const cluster = `arn:aws:ecs:${scope}:cluster/${family}`;
-  const retired = empty(ecs?.services);
-  fields("ecs", ecs, ["services", "failures", "clusterReport", "taskList", ...(retired ? ["serviceList"] : [])]);
-
+function checkCluster(ecs, cluster, retired) {
   // Require the whole-cluster request and the response, including the desired
   // status. A bare empty task list could describe a different cluster or STOPPED tasks.
   const { clusterReport, taskList } = ecs;
@@ -36,23 +32,33 @@ function checkEcs(ecs, scope, family) {
   fields("ecs.clusterReport", record, ["clusterArn", "status", "activeServicesCount", "runningTasksCount", "pendingTasksCount"]);
   check("ecs.clusterReport", record.clusterArn === cluster && record.status === "ACTIVE");
   check("ecs.clusterReport", record.activeServicesCount === (retired ? 0 : 1) && record.runningTasksCount === 0 && record.pendingTasksCount === 0);
+}
 
-  if (!retired) {
-    check("ecs.service", empty(ecs.failures) && Array.isArray(ecs.services) && ecs.services.length === 1);
-    const [service] = ecs.services;
-    fields("ecs.service", service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
-    check("ecs.service", service.clusterArn === cluster && service.serviceName === family);
-    check("ecs.service", service.status === "ACTIVE");
-    check("ecs.service", service.desiredCount === 0 && service.runningCount === 0 && service.pendingCount === 0);
-    return;
-  }
+function checkStoppedService(ecs, cluster, family) {
+  check("ecs.service", empty(ecs.failures) && Array.isArray(ecs.services) && ecs.services.length === 1);
+  const [service] = ecs.services;
+  fields("ecs.service", service, ["clusterArn", "serviceName", "status", "desiredCount", "runningCount", "pendingCount"]);
+  check("ecs.service", service.clusterArn === cluster && service.serviceName === family);
+  check("ecs.service", service.status === "ACTIVE");
+  check("ecs.service", service.desiredCount === 0 && service.runningCount === 0 && service.pendingCount === 0);
+}
 
+function checkRetiredService(ecs, scope, family, cluster) {
   check("ecs.missing", Array.isArray(ecs.failures) && ecs.failures.length === 1);
   const [missing] = ecs.failures;
   fields("ecs.missing", missing, ["arn", "reason"]);
   check("ecs.missing", missing.arn === `arn:aws:ecs:${scope}:service/${family}/${family}` && missing.reason === "MISSING");
   fields("ecs.serviceList", ecs.serviceList, ["clusterArn", "serviceArns"]);
   check("ecs.serviceList", ecs.serviceList.clusterArn === cluster && empty(ecs.serviceList.serviceArns));
+}
+
+function checkEcs(ecs, scope, family) {
+  const cluster = `arn:aws:ecs:${scope}:cluster/${family}`;
+  const retired = empty(ecs?.services);
+  fields("ecs", ecs, ["services", "failures", "clusterReport", "taskList", ...(retired ? ["serviceList"] : [])]);
+  checkCluster(ecs, cluster, retired);
+  if (retired) checkRetiredService(ecs, scope, family, cluster);
+  else checkStoppedService(ecs, cluster, family);
 }
 
 // Standalone operator input only. Never register these references with ECS.

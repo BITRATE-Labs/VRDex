@@ -6,6 +6,7 @@ import { claimError } from "./_claimErrors";
 import { createProfileSlugBase, findAvailableProfileSlug } from "./_profileSlugs";
 import {
   type CommunitySubmissionProfileInput,
+  submittedProfileFields,
   sanitizeCommunitySubmissionProfileInput,
 } from "./_profileSubmissions";
 import { createProfileSearchDocument, upsertSearchDocument, vocabularyForProfile } from "./_searchDocuments";
@@ -50,16 +51,7 @@ export async function createClaimedDiscordProfileForUser(
   }
 
   const sharedFields = {
-    slug,
-    displayName: input.displayName,
-    sortName: input.sortName,
-    aliases: input.aliases,
-    tags: input.tags,
-    outboundLinks: input.outboundLinks,
-    claimState: "unclaimed" as const,
-    publicationState: "published" as const,
-    publicSurfacingState: "public" as const,
-    publicSurfacingUpdatedAt: now,
+    ...submittedProfileFields(input, slug, now),
     creationSource: "self" as const,
     publishedAt: now,
     updatedAt: now,

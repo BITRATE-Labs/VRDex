@@ -1,3 +1,4 @@
+import { hostedDefinition, localStdioDefinition, psSingleQuote } from "./lib/mcp-session-config";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -164,74 +165,6 @@ function envFlag(name: string) {
   return value === "1" || value === "true" || value === "yes";
 }
 
-function hostedMcpUrl(rawUrl: string) {
-  const url = new URL(rawUrl);
-  const pathname = trimTrailingSlashes(url.pathname);
-
-  url.pathname = pathname.endsWith("/mcp") ? pathname : `${pathname}/mcp`;
-  url.search = "";
-  url.hash = "";
-
-  return url.toString();
-}
-
-function hostedOrigin(rawUrl: string) {
-  const url = new URL(hostedMcpUrl(rawUrl));
-
-  url.pathname = trimTrailingSlashes(url.pathname).replace(/\/mcp$/, "") || "/";
-
-  return url.toString().replace(/\/$/, "");
-}
-
-function trimTrailingSlashes(value: string) {
-  let end = value.length;
-
-  while (end > 0 && value.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-
-  return value.slice(0, end);
-}
-
-function localStdioDefinition(options: Options) {
-  return {
-    args: [
-      "pnpm",
-      "--silent",
-      "--dir",
-      path.resolve(options.repoRoot).replaceAll("\\", "/"),
-      "exec",
-      "tsx",
-      "packages/vrdex-mcp/src/stdio.ts",
-    ],
-    command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-    env: {
-      VRDEX_API_BASE_URL: hostedOrigin(options.hostedUrl!),
-      VRDEX_MCP_OUTPUT_MODE: "compact",
-    },
-    name: "vrdex",
-  };
-}
-
-function hostedDefinition(options: Options, tokenPlaceholder = false) {
-  return {
-    ...(tokenPlaceholder
-      ? {
-          headers: {
-            Authorization: "Bearer <mcp-resource-token>",
-          },
-        }
-      : {}),
-    name: "vrdex",
-    type: "http",
-    url: hostedMcpUrl(options.hostedUrl!),
-  };
-}
-
-function psSingleQuote(value: string) {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
 function addMcpDefinition(options: Options, configId: ConfigId) {
   switch (configId) {
     case "hosted-anonymous-read":
@@ -239,7 +172,7 @@ function addMcpDefinition(options: Options, configId: ConfigId) {
     case "hosted-token-fallback":
       return hostedDefinition(options, true);
     case "local-stdio":
-      return localStdioDefinition(options);
+      return localStdioDefinition({ ...options, repoRoot: path.resolve(options.repoRoot) });
     default:
       assert.fail(`Unhandled add-MCP config: ${configId satisfies never}`);
   }
@@ -371,6 +304,17 @@ function addMcpInvocation(spec: CommandSpec, config: unknown, userDataDir: strin
   };
 }
 
+function missingClient(client: Client, configId: ConfigId, options: Options): PreflightResult {
+  return {
+    client: client.name,
+    config: configId,
+    details: options.requireInstalled
+      ? `${client.cli} is not installed or not on PATH`
+      : `${client.cli} not found; skipped optional local preflight`,
+    status: options.requireInstalled ? "fail" : "skip",
+  };
+}
+
 async function runAddMcp(client: Client, configId: ConfigId, options: Options): Promise<PreflightResult> {
   const outputDir = path.resolve(options.outputDir);
   const config = addMcpDefinition(options, configId);
@@ -400,14 +344,7 @@ async function runAddMcp(client: Client, configId: ConfigId, options: Options): 
   const combinedOutput = summarizeOutput(result.stdout ?? "", result.stderr ?? "");
 
   if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
-    return {
-      client: client.name,
-      config: configId,
-      details: options.requireInstalled
-        ? `${client.cli} is not installed or not on PATH`
-        : `${client.cli} not found; skipped optional local preflight`,
-      status: options.requireInstalled ? "fail" : "skip",
-    };
+    return missingClient(client, configId, options);
   }
 
   if (result.error !== undefined) {
@@ -421,14 +358,7 @@ async function runAddMcp(client: Client, configId: ConfigId, options: Options): 
 
   if (result.status !== 0) {
     if (process.platform === "win32" && spec.command.toLowerCase().endsWith(".cmd") && isMissingCommandOutput(combinedOutput)) {
-      return {
-        client: client.name,
-        config: configId,
-        details: options.requireInstalled
-          ? `${client.cli} is not installed or not on PATH`
-          : `${client.cli} not found; skipped optional local preflight`,
-        status: options.requireInstalled ? "fail" : "skip",
-      };
+      return missingClient(client, configId, options);
     }
 
     return {

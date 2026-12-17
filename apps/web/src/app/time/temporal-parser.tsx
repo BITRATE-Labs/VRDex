@@ -1,10 +1,7 @@
 "use client";
 
 import { api } from "@convex-generated-api";
-import type {
-  TemporalParseCompletedResponse,
-  TemporalParsePendingResponse,
-} from "@vrdex/api-contracts";
+import type { TemporalParseCompletedResponse, TemporalParsePendingResponse } from "@vrdex/api-contracts";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import Link from "next/link";
 import { usePostHog } from "posthog-js/react";
@@ -14,10 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, FieldText, Input, Textarea } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
-import {
-  captureProductEvent,
-  mirrorTemporalParsingAccess,
-} from "@/lib/posthog";
+import { captureProductEvent, mirrorTemporalParsingAccess } from "@/lib/posthog";
 import { defaultCountryForLocale } from "@/lib/temporal-locale";
 
 type Result = TemporalParseCompletedResponse | TemporalParsePendingResponse;
@@ -62,7 +56,8 @@ function TemporalRetentionControl({
       <span>
         Save my time expressions to improve the parser.
         <span className="block text-xs text-muted">
-          Turning this off deletes retained beta history. Do not submit secrets or sensitive personal information.
+          Turning this off deletes retained beta history. Do not submit secrets or sensitive personal
+          information.
         </span>
       </span>
     </label>
@@ -83,34 +78,31 @@ export function TemporalRetentionUnavailableSurface({
       <Notice>VRDex Time is currently available only in the closed beta.</Notice>
       <Card>
         <h2 className="mb-3 text-base font-medium">Data retention</h2>
-        <TemporalRetentionControl
-          onChange={onRetentionChange}
-          retainInput={retainInput}
-        />
+        <TemporalRetentionControl onChange={onRetentionChange} retainInput={retainInput} />
       </Card>
       {error !== null ? <Notice variant="error">{error}</Notice> : null}
     </div>
   );
 }
 
+const responseErrors = new Map<number, string>([
+  [400, "Check the time expression and time settings, then try again."],
+  [401, "Sign in again to use VRDex Time."],
+  [403, "Your account does not currently have access to VRDex Time."],
+  [410, "This request expired. Please try again."],
+  [429, "You have reached the current parsing limit. Please try again later."],
+  [504, "The parser timed out. Please try again."],
+]);
+
 async function readTemporalResponse(response: Response): Promise<Result> {
-  const body = await response.json().catch(() => null) as Result | null;
+  const body = (await response.json().catch(() => null)) as Result | null;
   if (response.ok && body !== null) {
     return body;
   }
-  const message = response.status === 400
-    ? "Check the time expression and time settings, then try again."
-    : response.status === 401
-      ? "Sign in again to use VRDex Time."
-      : response.status === 403
-        ? "Your account does not currently have access to VRDex Time."
-        : response.status === 410
-          ? "This request expired. Please try again."
-          : response.status === 429
-            ? "You have reached the current parsing limit. Please try again later."
-            : response.status === 504
-              ? "The parser timed out. Please try again."
-              : "VRDex Time is temporarily unavailable. Please try again."
+
+  const message =
+    responseErrors.get(response.status) ?? "VRDex Time is temporarily unavailable. Please try again.";
+
   throw new TemporalUserError(message);
 }
 
@@ -169,10 +161,9 @@ function ConnectedTemporalParser({ children }: { children: ReactNode }) {
     let current = pending;
     while (current.status === "pending" && Date.now() < new Date(current.expiresAt).getTime()) {
       await new Promise((resolve) => setTimeout(resolve, current.retryAfterSeconds * 1_000));
-      const response = await fetch(
-        `/api/time/parse/${encodeURIComponent(current.continuationToken)}`,
-        { cache: "no-store" },
-      );
+      const response = await fetch(`/api/time/parse/${encodeURIComponent(current.continuationToken)}`, {
+        cache: "no-store",
+      });
       const body = await readTemporalResponse(response);
       current = body as TemporalParsePendingResponse;
       setResult(body);
@@ -232,18 +223,18 @@ function ConnectedTemporalParser({ children }: { children: ReactNode }) {
         });
       }
     } catch (caught) {
-      setError(caught instanceof TemporalUserError
-        ? caught.message
-        : "VRDex Time could not complete the parse. Please try again.");
+      setError(
+        caught instanceof TemporalUserError
+          ? caught.message
+          : "VRDex Time could not complete the parse. Please try again.",
+      );
     } finally {
       setSubmitting(false);
     }
   }
 
   async function changeRetention(next: boolean) {
-    if (!next && !window.confirm(
-      "Turn off saving and delete your retained VRDex Time beta history?",
-    )) {
+    if (!next && !window.confirm("Turn off saving and delete your retained VRDex Time beta history?")) {
       return;
     }
     const previous = retainInput;
@@ -260,8 +251,13 @@ function ConnectedTemporalParser({ children }: { children: ReactNode }) {
     }
   }
 
-  if (isLoading || access === undefined && isAuthenticated) {
-    return <>{children}<Card aria-busy="true">Loading...</Card></>;
+  if (isLoading || (access === undefined && isAuthenticated)) {
+    return (
+      <>
+        {children}
+        <Card aria-busy="true">Loading...</Card>
+      </>
+    );
   }
 
   if (!isAuthenticated) {
@@ -284,7 +280,12 @@ function ConnectedTemporalParser({ children }: { children: ReactNode }) {
   }
 
   if (!access?.emailVerified) {
-    return <>{children}<Notice variant="warning">Verify your email before using VRDex Time.</Notice></>;
+    return (
+      <>
+        {children}
+        <Notice variant="warning">Verify your email before using VRDex Time.</Notice>
+      </>
+    );
   }
 
   if (!enabled) {
@@ -330,7 +331,12 @@ function ConnectedTemporalParser({ children }: { children: ReactNode }) {
 
 export function TemporalParser({ children }: { children: ReactNode }) {
   if (!convexUrl) {
-    return <>{children}<Notice>VRDex Time is unavailable in this environment.</Notice></>;
+    return (
+      <>
+        {children}
+        <Notice>VRDex Time is unavailable in this environment.</Notice>
+      </>
+    );
   }
   return <ConnectedTemporalParser>{children}</ConnectedTemporalParser>;
 }
@@ -357,6 +363,72 @@ export type TemporalParserSurfaceProps = {
   text: string;
   timeZone: string;
 };
+
+function TemporalResult({
+  result,
+  resultSummary,
+}: Pick<TemporalParserSurfaceProps, "result" | "resultSummary">) {
+  return (
+    <>
+      {result?.status === "pending" ? (
+        <Notice>Model warming. Your result will appear here automatically.</Notice>
+      ) : null}
+      {result?.status === "resolved" ? (
+        <Card aria-live="polite" surface="strong">
+          <p className="text-lg font-medium">{resultSummary}</p>
+          <dl className="mt-4 grid gap-2 font-mono text-xs text-muted sm:grid-cols-2">
+            <div>
+              <dt>Result type</dt>
+              <dd className="mt-1 text-foreground">{result.kind}</dd>
+            </div>
+            <div>
+              <dt>Model confidence</dt>
+              <dd className="mt-1 text-foreground">{Math.round(result.confidence * 100)}%</dd>
+            </div>
+            {result.canonical !== undefined ? (
+              <div className="sm:col-span-2">
+                <dt>Canonical instant</dt>
+                <dd className="mt-1 break-all text-foreground">{result.canonical.isoInstant}</dd>
+              </div>
+            ) : null}
+            {result.kind === "time_range" ? (
+              <>
+                <div className="sm:col-span-2">
+                  <dt>Canonical start</dt>
+                  <dd className="mt-1 break-all text-foreground">{result.range.start.canonical.isoInstant}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt>Canonical end</dt>
+                  <dd className="mt-1 break-all text-foreground">{result.range.end.canonical.isoInstant}</dd>
+                </div>
+              </>
+            ) : null}
+          </dl>
+        </Card>
+      ) : null}
+      {result?.status === "needs_clarification" ? (
+        <Card aria-live="polite" surface="strong">
+          <p className="font-medium">{result.question}</p>
+          {result.alternatives.length > 0 ? (
+            <ul className="mt-3 grid gap-2 text-sm text-muted">
+              {result.alternatives.map((alternative, index) => (
+                <li key={`${alternative.epoch}-${index}`}>
+                  <span className="text-foreground">{alternative.label}</span>
+                  <span className="ml-2">{formatInstant(alternative.canonical.isoInstant)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Card>
+      ) : null}
+      {result?.status === "no_plan" ? (
+        <Notice variant="warning" aria-live="polite">
+          {result.reason}
+        </Notice>
+      ) : null}
+    </>
+  );
+}
 
 export function TemporalParserSurface({
   contextInitiallyOpen = false,
@@ -399,7 +471,10 @@ export function TemporalParserSurface({
             <FieldText>{text.length}/500</FieldText>
           </Field>
 
-          <details className="rounded-control border border-border bg-surface-strong px-4 py-3" open={contextInitiallyOpen || undefined}>
+          <details
+            className="rounded-control border border-border bg-surface-strong px-4 py-3"
+            open={contextInitiallyOpen || undefined}
+          >
             <summary className="cursor-pointer text-sm font-medium">Context</summary>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field>
@@ -440,10 +515,7 @@ export function TemporalParserSurface({
             </div>
           </details>
 
-          <TemporalRetentionControl
-            onChange={onRetentionChange}
-            retainInput={retainInput}
-          />
+          <TemporalRetentionControl onChange={onRetentionChange} retainInput={retainInput} />
 
           <div>
             <Button disabled={!text.trim() || submitting} type="submit">
@@ -454,64 +526,8 @@ export function TemporalParserSurface({
       </Card>
 
       {error !== null ? <Notice variant="error">{error}</Notice> : null}
-      {result?.status === "pending" ? (
-        <Notice>Model warming. Your result will appear here automatically.</Notice>
-      ) : null}
-      {result?.status === "resolved" ? (
-        <Card aria-live="polite" surface="strong">
-          <p className="text-lg font-medium">{resultSummary}</p>
-          <dl className="mt-4 grid gap-2 font-mono text-xs text-muted sm:grid-cols-2">
-            <div>
-              <dt>Result type</dt>
-              <dd className="mt-1 text-foreground">{result.kind}</dd>
-            </div>
-            <div>
-              <dt>Model confidence</dt>
-              <dd className="mt-1 text-foreground">{Math.round(result.confidence * 100)}%</dd>
-            </div>
-            {result.canonical !== undefined ? (
-              <div className="sm:col-span-2">
-                <dt>Canonical instant</dt>
-                <dd className="mt-1 break-all text-foreground">{result.canonical.isoInstant}</dd>
-              </div>
-            ) : null}
-            {result.kind === "time_range" ? (
-              <>
-                <div className="sm:col-span-2">
-                  <dt>Canonical start</dt>
-                  <dd className="mt-1 break-all text-foreground">
-                    {result.range.start.canonical.isoInstant}
-                  </dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt>Canonical end</dt>
-                  <dd className="mt-1 break-all text-foreground">
-                    {result.range.end.canonical.isoInstant}
-                  </dd>
-                </div>
-              </>
-            ) : null}
-          </dl>
-        </Card>
-      ) : null}
-      {result?.status === "needs_clarification" ? (
-        <Card aria-live="polite" surface="strong">
-          <p className="font-medium">{result.question}</p>
-          {result.alternatives.length > 0 ? (
-            <ul className="mt-3 grid gap-2 text-sm text-muted">
-              {result.alternatives.map((alternative, index) => (
-                <li key={`${alternative.epoch}-${index}`}>
-                  <span className="text-foreground">{alternative.label}</span>
-                  <span className="ml-2">{formatInstant(alternative.canonical.isoInstant)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </Card>
-      ) : null}
-      {result?.status === "no_plan" ? (
-        <Notice variant="warning" aria-live="polite">{result.reason}</Notice>
-      ) : null}
+
+      <TemporalResult result={result} resultSummary={resultSummary} />
     </div>
   );
 }

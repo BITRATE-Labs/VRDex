@@ -3,14 +3,8 @@ import { request } from "node:https";
 import { Resolver } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
-export function isPublicIPv4(address) {
-  if (!isIPv4(address)) return false;
-  const [a, b] = address.split(".").map(Number);
-  return !(
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    a >= 224 ||
+function reservedPrefix(a, b) {
+  return (
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && (b === 168 || b === 0)) ||
@@ -18,6 +12,33 @@ export function isPublicIPv4(address) {
     (a === 198 && (b === 18 || b === 19))
   );
 }
+
+export function isPublicIPv4(address) {
+  if (!isIPv4(address)) return false;
+  const [a, b] = address.split(".").map(Number);
+  return ![0, 10, 127].includes(a) && a < 224 && !reservedPrefix(a, b);
+}
+
+function canonicalSource(url, inputFormat) {
+  return (
+    url.hostname === "stream.vrcdn.live" &&
+    (inputFormat === "vrcdn_fmp4"
+      ? /^\/live\/[a-zA-Z0-9_-]{2,128}\.live\.mp4$/
+      : /^\/live\/[a-zA-Z0-9_-]{2,128}\.live\.ts$/
+    ).test(url.pathname) &&
+    !url.search
+  );
+}
+
+function restrictedHostname(hostname) {
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.includes(":") ||
+    (isIPv4(hostname) && !isPublicIPv4(hostname))
+  );
+}
+
 /** Explicit MP4 mode does not broaden the existing MPEGTS allowlist. */
 export function validateSourceEndpoint(
   value,
@@ -35,22 +56,9 @@ export function validateSourceEndpoint(
     (url.port && url.port !== "443")
   )
     throw Error("Unsupported source endpoint");
-  const canonical =
-    url.hostname === "stream.vrcdn.live" &&
-    (inputFormat === "vrcdn_fmp4"
-      ? /^\/live\/[a-zA-Z0-9_-]{2,128}\.live\.mp4$/
-      : /^\/live\/[a-zA-Z0-9_-]{2,128}\.live\.ts$/
-    ).test(url.pathname) &&
-    !url.search;
-  if (!canonical && !operatorEndpoints.includes(url.href))
+  if (!canonicalSource(url, inputFormat) && !operatorEndpoints.includes(url.href))
     throw Error("Source endpoint is not authorized");
-  if (
-    url.hostname === "localhost" ||
-    url.hostname.endsWith(".localhost") ||
-    url.hostname.includes(":") ||
-    (isIPv4(url.hostname) && !isPublicIPv4(url.hostname))
-  )
-    throw Error("Source endpoint is not public");
+  if (restrictedHostname(url.hostname)) throw Error("Source endpoint is not public");
   return url;
 }
 /** The decoder sees only a local MPEGTS relay, never an event-authored URL.

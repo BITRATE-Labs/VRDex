@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRelayPlaybackAdapter } from "../../apps/web/src/lib/relay-playback-adapter";
 import type { Admission } from "../../packages/media-relay/src";
+import { readyNativePlayback } from "../fixtures/relay-native-playback";
+
 const request = {
   kind: "vrcdn",
   profileId: "profile",
@@ -90,19 +92,15 @@ test("ready grant is reused for mode changes and metadata updates, paused admiss
       created++;
       modes.push(mode);
       return {
+        ...readyNativePlayback(),
         async play() {
           plays++;
           return true;
         },
-        pause() {},
         async setMode(mode) {
           modes.push(mode);
           return true;
         },
-        setVolume() {},
-        setMuted() {},
-        update() {},
-        dispose() {},
       };
     },
   });
@@ -187,13 +185,7 @@ test("deliberate resume after capability expiry uses ordinary admission again", 
       refresh: async () => ready,
     },
     createNative: () => ({
-      async play() {
-        return true;
-      },
-      pause() {},
-      setVolume() {},
-      setMuted() {},
-      update() {},
+      ...readyNativePlayback(),
       dispose() {
         disposed++;
       },
@@ -284,16 +276,7 @@ test("explicit retry retains its grant and Close fences a delayed restart reply"
     },
     createNative: () => {
       created++;
-      return {
-        async play() {
-          return true;
-        },
-        pause() {},
-        setVolume() {},
-        setMuted() {},
-        update() {},
-        dispose() {},
-      };
+      return readyNativePlayback();
     },
   });
   await adapter.play();

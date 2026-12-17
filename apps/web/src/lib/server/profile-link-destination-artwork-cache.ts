@@ -23,6 +23,37 @@ export function canonicalDestinationArtworkQuery(params: URLSearchParams, observ
     && params.get("v") === String(observedAt);
 }
 
+function validArtworkCache(parsed: unknown, maxImageLength: number): parsed is Cache {
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !("attemptedAt" in parsed) ||
+    typeof parsed.attemptedAt !== "number" ||
+    !Number.isFinite(parsed.attemptedAt)
+  )
+    return false;
+  const candidate = parsed as Cache;
+  return (
+    (!candidate.image ||
+      (typeof candidate.image === "string" && candidate.image.length <= maxImageLength)) &&
+    (!candidate.fetchedAt || Number.isFinite(candidate.fetchedAt))
+  );
+}
+
+function readArtworkCache(
+  stored: { body: Uint8Array } | null,
+  size: DestinationArtworkSize,
+): Cache | undefined {
+  if (!stored || !(stored.body.byteLength <= (size === 512 ? 700 : 180) * 1024)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(stored.body));
+    return validArtworkCache(parsed, size === 512 ? 700_000 : 175_000) ? parsed : undefined;
+  } catch {
+    // A corrupt cache object is replaced by a fresh sanitized import.
+    return undefined;
+  }
+}
+
 // Public-reference checks belong before this cache; neither query parameters nor
 // metadata observation timestamps select storage keys or trigger provider reads.
 export function createDestinationArtworkCache(dependencies: Dependencies) {
@@ -41,16 +72,7 @@ export function createDestinationArtworkCache(dependencies: Dependencies) {
         if (error && typeof error === "object" && "name" in error && error.name === "AccessDenied") return null;
         throw error;
       });
-      let previous: Cache | undefined;
-      if (stored && stored.body.byteLength <= (size === 512 ? 700 : 180) * 1024) {
-        try {
-          const parsed: unknown = JSON.parse(new TextDecoder().decode(stored.body));
-          if (parsed && typeof parsed === "object" && "attemptedAt" in parsed && typeof parsed.attemptedAt === "number" && Number.isFinite(parsed.attemptedAt)) {
-            const candidate = parsed as Cache;
-            if ((!candidate.image || (typeof candidate.image === "string" && candidate.image.length <= (size === 512 ? 700_000 : 175_000))) && (!candidate.fetchedAt || Number.isFinite(candidate.fetchedAt))) previous = candidate;
-          }
-        } catch { /* A corrupt cache object is replaced by a fresh sanitized import. */ }
-      }
+      const previous = readArtworkCache(stored, size);
       const old = previous?.image ? new Uint8Array(Buffer.from(previous.image, "base64")) : null;
       if (previous && ((previous.fetchedAt && now - previous.fetchedAt < 86_400_000) || now - previous.attemptedAt < 3_600_000)) return old;
       let image: Uint8Array | null;

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import sharp from "sharp";
 import { convexTest } from "convex-test";
+import type { HttpMutationOptions } from "convex/browser";
+import type { ArgsAndOptions, FunctionReference, FunctionReturnType, OptionalRestArgs } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import {
   schema,
@@ -87,7 +89,23 @@ async function main() {
     emailVerified: true,
     emailVerificationAttestedAt: clock,
   });
-  const admin = { mutation: t.mutation.bind(t), query: t.query.bind(t) };
+  // The local engine accepts mutation arguments but has no HTTP transport options.
+  type Mutation = FunctionReference<"mutation", "public" | "internal">;
+  function mutation<M extends Mutation>(
+    ref: M,
+    ...args: ArgsAndOptions<M, HttpMutationOptions>
+  ): Promise<FunctionReturnType<M>>;
+  function mutation(ref: Mutation, args = {}, options?: HttpMutationOptions) {
+    assert.equal(options, undefined, "Local mutations cannot exercise HTTP options.");
+    return t.mutation(ref, args);
+  }
+
+  type Query = FunctionReference<"query", "public" | "internal">;
+  function query<Q extends Query>(ref: Q, ...args: OptionalRestArgs<Q>): Promise<FunctionReturnType<Q>>;
+  function query(ref: Query, args = {}) {
+    return t.query(ref, args);
+  }
+  const admin = { mutation, query };
   const png = await sharp({
     create: { width: 32, height: 32, channels: 4, background: "#7064db" },
   })
@@ -157,6 +175,47 @@ async function main() {
       ).operationState,
       "committed",
     );
+  const submitLocalMedia = async (
+    i: number,
+    args: { batchId: typeof batch.batchId; itemKey: string; expectedRevision: number },
+  ) => {
+    const { transport, ...request } = await t.mutation(
+      internal.contributionBatches.mediaRequest,
+      { ...(await authority()), ...args },
+    );
+    assert.equal(transport, "local");
+    const target = await uploads.begin(request);
+    assert.ok("transfer" in target);
+    if (i === 10) {
+      // Simulate loss of the client response/session after admission, before transfer.
+      const recovered = await uploads.begin(request);
+      assert.ok("transfer" in recovered);
+      assert.equal(recovered.intentId, target.intentId);
+      assert.equal(
+        (await call("status", { operationId: target.intentId })).receipt
+          .operationState,
+        "in_progress",
+      );
+      await assert.rejects(
+        uploads.begin({ ...request, sha256: "f".repeat(64) }),
+        /BATCH_CONFLICT/,
+      );
+    }
+    objects.set(target.transfer.fields.key, {
+      body: png,
+      contentType: "image/png",
+    });
+    assert.equal(
+      (
+        await uploads.complete({
+          intentId: target.intentId,
+          idempotencyKey: `complete-${i}`,
+        })
+      ).operationState,
+      "committed",
+    );
+  };
+
   for (let i = 0; i < 20; i++) {
     const args = {
       batchId: batch.batchId,
@@ -169,43 +228,7 @@ async function main() {
           .operationState,
         "committed",
       );
-    else {
-      const { transport, ...request } = await t.mutation(
-        internal.contributionBatches.mediaRequest,
-        { ...(await authority()), ...args },
-      );
-      assert.equal(transport, "local");
-      const target = await uploads.begin(request);
-      assert.ok("transfer" in target);
-      if (i === 10) {
-        // Simulate loss of the client response/session after admission, before transfer.
-        const recovered = await uploads.begin(request);
-        assert.ok("transfer" in recovered);
-        assert.equal(recovered.intentId, target.intentId);
-        assert.equal(
-          (await call("status", { operationId: target.intentId })).receipt
-            .operationState,
-          "in_progress",
-        );
-        await assert.rejects(
-          uploads.begin({ ...request, sha256: "f".repeat(64) }),
-          /BATCH_CONFLICT/,
-        );
-      }
-      objects.set(target.transfer.fields.key, {
-        body: png,
-        contentType: "image/png",
-      });
-      assert.equal(
-        (
-          await uploads.complete({
-            intentId: target.intentId,
-            idempotencyKey: `complete-${i}`,
-          })
-        ).operationState,
-        "committed",
-      );
-    }
+    else await submitLocalMedia(i, args);
     clock += 6000;
   }
   const submissions = await t.run((ctx) =>

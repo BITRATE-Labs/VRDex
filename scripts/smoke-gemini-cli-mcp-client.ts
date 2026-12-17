@@ -1,9 +1,20 @@
+import {
+  nonEmpty,
+  envFlag,
+  applySmokeArguments,
+  hostedDataFlags,
+  hostedSearchValues,
+  type HostedSearchArgs,
+  parseHostedSearchType,
+  parseHostedSearchLimit,
+  hostedAuthValues,
+  redactSensitiveOutput,
+} from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { rm } from "node:fs/promises";
+import { createSmokeProject, runSmokeCli, writeClientSettings } from "./lib/mcp-smoke-project";
+import { stdioTransport } from "./lib/mcp-session-config";
 
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 import {
@@ -14,13 +25,6 @@ import {
 } from "./mcp-oauth-client-credentials";
 
 type SmokeMode = "hosted-http" | "local-stdio";
-type HostedSearchType = "all" | "community" | "event" | "person" | "profile" | "world";
-
-type HostedSearchArgs = {
-  limit: number;
-  query: string;
-  type: HostedSearchType;
-};
 
 type GeminiOptions = {
   geminiCommand: string;
@@ -54,49 +58,6 @@ type TerminationDependencies = {
   sendSignal?: (pid: number, signal: NodeJS.Signals | 0) => void;
   spawnProcess?: typeof spawn;
 };
-
-const hostedSearchTypes = new Set<HostedSearchType>(["all", "community", "event", "person", "profile", "world"]);
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
-function parseHostedSearchType(value: string | undefined): HostedSearchType {
-  const normalized = nonEmpty(value) ?? "all";
-
-  assert(
-    hostedSearchTypes.has(normalized as HostedSearchType),
-    `Hosted search type must be one of ${[...hostedSearchTypes].join(", ")}.`,
-  );
-
-  return normalized as HostedSearchType;
-}
-
-function parseHostedSearchLimit(value: string | undefined) {
-  const normalized = nonEmpty(value) ?? "1";
-  const parsed = Number.parseInt(normalized, 10);
-
-  assert(Number.isSafeInteger(parsed), "Hosted search limit must be an integer.");
-  assert(parsed >= 1 && parsed <= 50, "Hosted search limit must be between 1 and 50.");
-
-  return parsed;
-}
 
 function parseTimeout(value: string | undefined) {
   const normalized = nonEmpty(value) ?? "180000";
@@ -132,75 +93,18 @@ function parseArgs(argv: string[]): GeminiOptions {
     timeoutMs: parseTimeout(process.env.VRDEX_GEMINI_CLI_TIMEOUT_MS),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    const next = argv[index + 1];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--gemini-command":
-        options.geminiCommand = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--gemini-package":
-        options.geminiPackage = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-data":
-      case "--hosted-data-public-reads":
-        options.hostedDataPublicReads = true;
-        break;
-      case "--hosted-limit":
-        options.hostedSearch.limit = parseHostedSearchLimit(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-query":
-        options.hostedSearch.query = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--hosted-type":
-        options.hostedSearch.type = parseHostedSearchType(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--mode":
-        assert(next === "hosted-http" || next === "local-stdio", "--mode must be hosted-http or local-stdio.");
-        options.mode = next;
-        index += 1;
-        break;
-      case "--model":
-        options.model = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--oauth-token":
-        options.hostedOAuthToken = nonEmpty(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--oauth-client-id":
-        options.hostedOAuthClientId = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--oauth-client-secret-env": {
-        const envName = takeValue(argv, index, arg);
-        const secret = nonEmpty(process.env[envName]);
-
-        assert.ok(secret, `${arg} ${envName} did not resolve to a non-empty environment variable.`);
-        options.hostedOAuthClientSecret = secret;
-        index += 1;
-        break;
-      }
-      case "--timeout-ms":
-        options.timeoutMs = parseTimeout(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    mode: (mode) => { options.mode = mode; },
+    flags: hostedDataFlags(options),
+    values: {
+      ...hostedSearchValues(options),
+      ...hostedAuthValues(options),
+      "--gemini-command": (value) => { options.geminiCommand = value; },
+      "--gemini-package": (value) => { options.geminiPackage = value; },
+      "--model": (value) => { options.model = value; },
+      "--timeout-ms": (value) => { options.timeoutMs = parseTimeout(value); },
+    },
+  });
 
   if (options.hostedDataPublicReads && !options.hostedSearch.query) {
     options.hostedSearch.query = "club";
@@ -517,51 +421,14 @@ export async function removeGeminiProjectDir(
   }
 }
 
-function redactSensitiveOutput(text: string, options: GeminiOptions) {
-  let redacted = text.replace(/Authorization:\s*Bearer\s+[^\s"'\\]+/gi, "Authorization: Bearer [REDACTED]");
-
-  if (options.hostedOAuthToken !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthToken, "[REDACTED]");
-  }
-  if (options.hostedOAuthClientSecret !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthClientSecret, "[REDACTED_CLIENT_SECRET]");
-  }
-
-  return redacted;
-}
-
-function settingsPath(projectDir: string) {
-  return path.join(projectDir, ".gemini", "settings.json");
-}
-
-async function writeGeminiSettings(projectDir: string, config: unknown) {
-  const geminiDir = path.join(projectDir, ".gemini");
-
-  await mkdir(geminiDir, { recursive: true });
-  await writeFile(settingsPath(projectDir), `${JSON.stringify(config, null, 2)}\n`, "utf8");
+function writeGeminiSettings(projectDir: string, config: unknown) {
+  return writeClientSettings(projectDir, ".gemini", "settings.json", config);
 }
 
 function localStdioSettings(repoRoot: string, apiBaseUrl: string) {
   return {
     mcpServers: {
-      vrdex: {
-        args: [
-          "pnpm",
-          "--silent",
-          "--dir",
-          repoRoot.replaceAll("\\", "/"),
-          "exec",
-          "tsx",
-          "packages/vrdex-mcp/src/stdio.ts",
-        ],
-        command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-        env: {
-          VRDEX_API_BASE_URL: apiBaseUrl,
-          VRDEX_MCP_OUTPUT_MODE: "compact",
-        },
-        timeout: 120_000,
-        trust: true,
-      },
+      vrdex: { ...stdioTransport(repoRoot, apiBaseUrl), timeout: 120_000, trust: true },
     },
   };
 }
@@ -834,7 +701,7 @@ async function smokeHostedHttp(projectDir: string, options: GeminiOptions) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
-  const projectDir = await mkdtemp(path.join(tmpdir(), "vrdex-gemini-cli-mcp-"));
+  const projectDir = await createSmokeProject("vrdex-gemini-cli-mcp-");
 
   try {
     const version = await geminiVersion(options, projectDir);
@@ -850,9 +717,4 @@ async function main() {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  });
-}
+runSmokeCli(import.meta.url, main);

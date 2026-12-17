@@ -1,3 +1,4 @@
+import type { UserIdentity } from "convex/server";
 import { ConvexError } from "convex/values";
 
 import type { Doc } from "./_generated/dataModel";
@@ -7,9 +8,7 @@ export const UNAUTHENTICATED_CODE = "UNAUTHENTICATED";
 
 type IdentityCtx = QueryCtx | MutationCtx;
 
-export function isUnauthenticatedError(
-  error: unknown,
-): error is ConvexError<{ code: string }> {
+export function isUnauthenticatedError(error: unknown): error is ConvexError<{ code: string }> {
   return (
     error instanceof ConvexError &&
     typeof error.data === "object" &&
@@ -42,9 +41,7 @@ async function clerkUserIdOrNull(ctx: IdentityCtx) {
   return identity === null ? null : identity.subject;
 }
 
-export async function currentUserOrNull(
-  ctx: IdentityCtx,
-): Promise<Doc<"users"> | null> {
+export async function currentUserOrNull(ctx: IdentityCtx): Promise<Doc<"users"> | null> {
   const clerkUserId = await clerkUserIdOrNull(ctx);
 
   if (clerkUserId === null) {
@@ -107,6 +104,19 @@ export async function identityEmail(ctx: IdentityCtx) {
   };
 }
 
+function verificationTime(identity: UserIdentity, existing: Doc<"users"> | null) {
+  // The schema stores a verification *time* while Clerk asserts a boolean. Keep
+  // the original timestamp while the address stays verified, but clear it the
+  // moment Clerk stops vouching for the address, a changed primary email
+  // arrives unverified, and the claim guards check only that an email and a
+  // timestamp exist, so a preserved timestamp would let an unverified address
+  // satisfy claim-level verification.
+  const emailVerified = identity.emailVerified === true;
+  const emailUnchanged = existing !== null && existing.email === (identity.email ?? undefined);
+  if (!emailVerified) return undefined;
+  if (emailUnchanged && existing.emailVerificationTime !== undefined) return existing.emailVerificationTime;
+  return Date.now();
+}
 /**
  * Provisioning happens on demand from `users:ensureCurrentUser` rather than a
  * Clerk webhook: no endpoint to expose, no signature to verify, and no replay
@@ -122,25 +132,10 @@ export async function ensureUser(ctx: MutationCtx) {
 
   const existing = await ctx.db
     .query("users")
-    .withIndex("clerkUserId", (query) =>
-      query.eq("clerkUserId", identity.subject),
-    )
+    .withIndex("clerkUserId", (query) => query.eq("clerkUserId", identity.subject))
     .unique();
 
-  // The schema stores a verification *time* while Clerk asserts a boolean. Keep
-  // the original timestamp while the address stays verified, but clear it the
-  // moment Clerk stops vouching for the address — a changed primary email
-  // arrives unverified, and the claim guards check only that an email and a
-  // timestamp exist, so a preserved timestamp would let an unverified address
-  // satisfy claim-level verification.
-  const emailVerified = identity.emailVerified === true;
-  const emailUnchanged =
-    existing !== null && existing.email === (identity.email ?? undefined);
-  const emailVerificationTime = !emailVerified
-    ? undefined
-    : emailUnchanged && existing.emailVerificationTime !== undefined
-      ? existing.emailVerificationTime
-      : Date.now();
+  const emailVerificationTime = verificationTime(identity, existing);
 
   const profile = {
     clerkUserId: identity.subject,
@@ -173,12 +168,8 @@ export async function ensureUser(ctx: MutationCtx) {
 }
 
 /** Fresh server-side delegated-user email attestation, allowing bounded clock skew. */
-export function isCurrentEmailVerificationAttestation(
-  attestedAt: number | undefined,
-  now = Date.now(),
-) {
-  if (attestedAt === undefined || !Number.isSafeInteger(attestedAt))
-    return false;
+export function isCurrentEmailVerificationAttestation(attestedAt: number | undefined, now = Date.now()) {
+  if (attestedAt === undefined || !Number.isSafeInteger(attestedAt)) return false;
   const age = now - attestedAt;
   return age >= -30_000 && age <= 2 * 60 * 1_000;
 }
@@ -187,6 +178,5 @@ export async function browserSessionId(ctx: Pick<QueryCtx, "auth">) {
   const identity = await ctx.auth.getUserIdentity();
   // A signed Clerk session token carries sid. An impersonated session cannot elevate.
   const sid = identity?.sid;
-  return typeof sid === "string" && /^sess_[a-zA-Z0-9]+$/.test(sid) && !identity?.act
-    ? sid : null;
+  return typeof sid === "string" && /^sess_[a-zA-Z0-9]+$/.test(sid) && !identity?.act ? sid : null;
 }

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
+import { epoch, restrictToOwner, setupInstanceSummary as setup } from "./_clubAnalyticsFixture";
 import { api } from "../../convex/_generated/api";
 import {
   summarizeSeries,
@@ -9,93 +8,7 @@ import {
   mergeSeriesSegments,
   type SeriesSegment,
 } from "../../convex/_clubAnalyticsMath";
-const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
-const modules = {
-  "../../convex/clubAnalytics.ts": () => import("../../convex/clubAnalytics"),
-  "../../convex/clubStaff.ts": () => import("../../convex/clubStaff"),
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-};
-const epoch = Date.UTC(2026, 2, 1);
-async function setup() {
-  const t = convexTest({ schema, modules });
-  const owner = {
-      subject: "user_owner",
-      issuer: "https://test.clerk.accounts.dev",
-      tokenIdentifier: "https://test.clerk.accounts.dev|user_owner",
-    },
-    staff = {
-      subject: "user_staff",
-      issuer: "https://test.clerk.accounts.dev",
-      tokenIdentifier: "https://test.clerk.accounts.dev|user_staff",
-    };
-  const seeded = await t.run(async (ctx) => {
-    const userId = await ctx.db.insert("users", { clerkUserId: owner.subject });
-    await ctx.db.insert("users", { clerkUserId: staff.subject });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "analytics",
-      displayName: "Analytics club",
-      sortName: "analytics club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: epoch,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: communityProfileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: epoch,
-      updatedAt: epoch,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId,
-      vrchatGroupId: "grp_example",
-      groupVisibility: "public",
-      joinPolicy: "free",
-      state: "active",
-      killSwitchEnabled: false,
-      requestsPerMinute: 30,
-      leaseGeneration: 0,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
-      consecutiveFailures: 0,
-      telemetryEpochStartedAt: epoch,
-      createdAt: epoch - 86400_000,
-      updatedAt: epoch,
-    });
-    await ctx.db.insert("communityAuthorities", {
-      communityProfileId,
-      subjectTokenIdentifier: staff.tokenIdentifier,
-      subject: staff,
-      capabilities: ["manage_events"],
-      roleKey: "legacy",
-      roleLabel: "Staff",
-      state: "active",
-      grantedAt: epoch,
-      updatedAt: epoch,
-    });
-    return { communityProfileId, integrationId };
-  });
-  return {
-    t,
-    owner: t.withIdentity(owner),
-    staff: t.withIdentity(staff),
-    ...seeded,
-  };
-}
+
 describe("compact instance summaries", () => {
   it("merges clipped boundary intervals without bridging unknown or long gaps", () => {
     const points = [
@@ -202,13 +115,7 @@ describe("compact instance summaries", () => {
       false,
       "long lifetimes remain paginated instead of truncated",
     );
-    await owner.mutation(api.clubStaff.setCategoryVisibility, {
-      communitySlug: "analytics",
-      category: "instance_history",
-      audience: "owner",
-      staffRoleIds: null,
-      expected: { audience: "staff", staffRoleIds: null },
-    });
+    await restrictToOwner(owner, "instance_history");
     const args = {
       communitySlug: "analytics",
       sessionId,

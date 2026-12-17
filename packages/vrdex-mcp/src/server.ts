@@ -36,6 +36,11 @@ export type VrdexMcpServerOptions = {
 const mcpSearchTypes = ["all", "person", "community", "profile", "world", "event"] as const;
 const mcpSlugSchema = z.string().min(1).max(160);
 const mcpLimitSchema = z.number().int().min(1);
+const mcpSearchInputSchema = z.object({
+  limit: mcpLimitSchema.max(50).optional(),
+  query: z.string().trim().max(160),
+  type: z.enum(mcpSearchTypes).optional(),
+});
 const mcpEventUpdateInputSchema = z.object({
   slug: mcpSlugSchema.describe("Current public event code."),
   update: ApiEventUpdateRequestSchema,
@@ -230,11 +235,7 @@ export function buildVrdexMcpServer(options: VrdexMcpServerOptions = {}) {
     {
       title: "Search VRDex",
       description: "Search public VRDex profiles, worlds, and events.",
-      inputSchema: z.object({
-        limit: mcpLimitSchema.max(50).optional(),
-        query: z.string().trim().max(160),
-        type: z.enum(mcpSearchTypes).optional(),
-      }),
+      inputSchema: mcpSearchInputSchema,
       outputSchema: mcpOutputSchema(PublicSearchResponseSchema),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },

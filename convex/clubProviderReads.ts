@@ -1,14 +1,9 @@
+import { activeLease, workerRecords, type Worker as WorkerArgs } from "./clubOperations.binding";
 import { readCollectionSubject, readManagedIntegration } from "./_groupObservationPolicy";
 import { assertAutomaticOperationAllowed } from "./_communityTelemetry";
-import { v } from "convex/values";
+import { v, type Infer, type ObjectType } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import {
-  query,
-  mutation,
-  internalMutation,
-  type MutationCtx,
-  type QueryCtx,
-} from "./_generated/server";
+import { query, mutation, internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id, Doc } from "./_generated/dataModel";
 import {
@@ -18,11 +13,7 @@ import {
   requireClubPermission,
   activeClubRoles,
 } from "./_clubAccess";
-import {
-  enabledClubFeatures,
-  ownMemberAuthority,
-  currentClubAuthority,
-} from "./_clubConnection";
+import { enabledClubFeatures, ownMemberAuthority, currentClubAuthority } from "./_clubConnection";
 import {
   providerReadParams,
   providerReadPage,
@@ -39,10 +30,7 @@ export const context = query({
     enabledFeatures: v.array(v.string()),
     permittedProviderRoleIds: v.array(v.string()),
     protectedUserIds: v.array(v.string()),
-    assignedBot: v.union(
-      v.object({ userId: v.string(), profileUrl: v.string() }),
-      v.null(),
-    ),
+    assignedBot: v.union(v.object({ userId: v.string(), profileUrl: v.string() }), v.null()),
   }),
   handler: async (ctx, args) => {
     const actor = await resolveClubActor(ctx, args.communityProfileId);
@@ -90,11 +78,7 @@ export const context = query({
         ),
       ],
       protectedUserIds: [
-        ...new Set(
-          [account?.vrchatUserId, authority?.ownerUserId].filter(
-            (id): id is string => !!id,
-          ),
-        ),
+        ...new Set([account?.vrchatUserId, authority?.ownerUserId].filter((id): id is string => !!id)),
       ],
     };
   },
@@ -107,18 +91,11 @@ async function confirmedEventWorld(ctx: QueryCtx, eventId: Id<"events">) {
     .withIndex("by_eventId", (q) => q.eq("eventId", eventId))
     .take(21);
   if (links.length > 20) return null;
-  const confirmed = links.filter(
-    (link) => link.confirmationState === "confirmed",
-  );
+  const confirmed = links.filter((link) => link.confirmationState === "confirmed");
   if (confirmed.length !== 1) return null;
   const world = await ctx.db.get(confirmed[0].worldId);
   const worldId = world?.vrchatWorldId;
-  return worldId &&
-    /^wrld_[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(
-      worldId,
-    )
-    ? worldId
-    : null;
+  return worldId && /^wrld_[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(worldId) ? worldId : null;
 }
 
 export const listEvents = query({
@@ -162,23 +139,35 @@ export const listEvents = query({
     )
       throw new Error("Invalid page size.");
     const canManageEvents = actor.kind === "owner" || actor.permissions.includes("manage_events");
-    const result = await (canManageEvents
-      ? ctx.db.query("events").withIndex("by_communityProfileId_startAt", (q) =>
-          q.eq("communityProfileId", args.communityProfileId).gte("startAt", 0))
-      : ctx.db.query("events").withIndex("by_communityProfileId_publicationState_startAt", (q) =>
-          q.eq("communityProfileId", args.communityProfileId).eq("publicationState", "published").gte("startAt", 0)))
+    const result = await (
+      canManageEvents
+        ? ctx.db
+            .query("events")
+            .withIndex("by_communityProfileId_startAt", (q) =>
+              q.eq("communityProfileId", args.communityProfileId).gte("startAt", 0),
+            )
+        : ctx.db
+            .query("events")
+            .withIndex("by_communityProfileId_publicationState_startAt", (q) =>
+              q.eq("communityProfileId", args.communityProfileId).eq("publicationState", "published").gte("startAt", 0),
+            )
+    )
       .order("desc")
       .paginate(args.paginationOpts);
     return {
       page: await Promise.all(
-        result.page.filter((event): event is typeof event & { startAt: number } =>
-          event.startAt !== undefined && event.scheduleKind !== "date_only").map(async (event) => ({
-          id: event._id,
-          title: event.title,
-          startAt: event.startAt,
-          status: event.eventStatus,
-          vrchatWorldId: await confirmedEventWorld(ctx, event._id),
-        })),
+        result.page
+          .filter(
+            (event): event is typeof event & { startAt: number } =>
+              event.startAt !== undefined && event.scheduleKind !== "date_only",
+          )
+          .map(async (event) => ({
+            id: event._id,
+            title: event.title,
+            startAt: event.startAt,
+            status: event.eventStatus,
+            vrchatWorldId: await confirmedEventWorld(ctx, event._id),
+          })),
       ),
       isDone: result.isDone,
       continueCursor: result.continueCursor,
@@ -194,28 +183,14 @@ const worker = {
   integrationId: v.id("communityVrchatIntegrations"),
   epochStartedAt: v.number(),
 };
-type WorkerArgs = {
-  collectorAccountId: Id<"collectorAccounts">;
-  workerKeyHash: string;
-  workerId: string;
-  fencingToken: number;
-  integrationId: Id<"communityVrchatIntegrations">;
-  epochStartedAt: number;
-};
+
 async function integrationFor(ctx: QueryCtx | MutationCtx, id: Id<"profiles">) {
   const integration = await readManagedIntegration(ctx.db, id);
-  if (
-    !integration ||
-    !["active", "degraded"].includes(integration.state) ||
-    integration.killSwitchEnabled
-  )
+  if (!integration || !["active", "degraded"].includes(integration.state) || integration.killSwitchEnabled)
     throw new Error("Group connection unavailable.");
   return integration;
 }
-async function currentReadAccount(
-  ctx: QueryCtx | MutationCtx,
-  integration: Doc<"communityVrchatIntegrations">,
-) {
+async function currentReadAccount(ctx: QueryCtx | MutationCtx, integration: Doc<"communityVrchatIntegrations">) {
   const account = integration.assignedCollectorAccountId
     ? await ctx.db.get(integration.assignedCollectorAccountId)
     : null;
@@ -223,24 +198,12 @@ async function currentReadAccount(
     .query("collectorFleetSettings")
     .withIndex("by_key", (q) => q.eq("key", "global"))
     .unique();
-  if (
-    !account ||
-    account.killSwitchEnabled ||
-    fleet?.killSwitchEnabled ||
-    account.state !== "ready"
-  )
+  if (!account || account.killSwitchEnabled || fleet?.killSwitchEnabled || account.state !== "ready")
     throw new Error("Read access expired.");
   return account;
 }
-async function checkWorker(ctx: MutationCtx, args: WorkerArgs) {
-  const [account, integration, fleet] = await Promise.all([
-    ctx.db.get(args.collectorAccountId),
-    ctx.db.get(args.integrationId),
-    ctx.db
-      .query("collectorFleetSettings")
-      .withIndex("by_key", (q) => q.eq("key", "global"))
-      .unique(),
-  ]);
+async function requireReadyWorker(ctx: MutationCtx, args: WorkerArgs) {
+  const { account, integration, fleet } = await workerRecords(ctx, args);
   if (
     !account ||
     !integration ||
@@ -251,25 +214,16 @@ async function checkWorker(ctx: MutationCtx, args: WorkerArgs) {
     integration.killSwitchEnabled ||
     !["active", "degraded"].includes(integration.state) ||
     integration.assignedCollectorAccountId !== account._id ||
-    args.epochStartedAt !==
-      (integration.telemetryEpochStartedAt ?? integration.createdAt)
+    args.epochStartedAt !== (integration.telemetryEpochStartedAt ?? integration.createdAt)
   )
     throw new Error("Invalid worker lease.");
-  assertAutomaticOperationAllowed({collectionMode: readCollectionSubject(integration).kind, operation: "club_read"});
-  const lease = await ctx.db
-    .query("collectorAccountLeases")
-    .withIndex("by_integrationId_state", (q) =>
-      q.eq("integrationId", integration._id).eq("state", "active"),
-    )
-    .unique();
-  if (
-    !lease ||
-    lease.collectorAccountId !== account._id ||
-    lease.workerId !== args.workerId ||
-    lease.fencingToken !== args.fencingToken ||
-    lease.expiresAt <= Date.now()
-  )
-    throw new Error("Invalid worker lease.");
+  return { account, integration };
+}
+
+async function checkWorker(ctx: MutationCtx, args: WorkerArgs) {
+  const { account, integration } = await requireReadyWorker(ctx, args);
+  assertAutomaticOperationAllowed({ collectionMode: readCollectionSubject(integration).kind, operation: "club_read" });
+  if (!(await activeLease(ctx, args, { account, integration }))) throw new Error("Invalid worker lease.");
   return { account, integration };
 }
 async function checkRequestActor(
@@ -277,19 +231,39 @@ async function checkRequestActor(
   row: Doc<"clubProviderReadRequests">,
   integration: Doc<"communityVrchatIntegrations">,
 ) {
-  const actor = await resolveStoredClubAuthority(ctx.db, row.communityProfileId, row.subject, row.adminModeActivationId);
+  const actor = await resolveStoredClubAuthority(
+    ctx.db,
+    row.communityProfileId,
+    row.subject,
+    row.adminModeActivationId,
+  );
   const requirement = readRequirement(row.params.kind);
   requireClubPermission(actor, requirement.permission);
   if (
     row.expiresAt <= Date.now() ||
     row.integrationId !== integration._id ||
-    row.epochStartedAt !==
-      (integration.telemetryEpochStartedAt ?? integration.createdAt) ||
+    row.epochStartedAt !== (integration.telemetryEpochStartedAt ?? integration.createdAt) ||
     !enabledClubFeatures(integration).includes(requirement.feature)
   )
     throw new Error("Read access expired.");
   return requirement;
 }
+type ReadRequest = Doc<"clubProviderReadRequests">;
+type Integration = Doc<"communityVrchatIntegrations">;
+function requireDestination(params: ReadRequest["params"], integration: Integration) {
+  if (params.kind === "invitation_eligibility" && params.instanceId !== undefined) {
+    const groups = [...params.instanceId.matchAll(/~group\(([^)]+)\)/g)];
+    if (/[\s:/?#\\%]/.test(params.instanceId) || groups.length !== 1 || groups[0][1] !== integration.vrchatGroupId)
+      throw new Error("Invitation destination belongs to another group.");
+  }
+}
+async function requestPoll(ctx: MutationCtx, integration: Integration, now: number) {
+  readCollectionSubject(integration);
+  await ctx.db.patch(integration._id, {
+    nextPollAt: Math.min(integration.nextPollAt ?? now, now),
+  });
+}
+
 export const request = mutation({
   args: { communityProfileId: v.id("profiles"), params: providerReadParams },
   returns: v.id("clubProviderReadRequests"),
@@ -300,24 +274,11 @@ export const request = mutation({
     requireClubPermission(actor, requirement.permission);
     if (!actor.subject) throw new Error("Sign in required.");
     const integration = await integrationFor(ctx, args.communityProfileId);
-    if (!enabledClubFeatures(integration).includes(requirement.feature))
-      throw new Error("Feature is disabled.");
-    if (
-      params.kind === "invitation_eligibility" &&
-      params.instanceId !== undefined
-    ) {
-      const groups = [...params.instanceId.matchAll(/~group\(([^)]+)\)/g)];
-      if (
-        /[\s:/?#\\%]/.test(params.instanceId) ||
-        groups.length !== 1 ||
-        groups[0][1] !== integration.vrchatGroupId
-      )
-        throw new Error("Invitation destination belongs to another group.");
-    }
+    if (!enabledClubFeatures(integration).includes(requirement.feature)) throw new Error("Feature is disabled.");
+    requireDestination(params, integration);
     const account = await currentReadAccount(ctx, integration);
     const now = Date.now(),
-      epochStartedAt =
-        integration.telemetryEpochStartedAt ?? integration.createdAt;
+      epochStartedAt = integration.telemetryEpochStartedAt ?? integration.createdAt;
     const requestKey = JSON.stringify([
       integration._id,
       epochStartedAt,
@@ -338,23 +299,17 @@ export const request = mutation({
       .first();
     if (existing && existing.state !== "failed") {
       if (existing.state === "pending") {
-        readCollectionSubject(integration);
-        await ctx.db.patch(integration._id, {
-          nextPollAt: Math.min(integration.nextPollAt ?? now, now),
-        });
+        await requestPoll(ctx, integration, now);
       }
       return existing._id;
     }
     const recent = await ctx.db
       .query("clubProviderReadRequests")
       .withIndex("by_subject_createdAt", (q) =>
-        q
-          .eq("subject.tokenIdentifier", actor.subject!.tokenIdentifier)
-          .gte("createdAt", now - 60_000),
+        q.eq("subject.tokenIdentifier", actor.subject!.tokenIdentifier).gte("createdAt", now - 60_000),
       )
       .take(51);
-    if (recent.length >= 50)
-      throw new Error("Too many refresh requests. Try again shortly.");
+    if (recent.length >= 50) throw new Error("Too many refresh requests. Try again shortly.");
     const id = await ctx.db.insert("clubProviderReadRequests", {
       communityProfileId: args.communityProfileId,
       integrationId: integration._id,
@@ -367,18 +322,25 @@ export const request = mutation({
       createdAt: now,
       expiresAt: now + READ_RETENTION_MS,
     });
-    readCollectionSubject(integration);
-    await ctx.db.patch(integration._id, {
-      nextPollAt: Math.min(integration.nextPollAt ?? now, now),
-    });
-    await ctx.scheduler.runAfter(
-      READ_RETENTION_MS,
-      internal.clubProviderReads.expire,
-      { requestId: id },
-    );
+    await requestPoll(ctx, integration, now);
+    await ctx.scheduler.runAfter(READ_RETENTION_MS, internal.clubProviderReads.expire, { requestId: id });
     return id;
   },
 });
+async function checkReadAccess(ctx: QueryCtx, row: ReadRequest) {
+  const integration = await integrationFor(ctx, row.communityProfileId);
+  if (row.result) {
+    const account = await currentReadAccount(ctx, integration);
+    if (account._id !== row.collectorAccountId || account.credentialGeneration !== row.credentialGeneration)
+      throw new Error("Read access expired.");
+  }
+  if (
+    row.integrationId !== integration._id ||
+    row.epochStartedAt !== (integration.telemetryEpochStartedAt ?? integration.createdAt) ||
+    !enabledClubFeatures(integration).includes(readRequirement(row.params.kind).feature)
+  )
+    throw new Error("Read access expired.");
+}
 export const get = query({
   args: {
     requestId: v.id("clubProviderReadRequests"),
@@ -388,12 +350,7 @@ export const get = query({
   returns: v.union(
     v.null(),
     v.object({
-      state: v.union(
-        v.literal("pending"),
-        v.literal("running"),
-        v.literal("succeeded"),
-        v.literal("failed"),
-      ),
+      state: v.union(v.literal("pending"), v.literal("running"), v.literal("succeeded"), v.literal("failed")),
       result: v.union(providerReadPage, v.null()),
       errorCode: v.union(v.string(), v.null()),
       fresh: v.boolean(),
@@ -406,26 +363,8 @@ export const get = query({
     if (!row || row.expiresAt <= now) return null;
     const actor = await resolveClubActor(ctx, row.communityProfileId);
     requireClubPermission(actor, readRequirement(row.params.kind).permission);
-    if (actor.subject?.tokenIdentifier !== row.subject.tokenIdentifier)
-      throw new Error("Read request not found.");
-    const integration = await integrationFor(ctx, row.communityProfileId);
-    if (row.result) {
-      const account = await currentReadAccount(ctx, integration);
-      if (
-        account._id !== row.collectorAccountId ||
-        account.credentialGeneration !== row.credentialGeneration
-      )
-        throw new Error("Read access expired.");
-    }
-    if (
-      row.integrationId !== integration._id ||
-      row.epochStartedAt !==
-        (integration.telemetryEpochStartedAt ?? integration.createdAt) ||
-      !enabledClubFeatures(integration).includes(
-        readRequirement(row.params.kind).feature,
-      )
-    )
-      throw new Error("Read access expired.");
+    if (actor.subject?.tokenIdentifier !== row.subject.tokenIdentifier) throw new Error("Read request not found.");
+    await checkReadAccess(ctx, row);
     const remainingFreshMs =
       row.state === "succeeded" && row.result && row.result.observedAt <= now
         ? Math.max(0, row.result.observedAt + READ_FRESH_MS - now)
@@ -456,9 +395,7 @@ export const claim = internalMutation({
     const { account, integration } = await checkWorker(ctx, args);
     const running = await ctx.db
       .query("clubProviderReadRequests")
-      .withIndex("by_integration_state_createdAt", (q) =>
-        q.eq("integrationId", integration._id).eq("state", "running"),
-      )
+      .withIndex("by_integration_state_createdAt", (q) => q.eq("integrationId", integration._id).eq("state", "running"))
       .take(20);
     const stale = running.filter(
       (row) =>
@@ -470,9 +407,7 @@ export const claim = internalMutation({
     );
     const pending = await ctx.db
       .query("clubProviderReadRequests")
-      .withIndex("by_integration_state_createdAt", (q) =>
-        q.eq("integrationId", integration._id).eq("state", "pending"),
-      )
+      .withIndex("by_integration_state_createdAt", (q) => q.eq("integrationId", integration._id).eq("state", "pending"))
       .take(20);
     const rows = [...stale, ...pending];
     for (const row of rows) {
@@ -507,33 +442,92 @@ export const claim = internalMutation({
     return null;
   },
 });
+const completionArgs = {
+  ...worker,
+  requestId: v.id("clubProviderReadRequests"),
+  claimToken: v.string(),
+  authority: v.optional(ownMemberAuthority),
+  result: v.optional(providerReadPage),
+  errorCode: v.optional(v.string()),
+};
+type Completion = ObjectType<typeof completionArgs>;
+type ReadPage = Infer<typeof providerReadPage>;
+type Reader = Awaited<ReturnType<typeof checkWorker>>;
+function ownsRequest(row: ReadRequest | null, args: Completion, { account, integration }: Reader): row is ReadRequest {
+  if (
+    !row ||
+    row.state !== "running" ||
+    row.claimToken !== args.claimToken ||
+    row.collectorAccountId !== account._id ||
+    row.credentialGeneration !== account.credentialGeneration ||
+    row.workerId !== args.workerId ||
+    row.fencingToken !== args.fencingToken ||
+    row.integrationId !== integration._id
+  )
+    return false;
+  return true;
+}
+function checkReaderAuthority(
+  authority: Completion["authority"],
+  requirement: ReturnType<typeof readRequirement>,
+  { account, integration }: Reader,
+  now: number,
+) {
+  if (
+    !authority ||
+    authority.groupId !== integration.vrchatGroupId ||
+    authority.userId !== account.vrchatUserId ||
+    authority.membershipStatus !== "member" ||
+    !Number.isFinite(authority.observedAt) ||
+    authority.observedAt > now ||
+    now - authority.observedAt > READ_FRESH_MS ||
+    requirement.grants.some((p) => !authority.permissions.includes("*") && !authority.permissions.includes(p))
+  )
+    throw new Error("Provider read authority invalid.");
+}
+function eligibility(item: ReadPage["items"][number]) {
+  if (item.friendship === "not_friend") return "not_friend";
+  if (item.destinationState === "pending") return "destination_pending";
+  if (item.destinationState === "closed") return "destination_closed";
+  return "eligible";
+}
+function validateEligibility(row: ReadRequest, result: ReadPage) {
+  const item = result.items[0];
+  if (
+    result.items.length !== 1 ||
+    result.nextOffset !== null ||
+    item.id !== row.params.userId ||
+    item.userId !== row.params.userId ||
+    !item.friendship ||
+    !item.destinationState ||
+    (row.params.worldId === undefined) !== (item.destinationState === "pending") ||
+    item.invitationEligibility !== eligibility(item)
+  )
+    throw new Error("Invalid eligibility result.");
+}
+function validateReadPage(row: ReadRequest, result: ReadPage, now: number) {
+  if (row.params.kind === "invitation_eligibility") validateEligibility(row, result);
+  if (
+    result.items.length > row.params.n ||
+    !Number.isFinite(result.observedAt) ||
+    result.observedAt > now ||
+    now - result.observedAt > READ_FRESH_MS ||
+    JSON.stringify(result).length > 500_000 ||
+    (result.nextOffset !== null &&
+      (result.items.length === 0 || result.nextOffset !== row.params.offset + result.items.length))
+  )
+    throw new Error("Invalid provider page.");
+}
 export const complete = internalMutation({
-  args: {
-    ...worker,
-    requestId: v.id("clubProviderReadRequests"),
-    claimToken: v.string(),
-    authority: v.optional(ownMemberAuthority),
-    result: v.optional(providerReadPage),
-    errorCode: v.optional(v.string()),
-  },
+  args: completionArgs,
   returns: v.object({ recorded: v.boolean() }),
   handler: async (ctx, args) => {
-    const { account, integration } = await checkWorker(ctx, args);
+    const reader = await checkWorker(ctx, args);
     const row = await ctx.db.get(args.requestId);
-    if (
-      !row ||
-      row.state !== "running" ||
-      row.claimToken !== args.claimToken ||
-      row.collectorAccountId !== account._id ||
-      row.credentialGeneration !== account.credentialGeneration ||
-      row.workerId !== args.workerId ||
-      row.fencingToken !== args.fencingToken ||
-      row.integrationId !== integration._id
-    )
-      return { recorded: false };
+    if (!ownsRequest(row, args, reader)) return { recorded: false };
     let requirement;
     try {
-      requirement = await checkRequestActor(ctx, row, integration);
+      requirement = await checkRequestActor(ctx, row, reader.integration);
     } catch {
       await ctx.db.patch(row._id, {
         state: "failed",
@@ -544,61 +538,12 @@ export const complete = internalMutation({
     const now = Date.now(),
       authority = args.authority;
     if (args.result) {
-      if (
-        !authority ||
-        authority.groupId !== integration.vrchatGroupId ||
-        authority.userId !== account.vrchatUserId ||
-        authority.membershipStatus !== "member" ||
-        !Number.isFinite(authority.observedAt) ||
-        authority.observedAt > now ||
-        now - authority.observedAt > READ_FRESH_MS ||
-        requirement.grants.some(
-          (p) =>
-            !authority.permissions.includes("*") &&
-            !authority.permissions.includes(p),
-        )
-      )
-        throw new Error("Provider read authority invalid.");
+      checkReaderAuthority(authority, requirement, reader, now);
       const result = args.result;
-      if (row.params.kind === "invitation_eligibility") {
-        const item = result.items[0];
-        if (
-          result.items.length !== 1 ||
-          result.nextOffset !== null ||
-          item.id !== row.params.userId ||
-          item.userId !== row.params.userId ||
-          !item.friendship ||
-          !item.destinationState ||
-          (row.params.worldId === undefined) !==
-            (item.destinationState === "pending") ||
-          item.invitationEligibility !==
-            (item.friendship === "not_friend"
-              ? "not_friend"
-              : item.destinationState === "pending"
-                ? "destination_pending"
-                : item.destinationState === "closed"
-                  ? "destination_closed"
-                  : "eligible")
-        )
-          throw new Error("Invalid eligibility result.");
-      }
-      if (
-        result.items.length > row.params.n ||
-        !Number.isFinite(result.observedAt) ||
-        result.observedAt > now ||
-        now - result.observedAt > READ_FRESH_MS ||
-        JSON.stringify(result).length > 500_000 ||
-        (result.nextOffset !== null &&
-          (result.items.length === 0 ||
-            result.nextOffset !== row.params.offset + result.items.length))
-      )
-        throw new Error("Invalid provider page.");
+      validateReadPage(row, result, now);
       await ctx.db.patch(row._id, { state: "succeeded", result });
     } else {
-      const code =
-        args.errorCode && /^[a-z_]{1,64}$/.test(args.errorCode)
-          ? args.errorCode
-          : "provider_read_failed";
+      const code = args.errorCode && /^[a-z_]{1,64}$/.test(args.errorCode) ? args.errorCode : "provider_read_failed";
       await ctx.db.patch(row._id, { state: "failed", errorCode: code });
     }
     return { recorded: true };

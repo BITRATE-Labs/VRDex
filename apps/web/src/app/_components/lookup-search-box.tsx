@@ -13,6 +13,7 @@ import { ProfileSuggestion } from "./profile-suggestion";
 import { mergeLookupSuggestions } from "./lookup-suggestion-merge";
 import { Input, Textarea } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
+import { moveSearchSelection } from "./search-selection";
 
 type LookupSuggestionResponse = {
   privateResults: PrivateSeedLookupResult[];
@@ -28,14 +29,19 @@ type FetchedSuggestions = {
 const RECENT_SEARCH_LIMIT = 5;
 const RECENT_SEARCHES_STORAGE_KEY = "vrdex.lookup.recentSearches";
 
-function isPrivateSuggestion(
-  profile: ProfileLookupDisplayResult,
-): profile is PrivateSeedLookupResult {
+function isPrivateSuggestion(profile: ProfileLookupDisplayResult): profile is PrivateSeedLookupResult {
   return "publicationState" in profile;
 }
 
 function parseBulkLookupLines(value: string): string[] {
-  return [...new Set(value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].slice(0, 40);
+  return [
+    ...new Set(
+      value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 40);
 }
 
 function normalizeRecentSearch(value: string): string | null {
@@ -98,6 +104,44 @@ function writeRecentSearches(values: string[]) {
   }
 }
 
+function textWithInsertion(input: HTMLInputElement, insertion: string): { selection: number; text: string } {
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  const text = `${input.value.slice(0, start)}${insertion}${input.value.slice(end)}`;
+
+  return {
+    text,
+    selection: start + insertion.length,
+  };
+}
+
+function beginLineup(event: React.KeyboardEvent<HTMLInputElement>) {
+  return event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+}
+
+function lookupSuggestions({
+  bulkMode,
+  normalizedQuery,
+  deferredQuery,
+  normalizedInitialQuery,
+  initialResults,
+  fetchedSuggestions,
+}: {
+  bulkMode: boolean;
+  normalizedQuery: string;
+  deferredQuery: string;
+  normalizedInitialQuery: string;
+  initialResults: ProfileLookupDisplayResult[];
+  fetchedSuggestions: FetchedSuggestions | null;
+}) {
+  if (bulkMode || normalizedQuery.length < 1 || deferredQuery !== normalizedQuery) return [];
+  if (deferredQuery === normalizedInitialQuery) return initialResults;
+  const canReuseFetchedSuggestions =
+    fetchedSuggestions !== null &&
+    (deferredQuery.startsWith(fetchedSuggestions.query) || fetchedSuggestions.query.startsWith(deferredQuery));
+  return canReuseFetchedSuggestions ? fetchedSuggestions.results : [];
+}
+
 export function LookupSearchBox({
   actionPath = "/lookup",
   initialQuery,
@@ -128,9 +172,9 @@ export function LookupSearchBox({
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const listboxId = useId();
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => (
-    typeof window === "undefined" ? [] : readRecentSearches()
-  ));
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    typeof window === "undefined" ? [] : readRecentSearches(),
+  );
   const recentSaveTimeoutRef = useRef<number | null>(null);
   const bulkEditorRef = useRef<HTMLDivElement>(null);
   const pendingBulkSelectionRef = useRef<number | null>(null);
@@ -138,27 +182,25 @@ export function LookupSearchBox({
   const normalizedInitialQuery = initialQuery.trim();
   const parsedBulkLines = useMemo(() => parseBulkLookupLines(bulkText), [bulkText]);
   const parsedBulkKey = parsedBulkLines.join("\n");
-  const canReuseFetchedSuggestions = fetchedSuggestions !== null && (
-    deferredQuery.startsWith(fetchedSuggestions.query) || fetchedSuggestions.query.startsWith(deferredQuery)
-  );
-  const suggestions =
-    bulkMode || normalizedQuery.length < 1 || deferredQuery !== normalizedQuery
-      ? []
-      : deferredQuery === normalizedInitialQuery
-        ? initialResults
-        : fetchedSuggestions?.query === deferredQuery
-          ? fetchedSuggestions.results
-          : canReuseFetchedSuggestions
-            ? fetchedSuggestions.results
-            : [];
+  const suggestions = lookupSuggestions({
+    bulkMode,
+    normalizedQuery,
+    deferredQuery,
+    normalizedInitialQuery,
+    initialResults,
+    fetchedSuggestions,
+  });
   const recentOptions = bulkMode || normalizedQuery.length > 0 ? [] : recentSearches;
   const optionCount = recentOptions.length > 0 ? recentOptions.length : suggestions.length;
 
-  useEffect(() => () => {
-    if (recentSaveTimeoutRef.current !== null) {
-      window.clearTimeout(recentSaveTimeoutRef.current);
-    }
-  }, []);
+  useEffect(
+    () => () => {
+      if (recentSaveTimeoutRef.current !== null) {
+        window.clearTimeout(recentSaveTimeoutRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (bulkMode || deferredQuery.length < 1 || deferredQuery === normalizedInitialQuery) {
@@ -177,18 +219,19 @@ export function LookupSearchBox({
           } satisfies LookupSuggestionResponse;
         }
 
-        return await response.json() as LookupSuggestionResponse;
+        return (await response.json()) as LookupSuggestionResponse;
       })
       .then((data) => {
         const privateSuggestionsEnabled = showPrivateSuggestions || data.viewerAccess.source === "super_admin";
-        const privateResults = privateSuggestionsEnabled && data.viewerAccess.allowed
-          ? data.privateResults
-          : [];
+        const privateResults =
+          privateSuggestionsEnabled && data.viewerAccess.allowed ? data.privateResults : [];
 
-        startTransition(() => setFetchedSuggestions({
-          query: deferredQuery,
-          results: mergeLookupSuggestions(data.results, privateResults),
-        }));
+        startTransition(() =>
+          setFetchedSuggestions({
+            query: deferredQuery,
+            results: mergeLookupSuggestions(data.results, privateResults),
+          }),
+        );
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -296,7 +339,7 @@ export function LookupSearchBox({
       return;
     }
 
-    setBulkText((current) => current.trim() ? current : query.trim());
+    setBulkText((current) => (current.trim() ? current : query.trim()));
     setBulkMode(true);
     setIsOpen(false);
   }
@@ -308,21 +351,128 @@ export function LookupSearchBox({
     setIsOpen(false);
     setActiveIndex(-1);
   }
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (beginLineup(event)) {
+      event.preventDefault();
+      const nextBulkValue = textWithInsertion(event.currentTarget, "\n");
 
-  function textWithInsertion(
-    input: HTMLInputElement,
-    insertion: string,
-  ): { selection: number; text: string } {
-    const start = input.selectionStart ?? input.value.length;
-    const end = input.selectionEnd ?? start;
-    const text = `${input.value.slice(0, start)}${insertion}${input.value.slice(end)}`;
-
-    return {
-      text,
-      selection: start + insertion.length,
-    };
+      enterBulkMode(nextBulkValue.text, nextBulkValue.selection);
+      return;
+    }
+    if (event.key === "Escape") {
+      setIsOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+    if (moveSearchSelection(event, optionCount, setIsOpen, setActiveIndex)) return;
+    if (event.key === "Enter" && activeIndex >= 0) {
+      const value = recentOptions[activeIndex] ?? suggestions[activeIndex]?.displayName;
+      if (value) {
+        event.preventDefault();
+        submitQuery(value);
+      }
+    }
   }
-
+  function suggestionList() {
+    if (!isOpen || (!suggestions.length && !recentOptions.length)) return null;
+    const recentOnly = recentOptions.length > 0 && suggestions.length === 0;
+    return (
+      <div
+        className="lookup-suggestions"
+        id={listboxId}
+        role="listbox"
+        aria-label={recentOnly ? "Recent lookup searches" : "Lookup suggestions"}
+      >
+        {recentOnly ? <div className="lookup-suggestions-label">Recent searches</div> : null}
+        {recentOptions.map((recentSearch, index) => (
+          <button
+            className={cn(
+              "lookup-suggestion-option lookup-recent-option",
+              activeIndex === index ? "bg-surface-strong" : undefined,
+            )}
+            key={recentSearch}
+            type="button"
+            role="option"
+            aria-selected={activeIndex === index}
+            id={`${listboxId}-${index}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => submitQuery(recentSearch)}
+          >
+            <span className="lookup-recent-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16">
+                <path
+                  d="M4.1 5.2A5 5 0 1 1 3 8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M4.1 2.6v2.6h2.6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{recentSearch}</span>
+              <span className="block truncate text-xs text-muted">Recent search</span>
+            </span>
+          </button>
+        ))}
+        {suggestions.map((profile, index) => (
+          <button
+            className={cn("lookup-suggestion-option", activeIndex === index ? "bg-surface-strong" : undefined)}
+            key={isPrivateSuggestion(profile) ? `private:${profile.id}` : `public:${profile.slug}`}
+            // Private seed suggestions are people and communities that
+            // are deliberately absent from public discovery, rendered
+            // here as ordinary button text on public routes — so a route
+            // layout cannot cover them and `maskAllInputs` does not.
+            {...(isPrivateSuggestion(profile) ? { "data-ph-no-capture": true } : {})}
+            type="button"
+            role="option"
+            aria-selected={activeIndex === index}
+            id={`${listboxId}-${index}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => submitQuery(profile.displayName)}
+          >
+            {isPrivateSuggestion(profile) ? (
+              <>
+                <EntityImage
+                  alt=""
+                  className="lookup-suggestion-avatar"
+                  label={profile.displayName}
+                  sizes="38px"
+                />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{profile.displayName}</span>
+                </span>
+              </>
+            ) : (
+              <ProfileSuggestion
+                option={{
+                  kind: "person",
+                  slug: profile.slug,
+                  title: profile.displayName,
+                  href: profile.profilePath,
+                  imageUrl: profile.avatarImageUrl ?? undefined,
+                  imageKind: profile.avatarImageKind ?? "profile",
+                  appearance: profile.avatarAppearance,
+                  trustLabel: profile.trustLabel,
+                  context:
+                    [...new Set([...profile.roleTags, ...profile.tags])].slice(0, 3).join(" / ") || undefined,
+                }}
+              />
+            )}
+          </button>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="grid gap-2">
       <form
@@ -345,12 +495,14 @@ export function LookupSearchBox({
             <Textarea
               aria-label="Lineup text"
               className="lookup-input min-h-20 resize-y font-mono text-sm"
-              placeholder={'Paste one performer per line, e.g.\nBASICBIT\nDJ Aurora'}
+              placeholder={"Paste one performer per line, e.g.\nBASICBIT\nDJ Aurora"}
               value={bulkText}
               onChange={(event) => setBulkText(event.currentTarget.value)}
             />
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
-              <span>{parsedBulkLines.length} lookup {parsedBulkLines.length === 1 ? "line" : "lines"}</span>
+              <span>
+                {parsedBulkLines.length} lookup {parsedBulkLines.length === 1 ? "line" : "lines"}
+              </span>
               <span>Live lookup from pasted lines.</span>
             </div>
           </div>
@@ -393,40 +545,7 @@ export function LookupSearchBox({
 
                 enterBulkMode(nextBulkValue.text, nextBulkValue.selection);
               }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-                  event.preventDefault();
-                  const nextBulkValue = textWithInsertion(event.currentTarget, "\n");
-
-                  enterBulkMode(nextBulkValue.text, nextBulkValue.selection);
-                  return;
-                }
-                if (event.key === "Escape") {
-                  setIsOpen(false);
-                  setActiveIndex(-1);
-                  return;
-                }
-                if (event.key === "ArrowDown" && optionCount > 0) {
-                  event.preventDefault();
-                  setIsOpen(true);
-                  setActiveIndex((current) => (current + 1) % optionCount);
-                  return;
-                }
-                if (event.key === "ArrowUp" && optionCount > 0) {
-                  event.preventDefault();
-                  setIsOpen(true);
-                  setActiveIndex((current) => current <= 0 ? optionCount - 1 : current - 1);
-                  return;
-                }
-                if (event.key === "Enter" && activeIndex >= 0) {
-                  const value = recentOptions[activeIndex]
-                    ?? suggestions[activeIndex]?.displayName;
-                  if (value) {
-                    event.preventDefault();
-                    submitQuery(value);
-                  }
-                }
-              }}
+              onKeyDown={onKeyDown}
               onBlur={() => {
                 scheduleRecentSearchSave(query);
                 window.setTimeout(() => setIsOpen(false), 120);
@@ -441,98 +560,23 @@ export function LookupSearchBox({
                 onClick={clearSingleLookup}
               >
                 <svg aria-hidden="true" viewBox="0 0 16 16">
-                  <path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+                  <path
+                    d="m4.5 4.5 7 7m0-7-7 7"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="1.7"
+                  />
                 </svg>
               </button>
             ) : null}
-            {isOpen && (suggestions.length > 0 || recentOptions.length > 0) ? (
-              <div className="lookup-suggestions" id={listboxId} role="listbox" aria-label={recentOptions.length > 0 && suggestions.length === 0 ? "Recent lookup searches" : "Lookup suggestions"}>
-                {recentOptions.length > 0 && suggestions.length === 0 ? <div className="lookup-suggestions-label">Recent searches</div> : null}
-                {recentOptions.map((recentSearch, index) => (
-                  <button
-                    className={cn(
-                      "lookup-suggestion-option lookup-recent-option",
-                      activeIndex === index ? "bg-surface-strong" : undefined,
-                    )}
-                    key={recentSearch}
-                    type="button"
-                    role="option"
-                    aria-selected={activeIndex === index}
-                    id={`${listboxId}-${index}`}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => submitQuery(recentSearch)}
-                  >
-                    <span className="lookup-recent-icon" aria-hidden="true">
-                      <svg viewBox="0 0 16 16">
-                        <path d="M4.1 5.2A5 5 0 1 1 3 8" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
-                        <path d="M4.1 2.6v2.6h2.6" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
-                      </svg>
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium">{recentSearch}</span>
-                      <span className="block truncate text-xs text-muted">Recent search</span>
-                    </span>
-                  </button>
-                ))}
-                {suggestions.map((profile, index) => (
-                  <button
-                    className={cn(
-                      "lookup-suggestion-option",
-                      activeIndex === index ? "bg-surface-strong" : undefined,
-                    )}
-                    key={isPrivateSuggestion(profile) ? `private:${profile.id}` : `public:${profile.slug}`}
-                    // Private seed suggestions are people and communities that
-                    // are deliberately absent from public discovery, rendered
-                    // here as ordinary button text on public routes — so a route
-                    // layout cannot cover them and `maskAllInputs` does not.
-                    {...(isPrivateSuggestion(profile) ? { "data-ph-no-capture": true } : {})}
-                    type="button"
-                    role="option"
-                    aria-selected={activeIndex === index}
-                    id={`${listboxId}-${index}`}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => submitQuery(profile.displayName)}
-                  >
-                    {isPrivateSuggestion(profile) ? (
-                      <>
-                        <EntityImage
-                          alt=""
-                          className="lookup-suggestion-avatar"
-                          label={profile.displayName}
-                          sizes="38px"
-                        />
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">{profile.displayName}</span>
-                        </span>
-                      </>
-                    ) : (
-                      <ProfileSuggestion option={{
-                        kind: "person",
-                        slug: profile.slug,
-                        title: profile.displayName,
-                        href: profile.profilePath,
-                        imageUrl: profile.avatarImageUrl ?? undefined,
-                        imageKind: profile.avatarImageKind ?? "profile",
-                        appearance: profile.avatarAppearance,
-                        trustLabel: profile.trustLabel,
-                        context: [...new Set([...profile.roleTags, ...profile.tags])].slice(0, 3).join(" / ") || undefined,
-                      }} />
-                    )}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            {suggestionList()}
           </div>
         )}
         <button className="lookup-submit-button" disabled={isSearching} type="submit">
           {bulkMode ? "Lookup lineup" : "Lookup"}
         </button>
-        <button
-          className="lookup-mode-toggle"
-          type="button"
-          aria-pressed={bulkMode}
-          onClick={toggleBulkMode}
-        >
+        <button className="lookup-mode-toggle" type="button" aria-pressed={bulkMode} onClick={toggleBulkMode}>
           {bulkMode ? "Single" : "Bulk"}
         </button>
       </form>

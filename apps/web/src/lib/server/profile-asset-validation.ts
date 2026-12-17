@@ -51,24 +51,18 @@ export type PreparedProfileAsset = {
   display: SafeProfileAsset;
 };
 
-export function detectedRasterMimeType(body: Uint8Array): SafeProfileAsset["mimeType"] | null {
-  if (
-    body.length >= 8 &&
-    body[0] === 0x89 &&
-    body[1] === 0x50 &&
-    body[2] === 0x4e &&
-    body[3] === 0x47 &&
-    body[4] === 0x0d &&
-    body[5] === 0x0a &&
-    body[6] === 0x1a &&
-    body[7] === 0x0a
-  ) {
-    return "image/png";
-  }
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const jpegSignature = [0xff, 0xd8, 0xff];
 
-  if (body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) {
-    return "image/jpeg";
-  }
+function startsWithBytes(body: Uint8Array, signature: readonly number[]) {
+  return (
+    body.length >= signature.length && signature.every((value, index) => body[index] === value)
+  );
+}
+
+export function detectedRasterMimeType(body: Uint8Array): SafeProfileAsset["mimeType"] | null {
+  if (startsWithBytes(body, pngSignature)) return "image/png";
+  if (startsWithBytes(body, jpegSignature)) return "image/jpeg";
 
   if (
     body.length >= 12 &&
@@ -115,7 +109,7 @@ function hasSvgRoot(body: Uint8Array): boolean {
   }
 }
 
-function svgDimensions(source: string): { width: number; height: number } {
+function svgOpeningTag(source: string) {
   const rootOffset = svgRootOffset(source);
   if (rootOffset === null) {
     throw new Error("SVG uploads must contain an SVG root element.");
@@ -136,36 +130,48 @@ function svgDimensions(source: string): { width: number; height: number } {
   if (tagEnd === -1 || quote) {
     throw new Error("SVG uploads must contain an SVG root element.");
   }
-  const svgTag = source.slice(rootOffset, tagEnd + 1);
+  return source.slice(rootOffset, tagEnd + 1);
+}
 
-  const invalidDimensions = () => {
-    throw new Error("SVG uploads must include positive width and height or a valid viewBox.");
-  };
+function invalidDimensions(): never {
+  throw new Error("SVG uploads must include positive width and height or a valid viewBox.");
+}
+
+function svgAttribute(svgTag: string, offset: number) {
+  const nameStart = offset;
+  if (!/[a-z_:]/iu.test(svgTag[offset]!)) invalidDimensions();
+  offset += 1;
+  while (/[a-z0-9_.:-]/iu.test(svgTag[offset] ?? "")) offset += 1;
+  const name = svgTag.slice(nameStart, offset).toLowerCase();
+  while (/\s/u.test(svgTag[offset]!)) offset += 1;
+  if (svgTag[offset] !== "=") invalidDimensions();
+  offset += 1;
+  while (/\s/u.test(svgTag[offset]!)) offset += 1;
+
+  const quote = svgTag[offset];
+  if (quote !== '"' && quote !== "'") invalidDimensions();
+  const valueStart = ++offset;
+  const valueEnd = svgTag.indexOf(quote, valueStart);
+  if (valueEnd === -1) invalidDimensions();
+  return { name, value: svgTag.slice(valueStart, valueEnd), nextOffset: valueEnd + 1 };
+}
+
+function svgAttributes(svgTag: string) {
   const attributes = new Map<string, string>();
   let offset = 4;
   while (offset < svgTag.length - 1) {
     while (/\s/u.test(svgTag[offset]!)) offset += 1;
     if (svgTag[offset] === "/" || svgTag[offset] === ">") break;
-
-    const nameStart = offset;
-    if (!/[a-z_:]/iu.test(svgTag[offset]!)) invalidDimensions();
-    offset += 1;
-    while (/[a-z0-9_.:-]/iu.test(svgTag[offset] ?? "")) offset += 1;
-    const name = svgTag.slice(nameStart, offset).toLowerCase();
-    while (/\s/u.test(svgTag[offset]!)) offset += 1;
-    if (svgTag[offset] !== "=") invalidDimensions();
-    offset += 1;
-    while (/\s/u.test(svgTag[offset]!)) offset += 1;
-
-    const quote = svgTag[offset];
-    if (quote !== '"' && quote !== "'") invalidDimensions();
-    const valueStart = ++offset;
-    const valueEnd = svgTag.indexOf(quote, valueStart);
-    if (valueEnd === -1 || attributes.has(name)) invalidDimensions();
-    attributes.set(name, svgTag.slice(valueStart, valueEnd));
-    offset = valueEnd + 1;
+    const { name, value, nextOffset } = svgAttribute(svgTag, offset);
+    if (attributes.has(name)) invalidDimensions();
+    attributes.set(name, value);
+    offset = nextOffset;
   }
+  return attributes;
+}
 
+function svgDimensions(source: string): { width: number; height: number } {
+  const attributes = svgAttributes(svgOpeningTag(source));
   const attributeValue = (name: string) => attributes.get(name.toLowerCase())?.trim();
   const numberAttribute = (name: string) => {
     const value = attributeValue(name);

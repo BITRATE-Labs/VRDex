@@ -7,7 +7,14 @@ import { useState } from "react";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 
-export function AdminModeControl({ placement }: { placement: "account" | "header" | "gate" }) {
+type Placement = "account" | "header" | "gate";
+
+function showAdminControl(placement: Placement, active: boolean, available: boolean) {
+  if (placement === "header") return active;
+  if (placement === "gate") return !active && available;
+  return true;
+}
+export function AdminModeControl({ placement }: { placement: Placement }) {
   const { isAuthenticated } = useConvexAuth();
   const status = useQuery(api.adminMode.status, isAuthenticated ? {} : "skip");
   const setEnabled = useMutation(api.adminMode.setEnabled);
@@ -17,8 +24,7 @@ export function AdminModeControl({ placement }: { placement: "account" | "header
 
   if (!status) return null;
   const active = status.expiresAt !== null;
-  if (placement === "header" && !active) return null;
-  if (placement === "gate" && (active || !status.available)) return null;
+  if (!showAdminControl(placement, active, status.available)) return null;
 
   async function toggle() {
     setPending(true);
@@ -54,7 +60,9 @@ export function AdminModeControl({ placement }: { placement: "account" | "header
   if (placement === "gate") {
     return (
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" disabled={pending} onClick={() => void toggle()}>Turn on Admin mode</Button>
+        <Button type="button" disabled={pending} onClick={() => void toggle()}>
+          Turn on Admin mode
+        </Button>
         {failed ? <p role="alert">Could not turn on Admin mode.</p> : null}
       </div>
     );
@@ -66,7 +74,9 @@ export function AdminModeControl({ placement }: { placement: "account" | "header
         <Button disabled={pending} onClick={() => void toggle()} type="button" variant="secondary">
           {active ? "Turn off Admin mode" : "Turn on Admin mode"}
         </Button>
-      ) : <p className="text-sm text-muted">Admin mode unavailable for this session.</p>}
+      ) : (
+        <p className="text-sm text-muted">Admin mode unavailable for this session.</p>
+      )}
       {failed ? <p role="alert">Could not change Admin mode.</p> : null}
     </section>
   );

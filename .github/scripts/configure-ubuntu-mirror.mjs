@@ -8,6 +8,31 @@ async function readOptional(file) {
   try { return await readFile(file,"utf8"); }
   catch(error) { if(error.code==="ENOENT") return null; throw error; }
 }
+function keepMirror(line, browser, fallback) {
+  try {
+    const url=new URL(line.trim().split(/\s+/)[0]);
+    const regionalUbuntu=["http:","https:"].includes(url.protocol)&&/^[a-z0-9-]+\.ec2\.archive\.ubuntu\.com$/.test(url.hostname)&&["/ubuntu","/ubuntu/"].includes(url.pathname);
+    const base = url.href.replace(/\/$/,"");
+    const ubuntuMirror = (browser || fallback) && /^https?:\/\/security\.ubuntu\.com\/ubuntu$/.test(base);
+    return !replacedMirrors.has(base) && !regionalUbuntu && !ubuntuMirror;
+  } catch { return true; }
+}
+
+function rewriteSource(file, source, mirror) {
+  let updated=source.replace(/https?:\/\/(?:(?:azure\.archive|archive|security)\.ubuntu\.com|[a-z0-9-]+\.ec2\.archive\.ubuntu\.com|mirrors\.(?:edge\.kernel\.org|mit\.edu))\/ubuntu\/?(?=\s|$)/g,mirror);
+  // FFmpeg and Playwright dependencies use Ubuntu packages; the runner's Microsoft feed can return 403.
+  if(file.endsWith(".list")) {
+    updated=updated.replace(/^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]+\][ \t]+)?https:\/\/packages\.microsoft\.com\/ubuntu\/26\.04\/prod\/?[ \t]+resolute(?=[ \t]|$)[^\r\n]*)/gm,"# $1");
+  } else {
+    updated=updated.split(/(\r?\n[ \t]*\r?\n)/).map(stanza=>{
+      if(!/^URIs:[ \t]+https:\/\/packages\.microsoft\.com\/ubuntu\/26\.04\/prod\/?[ \t]*\r?$/im.test(stanza)) return stanza;
+      if(!/^Suites:[ \t]+resolute[ \t]*\r?$/im.test(stanza)) return stanza;
+      return /^Enabled:/im.test(stanza) ? stanza.replace(/^Enabled:[^\r\n]*/im,"Enabled: no") : `Enabled: no\n${stanza}`;
+    }).join("");
+  }
+  return updated;
+}
+
 export async function configureUbuntuMirror(root, { browser = false, fallback = false } = {}) {
   // Keep the browser jobs on Ubuntu first and standalone FFmpeg on MIT first.
   const preferred = browser ? ubuntu : mit;
@@ -19,15 +44,7 @@ export async function configureUbuntuMirror(root, { browser = false, fallback = 
   const mirrorFile=path.join(root,"apt-mirrors.txt");
   const current=await readOptional(mirrorFile);
   if(current!==null) {
-    const remaining=current.split(/\r?\n/).filter(line=>{
-      try {
-        const url=new URL(line.trim().split(/\s+/)[0]);
-        const regionalUbuntu=["http:","https:"].includes(url.protocol)&&/^[a-z0-9-]+\.ec2\.archive\.ubuntu\.com$/.test(url.hostname)&&["/ubuntu","/ubuntu/"].includes(url.pathname);
-        const base = url.href.replace(/\/$/,"");
-        const ubuntuMirror = (browser || fallback) && /^https?:\/\/security\.ubuntu\.com\/ubuntu$/.test(base);
-        return !replacedMirrors.has(base) && !regionalUbuntu && !ubuntuMirror;
-      } catch { return true; }
-    }).join("\n");
+    const remaining=current.split(/\r?\n/).filter(line => keepMirror(line, browser, fallback)).join("\n");
     const secondary=browser && !fallback ? `${mit}\tpriority:2\n` : "";
     await writeFile(mirrorFile,`${mirror}\tpriority:1\n${secondary}${remaining}`);
   }
@@ -38,17 +55,7 @@ export async function configureUbuntuMirror(root, { browser = false, fallback = 
   for(const file of files) {
     const source=await readOptional(file);
     if(source===null) continue;
-    let updated=source.replace(/https?:\/\/(?:(?:azure\.archive|archive|security)\.ubuntu\.com|[a-z0-9-]+\.ec2\.archive\.ubuntu\.com|mirrors\.(?:edge\.kernel\.org|mit\.edu))\/ubuntu\/?(?=\s|$)/g,mirror);
-    // FFmpeg and Playwright dependencies use Ubuntu packages; the runner's Microsoft feed can return 403.
-    if(file.endsWith(".list")) {
-      updated=updated.replace(/^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]+\][ \t]+)?https:\/\/packages\.microsoft\.com\/ubuntu\/26\.04\/prod\/?[ \t]+resolute(?=[ \t]|$)[^\r\n]*)/gm,"# $1");
-    } else {
-      updated=updated.split(/(\r?\n[ \t]*\r?\n)/).map(stanza=>{
-        if(!/^URIs:[ \t]+https:\/\/packages\.microsoft\.com\/ubuntu\/26\.04\/prod\/?[ \t]*\r?$/im.test(stanza)) return stanza;
-        if(!/^Suites:[ \t]+resolute[ \t]*\r?$/im.test(stanza)) return stanza;
-        return /^Enabled:/im.test(stanza) ? stanza.replace(/^Enabled:[^\r\n]*/im,"Enabled: no") : `Enabled: no\n${stanza}`;
-      }).join("");
-    }
+    const updated = rewriteSource(file, source, mirror);
     if(updated!==source) await writeFile(file,updated);
   }
 }

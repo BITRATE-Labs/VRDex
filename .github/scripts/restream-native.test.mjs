@@ -194,6 +194,42 @@ test('cancellation during cleanup cannot turn successful work into a green gate'
   assert.equal(result.passed, false);
 });
 
+test('native gate finalizes the binding in the same turn as cleanup confirmation', async () => {
+  for (const queued of [false, true]) {
+    const controller = new AbortController();
+    const events = [];
+    const cancel = () => {
+      events.push('abort');
+      controller.abort();
+    };
+    const bindingProducer = {
+      prepare({ originalArguments }) { events.push('prepare'); return originalArguments; },
+      created() { events.push('created'); },
+      attached() { events.push('attached'); },
+      inspected() { events.push('inspected'); },
+      readback() { events.push('readback'); },
+      cleaned() {
+        events.push('cleaned');
+        if (queued) queueMicrotask(cancel);
+        else cancel();
+      },
+      finish(report) {
+        events.push('finish');
+        return { passed: report.passed };
+      },
+    };
+    const { execute } = dockerFixture();
+    const result = await runGate({ execute, names, bindingProducer, signal: controller.signal });
+    assert.deepEqual(events, [
+      'prepare', 'created', 'attached', 'inspected', 'readback', 'cleaned',
+      ...(queued ? ['finish', 'abort'] : ['abort', 'finish']),
+    ]);
+    assert.equal(result.cleanup, true);
+    assert.equal(result.passed, queued);
+    assert.equal(result.binding.passed, queued);
+  }
+});
+
 test('an empty listing after an uncertain create cannot attest cleanup closure', async () => {
   const fake = dockerFixture((args, result) => {
     if (args[0] === 'create') return { ...result, code: null, failure: 'deadline' };

@@ -96,6 +96,12 @@ purpose.
 `pnpm verify` runs most of what CI runs on a pull request. Beyond Node it
 needs Python 3, for the `test:temporal-inference` lane it ends with.
 
+The [quality ratchet](../../.github/workflows/code-quality.yml) runs separately
+from `pnpm verify`. It compares JavaScript and TypeScript with the PR merge
+base, including tests. Use [the pinned CLI and refactor guide](../../AGENTS.md#code-quality-ratchet)
+to reproduce a finding locally. When you split a suite, check that its cases
+still run in every job that selected the original file.
+
 The restream `proof:restream:*` and `check:restream:*` scripts need FFmpeg,
 because they run `ffprobe` over the recorded playlist. They are not part of
 `verify`. Only the path-gated `Restream Local Checks` CI lane runs them, and

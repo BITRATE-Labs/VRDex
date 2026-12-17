@@ -4,6 +4,7 @@ import { reservationBytes } from "../../convex/_contributionCapacity";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 import {
+  completedImageUpload,
   modules as reviewModules,
   schema,
   seed,
@@ -220,17 +221,7 @@ async function fixture(
   };
   const completeInput = {
     ...claimInput,
-    mimeType: "image/webp",
-    byteSize: 100,
-    contentSha256: "b".repeat(64),
-    width: 10,
-    height: 10,
-    sourceMimeType: "image/png",
-    sourceByteSize: 512,
-    sourceContentSha256: "a".repeat(64),
-    downloadMimeType: "image/png",
-    downloadByteSize: 200,
-    downloadContentSha256: "b".repeat(64),
+    ...completedImageUpload(),
   };
   return { t, s, tokenId, authority, input, begun, claimInput, completeInput };
 }

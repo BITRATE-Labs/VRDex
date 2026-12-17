@@ -198,12 +198,12 @@ function check(name: string, status: ReadinessCheck["status"], details: string, 
 }
 
 function assertSanitizedEvidence(value: string | undefined, label: string) {
-  assert.equal(typeof value, "string", `${label} must be present before recording pass or fail evidence.`);
+  assert.ok(typeof value === "string", `${label} must be present before recording pass or fail evidence.`);
   assert.doesNotMatch(value, sensitiveEvidencePattern, `${label} appears to contain a token, secret, or authorization header.`);
 }
 
 function assertHostedDataBackedEvidence(value: string | undefined, label: string) {
-  assert.equal(typeof value, "string", `${label} must be present before recording pass evidence.`);
+  assert.ok(typeof value === "string", `${label} must be present before recording pass evidence.`);
 
   for (const term of hostedDataBackedEvidenceTerms) {
     assert.match(
@@ -318,17 +318,12 @@ async function checkInfrastructure() {
     : check("Hosted rate-limit IaC", "pending", `missing files: ${missingFiles.join(", ")}`);
 }
 
-async function checkMcpMatrix() {
-  const matrix = JSON.parse(await readFile(matrixPath(), "utf8")) as SmokeMatrix;
-
-  assert.equal(matrix.schemaVersion, 1, "MCP client smoke matrix schemaVersion must be 1.");
-  assert.equal(Array.isArray(matrix.clients), true, "MCP client smoke matrix clients must be an array.");
-
+function checkRepresentativeClients(clients: ClientEntry[]) {
   const blockers: string[] = [];
   let hasFailedRequiredRow = false;
   const launchClientsBySurface = new Map<SmokeCheck["surface"], Set<string>>();
 
-  for (const client of matrix.clients) {
+  for (const client of clients) {
     for (const smoke of client.checks) {
       if (smoke.manualStatus === "pass" || smoke.manualStatus === "fail") {
         assertSanitizedEvidence(smoke.manualEvidence, `${client.name}/${smoke.id} manualEvidence`);
@@ -347,6 +342,17 @@ async function checkMcpMatrix() {
     }
   }
 
+  return { blockers, hasFailedRequiredRow, launchClientsBySurface };
+}
+
+async function checkMcpMatrix() {
+  const matrix = JSON.parse(await readFile(matrixPath(), "utf8")) as SmokeMatrix;
+
+  assert.equal(matrix.schemaVersion, 1, "MCP client smoke matrix schemaVersion must be 1.");
+  assert.equal(Array.isArray(matrix.clients), true, "MCP client smoke matrix clients must be an array.");
+
+  const { blockers, hasFailedRequiredRow, launchClientsBySurface } = checkRepresentativeClients(matrix.clients);
+
   for (const [surface, minimumClients] of minimumLaunchClientsBySurface) {
     const selectedClients = launchClientsBySurface.get(surface)?.size ?? 0;
 
@@ -360,37 +366,30 @@ async function checkMcpMatrix() {
     : check("Representative MCP client matrix", hasFailedRequiredRow ? "fail" : "pending", blockers.join("; "));
 }
 
-async function checkHostedReadinessMode() {
-  const matrix = JSON.parse(await readFile(matrixPath(), "utf8")) as SmokeMatrix;
-  const target = matrix.targetEnvironment ?? "not recorded";
-  const expectedTarget = process.env.VRDEX_API_MCP_EXPECT_TARGET?.trim();
-  const expectedRevision = process.env.VRDEX_API_MCP_EXPECT_REVISION?.trim();
-  const matchesExpectedTarget = !expectedTarget || target.includes(expectedTarget);
-  const matchesExpectedRevision = !expectedRevision || target.includes(expectedRevision);
-  const hasPendingMode = /\bpending\b/i.test(matrix.readinessMode);
-  const hasPendingTarget = pendingHostedEvidencePattern.test(target);
-  const hasAcceptableTarget = hostedEvidenceTargetPattern.test(target) && !hasPendingTarget;
-  const hostedReadinessChecks = matrix.hostedReadiness?.checks ?? [];
+function checkHostedEvidence(hostedCheck: HostedReadinessCheck) {
+  if (hostedCheck.status === "pass" || hostedCheck.status === "fail") {
+    assertSanitizedEvidence(
+      hostedCheck.evidence,
+      `hostedReadiness/${hostedCheck.id} evidence`,
+    );
+  }
+
+  if (hostedCheck.id === "hosted-data-backed-anonymous-read" && hostedCheck.status === "pass") {
+    assertHostedDataBackedEvidence(
+      hostedCheck.evidence,
+      `hostedReadiness/${hostedCheck.id} evidence`,
+    );
+  }
+}
+
+function requiredHostedChecks(hostedReadinessChecks: HostedReadinessCheck[]) {
   const hostedReadinessBlockers: string[] = [];
   let hasFailedRequiredHostedCheck = false;
   const seenHostedReadinessChecks = new Set<string>();
 
   for (const hostedCheck of hostedReadinessChecks) {
     seenHostedReadinessChecks.add(hostedCheck.id);
-
-    if (hostedCheck.status === "pass" || hostedCheck.status === "fail") {
-      assertSanitizedEvidence(
-        hostedCheck.evidence,
-        `hostedReadiness/${hostedCheck.id} evidence`,
-      );
-    }
-
-    if (hostedCheck.id === "hosted-data-backed-anonymous-read" && hostedCheck.status === "pass") {
-      assertHostedDataBackedEvidence(
-        hostedCheck.evidence,
-        `hostedReadiness/${hostedCheck.id} evidence`,
-      );
-    }
+    checkHostedEvidence(hostedCheck);
 
     if (hostedCheck.requiredForExternalReadiness && hostedCheck.status !== "pass") {
       hostedReadinessBlockers.push(
@@ -406,15 +405,36 @@ async function checkHostedReadinessMode() {
     }
   }
 
+  return { hostedReadinessBlockers, hasFailedRequiredHostedCheck };
+}
+
+function targetMismatches(target: string) {
+  const messages: string[] = [];
+  const expectedTarget = process.env.VRDEX_API_MCP_EXPECT_TARGET?.trim();
+  const expectedRevision = process.env.VRDEX_API_MCP_EXPECT_REVISION?.trim();
+  const matchesExpectedTarget = !expectedTarget || target.includes(expectedTarget);
+  const matchesExpectedRevision = !expectedRevision || target.includes(expectedRevision);
   if (!matchesExpectedTarget) {
-    hostedReadinessBlockers.push(`targetEnvironment does not name selected target ${expectedTarget}`);
+    messages.push(`targetEnvironment does not name selected target ${expectedTarget}`);
   }
 
   if (!matchesExpectedRevision) {
-    hostedReadinessBlockers.push(`targetEnvironment does not name selected revision ${expectedRevision}`);
+    messages.push(`targetEnvironment does not name selected revision ${expectedRevision}`);
   }
+  return messages;
+}
 
-  return hasPendingMode || hasPendingTarget || !hasAcceptableTarget || !matchesExpectedTarget || !matchesExpectedRevision || hostedReadinessBlockers.length > 0
+function checkHostedReadiness(matrix: SmokeMatrix) {
+  const target = matrix.targetEnvironment ?? "not recorded";
+  const hasPendingMode = /\bpending\b/i.test(matrix.readinessMode);
+  const hasPendingTarget = pendingHostedEvidencePattern.test(target);
+  const hasAcceptableTarget = hostedEvidenceTargetPattern.test(target) && !hasPendingTarget;
+  const hostedReadinessChecks = matrix.hostedReadiness?.checks ?? [];
+  const { hostedReadinessBlockers, hasFailedRequiredHostedCheck } = requiredHostedChecks(hostedReadinessChecks);
+
+  hostedReadinessBlockers.push(...targetMismatches(target));
+
+  return hasPendingMode || !hasAcceptableTarget || hostedReadinessBlockers.length > 0
     ? check(
         "Production-like hosted MCP evidence",
         hasFailedRequiredHostedCheck ? "fail" : "pending",
@@ -430,6 +450,11 @@ async function checkHostedReadinessMode() {
         ].join("; "),
       )
     : check("Production-like hosted MCP evidence", "pass", `readinessMode=${matrix.readinessMode}`);
+}
+
+async function checkHostedReadinessMode() {
+  const matrix = JSON.parse(await readFile(matrixPath(), "utf8")) as SmokeMatrix;
+  return checkHostedReadiness(matrix);
 }
 
 function printSummary(checks: ReadinessCheck[]) {

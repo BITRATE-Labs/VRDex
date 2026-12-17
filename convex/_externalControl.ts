@@ -1,4 +1,4 @@
-import { scheduleGroupReconciliation } from "./groupObservations";
+import { scheduleGroupReconciliation } from "./groupObservations.scheduling";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter, MutationCtx } from "./_generated/server";
 import { claimError } from "./_claimErrors";
@@ -24,10 +24,7 @@ export function externalControlLevelRank(level: ExternalControlLevel): number {
   return CONTROL_LEVEL_RANK[level];
 }
 
-export function meetsControlLevel(
-  actual: ExternalControlLevel,
-  required: ExternalControlLevel,
-): boolean {
+export function meetsControlLevel(actual: ExternalControlLevel, required: ExternalControlLevel): boolean {
   return externalControlLevelRank(actual) >= externalControlLevelRank(required);
 }
 
@@ -80,8 +77,7 @@ export async function getActiveControlProof(
         return leftLive ? -1 : 1;
       }
 
-      const rank =
-        externalControlLevelRank(right.controlLevel) - externalControlLevelRank(left.controlLevel);
+      const rank = externalControlLevelRank(right.controlLevel) - externalControlLevelRank(left.controlLevel);
 
       return rank !== 0 ? rank : right.verifiedAt - left.verifiedAt;
     })[0] ?? null
@@ -122,16 +118,8 @@ type RecordControlProofOptions = {
  * A row that predates `evidenceSubjectId` is adopted by the first identity to
  * re-verify it, for the same reason.
  */
-async function findProofToRefresh(
-  db: DatabaseReader,
-  options: RecordControlProofOptions,
-) {
-  const candidates = await listProofsForAsset(
-    db,
-    options.userId,
-    options.assetType,
-    options.assetExternalId,
-  );
+async function findProofToRefresh(db: DatabaseReader, options: RecordControlProofOptions) {
+  const candidates = await listProofsForAsset(db, options.userId, options.assetType, options.assetExternalId);
   const preferActive = <T extends { state: string; updatedAt: number }>(rows: T[]) =>
     rows.sort((left, right) => {
       if ((left.state === "active") !== (right.state === "active")) {
@@ -142,9 +130,7 @@ async function findProofToRefresh(
     })[0] ?? null;
 
   return (
-    preferActive(
-      candidates.filter((proof) => proof.evidenceSubjectId === options.evidenceSubjectId),
-    ) ??
+    preferActive(candidates.filter((proof) => proof.evidenceSubjectId === options.evidenceSubjectId)) ??
     preferActive(candidates.filter((proof) => proof.evidenceSubjectId === undefined))
   );
 }
@@ -153,8 +139,7 @@ export async function recordExternalControlProof(
   db: DatabaseWriter,
   options: RecordControlProofOptions,
 ): Promise<Id<"externalControlProofs">> {
-  const revalidateAfter =
-    options.now + (options.revalidateAfterMs ?? CONTROL_PROOF_REVALIDATE_MS);
+  const revalidateAfter = options.now + (options.revalidateAfterMs ?? CONTROL_PROOF_REVALIDATE_MS);
   const existing = await findProofToRefresh(db, options);
 
   if (existing !== null) {
@@ -166,15 +151,9 @@ export async function recordExternalControlProof(
       revokedReason: undefined,
       controlLevel: options.controlLevel,
       evidenceSource: options.evidenceSource,
-      ...(options.assetDisplayName !== undefined
-        ? { assetDisplayName: options.assetDisplayName }
-        : {}),
-      ...(options.evidenceSummary !== undefined
-        ? { evidenceSummary: options.evidenceSummary }
-        : {}),
-      ...(options.evidenceSubjectId !== undefined
-        ? { evidenceSubjectId: options.evidenceSubjectId }
-        : {}),
+      ...(options.assetDisplayName !== undefined ? { assetDisplayName: options.assetDisplayName } : {}),
+      ...(options.evidenceSummary !== undefined ? { evidenceSummary: options.evidenceSummary } : {}),
+      ...(options.evidenceSubjectId !== undefined ? { evidenceSubjectId: options.evidenceSubjectId } : {}),
       verifiedAt: options.now,
       lastRevalidatedAt: options.now,
       revalidateAfter,
@@ -188,18 +167,12 @@ export async function recordExternalControlProof(
     userId: options.userId,
     assetType: options.assetType,
     assetExternalId: options.assetExternalId,
-    ...(options.assetDisplayName !== undefined
-      ? { assetDisplayName: options.assetDisplayName }
-      : {}),
+    ...(options.assetDisplayName !== undefined ? { assetDisplayName: options.assetDisplayName } : {}),
     controlLevel: options.controlLevel,
     state: "active",
     evidenceSource: options.evidenceSource,
-    ...(options.evidenceSummary !== undefined
-      ? { evidenceSummary: options.evidenceSummary }
-      : {}),
-    ...(options.evidenceSubjectId !== undefined
-      ? { evidenceSubjectId: options.evidenceSubjectId }
-      : {}),
+    ...(options.evidenceSummary !== undefined ? { evidenceSummary: options.evidenceSummary } : {}),
+    ...(options.evidenceSubjectId !== undefined ? { evidenceSubjectId: options.evidenceSubjectId } : {}),
     verifiedAt: options.now,
     lastRevalidatedAt: options.now,
     revalidateAfter,
@@ -265,10 +238,7 @@ async function findLink(
   const links = await db
     .query("profileExternalLinks")
     .withIndex("by_profileId_assetType_assetExternalId", (q) =>
-      q
-        .eq("profileId", profileId)
-        .eq("assetType", assetType)
-        .eq("assetExternalId", assetExternalId),
+      q.eq("profileId", profileId).eq("assetType", assetType).eq("assetExternalId", assetExternalId),
     )
     .collect();
 
@@ -294,10 +264,7 @@ async function findRemovedLink(
   const links = await db
     .query("profileExternalLinks")
     .withIndex("by_profileId_assetType_assetExternalId", (q) =>
-      q
-        .eq("profileId", profileId)
-        .eq("assetType", assetType)
-        .eq("assetExternalId", assetExternalId),
+      q.eq("profileId", profileId).eq("assetType", assetType).eq("assetExternalId", assetExternalId),
     )
     .collect();
 
@@ -316,33 +283,32 @@ type LinkProfileOptions = {
   now: number;
 };
 
-/**
- * Attach an external asset to a profile. The first active link of a given
- * asset type becomes `primary` unless told otherwise; promoting a later link
- * demotes the incumbent so at most one primary exists per (profile, type).
- */
-export async function linkProfileToAsset(
-  ctx: MutationCtx,
-  options: LinkProfileOptions,
-): Promise<Id<"profileExternalLinks">> {
+type ExternalLink = Doc<"profileExternalLinks">;
+async function prepareGroupLink(ctx: MutationCtx, options: LinkProfileOptions) {
   const { db } = ctx;
-  const siblings = await getActiveProfileLinks(db, options.profileId, options.assetType);
-  if (options.assetType === "vrchat_group") await scheduleGroupReconciliation(ctx, options.profileId, [options.assetExternalId]);
-  if (options.assetType === "vrchat_group" && options.linkRole === "primary" && options.provenance !== "directory_reference") {
+  if (options.assetType === "vrchat_group")
+    await scheduleGroupReconciliation(ctx, options.profileId, [options.assetExternalId]);
+  if (
+    options.assetType === "vrchat_group" &&
+    options.linkRole === "primary" &&
+    options.provenance !== "directory_reference"
+  ) {
     const profile = await db.get(options.profileId);
-    if (profile) await db.patch(profile._id, {primaryGroupReference: undefined, primaryGroupSelectionDisabled: true, updatedAt: options.now});
+    if (profile)
+      await db.patch(profile._id, {
+        primaryGroupReference: undefined,
+        primaryGroupSelectionDisabled: true,
+        updatedAt: options.now,
+      });
   }
-  // A removed link is reused, not superseded, so re-attaching an asset restores
-  // the row — and with it whoever originally put the association on record.
-  const active = await findLink(
-    db,
-    options.profileId,
-    options.assetType,
-    options.assetExternalId,
-  );
-  const existing =
-    active ??
-    (options.provenance === "directory_reference" ? null : await findRemovedLink(db, options.profileId, options.assetType, options.assetExternalId));
+}
+async function assignRole(
+  db: DatabaseWriter,
+  options: LinkProfileOptions,
+  siblings: ExternalLink[],
+  active: ExternalLink | null,
+  existing: ExternalLink | null,
+) {
   // Re-linking an asset that is already attached must not change its role.
   // `siblings` includes the existing row, so defaulting on count alone demoted
   // an incumbent primary to secondary and left the profile with none.
@@ -358,8 +324,7 @@ export async function linkProfileToAsset(
   // whether by being the only link or by demoting the incumbent. Removal
   // already repairs this invariant; adding has to as well.
   const wouldLeaveNoPrimary =
-    requested === "secondary" &&
-    !siblings.some((link) => link.linkRole === "primary" && link._id !== existing?._id);
+    requested === "secondary" && !siblings.some((link) => link.linkRole === "primary" && link._id !== existing?._id);
   const linkRole: ProfileExternalLinkRole = wouldLeaveNoPrimary ? "primary" : requested;
 
   if (linkRole === "primary") {
@@ -369,66 +334,93 @@ export async function linkProfileToAsset(
         .map((link) => db.patch(link._id, { linkRole: "secondary", updatedAt: options.now })),
     );
   }
+  return linkRole;
+}
+function updatedProvenance(options: LinkProfileOptions, existing: ExternalLink) {
+  if (options.provenance === "directory_reference") return existing.provenance;
+  if (options.verifiedByProofId || options.linkedByUserId === undefined) return "control_association";
+  return existing.provenance;
+}
+// `linkedByUserId` records who put this association on record, and the
+// verified claim paths read it to tell independent corroboration from a
+// claimant's own assertion.
+//
+// - An operator write (no id) clears it and wins.
+// - A claimant re-linking a still-active row never overwrites it, or
+//   re-running their own claim would launder an operator record into
+//   their own and destroy the corroboration it provides.
+// - Resurrecting a *removed* row re-attributes it to whoever is attaching
+//   it now, unless an operator recorded it. Keeping a previous user's id
+//   there would hand the new linker corroboration they did not earn, from
+//   a row they resurrected themselves.
+function linkedByChange(options: LinkProfileOptions, existing: ExternalLink, active: ExternalLink | null) {
+  if (options.linkedByUserId === undefined) return { linkedByUserId: undefined };
+  const verifiedDirectoryLink =
+    existing.provenance === "directory_reference" && options.verifiedByProofId !== undefined;
+  const reattributed = active === null && existing.linkedByUserId !== undefined;
+  return verifiedDirectoryLink || reattributed ? { linkedByUserId: options.linkedByUserId } : {};
+}
+async function restoreLink(
+  db: DatabaseWriter,
+  options: LinkProfileOptions,
+  existing: ExternalLink,
+  active: ExternalLink | null,
+  linkRole: ProfileExternalLinkRole,
+) {
+  const provenance = updatedProvenance(options, existing);
+  await db.patch(existing._id, {
+    provenance,
+    // Restores a removed row; a no-op for one that is already active.
+    state: "active",
+    removedAt: undefined,
+    linkRole,
+    ...(options.assetType === "vrchat_group" &&
+    linkRole === "primary" &&
+    (active === null || active.linkRole !== "primary")
+      ? { nextMemberPollAt: undefined }
+      : {}),
+    ...(options.assetDisplayName !== undefined ? { assetDisplayName: options.assetDisplayName } : {}),
+    ...(options.verifiedByProofId !== undefined ? { verifiedByProofId: options.verifiedByProofId } : {}),
+    ...linkedByChange(options, existing, active),
+    updatedAt: options.now,
+  });
 
-  const provenance = options.provenance === "directory_reference"
-    ? existing?.provenance === "directory_reference" || !existing ? "directory_reference" as const : existing.provenance
-    : options.verifiedByProofId || options.linkedByUserId === undefined ? "control_association" as const : existing?.provenance;
-  if (existing !== null) {
-    await db.patch(existing._id, {
-      provenance,
-      // Restores a removed row; a no-op for one that is already active.
-      state: "active",
-      removedAt: undefined,
-      linkRole,
-      ...(options.assetType === "vrchat_group" && linkRole === "primary" && (active === null || active.linkRole !== "primary")
-        ? { nextMemberPollAt: undefined } : {}),
-      ...(options.assetDisplayName !== undefined
-        ? { assetDisplayName: options.assetDisplayName }
-        : {}),
-      ...(options.verifiedByProofId !== undefined
-        ? { verifiedByProofId: options.verifiedByProofId }
-        : {}),
-      // `linkedByUserId` records who put this association on record, and the
-      // verified claim paths read it to tell independent corroboration from a
-      // claimant's own assertion.
-      //
-      // - An operator write (no id) clears it and wins.
-      // - A claimant re-linking a still-active row never overwrites it, or
-      //   re-running their own claim would launder an operator record into
-      //   their own and destroy the corroboration it provides.
-      // - Resurrecting a *removed* row re-attributes it to whoever is attaching
-      //   it now, unless an operator recorded it. Keeping a previous user's id
-      //   there would hand the new linker corroboration they did not earn, from
-      //   a row they resurrected themselves.
-      ...(options.linkedByUserId === undefined
-        ? { linkedByUserId: undefined }
-        : existing.provenance === "directory_reference" && options.verifiedByProofId !== undefined
-          ? { linkedByUserId: options.linkedByUserId }
-        : active === null && existing.linkedByUserId !== undefined
-          ? { linkedByUserId: options.linkedByUserId }
-          : {}),
-      updatedAt: options.now,
-    });
+  return existing._id;
+}
 
-    return existing._id;
-  }
+/**
+ * Attach an external asset to a profile. The first active link of a given
+ * asset type becomes `primary` unless told otherwise; promoting a later link
+ * demotes the incumbent so at most one primary exists per (profile, type).
+ */
+export async function linkProfileToAsset(
+  ctx: MutationCtx,
+  options: LinkProfileOptions,
+): Promise<Id<"profileExternalLinks">> {
+  const { db } = ctx;
+  const siblings = await getActiveProfileLinks(db, options.profileId, options.assetType);
+  await prepareGroupLink(ctx, options);
+  // A removed link is reused, not superseded, so re-attaching an asset restores
+  // the row — and with it whoever originally put the association on record.
+  const active = await findLink(db, options.profileId, options.assetType, options.assetExternalId);
+  const existing =
+    active ??
+    (options.provenance === "directory_reference"
+      ? null
+      : await findRemovedLink(db, options.profileId, options.assetType, options.assetExternalId));
+  const linkRole = await assignRole(db, options, siblings, active, existing);
+  if (existing !== null) return restoreLink(db, options, existing, active, linkRole);
 
   return await db.insert("profileExternalLinks", {
     provenance: options.provenance ?? "control_association",
     profileId: options.profileId,
     assetType: options.assetType,
     assetExternalId: options.assetExternalId,
-    ...(options.assetDisplayName !== undefined
-      ? { assetDisplayName: options.assetDisplayName }
-      : {}),
+    ...(options.assetDisplayName !== undefined ? { assetDisplayName: options.assetDisplayName } : {}),
     linkRole,
     state: "active",
-    ...(options.linkedByUserId !== undefined
-      ? { linkedByUserId: options.linkedByUserId }
-      : {}),
-    ...(options.verifiedByProofId !== undefined
-      ? { verifiedByProofId: options.verifiedByProofId }
-      : {}),
+    ...(options.linkedByUserId !== undefined ? { linkedByUserId: options.linkedByUserId } : {}),
+    ...(options.verifiedByProofId !== undefined ? { verifiedByProofId: options.verifiedByProofId } : {}),
     createdAt: options.now,
     updatedAt: options.now,
   });
@@ -452,8 +444,18 @@ export async function removeProfileLink(
   if (assetType === "vrchat_group") {
     const profile = await db.get(profileId);
     const reference = profile?.primaryGroupReference;
-    const destination = reference ? await db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", reference.key)).unique() : null;
-    if (profile && (destination?.entityId === assetExternalId || link.linkRole === "primary")) await db.patch(profile._id, {primaryGroupReference: undefined, primaryGroupSelectionDisabled: true, updatedAt: now});
+    const destination = reference
+      ? await db
+          .query("profileLinkDestinations")
+          .withIndex("by_key", (q) => q.eq("key", reference.key))
+          .unique()
+      : null;
+    if (profile && (destination?.entityId === assetExternalId || link.linkRole === "primary"))
+      await db.patch(profile._id, {
+        primaryGroupReference: undefined,
+        primaryGroupSelectionDisabled: true,
+        updatedAt: now,
+      });
   }
   await db.patch(link._id, { state: "removed", removedByReconciliation: undefined, removedAt: now, updatedAt: now });
 
@@ -463,7 +465,11 @@ export async function removeProfileLink(
     const next = remaining.find((candidate) => candidate._id !== link._id);
 
     if (next !== undefined) {
-      await db.patch(next._id, { linkRole: "primary", ...(assetType === "vrchat_group" ? { nextMemberPollAt: undefined } : {}), updatedAt: now });
+      await db.patch(next._id, {
+        linkRole: "primary",
+        ...(assetType === "vrchat_group" ? { nextMemberPollAt: undefined } : {}),
+        updatedAt: now,
+      });
     }
   }
 

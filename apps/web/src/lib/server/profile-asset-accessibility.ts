@@ -164,26 +164,37 @@ export async function parseAccessibilityImageDataUrl(value: unknown): Promise<Ac
   };
 }
 
+function outputText(item: unknown): string | null {
+  if (
+    typeof item !== "object" ||
+    item === null ||
+    !("content" in item) ||
+    !Array.isArray(item.content)
+  ) {
+    return null;
+  }
+  for (const content of item.content) {
+    if (
+      typeof content === "object" &&
+      content !== null &&
+      "type" in content &&
+      content.type === "output_text" &&
+      "text" in content &&
+      typeof content.text === "string"
+    ) {
+      return content.text;
+    }
+  }
+  return null;
+}
+
 function responseText(value: unknown): string | null {
   if (typeof value !== "object" || value === null) return null;
   if ("output_text" in value && typeof value.output_text === "string") return value.output_text;
   if (!("output" in value) || !Array.isArray(value.output)) return null;
   for (const item of value.output) {
-    if (typeof item !== "object" || item === null || !("content" in item) || !Array.isArray(item.content)) {
-      continue;
-    }
-    for (const content of item.content) {
-      if (
-        typeof content === "object" &&
-        content !== null &&
-        "type" in content &&
-        content.type === "output_text" &&
-        "text" in content &&
-        typeof content.text === "string"
-      ) {
-        return content.text;
-      }
-    }
+    const text = outputText(item);
+    if (text !== null) return text;
   }
   return null;
 }

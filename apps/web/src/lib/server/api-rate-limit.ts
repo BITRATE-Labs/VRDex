@@ -321,6 +321,19 @@ export function checkMemoryApiRateLimit(args: {
   });
 }
 
+function redisCounters(payload: Array<{ result?: unknown }>, increment: boolean) {
+  const rawCount = payload[0]?.result;
+  const storedCount = rawCount === null || rawCount === undefined ? 0 : Number(rawCount);
+  const count = increment ? storedCount : storedCount + 1;
+  const ttlMs = Number(payload[increment ? 2 : 1]?.result);
+  const routeClassWindowCount = increment ? Number(payload[3]?.result) : undefined;
+
+  if (!Number.isFinite(count)) {
+    throw new Error("Redis REST rate limit check returned an invalid counter.");
+  }
+  return { count, ttlMs, routeClassWindowCount };
+}
+
 export async function checkRedisRestApiRateLimit(args: {
   fetcher?: typeof fetch;
   identity: ApiRateLimitIdentity;
@@ -371,15 +384,7 @@ export async function checkRedisRestApiRateLimit(args: {
   }
 
   const payload = (await response.json()) as Array<{ result?: unknown }>;
-  const rawCount = payload[0]?.result;
-  const storedCount = rawCount === null || rawCount === undefined ? 0 : Number(rawCount);
-  const count = increment ? storedCount : storedCount + 1;
-  const ttlMs = Number(payload[increment ? 2 : 1]?.result);
-  const routeClassWindowCount = increment ? Number(payload[3]?.result) : undefined;
-
-  if (!Number.isFinite(count)) {
-    throw new Error("Redis REST rate limit check returned an invalid counter.");
-  }
+  const { count, ttlMs, routeClassWindowCount } = redisCounters(payload, increment);
 
   return resultForCount({
     count,

@@ -1,3 +1,4 @@
+import { decodeVisualImages } from "./image-readiness";
 import { expect } from "@playwright/test";
 import {
   test,
@@ -6,6 +7,7 @@ import {
   usableDiscovery,
 } from "./home-discovery-fixture";
 import { prepareVisualPage, waitForVisualReady } from "./public-routes";
+import { fullPageSnapshotOptions } from "./visual-page";
 
 test.describe("Home discovery images @visual @snapshot @fixture", () => {
   test.use({ timelineScenario: "discovery" });
@@ -22,16 +24,7 @@ test.describe("Home discovery images @visual @snapshot @fixture", () => {
       const discover = await usableDiscovery(page);
       await expect(discover.getByTestId("discovery-event-card")).toHaveCount(2);
       await expect(discover.getByTestId("discovery-club-card")).toHaveCount(2);
-      await discover.locator("img").evaluateAll(async (images) => {
-        await Promise.all(
-          images.map(async (image) => {
-            if (image instanceof HTMLImageElement) {
-              image.loading = "eager";
-              await image.decode();
-            }
-          }),
-        );
-      });
+      await decodeVisualImages(discover.locator("img"));
       await waitForVisualReady(page);
       await page.evaluate(() => window.scrollTo(0, 0));
       if (state === "cold-start") {
@@ -48,14 +41,10 @@ test.describe("Home discovery images @visual @snapshot @fixture", () => {
           });
         }
       } else
-        await expect(page).toHaveScreenshot("home-discovery-mixed.png", {
-          fullPage: true,
-          animations: "disabled",
-          caret: "hide",
-          maxDiffPixelRatio: 0.002,
-          threshold: 0.2,
-          scale: "css",
-        });
+        await expect(page).toHaveScreenshot(
+          "home-discovery-mixed.png",
+          fullPageSnapshotOptions(),
+        );
     });
   }
   test.describe("sparse", () => {
@@ -75,26 +64,13 @@ test.describe("Home discovery images @visual @snapshot @fixture", () => {
       await page.goto("/");
       const discover = await usableDiscovery(page);
       await expect(discover.getByTestId("discovery-event-card")).toHaveCount(1);
-      await discover.locator("img").evaluateAll(async (images) => {
-        await Promise.all(
-          images.map(async (image) => {
-            if (image instanceof HTMLImageElement) {
-              image.loading = "eager";
-              await image.decode();
-            }
-          }),
-        );
-      });
+      await decodeVisualImages(discover.locator("img"));
       await waitForVisualReady(page);
       await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(page).toHaveScreenshot("home-discovery-sparse.png", {
-        fullPage: true,
-        animations: "disabled",
-        caret: "hide",
-        maxDiffPixelRatio: 0.002,
-        threshold: 0.2,
-        scale: "css",
-      });
+      await expect(page).toHaveScreenshot(
+        "home-discovery-sparse.png",
+        fullPageSnapshotOptions(),
+      );
     });
   });
 });

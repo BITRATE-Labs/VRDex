@@ -1,11 +1,23 @@
+import {
+  nonEmpty,
+  envFlag,
+  applySmokeArguments,
+  hostedDataFlags,
+  hostedSearchValues,
+  type HostedSearchArgs,
+  parseHostedSearchType,
+  parseHostedSearchLimit,
+  hostedAuthValues,
+  redactSensitiveOutput,
+} from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
+import { createSmokeProject, runSmokeCli, removeSmokeProject } from "./lib/mcp-smoke-project";
+import { stdioTransport } from "./lib/mcp-session-config";
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 import {
   fetchMcpOAuthClientCredentialsToken,
@@ -40,13 +52,6 @@ type ClaudeStreamEvent = {
 };
 
 type SmokeMode = "hosted-http" | "local-stdio";
-type HostedSearchType = "all" | "community" | "event" | "person" | "profile" | "world";
-
-type HostedSearchArgs = {
-  limit: number;
-  query: string;
-  type: HostedSearchType;
-};
 
 type SmokeOptions = {
   claudeCommand: string;
@@ -60,49 +65,6 @@ type SmokeOptions = {
   mode: SmokeMode;
   model?: string;
 };
-
-const hostedSearchTypes = new Set<HostedSearchType>(["all", "community", "event", "person", "profile", "world"]);
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
-function parseHostedSearchType(value: string | undefined): HostedSearchType {
-  const normalized = nonEmpty(value) ?? "all";
-
-  assert(
-    hostedSearchTypes.has(normalized as HostedSearchType),
-    `Hosted search type must be one of ${[...hostedSearchTypes].join(", ")}.`,
-  );
-
-  return normalized as HostedSearchType;
-}
-
-function parseHostedSearchLimit(value: string | undefined) {
-  const normalized = nonEmpty(value) ?? "1";
-  const parsed = Number.parseInt(normalized, 10);
-
-  assert(Number.isSafeInteger(parsed), "Hosted search limit must be an integer.");
-  assert(parsed >= 1 && parsed <= 50, "Hosted search limit must be between 1 and 50.");
-
-  return parsed;
-}
 
 function defaultClaudeCommand() {
   if (process.platform !== "win32") {
@@ -140,71 +102,17 @@ function parseArgs(argv: string[]): SmokeOptions {
     model: nonEmpty(process.env.VRDEX_CLAUDE_CODE_MODEL),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    const next = argv[index + 1];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--claude-command":
-        options.claudeCommand = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-data":
-      case "--hosted-data-public-reads":
-        options.hostedDataPublicReads = true;
-        break;
-      case "--hosted-limit":
-        options.hostedSearch.limit = parseHostedSearchLimit(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-query":
-        options.hostedSearch.query = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--hosted-type":
-        options.hostedSearch.type = parseHostedSearchType(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--max-budget-usd":
-        options.maxBudgetUsd = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--mode":
-        assert(next === "hosted-http" || next === "local-stdio", "--mode must be hosted-http or local-stdio.");
-        options.mode = next;
-        index += 1;
-        break;
-      case "--model":
-        options.model = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--oauth-token":
-        options.hostedOAuthToken = nonEmpty(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--oauth-client-id":
-        options.hostedOAuthClientId = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--oauth-client-secret-env": {
-        const envName = takeValue(argv, index, arg);
-        const secret = nonEmpty(process.env[envName]);
-
-        assert.ok(secret, `${arg} ${envName} did not resolve to a non-empty environment variable.`);
-        options.hostedOAuthClientSecret = secret;
-        index += 1;
-        break;
-      }
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    mode: (mode) => { options.mode = mode; },
+    flags: hostedDataFlags(options),
+    values: {
+      ...hostedSearchValues(options),
+      ...hostedAuthValues(options),
+      "--claude-command": (value) => { options.claudeCommand = value; },
+      "--max-budget-usd": (value) => { options.maxBudgetUsd = value; },
+      "--model": (value) => { options.model = value; },
+    },
+  });
 
   if (options.hostedDataPublicReads && !options.hostedSearch.query) {
     options.hostedSearch.query = "club";
@@ -252,19 +160,6 @@ function run(command: string, args: string[], options: { cwd: string; timeoutMs:
   });
 }
 
-function redactSensitiveOutput(text: string, options: SmokeOptions) {
-  let redacted = text.replace(/Authorization:\s*Bearer\s+[^\s"'\\]+/gi, "Authorization: Bearer [REDACTED]");
-
-  if (options.hostedOAuthToken !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthToken, "[REDACTED]");
-  }
-  if (options.hostedOAuthClientSecret !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthClientSecret, "[REDACTED_CLIENT_SECRET]");
-  }
-
-  return redacted;
-}
-
 function buildBaseClaudeArgs(configPath: string, options: SmokeOptions, outputFormat: "json" | "stream-json") {
   const args = [
     "-p",
@@ -301,20 +196,7 @@ async function writeLocalStdioConfig(configPath: string, repoRoot: string, apiBa
   const mcpConfig = {
     mcpServers: {
       vrdex: {
-        args: [
-          "pnpm",
-          "--silent",
-          "--dir",
-          repoRoot.replaceAll("\\", "/"),
-          "exec",
-          "tsx",
-          "packages/vrdex-mcp/src/stdio.ts",
-        ],
-        command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-        env: {
-          VRDEX_API_BASE_URL: apiBaseUrl,
-          VRDEX_MCP_OUTPUT_MODE: "compact",
-        },
+        ...stdioTransport(repoRoot, apiBaseUrl),
         type: "stdio",
       },
     },
@@ -560,7 +442,7 @@ async function smokeHostedHttp(configPath: string, options: SmokeOptions, repoRo
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
-  const tempDir = await mkdtemp(path.join(tmpdir(), "vrdex-claude-code-mcp-"));
+  const tempDir = await createSmokeProject("vrdex-claude-code-mcp-");
   const configPath = path.join(tempDir, "mcp.json");
 
   try {
@@ -570,13 +452,8 @@ async function main() {
       await smokeLocalStdio(configPath, options, repoRoot);
     }
   } finally {
-    await rm(tempDir, { force: true, recursive: true });
+    await removeSmokeProject(tempDir);
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  });
-}
+runSmokeCli(import.meta.url, main);

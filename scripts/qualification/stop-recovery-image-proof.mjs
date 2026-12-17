@@ -60,170 +60,427 @@ async function descendants() {
   return rows.filter(row => row.live && row.pid !== process.pid && ids.has(row.pid));
 }
 
+const response = (res, value) => {
+  if (!res.destroyed) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "success", value }));
+  }
+};
+
+async function proofRequest(req, token) {
+  assert.equal(req.method, "POST");
+  assert.equal(req.url, "/api/mutation");
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    assert(Buffer.byteLength(body) <= 8192, "Request byte bound");
+  }
+  const request = JSON.parse(body),
+    args = request.args;
+  assert.equal(args.bridgeToken, token);
+  assert.equal(args.protocolVersion, 2);
+  const op = request.path.replace(/^eventMediaWorker:/, "");
+  return { op, args };
+}
+
+function observeProgram(state, mark, res) {
+  if (state.fault === "deny") {
+    state.fault = null;
+    mark("denial");
+    res.writeHead(403);
+    res.end();
+  } else if (state.fault === "hold") {
+    state.fault = null;
+    state.held = res;
+    mark("http-held");
+  } else {
+    state.reports++;
+    response(res, { accepted: true });
+  }
+}
+
+function createControlServer(state, token, configuration, mark) {
+  return createServer(async (req, res) => {
+    try {
+      const { op, args } = await proofRequest(req, token);
+      if (op === "acquireSession" || op === "renewSession") {
+        state.leaseAt = performance.now();
+        response(res, {
+          granted: true,
+          epoch: 1,
+          serverNow: Date.now(),
+          expiresAt: Date.now() + state.ttl,
+          renewAfterMs: 5000,
+          configuration,
+        });
+      } else if (op === "refreshConfiguration") {
+        response(res, {
+          granted: true,
+          serverNow: Date.now(),
+          configuration: { ...configuration, stopped: state.stop === "configuration" },
+        });
+      } else if (op === "claimCommands") {
+        if (state.stop) mark("stop-claim");
+        response(res, {
+          granted: true,
+          commands: state.stop ? [{ _id: "stop-1", sequence: 1, commandType: "stop_program" }] : [],
+        });
+      } else if (op === "acknowledgeCommand") {
+        mark("stop-ack-start");
+        state.ack = {
+          commandId: args.commandId,
+          sequence: args.sequence,
+          outcome: args.outcome,
+          observedState: args.observedState,
+        };
+        await sleep(450);
+        response(res, { accepted: true });
+        mark("stop-ack-response");
+      } else if (op === "observeProgram") {
+        observeProgram(state, mark, res);
+      } else if (op === "observeOutputs") response(res, { accepted: true });
+      else throw Error("Unexpected control operation");
+    } catch {
+      if (!res.headersSent) res.writeHead(400);
+      res.end();
+    }
+  });
+}
+
+async function recordingEvidence(name, recording) {
+  const bytes = await readFile(recording);
+  assert(bytes.length > 0 && bytes.length <= 33554432);
+  const probe = await verifyProgramPackets(recording);
+  assert(probe.streams.some((s) => s.codec_name === "h264" && s.width === 1280 && s.height === 720));
+  assert(probe.streams.some((s) => s.codec_name === "aac"));
+  assert(probe.maxGap < 0.2, "Packet discontinuity");
+  assert(probe.maxGop <= 1.05, "GOP bound");
+  return { name: `${name}.ts`, bytes: bytes.length, sha256: digest(bytes), ...probe };
+}
+
+async function closeCase({ state, worker, outputs, renderer, server, owner }) {
+  if (state.held) response(state.held, { accepted: true });
+  await worker?.stop();
+  await outputs?.stop();
+  await renderer?.stop();
+  if (server) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  const cleanup = await owner.close();
+  const live = await descendants();
+  assert.equal(live.length, 0, "Live descendant after cleanup");
+  return { ...cleanup, liveDescendants: live.length };
+}
+
+async function verifyRecovery({ state, worker, renderer, tick, metrics, enqueuedBytes }) {
+  const before = {
+    authorityUntil: worker.getState().authorityUntil,
+    enabledAt: state.enabledAt,
+    outputMs: renderer.getState().outputMs,
+    enqueued: enqueuedBytes(),
+    reports: state.reports,
+  };
+  state.fault = "hold";
+  await tick();
+  assert(state.held, "Real HTTP request was held");
+  const timeout = metrics.find(
+    (m) =>
+      m.event === "event_worker_control_failure" &&
+      m.operation === "observeProgram" &&
+      m.category === "timeout" &&
+      m.retrying,
+  );
+  assert(timeout, "Retryable HTTP timeout required");
+  assert.equal(worker.getState().stopped, false);
+  assert.equal(worker.getState().authorityUntil, before.authorityUntil, "Failure extended lease");
+  assert.equal(state.enabledAt, before.enabledAt, "Failure refreshed kill-switch");
+  assert(
+    renderer.getState().outputMs > before.outputMs + 1500 && enqueuedBytes() > before.enqueued,
+    "Encoded media must progress during timeout",
+  );
+  const failedAt = performance.now();
+  await until(() => state.reports > before.reports, tick, 2500);
+  assert(!worker.getState().stopped, "Recovery stayed active");
+  assert(
+    performance.now() < before.enabledAt + 10000 && performance.now() < before.authorityUntil,
+    "Recovered outside original authority",
+  );
+  return {
+    timeoutMs: timeout.atMs,
+    retryWaitMs: Math.round(performance.now() - failedAt),
+    encodedAdvanceMs: renderer.getState().outputMs - before.outputMs,
+    originalLeaseUnchangedAtFailure: true,
+    originalKillCheckUnchangedAtFailure: true,
+  };
+}
+
 async function runCase(name, index) {
-  const owner = createProcessOwner(), token = randomBytes(24).toString('hex');
-  const port = 19661 + index * 3, recording = join(directory, `${name}.ts`);
-  const started = performance.now(), events = [], metrics = [];
-  const state = { reports: 0, leaseAt: 0, enabledAt: 0, ttl: 30000, fault: null, stop: null, ack: null, held: null };
-  let worker, renderer, outputs, watchdog, enqueued = 0, fenceBytes, fenceAt, cleanup, failure;
+  const owner = createProcessOwner(),
+    token = randomBytes(24).toString("hex");
+  const port = 19661 + index * 3,
+    recording = join(directory, `${name}.ts`);
+  const started = performance.now(),
+    events = [],
+    metrics = [];
+  const state = {
+    reports: 0,
+    leaseAt: 0,
+    enabledAt: 0,
+    ttl: 30000,
+    fault: null,
+    stop: null,
+    ack: null,
+    held: null,
+  };
+  let worker,
+    renderer,
+    outputs,
+    watchdog,
+    enqueued = 0,
+    fenceBytes,
+    fenceAt,
+    failure;
   let server;
   const row = { name, passed: false };
-  const mark = event => {
-    assert(events.length < 500, 'Event bound');
+  const mark = (event) => {
+    assert(events.length < 500, "Event bound");
     events.push({ event, atMs: Math.round(performance.now() - started) });
   };
   const configuration = {
-    outputId: 'primary', mediaSettings: result.settings,
-    outputs: [{ id: 'primary', type: 'vrcdn', credential: { secretRef: 'synthetic' },
-      compliance: { sourceConsent: 'accepted', destinationAuthority: 'accepted', providerRules: 'accepted', rightsClearedMedia: 'accepted' } }],
-    sessionDeadline: Date.now() + 160000, mode: 'automatic', policy: {}, currentSourceId: 'test',
-    sources: [{ id: 'test', type: 'vrcdn_link', publicUrl: 'synthetic-only' }],
-    slots: [{ slotKey: 'test', sourceId: 'test', startAt: Date.now() - 60000, endAt: Date.now() + 160000, available: true }],
-  };
-  const response = (res, value) => {
-    if (!res.destroyed) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ status: 'success', value })); }
+    outputId: "primary",
+    mediaSettings: result.settings,
+    outputs: [
+      {
+        id: "primary",
+        type: "vrcdn",
+        credential: { secretRef: "synthetic" },
+        compliance: {
+          sourceConsent: "accepted",
+          destinationAuthority: "accepted",
+          providerRules: "accepted",
+          rightsClearedMedia: "accepted",
+        },
+      },
+    ],
+    sessionDeadline: Date.now() + 160000,
+    mode: "automatic",
+    policy: {},
+    currentSourceId: "test",
+    sources: [{ id: "test", type: "vrcdn_link", publicUrl: "synthetic-only" }],
+    slots: [
+      {
+        slotKey: "test",
+        sourceId: "test",
+        startAt: Date.now() - 60000,
+        endAt: Date.now() + 160000,
+        available: true,
+      },
+    ],
   };
   try {
-    server = createServer(async (req, res) => {
-      try {
-        assert.equal(req.method, 'POST'); assert.equal(req.url, '/api/mutation');
-        let body = '';
-        for await (const chunk of req) { body += chunk; assert(Buffer.byteLength(body) <= 8192, 'Request byte bound'); }
-        const request = JSON.parse(body), args = request.args;
-        assert.equal(args.bridgeToken, token); assert.equal(args.protocolVersion, 2);
-        const op = request.path.replace(/^eventMediaWorker:/, '');
-        if (op === 'acquireSession' || op === 'renewSession') {
-          state.leaseAt = performance.now();
-          response(res, { granted: true, epoch: 1, serverNow: Date.now(), expiresAt: Date.now() + state.ttl, renewAfterMs: 5000, configuration });
-        } else if (op === 'refreshConfiguration') {
-          response(res, { granted: true, serverNow: Date.now(), configuration: { ...configuration, stopped: state.stop === 'configuration' } });
-        } else if (op === 'claimCommands') {
-          if (state.stop) mark('stop-claim');
-          response(res, { granted: true, commands: state.stop ? [{ _id: 'stop-1', sequence: 1, commandType: 'stop_program' }] : [] });
-        } else if (op === 'acknowledgeCommand') {
-          mark('stop-ack-start');
-          state.ack = { commandId: args.commandId, sequence: args.sequence, outcome: args.outcome, observedState: args.observedState };
-          await sleep(450);
-          response(res, { accepted: true });
-          mark('stop-ack-response');
-        } else if (op === 'observeProgram') {
-          if (state.fault === 'deny') { state.fault = null; mark('denial'); res.writeHead(403); res.end(); }
-          else if (state.fault === 'hold') { state.fault = null; state.held = res; mark('http-held'); }
-          else { state.reports++; response(res, { accepted: true }); }
-        } else if (op === 'observeOutputs') response(res, { accepted: true });
-        else throw Error('Unexpected control operation');
-      } catch { if (!res.headersSent) res.writeHead(400); res.end(); }
+    server = createControlServer(state, token, configuration, mark);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    owner.start(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-listen",
+        "1",
+        "-i",
+        `rtmp://127.0.0.1:${port}/live/test-key`,
+        "-c",
+        "copy",
+        "-fs",
+        "33554432",
+        "-f",
+        "mpegts",
+        "-y",
+        recording,
+      ],
+      { stdio: "ignore" },
+    );
+    owner.start(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=1280x720:r=30",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "zerolatency",
+        "-g",
+        "30",
+        "-c:a",
+        "aac",
+        "-f",
+        "mpegts",
+        `udp://127.0.0.1:${port + 1}?pkt_size=1316`,
+      ],
+      { stdio: "ignore" },
+    );
+    renderer = createProgramRenderer({ quality: "720p30", audioBitrateKbps: 320 });
+    outputs = createEventOutputs({
+      configuration,
+      resolveCredential: () =>
+        JSON.stringify({ rtmpUrl: "rtmp://uk.ingest.vrcdn.live/live", streamKey: "test-key" }),
+      spawnForDestination: () => (command, args, options) =>
+        owner.start(command, [...args.slice(0, -1), `rtmp://127.0.0.1:${port}/live`], options),
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    owner.start('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-listen', '1', '-i', `rtmp://127.0.0.1:${port}/live/test-key`, '-c', 'copy', '-fs', '33554432', '-f', 'mpegts', '-y', recording], { stdio: 'ignore' });
-    owner.start('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30', '-re', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-tune', 'zerolatency', '-g', '30', '-c:a', 'aac', '-f', 'mpegts', `udp://127.0.0.1:${port + 1}?pkt_size=1316`], { stdio: 'ignore' });
-    renderer = createProgramRenderer({ quality: '720p30', audioBitrateKbps: 320 });
-    outputs = createEventOutputs({ configuration,
-      resolveCredential: () => JSON.stringify({ rtmpUrl: 'rtmp://uk.ingest.vrcdn.live/live', streamKey: 'test-key' }),
-      spawnForDestination: () => (command, args, options) => owner.start(command, [...args.slice(0, -1), `rtmp://127.0.0.1:${port}/live`], options),
-    });
-    const enqueue = outputs.enqueue.bind(outputs), stopNow = outputs.stopNow.bind(outputs);
-    outputs.enqueue = chunk => { assert(fenceAt === undefined, 'Enqueue after publication fence'); enqueued += chunk.length; assert(enqueued < 33554432, 'Media byte bound'); enqueue(chunk); };
-    outputs.stopNow = () => { if (fenceAt === undefined) { fenceAt = performance.now(); fenceBytes = enqueued; mark('publication-fence'); } stopNow(); };
-    worker = createEventWorker({ identity: { eventId: 'synthetic', sessionId: name, workerId: name, epoch: 0 }, renderer, outputs,
-      control: createProofControl(createHttpControl({ url: `http://127.0.0.1:${server.address().port}`, token })),
+    const enqueue = outputs.enqueue.bind(outputs),
+      stopNow = outputs.stopNow.bind(outputs);
+    outputs.enqueue = (chunk) => {
+      assert(fenceAt === undefined, "Enqueue after publication fence");
+      enqueued += chunk.length;
+      assert(enqueued < 33554432, "Media byte bound");
+      enqueue(chunk);
+    };
+    outputs.stopNow = () => {
+      if (fenceAt === undefined) {
+        fenceAt = performance.now();
+        fenceBytes = enqueued;
+        mark("publication-fence");
+      }
+      stopNow();
+    };
+    worker = createEventWorker({
+      identity: { eventId: "synthetic", sessionId: name, workerId: name, epoch: 0 },
+      renderer,
+      outputs,
+      control: createProofControl(
+        createHttpControl({ url: `http://127.0.0.1:${server.address().port}`, token }),
+      ),
       inputs: syntheticInputs(async () => `udp://127.0.0.1:${port + 1}?fifo_size=1024&overrun_nonfatal=1`),
-      checkEnabled: async () => { state.enabledAt = performance.now(); return true; },
-      metric: metric => { assert(metrics.length < 500, 'Metric bound'); metrics.push({ ...metric, atMs: Math.round(performance.now() - started) }); },
+      checkEnabled: async () => {
+        state.enabledAt = performance.now();
+        return true;
+      },
+      metric: (metric) => {
+        assert(metrics.length < 500, "Metric bound");
+        metrics.push({ ...metric, atMs: Math.round(performance.now() - started) });
+      },
     });
     await sleep(300);
     await worker.start();
     watchdog = setInterval(() => worker.watchdog(), 25);
     const tick = () => worker.tick();
-    await until(() => state.reports >= 2 && renderer.getState().renderedSourceId === 'test' && outputs.getState().publishing, tick);
-    assert(!worker.getState().stopped, 'Healthy startup required');
-    mark('healthy');
+    await until(
+      () =>
+        state.reports >= 2 && renderer.getState().renderedSourceId === "test" && outputs.getState().publishing,
+      tick,
+    );
+    assert(!worker.getState().stopped, "Healthy startup required");
+    mark("healthy");
     // Arm after both authority checks refreshed, leaving room for 3s timeout + 1s retry.
-    await until(() => performance.now() - state.leaseAt < 750 && performance.now() - state.enabledAt < 750, tick, 12000);
-    if (name === 'recovery-config-stop') {
-      const before = { authorityUntil: worker.getState().authorityUntil, enabledAt: state.enabledAt, outputMs: renderer.getState().outputMs, enqueued, reports: state.reports };
-      state.fault = 'hold';
-      await tick();
-      assert(state.held, 'Real HTTP request was held');
-      const timeout = metrics.find(m => m.event === 'event_worker_control_failure' && m.operation === 'observeProgram' && m.category === 'timeout' && m.retrying);
-      assert(timeout, 'Retryable HTTP timeout required');
-      assert.equal(worker.getState().stopped, false);
-      assert.equal(worker.getState().authorityUntil, before.authorityUntil, 'Failure extended lease');
-      assert.equal(state.enabledAt, before.enabledAt, 'Failure refreshed kill-switch');
-      assert(renderer.getState().outputMs > before.outputMs + 1500 && enqueued > before.enqueued, 'Encoded media must progress during timeout');
-      const failedAt = performance.now();
-      await until(() => state.reports > before.reports, tick, 2500);
-      assert(!worker.getState().stopped, 'Recovery stayed active');
-      assert(performance.now() < before.enabledAt + 10000 && performance.now() < before.authorityUntil, 'Recovered outside original authority');
-      row.recovery = { timeoutMs: timeout.atMs, retryWaitMs: Math.round(performance.now() - failedAt), encodedAdvanceMs: renderer.getState().outputMs - before.outputMs, originalLeaseUnchangedAtFailure: true, originalKillCheckUnchangedAtFailure: true };
+    await until(
+      () => performance.now() - state.leaseAt < 750 && performance.now() - state.enabledAt < 750,
+      tick,
+      12000,
+    );
+    if (name === "recovery-config-stop") {
+      row.recovery = await verifyRecovery({
+        state,
+        worker,
+        renderer,
+        tick,
+        metrics,
+        enqueuedBytes: () => enqueued,
+      });
     }
-    if (name === 'recovery-config-stop' || name === 'claimed-stop') {
-      state.stop = name === 'claimed-stop' ? 'command' : 'configuration';
+    if (name === "recovery-config-stop" || name === "claimed-stop") {
+      state.stop = name === "claimed-stop" ? "command" : "configuration";
       let settled = false;
-      const stopping = tick().finally(() => { settled = true; });
-      await until(() => state.ack !== null, async () => {}, 2000);
-      assert.equal(settled, false, 'Tick returned before delayed acknowledgment');
+      const stopping = tick().finally(() => {
+        settled = true;
+      });
+      await until(
+        () => state.ack !== null,
+        async () => {},
+        2000,
+      );
+      assert.equal(settled, false, "Tick returned before delayed acknowledgment");
       assert.equal(worker.getState().stopped, true);
       assert(fenceAt !== undefined);
-      assert.deepEqual(state.ack, { commandId: 'stop-1', sequence: 1, outcome: 'succeeded', observedState: 'ended' });
+      assert.deepEqual(state.ack, {
+        commandId: "stop-1",
+        sequence: 1,
+        outcome: "succeeded",
+        observedState: "ended",
+      });
       await stopping;
-      mark('stop-tick-complete');
-      const eventAt = type => events.find(e => e.event === type)?.atMs;
-      assert(eventAt('publication-fence') <= eventAt('stop-ack-start'));
-      if (state.stop === 'configuration') assert(eventAt('publication-fence') <= eventAt('stop-claim'));
-      assert(eventAt('stop-tick-complete') >= eventAt('stop-ack-response'));
+      mark("stop-tick-complete");
+      const eventAt = (type) => events.find((e) => e.event === type)?.atMs;
+      assert(eventAt("publication-fence") <= eventAt("stop-ack-start"));
+      if (state.stop === "configuration") assert(eventAt("publication-fence") <= eventAt("stop-claim"));
+      assert(eventAt("stop-tick-complete") >= eventAt("stop-ack-response"));
       row.stop = { path: state.stop, acknowledged: state.ack, waitedForAcknowledgment: true };
-    } else if (name === 'denial') {
-      state.fault = 'deny';
+    } else if (name === "denial") {
+      state.fault = "deny";
       await tick();
-      assert(worker.getState().stopped, 'Explicit denial must fence');
-      assert(metrics.some(m => m.event === 'event_worker_control_failure' && m.category === 'request-rejected' && !m.retrying));
+      assert(worker.getState().stopped, "Explicit denial must fence");
+      assert(
+        metrics.some(
+          (m) => m.event === "event_worker_control_failure" && m.category === "request-rejected" && !m.retrying,
+        ),
+      );
     } else {
       state.ttl = 1500;
       const previousLease = state.leaseAt;
       await until(() => state.leaseAt > previousLease, tick, 7000);
       const authorityUntil = worker.getState().authorityUntil;
-      state.fault = 'hold';
+      state.fault = "hold";
       await tick();
-      assert(worker.getState().stopped, 'Expired authority must fence during pending HTTP');
+      assert(worker.getState().stopped, "Expired authority must fence during pending HTTP");
       assert.equal(worker.getState().authorityUntil, authorityUntil);
-      assert(metrics.some(m => m.event === 'event_worker_authority_expired' && m.authority === 'lease'));
-      row.expiry = { expiredByMs: metrics.find(m => m.event === 'event_worker_authority_expired').expiredByMs };
+      assert(metrics.some((m) => m.event === "event_worker_authority_expired" && m.authority === "lease"));
+      row.expiry = {
+        expiredByMs: metrics.find((m) => m.event === "event_worker_authority_expired").expiredByMs,
+      };
     }
-    if (state.held) { response(state.held, { accepted: true }); mark('late-success-attempt'); }
+    if (state.held) {
+      response(state.held, { accepted: true });
+      mark("late-success-attempt");
+    }
     await sleep(500);
     await tick();
-    assert(worker.getState().stopped && enqueued === fenceBytes, 'Late response revived publication');
-    assert(metrics.some(m => m.event === 'event_worker_stopped' && m.reason === (name === 'denial' ? 'control-failed' : name === 'expiry' ? 'authority-expired' : 'operator-stop')));
+    assert(worker.getState().stopped && enqueued === fenceBytes, "Late response revived publication");
+    assert(
+      metrics.some(
+        (m) =>
+          m.event === "event_worker_stopped" &&
+          m.reason ===
+            (name === "denial" ? "control-failed" : name === "expiry" ? "authority-expired" : "operator-stop"),
+      ),
+    );
     row.passed = true;
   } catch (error) {
     failure = error;
     row.failure = String(error.message).slice(0, 300);
   } finally {
     clearInterval(watchdog);
-    if (state.held) response(state.held, { accepted: true });
-    await worker?.stop();
-    await outputs?.stop();
-    await renderer?.stop();
-    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
-    cleanup = await owner.close();
-    const live = await descendants();
-    assert.equal(live.length, 0, 'Live descendant after cleanup');
-    row.cleanup = { ...cleanup, liveDescendants: live.length };
+    row.cleanup = await closeCase({ state, worker, outputs, renderer, server, owner });
     row.enqueuedBytes = enqueued;
     row.events = events;
     row.metrics = metrics;
     row.wallMs = Math.round(performance.now() - started);
-    if (!failure) {
-      const bytes = await readFile(recording);
-      assert(bytes.length > 0 && bytes.length <= 33554432);
-      const probe = await verifyProgramPackets(recording);
-      assert(probe.streams.some(s => s.codec_name === 'h264' && s.width === 1280 && s.height === 720));
-      assert(probe.streams.some(s => s.codec_name === 'aac'));
-      assert(probe.maxGap < 0.2, 'Packet discontinuity');
-      assert(probe.maxGop <= 1.05, 'GOP bound');
-      row.recording = { name: `${name}.ts`, bytes: bytes.length, sha256: digest(bytes), ...probe };
-    }
+    if (!failure) row.recording = await recordingEvidence(name, recording);
     result.cases.push(row);
   }
   if (failure) throw failure;

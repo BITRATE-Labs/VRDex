@@ -50,16 +50,7 @@ export type ConnectionsPreview = {
   credentials: { guildId: string; lastUsedAt?: number; lastConsultedAt?: number }[];
 };
 
-export function ConnectionsPanel({
-  delegationEnabled = false,
-  initialProfileSlug,
-  preview,
-}: {
-  /** Whether this deployment can store a pasted VRCLinking key at all. */
-  delegationEnabled?: boolean;
-  initialProfileSlug?: string;
-  preview?: ConnectionsPreview;
-}) {
+function useOwnedProfiles(initialProfileSlug?: string, preview?: ConnectionsPreview) {
   const queriedOwnedProfiles = useQuery(
     api.profilePrivacy.listOwnedPrivacyProfilesForAccount,
     preview ? "skip" : {},
@@ -74,31 +65,44 @@ export function ConnectionsPanel({
   // owned list before it reaches queries that throw on an unknown slug, rather
   // than failing the whole account page on a mistyped URL.
   const activeSlug =
-    (ownedProfiles?.some((profile) => profile.slug === initialProfileSlug)
-      ? initialProfileSlug
-      : "") ||
+    (ownedProfiles?.some((profile) => profile.slug === initialProfileSlug) ? initialProfileSlug : "") ||
     ownedProfiles?.[0]?.slug ||
     "";
+  return { ownedProfiles, activeSlug };
+}
+
+function useProfileLinks(activeSlug: string, preview?: ConnectionsPreview) {
   const queriedConnections = useQuery(
     api.profileConnections.listProfileConnections,
     activeSlug && !preview ? { profileSlug: activeSlug } : "skip",
   );
-  const connections = preview
-    ? { isManager: true, connections: preview.connections }
-    : queriedConnections;
+  const connections = preview ? { isManager: true, connections: preview.connections } : queriedConnections;
   const queriedAvailable = useQuery(
     api.profileConnections.listAvailableConnections,
     activeSlug && !preview ? { profileSlug: activeSlug } : "skip",
   );
   const available = preview?.available ?? queriedAvailable;
+  return { connections, available };
+}
+
+async function delegationError(response: Response, fallback: string) {
+  const problem: unknown = await response.json().catch(() => null);
+  const detail =
+    problem !== null && typeof problem === "object" && "detail" in problem
+      ? String((problem as { detail?: unknown }).detail ?? "")
+      : "";
+  return new Error(detail || fallback);
+}
+
+function useConnections(initialProfileSlug?: string, preview?: ConnectionsPreview) {
+  const { activeSlug, ownedProfiles } = useOwnedProfiles(initialProfileSlug, preview);
+  const { connections, available } = useProfileLinks(activeSlug, preview);
   const activeProfileType = ownedProfiles?.find((profile) => profile.slug === activeSlug)?.profileType;
   // Community-only: the handler rejects person profiles outright, which would
   // fail the whole page rather than just this section.
   const queriedCredentials = useQuery(
     api.vrclinkingCredentials.listCredentials,
-    activeSlug && activeProfileType === "community" && !preview
-      ? { profileSlug: activeSlug }
-      : "skip",
+    activeSlug && activeProfileType === "community" && !preview ? { profileSlug: activeSlug } : "skip",
   );
   const vrclinkingCredentials = preview?.credentials ?? queriedCredentials;
   const addConnection = useMutation(api.profileConnections.addVerifiedConnection);
@@ -117,11 +121,7 @@ export function ConnectionsPanel({
       // response, so its message is already the thing to show. Only Convex
       // failures need the structured-code mapping, and running them all through
       // it replaced the route's reason with the generic fallback.
-      setError(
-        caught instanceof Error && caught.name === "Error"
-          ? caught.message
-          : claimErrorMessage(caught),
-      );
+      setError(caught instanceof Error && caught.name === "Error" ? caught.message : claimErrorMessage(caught));
     } finally {
       setBusy(false);
     }
@@ -171,13 +171,7 @@ export function ConnectionsPanel({
       });
 
       if (!response.ok) {
-        const problem: unknown = await response.json().catch(() => null);
-        const detail =
-          problem !== null && typeof problem === "object" && "detail" in problem
-            ? String((problem as { detail?: unknown }).detail ?? "")
-            : "";
-
-        throw new Error(detail || "That delegation could not be saved. Try again.");
+        throw await delegationError(response, "That delegation could not be saved. Try again.");
       }
 
       form.reset();
@@ -196,15 +190,351 @@ export function ConnectionsPanel({
     });
 
     if (!response.ok) {
-      const problem: unknown = await response.json().catch(() => null);
-      const detail =
-        problem !== null && typeof problem === "object" && "detail" in problem
-          ? String((problem as { detail?: unknown }).detail ?? "")
-          : "";
-
-      throw new Error(detail || "That key could not be revoked. Try again.");
+      throw await delegationError(response, "That key could not be revoked. Try again.");
     }
   }
+
+  return {
+    ownedProfiles,
+    activeSlug,
+    activeProfileType,
+    connections,
+    available,
+    vrclinkingCredentials,
+    setPrimary,
+    removeConnection,
+    error,
+    busy,
+    run,
+    submitAdd,
+    submitDelegation,
+    revokeDelegation,
+  };
+}
+
+type ConnectionState = ReturnType<typeof useConnections>;
+
+function Connected({ state }: { state: ConnectionState }) {
+  const { connections, activeSlug, busy, run, setPrimary, removeConnection } = state;
+  return (
+    <section>
+      <h2 className="text-xl font-semibold">Connected</h2>
+      {connections === undefined ? (
+        <p className="mt-3 text-sm text-muted">Loading connections…</p>
+      ) : connections === null || connections.connections.length === 0 ? (
+        <p className="mt-3 text-sm text-muted">Nothing is connected to this profile yet.</p>
+      ) : (
+        <ul className="mt-4 grid gap-3">
+          {connections.connections.map((connection) => (
+            <li
+              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4"
+              key={connection.id}
+            >
+              <div className="min-w-0">
+                <p className="font-medium break-words" data-ph-no-capture>
+                  {connection.assetDisplayName ?? connection.assetExternalId}
+                </p>
+                <p className="mt-1 text-sm text-muted">
+                  {ASSET_LABELS[connection.assetType as AssetType]}
+                  {connection.linkRole === "primary" ? " · Primary" : ""}
+                  {connection.verified && connection.assetType === "discord_guild" ? " · Verified" : ""}
+                </p>
+                {connection.verified &&
+                connection.verifiedAt !== undefined &&
+                connection.assetType !== "discord_guild" ? (
+                  <ConnectionVerification
+                    at={connection.verifiedAt}
+                    group={connection.assetType === "vrchat_group"}
+                  />
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {connection.linkRole === "primary" ? null : (
+                  <Button
+                    disabled={busy}
+                    variant="secondary"
+                    onClick={() =>
+                      void run(() =>
+                        setPrimary({
+                          profileSlug: activeSlug,
+                          assetType: connection.assetType as AssetType,
+                          assetExternalId: connection.assetExternalId,
+                        }),
+                      )
+                    }
+                  >
+                    Make primary
+                  </Button>
+                )}
+                {/* Confirmed, like the developer-token and OAuth-app
+                    revokes: this drops a link that took an OAuth round-trip
+                    or a VRChat proof to earn, and re-creating it means doing
+                    that again. It was a single unguarded click. */}
+                <Button
+                  disabled={busy}
+                  variant="dangerGhost"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Disconnect ${connection.assetDisplayName ?? connection.assetExternalId} from this profile? You will have to prove you control it again to reconnect.`,
+                      )
+                    ) {
+                      return;
+                    }
+
+                    void run(() =>
+                      removeConnection({
+                        profileSlug: activeSlug,
+                        assetType: connection.assetType as AssetType,
+                        assetExternalId: connection.assetExternalId,
+                      }),
+                    );
+                  }}
+                >
+                  Disconnect
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AvailableConnections({ state }: { state: ConnectionState }) {
+  const { available, activeSlug, busy, submitAdd } = state;
+  const verifyHref = `/api/discord/verify/start?returnTo=${encodeURIComponent(
+    `/account/connections?profileSlug=${activeSlug}`,
+  )}`;
+  return (
+    <section className="border-t border-border pt-6">
+      <h2 className="text-xl font-semibold">Add a connection</h2>
+      {available === undefined ? (
+        <p className="mt-3 text-sm text-muted">Loading verified servers and groups…</p>
+      ) : available.length === 0 ? (
+        <Notice className="mt-4">
+          <p className="font-semibold">Nothing left to connect.</p>
+          <p className="mt-1">
+            Only servers and groups you have proved you control can be connected. Verify more Discord servers,
+            or complete a VRChat proof from the profile&apos;s claim page.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link className={buttonVariants({ variant: "primary" })} href={verifyHref}>
+              Verify Discord servers
+            </Link>
+            {activeSlug ? (
+              // Encoded even though `activeSlug` can only be a slug the server
+              // returned for this account: it originates in a query parameter,
+              // and a link target is not the place to rely on that narrowing
+              // holding forever.
+              <Link
+                className={buttonVariants({ variant: "secondary" })}
+                href={`/claim/${encodeURIComponent(activeSlug)}`}
+              >
+                Start a VRChat proof
+              </Link>
+            ) : null}
+          </div>
+        </Notice>
+      ) : (
+        <form className="mt-4" onSubmit={submitAdd}>
+          <Field>
+            Verified server or group
+            {/* Option text is a raw usr_… id or a private server name;
+                maskAllInputs covers the select value, not the option text. */}
+            <Select name="asset" required data-ph-no-capture>
+              {available.map((asset) => (
+                <option
+                  key={`${asset.assetType}:${asset.assetExternalId}`}
+                  value={`${asset.assetType}:${asset.assetExternalId}`}
+                >
+                  {asset.assetDisplayName ?? asset.assetExternalId} (
+                  {ASSET_LABELS[asset.assetType as AssetType]} ·{" "}
+                  {CONTROL_LEVEL_LABELS[asset.controlLevel] ?? asset.controlLevel})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Button className="mt-4" disabled={busy} type="submit" variant="primary">
+            Connect to this profile
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function verifiedGuilds(connections: ConnectionState["connections"]) {
+  // A delegation only makes sense for a Discord server already connected here,
+  // and only one whose control proof is still live: links deliberately outlive
+  // their proofs, and `reserveCredential` rejects an unproved server outright.
+  // Offering it in the picker only produces an error on submit.
+  return (connections?.connections ?? []).filter(
+    (connection) => connection.assetType === "discord_guild" && connection.verified,
+  );
+}
+
+type DelegationProps = {
+  state: ConnectionState;
+  connectedGuilds: ReturnType<typeof verifiedGuilds>;
+};
+
+function DelegatedKeys({ state, connectedGuilds }: DelegationProps) {
+  const { busy, run, revokeDelegation, vrclinkingCredentials } = state;
+  if (!vrclinkingCredentials?.length) return null;
+  const guildLabel = (guildId: string) =>
+    connectedGuilds.find((connection) => connection.assetExternalId === guildId)?.assetDisplayName ?? guildId;
+
+  return (
+    <ul className="mt-4 grid gap-3">
+      {vrclinkingCredentials.map((credential) => (
+        <li
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4"
+          key={credential.guildId}
+        >
+          <div className="min-w-0">
+            <p className="font-medium break-words" data-ph-no-capture>
+              {guildLabel(credential.guildId)}
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              {credential.lastUsedAt
+                ? `Last matched ${new Date(credential.lastUsedAt).toLocaleString()}`
+                : credential.lastConsultedAt
+                  ? `Last queried ${new Date(credential.lastConsultedAt).toLocaleString()} · no match yet`
+                  : "Not used yet"}
+            </p>
+          </div>
+          <Button
+            disabled={busy}
+            variant="dangerGhost"
+            onClick={() => {
+              if (
+                !window.confirm(
+                  `Revoke the VRCLinking key for ${guildLabel(credential.guildId)}? VRDex will stop asking that server about member links.`,
+                )
+              ) {
+                return;
+              }
+
+              void run(() => revokeDelegation(credential.guildId));
+            }}
+          >
+            Revoke
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DelegationForm({
+  state,
+  connectedGuilds,
+  delegationEnabled,
+}: DelegationProps & { delegationEnabled: boolean }) {
+  const { busy, submitDelegation } = state;
+  if (connectedGuilds.length === 0 || !delegationEnabled) {
+    // The key above outlived the connection it was created for, or
+    // this deployment can no longer store one. Revoking has to stay
+    // reachable either way; adding a new one does not.
+    return (
+      <Notice className="mt-4">
+        {delegationEnabled
+          ? "This profile has no connected Discord server. Reconnect one to add a key; existing keys stay revocable above."
+          : "VRCLinking is not available on this deployment yet. Existing keys stay revocable above."}
+      </Notice>
+    );
+  }
+  return (
+    <form className="mt-4" onSubmit={submitDelegation}>
+      <Field>
+        Discord server
+        <Select name="delegationGuildId" required data-ph-no-capture>
+          {connectedGuilds.map((connection) => (
+            <option key={connection.assetExternalId} value={connection.assetExternalId}>
+              {connection.assetDisplayName ?? connection.assetExternalId}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field className="mt-4">
+        VRCLinking API key
+        <Input
+          autoComplete="off"
+          name="apiKey"
+          placeholder="Paste the key from your VRCLinking dashboard"
+          required
+          spellCheck={false}
+          type="password"
+        />
+        <FieldText>
+          The key is stored in VRDex&apos;s secret store, never in its database, and is only ever used to ask
+          whether one of your members is linked and verified. Replace it here any time, or revoke it above.
+        </FieldText>
+      </Field>
+      <Button className="mt-4" disabled={busy} type="submit" variant="secondary">
+        Save key
+      </Button>
+    </form>
+  );
+}
+
+function CommunityDelegation({
+  state,
+  delegationEnabled,
+}: {
+  state: ConnectionState;
+  delegationEnabled: boolean;
+}) {
+  const { connections, vrclinkingCredentials } = state;
+  const connectedGuilds = verifiedGuilds(connections);
+  const hasKeys = (vrclinkingCredentials?.length ?? 0) > 0;
+  return (
+    <section className="border-t border-border pt-6">
+      <h2 className="text-xl font-semibold">VRCLinking</h2>
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+        If your server uses VRCLinking, share its API key and your members can claim their own VRDex profile
+        without posting a proof code. VRDex asks your server whether they are linked and verified, and gets back
+        only yes or no.
+      </p>
+
+      {!delegationEnabled && !hasKeys ? (
+        // Said before the form, not after a submit. Without the grant this
+        // deployment cannot store a key, and the previous shape let an owner
+        // register a delegation that would never resolve — the feature read
+        // as working right up until a member's claim silently found nothing.
+        <Notice className="mt-4">VRCLinking is not available on this deployment yet.</Notice>
+      ) : connectedGuilds.length === 0 && !hasKeys ? (
+        <Notice className="mt-4">
+          Connect a verified Discord server to this profile first. A key applies to one server.
+        </Notice>
+      ) : (
+        <>
+          {hasKeys ? <DelegatedKeys state={state} connectedGuilds={connectedGuilds} /> : null}
+          <DelegationForm
+            state={state}
+            connectedGuilds={connectedGuilds}
+            delegationEnabled={delegationEnabled}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+export function ConnectionsPanel({
+  delegationEnabled = false,
+  initialProfileSlug,
+  preview,
+}: {
+  /** Whether this deployment can store a pasted VRCLinking key at all. */
+  delegationEnabled?: boolean;
+  initialProfileSlug?: string;
+  preview?: ConnectionsPreview;
+}) {
+  const state = useConnections(initialProfileSlug, preview);
+  const { ownedProfiles, activeProfileType, error } = state;
 
   if (ownedProfiles === undefined) {
     return <p className="text-sm text-muted">Loading your profiles…</p>;
@@ -219,275 +549,20 @@ export function ConnectionsPanel({
     );
   }
 
-  const verifyHref = `/api/discord/verify/start?returnTo=${encodeURIComponent(
-    `/account/connections?profileSlug=${activeSlug}`,
-  )}`;
-  const activeProfile = ownedProfiles.find((profile) => profile.slug === activeSlug);
-  // A delegation only makes sense for a Discord server already connected here,
-  // and only one whose control proof is still live: links deliberately outlive
-  // their proofs, and `reserveCredential` rejects an unproved server outright.
-  // Offering it in the picker only produces an error on submit.
-  const connectedGuilds = (connections?.connections ?? []).filter(
-    (connection) => connection.assetType === "discord_guild" && connection.verified,
-  );
-  const guildLabel = (guildId: string) =>
-    connectedGuilds.find((connection) => connection.assetExternalId === guildId)
-      ?.assetDisplayName ?? guildId;
-
   return (
     <div className="grid gap-8">
       <p className="text-sm leading-6 text-muted">
-        A community can hold several Discord servers and VRChat groups. One of each kind is the
-        primary.
+        A community can hold several Discord servers and VRChat groups. One of each kind is the primary.
       </p>
 
-      <section>
-        <h2 className="text-xl font-semibold">Connected</h2>
-        {connections === undefined ? (
-          <p className="mt-3 text-sm text-muted">Loading connections…</p>
-        ) : connections === null || connections.connections.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">Nothing is connected to this profile yet.</p>
-        ) : (
-          <ul className="mt-4 grid gap-3">
-            {connections.connections.map((connection) => (
-              <li
-                className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4"
-                key={connection.id}
-              >
-                <div className="min-w-0">
-                  <p className="font-medium break-words" data-ph-no-capture>
-                    {connection.assetDisplayName ?? connection.assetExternalId}
-                  </p>
-                  <p className="mt-1 text-sm text-muted">
-                    {ASSET_LABELS[connection.assetType as AssetType]}
-                    {connection.linkRole === "primary" ? " · Primary" : ""}
-                    {connection.verified && connection.assetType === "discord_guild" ? " · Verified" : ""}
-                  </p>
-                  {connection.verified && connection.verifiedAt !== undefined && connection.assetType !== "discord_guild" ? (
-                    <ConnectionVerification at={connection.verifiedAt} group={connection.assetType === "vrchat_group"} />
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {connection.linkRole === "primary" ? null : (
-                    <Button
-                      disabled={busy}
-                      variant="secondary"
-                      onClick={() =>
-                        void run(() =>
-                          setPrimary({
-                            profileSlug: activeSlug,
-                            assetType: connection.assetType as AssetType,
-                            assetExternalId: connection.assetExternalId,
-                          }),
-                        )
-                      }
-                    >
-                      Make primary
-                    </Button>
-                  )}
-                  {/* Confirmed, like the developer-token and OAuth-app
-                      revokes: this drops a link that took an OAuth round-trip
-                      or a VRChat proof to earn, and re-creating it means doing
-                      that again. It was a single unguarded click. */}
-                  <Button
-                    disabled={busy}
-                    variant="dangerGhost"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `Disconnect ${connection.assetDisplayName ?? connection.assetExternalId} from this profile? You will have to prove you control it again to reconnect.`,
-                        )
-                      ) {
-                        return;
-                      }
+      <Connected state={state} />
+      <AvailableConnections state={state} />
 
-                      void run(() =>
-                        removeConnection({
-                          profileSlug: activeSlug,
-                          assetType: connection.assetType as AssetType,
-                          assetExternalId: connection.assetExternalId,
-                        }),
-                      );
-                    }}
-                  >
-                    Disconnect
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="border-t border-border pt-6">
-        <h2 className="text-xl font-semibold">Add a connection</h2>
-        {available === undefined ? (
-          <p className="mt-3 text-sm text-muted">Loading verified servers and groups…</p>
-        ) : available.length === 0 ? (
-          <Notice className="mt-4">
-            <p className="font-semibold">Nothing left to connect.</p>
-            <p className="mt-1">
-              Only servers and groups you have proved you control can be connected. Verify more
-              Discord servers, or complete a VRChat proof from the profile&apos;s claim page.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Link className={buttonVariants({ variant: "primary" })} href={verifyHref}>
-                Verify Discord servers
-              </Link>
-              {activeSlug ? (
-                // Encoded even though `activeSlug` can only be a slug the server
-                // returned for this account: it originates in a query parameter,
-                // and a link target is not the place to rely on that narrowing
-                // holding forever.
-                <Link
-                  className={buttonVariants({ variant: "secondary" })}
-                  href={`/claim/${encodeURIComponent(activeSlug)}`}
-                >
-                  Start a VRChat proof
-                </Link>
-              ) : null}
-            </div>
-          </Notice>
-        ) : (
-          <form className="mt-4" onSubmit={submitAdd}>
-            <Field>
-              Verified server or group
-              {/* Option text is a raw usr_… id or a private server name;
-                  maskAllInputs covers the select value, not the option text. */}
-              <Select name="asset" required data-ph-no-capture>
-                {available.map((asset) => (
-                  <option
-                    key={`${asset.assetType}:${asset.assetExternalId}`}
-                    value={`${asset.assetType}:${asset.assetExternalId}`}
-                  >
-                    {asset.assetDisplayName ?? asset.assetExternalId} (
-                    {ASSET_LABELS[asset.assetType as AssetType]} ·{" "}
-                    {CONTROL_LEVEL_LABELS[asset.controlLevel] ?? asset.controlLevel})
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Button className="mt-4" disabled={busy} type="submit" variant="primary">
-              Connect to this profile
-            </Button>
-          </form>
-        )}
-      </section>
-
-      {activeProfile?.profileType === "community" ? (
-        <section className="border-t border-border pt-6">
-          <h2 className="text-xl font-semibold">VRCLinking</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            If your server uses VRCLinking, share its API key and your members can claim their own
-            VRDex profile without posting a proof code. VRDex asks your server whether they are
-            linked and verified, and gets back only yes or no.
-          </p>
-
-          {!delegationEnabled && (vrclinkingCredentials?.length ?? 0) === 0 ? (
-            // Said before the form, not after a submit. Without the grant this
-            // deployment cannot store a key, and the previous shape let an owner
-            // register a delegation that would never resolve — the feature read
-            // as working right up until a member's claim silently found nothing.
-            <Notice className="mt-4">
-              VRCLinking is not available on this deployment yet.
-            </Notice>
-          ) : connectedGuilds.length === 0 && (vrclinkingCredentials?.length ?? 0) === 0 ? (
-            <Notice className="mt-4">
-              Connect a verified Discord server to this profile first. A key applies to one server.
-            </Notice>
-          ) : (
-            <>
-              {vrclinkingCredentials && vrclinkingCredentials.length > 0 ? (
-                <ul className="mt-4 grid gap-3">
-                  {vrclinkingCredentials.map((credential) => (
-                    <li
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4"
-                      key={credential.guildId}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium break-words" data-ph-no-capture>
-                          {guildLabel(credential.guildId)}
-                        </p>
-                        <p className="mt-1 text-sm text-muted">
-                          {credential.lastUsedAt
-                            ? `Last matched ${new Date(credential.lastUsedAt).toLocaleString()}`
-                            : credential.lastConsultedAt
-                              ? `Last queried ${new Date(credential.lastConsultedAt).toLocaleString()} · no match yet`
-                              : "Not used yet"}
-                        </p>
-                      </div>
-                      <Button
-                        disabled={busy}
-                        variant="dangerGhost"
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `Revoke the VRCLinking key for ${guildLabel(credential.guildId)}? VRDex will stop asking that server about member links.`,
-                            )
-                          ) {
-                            return;
-                          }
-
-                          void run(() => revokeDelegation(credential.guildId));
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-
-              {connectedGuilds.length === 0 || !delegationEnabled ? (
-                // The key above outlived the connection it was created for, or
-                // this deployment can no longer store one. Revoking has to stay
-                // reachable either way; adding a new one does not.
-                <Notice className="mt-4">
-                  {delegationEnabled
-                    ? "This profile has no connected Discord server. Reconnect one to add a key; existing keys stay revocable above."
-                    : "VRCLinking is not available on this deployment yet. Existing keys stay revocable above."}
-                </Notice>
-              ) : (
-              <form className="mt-4" onSubmit={submitDelegation}>
-                <Field>
-                  Discord server
-                  <Select name="delegationGuildId" required data-ph-no-capture>
-                    {connectedGuilds.map((connection) => (
-                      <option key={connection.assetExternalId} value={connection.assetExternalId}>
-                        {connection.assetDisplayName ?? connection.assetExternalId}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field className="mt-4">
-                  VRCLinking API key
-                  <Input
-                    autoComplete="off"
-                    name="apiKey"
-                    placeholder="Paste the key from your VRCLinking dashboard"
-                    required
-                    spellCheck={false}
-                    type="password"
-                  />
-                  <FieldText>
-                    The key is stored in VRDex&apos;s secret store, never in its database, and is
-                    only ever used to ask whether one of your members is linked and verified.
-                    Replace it here any time, or revoke it above.
-                  </FieldText>
-                </Field>
-                <Button className="mt-4" disabled={busy} type="submit" variant="secondary">
-                  Save key
-                </Button>
-              </form>
-              )}
-            </>
-          )}
-        </section>
+      {activeProfileType === "community" ? (
+        <CommunityDelegation state={state} delegationEnabled={delegationEnabled} />
       ) : null}
 
-      <div aria-live="polite">
-        {error === null ? null : <Notice variant="error">{error}</Notice>}
-      </div>
+      <div aria-live="polite">{error === null ? null : <Notice variant="error">{error}</Notice>}</div>
     </div>
   );
 }

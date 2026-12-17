@@ -1,3 +1,5 @@
+import { addPendingBlocker, clientBlocker, manualBlocker } from "./lib/mcp-session-matrix";
+import { hostedDataArgs, inspectorHostedDataArgs, stdioTransport } from "./lib/mcp-session-config";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -65,7 +67,6 @@ const hostedEvidenceTargetPattern = /\b(same-branch|production-like|staging|prod
 const pendingHostedEvidencePattern =
   /\b(pending|need|needs|lack|lacks|skipped|unavailable|not deployed|without data-backed|temporarily unavailable)\b/i;
 const hostedPlaceholder = "<production-like-/mcp-url>";
-const installedAppClientIds = new Set(["cursor", "devin-windsurf", "vscode"]);
 const blockerOrder = [
   "hosted-protocol-target",
   "oauth-smoke-credentials",
@@ -159,18 +160,6 @@ function jsonInline(value: unknown) {
   return JSON.stringify(value).replaceAll("`", "\\`");
 }
 
-function commandArg(value: string) {
-  return JSON.stringify(value);
-}
-
-function hostedDataArgs(options: Options) {
-  return `--hosted-data --hosted-query ${commandArg(options.hostedQuery)}`;
-}
-
-function inspectorHostedDataArgs(options: Options) {
-  return `--hosted-data --query ${commandArg(options.hostedQuery)}`;
-}
-
 function psEscapedJsonAssignment(value: unknown) {
   return `$mcpJson = '${JSON.stringify(value).replaceAll("'", "''").replaceAll('"', '\\"')}'`;
 }
@@ -204,28 +193,8 @@ function hostedOrigin(options: Options) {
   return url.toString().replace(/\/$/, "");
 }
 
-function repoRootForConfig() {
-  return process.cwd().replaceAll("\\", "/");
-}
-
 function stdioAddMcpDefinition(options: Options) {
-  return {
-    args: [
-      "pnpm",
-      "--silent",
-      "--dir",
-      repoRootForConfig(),
-      "exec",
-      "tsx",
-      "packages/vrdex-mcp/src/stdio.ts",
-    ],
-    command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-    env: {
-      VRDEX_API_BASE_URL: hostedOrigin(options),
-      VRDEX_MCP_OUTPUT_MODE: "compact",
-    },
-    name: "vrdex",
-  };
+  return { ...stdioTransport(process.cwd(), hostedOrigin(options)), name: "vrdex" };
 }
 
 function hostedAddMcpDefinition(options: Options) {
@@ -239,40 +208,25 @@ function hostedAddMcpDefinition(options: Options) {
 function repoPreflightCommand(client: ClientEntry, check: SmokeCheck, options: Options) {
   const target = hostedTarget(options);
 
-  if (client.id === "codex" && check.id === "hosted-oauth-cli-startup") {
-    return `pnpm smoke:mcp-compat -- --hosted-only --hosted-url ${target} ${hostedDataArgs(options)} --dcr --cimd`;
-  }
-
-  if (client.id === "claude-code" && check.id === "local-stdio") {
-    return "pnpm smoke:mcp-claude-code";
-  }
-
-  if (client.id === "claude-code" && check.id === "hosted-anonymous-read") {
-    return `pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
-  }
-
-  if (client.id === "claude-code" && check.id === "hosted-oauth") {
-    return `VRDEX_CLAUDE_CODE_OAUTH_CLIENT_ID=<reviewed-client-id> VRDEX_CLAUDE_CODE_OAUTH_CLIENT_SECRET=<secret> pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
-  }
-
-  if (client.id === "mcp-inspector" && check.id === "hosted-anonymous-read") {
-    return `pnpm smoke:mcp-inspector -- --hosted-url ${target} ${inspectorHostedDataArgs(options)}`;
-  }
-
-  if (client.id === "gemini-cli" && check.id === "local-stdio") {
-    return "pnpm smoke:mcp-gemini-cli";
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-anonymous-read") {
-    return `pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-oauth") {
-    return `VRDEX_GEMINI_CLI_OAUTH_TOKEN=<mcp-resource-token> pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
-  }
-
-  if (client.id === "openai-chatgpt" && check.id === "hosted-anonymous-read") {
-    return `pnpm smoke:mcp-openai -- --hosted-url ${target} ${hostedDataArgs(options)}`;
+  switch (`${client.id}/${check.id}`) {
+    case "codex/hosted-oauth-cli-startup":
+      return `pnpm smoke:mcp-compat -- --hosted-only --hosted-url ${target} ${hostedDataArgs(options)} --dcr --cimd`;
+    case "claude-code/local-stdio":
+      return "pnpm smoke:mcp-claude-code";
+    case "claude-code/hosted-anonymous-read":
+      return `pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
+    case "claude-code/hosted-oauth":
+      return `VRDEX_CLAUDE_CODE_OAUTH_CLIENT_ID=<reviewed-client-id> VRDEX_CLAUDE_CODE_OAUTH_CLIENT_SECRET=<secret> pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
+    case "mcp-inspector/hosted-anonymous-read":
+      return `pnpm smoke:mcp-inspector -- --hosted-url ${target} ${inspectorHostedDataArgs(options)}`;
+    case "gemini-cli/local-stdio":
+      return "pnpm smoke:mcp-gemini-cli";
+    case "gemini-cli/hosted-anonymous-read":
+      return `pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
+    case "gemini-cli/hosted-oauth":
+      return `VRDEX_GEMINI_CLI_OAUTH_TOKEN=<mcp-resource-token> pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}`;
+    case "openai-chatgpt/hosted-anonymous-read":
+      return `pnpm smoke:mcp-openai -- --hosted-url ${target} ${hostedDataArgs(options)}`;
   }
 
   if (check.id === "local-stdio") {
@@ -291,44 +245,27 @@ function repoPreflightCommand(client: ClientEntry, check: SmokeCheck, options: O
 }
 
 function manualEvidencePrompt(client: ClientEntry, check: SmokeCheck) {
-  if (client.id === "codex" && check.id === "hosted-anonymous-read") {
-    return "Use a new empty Codex home and auth store, confirm no MCP credentials are present, then list tools and call vrdex_search without logging in.";
-  }
-
-  if (client.id === "codex" && check.id === "hosted-oauth-cli-startup") {
-    return "After scoped Codex MCP login, list tools and call the OAuth-only vrdex_list_my_profiles tool once. Record authenticated success without profile identifiers.";
-  }
-
-  if (client.id === "codex" && check.id === "local-stdio") {
-    return "Configure the project-scoped Codex stdio server, start a fresh task, list tools, and call vrdex_search.";
-  }
-
-  if (client.id === "claude-code" && check.id === "hosted-oauth") {
-    return "Run Claude Code with a reviewed OAuth app client-credentials token acquisition or a pre-minted MCP-resource token, then record the authenticated mcp:read result; pair with DCR/CIMD protocol evidence.";
-  }
-
-  if (client.id === "openai-chatgpt" && check.id === "hosted-anonymous-read") {
-    return "Run pnpm smoke:mcp-openai with OPENAI_API_KEY in process env or repo-root .env.local against a target that includes hosted search/fetch aliases, or record ChatGPT Apps/Connectors UI evidence. Confirm public reads do not require OAuth.";
-  }
-
-  if (client.id === "openai-chatgpt" && check.id === "hosted-oauth") {
-    return "Record ChatGPT Apps/Connectors hosted OAuth behavior, including whether the surface accepts public-client CIMD, uses DCR, or requires app review before mcp:read.";
-  }
-
-  if (client.id === "mcp-inspector" && check.id === "hosted-oauth") {
-    return "Run Inspector with reviewed OAuth app client credentials or a pre-minted MCP-resource token and record DCR/CIMD plus authenticated mcp:read behavior.";
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-oauth") {
-    return "Run the Gemini CLI real-client smoke with native OAuth or a short-lived MCP-resource token fallback, then record whether automatic discovery, DCR, token storage, and mcp:read succeed.";
-  }
-
-  if (client.id === "gemini-cli" && check.id === "local-stdio") {
-    return "Run pnpm smoke:mcp-gemini-cli, or configure Gemini CLI settings.json with a command-based MCP server, run /mcp, and call vrdex_search.";
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-anonymous-read") {
-    return "Run pnpm smoke:mcp-gemini-cli -- --mode hosted-http, or configure Gemini CLI settings.json with httpUrl pointing at hosted /mcp and call vrdex_search without authenticating.";
+  switch (`${client.id}/${check.id}`) {
+    case "codex/hosted-anonymous-read":
+      return "Use a new empty Codex home and auth store, confirm no MCP credentials are present, then list tools and call vrdex_search without logging in.";
+    case "codex/hosted-oauth-cli-startup":
+      return "After scoped Codex MCP login, list tools and call the OAuth-only vrdex_list_my_profiles tool once. Record authenticated success without profile identifiers.";
+    case "codex/local-stdio":
+      return "Configure the project-scoped Codex stdio server, start a fresh task, list tools, and call vrdex_search.";
+    case "claude-code/hosted-oauth":
+      return "Run Claude Code with a reviewed OAuth app client-credentials token acquisition or a pre-minted MCP-resource token, then record the authenticated mcp:read result; pair with DCR/CIMD protocol evidence.";
+    case "openai-chatgpt/hosted-anonymous-read":
+      return "Run pnpm smoke:mcp-openai with OPENAI_API_KEY in process env or repo-root .env.local against a target that includes hosted search/fetch aliases, or record ChatGPT Apps/Connectors UI evidence. Confirm public reads do not require OAuth.";
+    case "openai-chatgpt/hosted-oauth":
+      return "Record ChatGPT Apps/Connectors hosted OAuth behavior, including whether the surface accepts public-client CIMD, uses DCR, or requires app review before mcp:read.";
+    case "mcp-inspector/hosted-oauth":
+      return "Run Inspector with reviewed OAuth app client credentials or a pre-minted MCP-resource token and record DCR/CIMD plus authenticated mcp:read behavior.";
+    case "gemini-cli/hosted-oauth":
+      return "Run the Gemini CLI real-client smoke with native OAuth or a short-lived MCP-resource token fallback, then record whether automatic discovery, DCR, token storage, and mcp:read succeed.";
+    case "gemini-cli/local-stdio":
+      return "Run pnpm smoke:mcp-gemini-cli, or configure Gemini CLI settings.json with a command-based MCP server, run /mcp, and call vrdex_search.";
+    case "gemini-cli/hosted-anonymous-read":
+      return "Run pnpm smoke:mcp-gemini-cli -- --mode hosted-http, or configure Gemini CLI settings.json with httpUrl pointing at hosted /mcp and call vrdex_search without authenticating.";
   }
 
   if (check.id === "hosted-anonymous-read") {
@@ -346,106 +283,59 @@ function manualEvidencePrompt(client: ClientEntry, check: SmokeCheck) {
   return "Record the current client behavior with sanitized evidence.";
 }
 
+const installedAppHints = new Map([
+  ["vscode", { cli: "code", userDataId: "vscode", oauth: "then use VS Code Chat to trigger hosted OAuth and record whether mcp:read succeeds or a token fallback is required." }],
+  ["cursor", { cli: "cursor", userDataId: "cursor", oauth: "then use Cursor Chat/Agent to trigger hosted OAuth and record whether mcp:read succeeds or a token fallback is required." }],
+  ["devin-windsurf", { cli: "windsurf", userDataId: "windsurf", oauth: "then use Windsurf Cascade to trigger hosted OAuth and record whether mcp:read succeeds." }],
+]);
+
+function installedAppSetup(client: ClientEntry, check: SmokeCheck, options: Options) {
+  const app = installedAppHints.get(client.id);
+  if (!app) return undefined;
+  switch (check.id) {
+    case "local-stdio":
+      return addMcpCommand(app.cli, stdioAddMcpDefinition(options), app.userDataId);
+    case "hosted-anonymous-read":
+      return addMcpCommand(app.cli, hostedAddMcpDefinition(options), app.userDataId);
+    case "hosted-oauth":
+      return addMcpCommand(app.cli, hostedAddMcpDefinition(options), app.userDataId, app.oauth);
+    default:
+      return undefined;
+  }
+}
+
 function setupHint(client: ClientEntry, check: SmokeCheck, options: Options) {
   const target = hostedTarget(options);
+  const installedHint = installedAppSetup(client, check, options);
+  if (installedHint !== undefined) return installedHint;
 
-  if (client.id === "codex" && check.id === "local-stdio") {
-    return `Add a project-scoped .codex/config.toml stdio server named vrdex using ${jsonInline(stdioAddMcpDefinition(options))}, start a fresh Codex task, then list tools and call vrdex_search.`;
-  }
-
-  if (client.id === "codex" && check.id === "hosted-anonymous-read") {
-    return `Create a new task-specific empty Codex home and auth store, do not copy MCP credentials into it, configure ${target} as the project-scoped vrdex Streamable HTTP server, start Codex with that isolated home, then list tools and call vrdex_search before any MCP login.`;
-  }
-
-  if (client.id === "codex" && check.id === "hosted-oauth-cli-startup") {
-    return `Configure ${target} as the vrdex Streamable HTTP server in a task-specific Codex home, run codex mcp login vrdex with scopes mcp:read,profile:read, then start Codex CLI in the same home, list tools, and call the OAuth-only vrdex_list_my_profiles tool once without retaining profile identifiers.`;
-  }
-
-  if (client.id === "claude-code" && check.id === "hosted-oauth") {
-    return `Set VRDEX_CLAUDE_CODE_OAUTH_CLIENT_ID and VRDEX_CLAUDE_CODE_OAUTH_CLIENT_SECRET for a reviewed client-credentials app, then run pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}. As a fallback, set VRDEX_CLAUDE_CODE_OAUTH_TOKEN to a pre-minted MCP-resource token. For an interactive client-session check, use claude mcp add --transport http --callback-port 8765 vrdex ${target} followed by claude mcp login vrdex.`;
-  }
-
-  if (client.id === "vscode" && check.id === "local-stdio") {
-    return addMcpCommand("code", stdioAddMcpDefinition(options), "vscode");
-  }
-
-  if (client.id === "vscode" && check.id === "hosted-anonymous-read") {
-    return addMcpCommand("code", hostedAddMcpDefinition(options), "vscode");
-  }
-
-  if (client.id === "vscode" && check.id === "hosted-oauth") {
-    return addMcpCommand(
-      "code",
-      hostedAddMcpDefinition(options),
-      "vscode",
-      "then use VS Code Chat to trigger hosted OAuth and record whether mcp:read succeeds or a token fallback is required.",
-    );
-  }
-
-  if (client.id === "cursor" && check.id === "local-stdio") {
-    return addMcpCommand("cursor", stdioAddMcpDefinition(options), "cursor");
-  }
-
-  if (client.id === "cursor" && check.id === "hosted-anonymous-read") {
-    return addMcpCommand("cursor", hostedAddMcpDefinition(options), "cursor");
-  }
-
-  if (client.id === "cursor" && check.id === "hosted-oauth") {
-    return addMcpCommand(
-      "cursor",
-      hostedAddMcpDefinition(options),
-      "cursor",
-      "then use Cursor Chat/Agent to trigger hosted OAuth and record whether mcp:read succeeds or a token fallback is required.",
-    );
-  }
-
-  if (client.id === "devin-windsurf" && check.id === "local-stdio") {
-    return addMcpCommand("windsurf", stdioAddMcpDefinition(options), "windsurf");
-  }
-
-  if (client.id === "devin-windsurf" && check.id === "hosted-anonymous-read") {
-    return addMcpCommand("windsurf", hostedAddMcpDefinition(options), "windsurf");
-  }
-
-  if (client.id === "devin-windsurf" && check.id === "hosted-oauth") {
-    return addMcpCommand(
-      "windsurf",
-      hostedAddMcpDefinition(options),
-      "windsurf",
-      "then use Windsurf Cascade to trigger hosted OAuth and record whether mcp:read succeeds.",
-    );
-  }
-
-  if (client.id === "claude-desktop" && check.id === "local-stdio") {
-    return `Add mcpServers.vrdex with command ${stdioAddMcpDefinition(options).command} and args/env from the shared local stdio config, then call vrdex_search.`;
+  switch (`${client.id}/${check.id}`) {
+    case "codex/local-stdio":
+      return `Add a project-scoped .codex/config.toml stdio server named vrdex using ${jsonInline(stdioAddMcpDefinition(options))}, start a fresh Codex task, then list tools and call vrdex_search.`;
+    case "codex/hosted-anonymous-read":
+      return `Create a new task-specific empty Codex home and auth store, do not copy MCP credentials into it, configure ${target} as the project-scoped vrdex Streamable HTTP server, start Codex with that isolated home, then list tools and call vrdex_search before any MCP login.`;
+    case "codex/hosted-oauth-cli-startup":
+      return `Configure ${target} as the vrdex Streamable HTTP server in a task-specific Codex home, run codex mcp login vrdex with scopes mcp:read,profile:read, then start Codex CLI in the same home, list tools, and call the OAuth-only vrdex_list_my_profiles tool once without retaining profile identifiers.`;
+    case "claude-code/hosted-oauth":
+      return `Set VRDEX_CLAUDE_CODE_OAUTH_CLIENT_ID and VRDEX_CLAUDE_CODE_OAUTH_CLIENT_SECRET for a reviewed client-credentials app, then run pnpm smoke:mcp-claude-code -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}. As a fallback, set VRDEX_CLAUDE_CODE_OAUTH_TOKEN to a pre-minted MCP-resource token. For an interactive client-session check, use claude mcp add --transport http --callback-port 8765 vrdex ${target} followed by claude mcp login vrdex.`;
+    case "claude-desktop/local-stdio":
+      return `Add mcpServers.vrdex with command ${stdioAddMcpDefinition(options).command} and args/env from the shared local stdio config, then call vrdex_search.`;
+    case "openai-chatgpt/hosted-anonymous-read":
+      return `With OPENAI_API_KEY in process env or repo-root .env.local, run pnpm smoke:mcp-openai -- --hosted-url ${target} ${hostedDataArgs(options)} for Responses API remote MCP search/fetch integration evidence; record ChatGPT Apps/Connectors UI evidence separately when product-surface behavior matters.`;
+    case "openai-chatgpt/hosted-oauth":
+      return `Configure the current ChatGPT Apps/Connectors surface for ${target}; verify protected-resource metadata, public-client CIMD, DCR fallback, and any app review requirement before recording mcp:read.`;
+    case "mcp-inspector/hosted-oauth":
+      return `Set VRDEX_MCP_INSPECTOR_OAUTH_CLIENT_ID and VRDEX_MCP_INSPECTOR_OAUTH_CLIENT_SECRET for a reviewed client-credentials app, then run pnpm smoke:mcp-inspector -- --hosted-url ${target} ${inspectorHostedDataArgs(options)}. As a fallback, set VRDEX_MCP_INSPECTOR_OAUTH_TOKEN to a pre-minted MCP-resource token. Pair with pnpm smoke:mcp-compat -- --hosted-only --hosted-url ${target} ${hostedDataArgs(options)} --dcr --cimd for DCR/CIMD evidence.`;
+    case "gemini-cli/local-stdio":
+      return `Run pnpm smoke:mcp-gemini-cli with an installed Gemini CLI and Google auth. If Gemini CLI is not installed, use pnpm smoke:mcp-gemini-cli -- --gemini-package @google/gemini-cli@latest. Interactive fallback: add ${jsonInline({ mcpServers: { vrdex: stdioAddMcpDefinition(options) } })} to Gemini CLI settings.json, then run /mcp and call vrdex_search.`;
+    case "gemini-cli/hosted-anonymous-read":
+      return `Run pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)} with an installed Gemini CLI and Google auth. If Gemini CLI is not installed, add --gemini-package @google/gemini-cli@latest. Interactive fallback: add ${jsonInline({ mcpServers: { vrdex: { httpUrl: target } } })} to Gemini CLI settings.json, then run /mcp and call vrdex_search without /mcp auth.`;
+    case "gemini-cli/hosted-oauth":
+      return `Prefer Gemini CLI native OAuth discovery first with ${jsonInline({ mcpServers: { vrdex: { httpUrl: target } } })} and /mcp auth vrdex. For repeatable fallback evidence, set VRDEX_GEMINI_CLI_OAUTH_TOKEN or reviewed OAuth client credentials, then run pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}. Add --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed.`;
   }
 
   if (client.id === "claude-desktop" && check.surface.startsWith("hosted_http")) {
     return `Use Claude Desktop Custom Connector for ${target}; verify hosted anonymous read first, then hosted OAuth for mcp:read.`;
-  }
-
-  if (client.id === "openai-chatgpt" && check.id === "hosted-anonymous-read") {
-    return `With OPENAI_API_KEY in process env or repo-root .env.local, run pnpm smoke:mcp-openai -- --hosted-url ${target} ${hostedDataArgs(options)} for Responses API remote MCP search/fetch integration evidence; record ChatGPT Apps/Connectors UI evidence separately when product-surface behavior matters.`;
-  }
-
-  if (client.id === "openai-chatgpt" && check.id === "hosted-oauth") {
-    return `Configure the current ChatGPT Apps/Connectors surface for ${target}; verify protected-resource metadata, public-client CIMD, DCR fallback, and any app review requirement before recording mcp:read.`;
-  }
-
-  if (client.id === "mcp-inspector" && check.id === "hosted-oauth") {
-    return `Set VRDEX_MCP_INSPECTOR_OAUTH_CLIENT_ID and VRDEX_MCP_INSPECTOR_OAUTH_CLIENT_SECRET for a reviewed client-credentials app, then run pnpm smoke:mcp-inspector -- --hosted-url ${target} ${inspectorHostedDataArgs(options)}. As a fallback, set VRDEX_MCP_INSPECTOR_OAUTH_TOKEN to a pre-minted MCP-resource token. Pair with pnpm smoke:mcp-compat -- --hosted-only --hosted-url ${target} ${hostedDataArgs(options)} --dcr --cimd for DCR/CIMD evidence.`;
-  }
-
-  if (client.id === "gemini-cli" && check.id === "local-stdio") {
-    return `Run pnpm smoke:mcp-gemini-cli with an installed Gemini CLI and Google auth. If Gemini CLI is not installed, use pnpm smoke:mcp-gemini-cli -- --gemini-package @google/gemini-cli@latest. Interactive fallback: add ${jsonInline({ mcpServers: { vrdex: stdioAddMcpDefinition(options) } })} to Gemini CLI settings.json, then run /mcp and call vrdex_search.`;
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-anonymous-read") {
-    return `Run pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)} with an installed Gemini CLI and Google auth. If Gemini CLI is not installed, add --gemini-package @google/gemini-cli@latest. Interactive fallback: add ${jsonInline({ mcpServers: { vrdex: { httpUrl: target } } })} to Gemini CLI settings.json, then run /mcp and call vrdex_search without /mcp auth.`;
-  }
-
-  if (client.id === "gemini-cli" && check.id === "hosted-oauth") {
-    return `Prefer Gemini CLI native OAuth discovery first with ${jsonInline({ mcpServers: { vrdex: { httpUrl: target } } })} and /mcp auth vrdex. For repeatable fallback evidence, set VRDEX_GEMINI_CLI_OAUTH_TOKEN or reviewed OAuth client credentials, then run pnpm smoke:mcp-gemini-cli -- --mode hosted-http --hosted-url ${target} ${hostedDataArgs(options)}. Add --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed.`;
   }
 
   return "Use the docs matrix row to configure the current client release, then record exact evidence.";
@@ -518,61 +408,8 @@ function blockerForClientRow(client: ClientEntry, check: SmokeCheck): { id: stri
     };
   }
 
-  if (client.id === "gemini-cli") {
-    if (check.id === "hosted-oauth") {
-      return {
-        id: "missing-client-install",
-        label: "Missing client install or account setup",
-        nextAction: "Run the Gemini CLI real-client smoke with Google auth and native OAuth or a reviewed-token fallback; use --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed.",
-      };
-    }
-
-    return {
-      id: "missing-client-install",
-      label: "Missing client install or account setup",
-      nextAction: "Run the Gemini CLI real-client smoke with Google auth, or apply the generated settings snippet and capture an interactive /mcp tool-call session; use --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed.",
-    };
-  }
-
-  if (check.id === "hosted-oauth" && (client.id === "claude-code" || client.id === "mcp-inspector")) {
-    return {
-      id: "oauth-smoke-credentials",
-      label: "OAuth smoke credentials",
-      nextAction: "Provide reviewed OAuth smoke secrets or explicitly enable the temporary hosted credential-generation gate before running authenticated client smokes.",
-    };
-  }
-
-  if (client.id === "claude-desktop") {
-    return {
-      id: "desktop-custom-connector",
-      label: "Desktop or custom connector session",
-      nextAction: "Run Claude Desktop or its current Custom Connector path and capture a real tools/list plus vrdex_search result.",
-    };
-  }
-
-  if (client.id === "openai-chatgpt") {
-    return {
-      id: "hosted-product-surface",
-      label: "OpenAI-compatible hosted target or product surface access",
-      nextAction: "Run pnpm smoke:mcp-openai with OPENAI_API_KEY in process env or repo-root .env.local against a target that includes hosted search/fetch aliases, and separately verify ChatGPT Apps/Connectors UI plus OAuth behavior before launch snippets.",
-    };
-  }
-
-  if (installedAppClientIds.has(client.id) && check.id === "hosted-oauth") {
-    return {
-      id: "installed-app-oauth",
-      label: "Installed app OAuth session",
-      nextAction: "Use the generated app setup and capture the current client's hosted OAuth behavior, falling back to a short-lived token only when documented.",
-    };
-  }
-
-  if (installedAppClientIds.has(client.id)) {
-    return {
-      id: "installed-app-tool-call",
-      label: "Installed app tool-call session",
-      nextAction: "Open the installed app with the generated session pack, list VRDex tools, call vrdex_search, and record sanitized evidence.",
-    };
-  }
+  const blocker = clientBlocker(client.id, check.id);
+  if (blocker !== undefined) return blocker;
 
   if (check.id === "hosted-oauth") {
     return {
@@ -582,31 +419,7 @@ function blockerForClientRow(client: ClientEntry, check: SmokeCheck): { id: stri
     };
   }
 
-  return {
-    id: "manual-client-evidence",
-    label: "Manual client evidence",
-    nextAction: "Run the real client session from the generated worksheet and record sanitized tools/list plus vrdex_search evidence.",
-  };
-}
-
-function addPendingBlocker(
-  blockers: Map<string, PendingBlocker>,
-  blocker: { id: string } & Omit<PendingBlocker, "rows">,
-  row: string,
-) {
-  const existing = blockers.get(blocker.id);
-
-  if (existing !== undefined) {
-    existing.rows.push(row);
-
-    return;
-  }
-
-  blockers.set(blocker.id, {
-    label: blocker.label,
-    nextAction: blocker.nextAction,
-    rows: [row],
-  });
+  return manualBlocker();
 }
 
 function pendingBlockerSummary(matrix: SmokeMatrix, options: Options) {
@@ -749,6 +562,11 @@ function printPlan(matrix: SmokeMatrix, options: Options) {
       );
     }
   }
+  printHostedReadiness(matrix, options);
+  printClients(matrix, options);
+}
+
+function printHostedReadiness(matrix: SmokeMatrix, options: Options) {
   console.log("");
   console.log("| Hosted evidence | Status | Repo smoke | Notes | Recorder command |");
   console.log("| --- | --- | --- | --- | --- |");
@@ -768,7 +586,9 @@ function printPlan(matrix: SmokeMatrix, options: Options) {
       ].join(" | ")} |`,
     );
   }
+}
 
+function printClients(matrix: SmokeMatrix, options: Options) {
   console.log("");
   console.log("| Client | Check | Status | Repo preflight | Setup hint | Manual evidence | Notes | Recorder command |");
   console.log("| --- | --- | --- | --- | --- | --- | --- | --- |");

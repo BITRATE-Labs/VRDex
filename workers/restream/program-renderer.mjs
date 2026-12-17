@@ -191,6 +191,27 @@ export function createProgramRenderer({
     onError(error);
     child?.kill("SIGKILL");
   }
+  function acknowledgeInputTransition(input, ready) {
+    const actualSlotKey = ready ? selected : undefined;
+    const actualSourceId = ready ? input.source.sourceId : undefined;
+    const actualRevision = ready ? input.source.revision : undefined;
+    if (
+      actualSlotKey !== submittedSlotKey ||
+      actualSourceId !== submittedSourceId ||
+      actualRevision !== submittedSourceRevision
+    ) {
+      if (actualSlotKey !== undefined) input.buffer.beginPlayback();
+      acknowledgements.submit(
+        actualSlotKey,
+        ((ticks + 1) * 1000) / profile.frameRate,
+        actualSourceId,
+        actualRevision,
+      );
+      submittedSourceRevision = actualRevision;
+      submittedSourceId = actualSourceId;
+      submittedSlotKey = actualSlotKey;
+    }
+  }
   function tick() {
     if (!running) return;
     const due = Math.floor(((clock() - startedAt) * profile.frameRate) / 1000);
@@ -205,25 +226,7 @@ export function createProgramRenderer({
         break;
       const input = inputs.get(selected);
       const ready = input?.getObservation().ready;
-      const actualSlotKey = ready ? selected : undefined;
-      const actualSourceId = ready ? input.source.sourceId : undefined;
-      const actualRevision = ready ? input.source.revision : undefined;
-      if (
-        actualSlotKey !== submittedSlotKey ||
-        actualSourceId !== submittedSourceId ||
-        actualRevision !== submittedSourceRevision
-      ) {
-        if (actualSlotKey !== undefined) input.buffer.beginPlayback();
-        acknowledgements.submit(
-          actualSlotKey,
-          ((ticks + 1) * 1000) / profile.frameRate,
-          actualSourceId,
-          actualRevision,
-        );
-        submittedSourceRevision = actualRevision;
-        submittedSourceId = actualSourceId;
-        submittedSlotKey = actualSlotKey;
-      }
+      acknowledgeInputTransition(input, ready);
       child.stdio[3].write(ready ? input.buffer.frame : posterFrame ?? holdFrame);
       child.stdio[4].write(
         ready ? input.buffer.takeAudio(silence.length) : silence,

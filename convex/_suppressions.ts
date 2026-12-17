@@ -29,77 +29,52 @@ export type SuppressionIdentity = {
   acceptedRequests?: Doc<"profileSuppressionRequests">[];
 };
 
-/**
- * Whether an accepted suppression request covers this profile identity.
- *
- * `requestProfileSuppression` accepts three shapes: a profile id, a slug, or a
- * pre-claim `displayName` + `profileType` with no slug at all. A slug-only
- * lookup therefore misses pre-claim safety requests entirely, and misses
- * profile-targeted requests whose stored slug no longer matches the profile, so
- * every supported identity key is checked before anything is published.
- */
-export async function hasAcceptedSuppression(
+async function namesAnotherProfile(
+  db: DatabaseReader,
+  request: Doc<"profileSuppressionRequests">,
+  targetedProfileIds: Set<string>,
+) {
+  // A request targeting a profile that still exists is about that profile, not
+  // whoever else the slug now resolves to. Without this, a distinct namesake
+  // allocating `alex-2` would still be blocked by checking the occupied base
+  // slug `alex` -- the name scan below already preserves such namesakes, and
+  // the two paths must agree.
+  return (
+    request.profileId !== undefined &&
+    !targetedProfileIds.has(request.profileId) &&
+    (await db.get(request.profileId)) !== null
+  );
+}
+async function suppressionBySlug(
   db: DatabaseReader,
   identity: SuppressionIdentity,
-): Promise<boolean> {
-  const profileId = identity.profileId;
-  // Requests that name a specific profile are excluded from the name scan below.
-  // Such a request already resolved to its target by id or slug; letting it also
-  // match on name would block an unrelated namesake the requester never named.
-  const targetedProfileIds = new Set<string>();
+  slug: string,
+  targetedProfileIds: Set<string>,
+) {
+  const bySlug = await db
+    .query("profileSuppressionRequests")
+    .withIndex("by_profileSlug_state", (query) => query.eq("profileSlug", slug).eq("state", "accepted"))
+    .collect();
 
-  if (profileId !== undefined) {
-    const byProfileId = await db
-      .query("profileSuppressionRequests")
-      .withIndex("by_profileId_state", (query) =>
-        query.eq("profileId", profileId).eq("state", "accepted"),
-      )
-      .take(1);
-
-    if (byProfileId.length > 0) {
-      return true;
+  for (const request of bySlug) {
+    if (request.profileType !== undefined && request.profileType !== identity.profileType) {
+      continue;
     }
 
-    targetedProfileIds.add(profileId);
-  }
-
-  for (const slug of identity.slugs ?? []) {
-    const bySlug = await db
-      .query("profileSuppressionRequests")
-      .withIndex("by_profileSlug_state", (query) =>
-        query.eq("profileSlug", slug).eq("state", "accepted"),
+    if (
+      request.displayName !== undefined &&
+      !identity.displayNames.some(
+        (name) => createProfileSortName(name) === createProfileSortName(request.displayName as string),
       )
-      .collect();
-
-    for (const request of bySlug) {
-      if (request.profileType !== undefined && request.profileType !== identity.profileType) {
-        continue;
-      }
-
-      if (
-        request.displayName !== undefined &&
-        !identity.displayNames.some(
-          (name) => createProfileSortName(name) === createProfileSortName(request.displayName as string),
-        )
-      ) {
-        continue;
-      }
-
-      // A request targeting a profile that still exists is about that profile, not
-      // whoever else the slug now resolves to. Without this, a distinct namesake
-      // allocating `alex-2` would still be blocked by checking the occupied base
-      // slug `alex` -- the name scan below already preserves such namesakes, and
-      // the two paths must agree.
-      if (request.profileId !== undefined && !targetedProfileIds.has(request.profileId)) {
-        if ((await db.get(request.profileId)) !== null) {
-          continue;
-        }
-      }
-
-      return true;
+    ) {
+      continue;
     }
-  }
 
+    if (!(await namesAnotherProfile(db, request, targetedProfileIds))) return true;
+  }
+  return false;
+}
+async function suppressionByName(db: DatabaseReader, identity: SuppressionIdentity, targetedProfileIds: Set<string>) {
   // Pre-claim requests carry no profile id or slug, so they can only be matched
   // on the name/type identity and there is no index for that. Accepted requests
   // are the small set of people who asked not to be listed, so scanning is fine.
@@ -108,9 +83,7 @@ export async function hasAcceptedSuppression(
   // resolver uses. Trim-and-lowercase alone would treat "DJ Exámple" and
   // "DJ Example" as different identities here while acceptance treats them as the
   // same, letting a spelling variant publish past an accepted safety request.
-  const normalizedNames = new Set(
-    identity.displayNames.map((name) => createProfileSortName(name)).filter(Boolean),
-  );
+  const normalizedNames = new Set(identity.displayNames.map((name) => createProfileSortName(name)).filter(Boolean));
 
   if (normalizedNames.size === 0) {
     return false;
@@ -136,22 +109,44 @@ export async function hasAcceptedSuppression(
       continue;
     }
 
-    // A request filed against a profile that still exists is targeted, not a
-    // name-only pre-claim request, so it must not match a namesake.
-    if (request.profileId !== undefined) {
-      if (targetedProfileIds.has(request.profileId)) {
-        return true;
-      }
+    if (!(await namesAnotherProfile(db, request, targetedProfileIds))) return true;
+  }
+  return false;
+}
 
-      if ((await db.get(request.profileId)) !== null) {
-        continue;
-      }
+/**
+ * Whether an accepted suppression request covers this profile identity.
+ *
+ * `requestProfileSuppression` accepts three shapes: a profile id, a slug, or a
+ * pre-claim `displayName` + `profileType` with no slug at all. A slug-only
+ * lookup therefore misses pre-claim safety requests entirely, and misses
+ * profile-targeted requests whose stored slug no longer matches the profile, so
+ * every supported identity key is checked before anything is published.
+ */
+export async function hasAcceptedSuppression(db: DatabaseReader, identity: SuppressionIdentity): Promise<boolean> {
+  const profileId = identity.profileId;
+  // Requests that name a specific profile are excluded from the name scan below.
+  // Such a request already resolved to its target by id or slug; letting it also
+  // match on name would block an unrelated namesake the requester never named.
+  const targetedProfileIds = new Set<string>();
+
+  if (profileId !== undefined) {
+    const byProfileId = await db
+      .query("profileSuppressionRequests")
+      .withIndex("by_profileId_state", (query) => query.eq("profileId", profileId).eq("state", "accepted"))
+      .take(1);
+
+    if (byProfileId.length > 0) {
+      return true;
     }
 
-    return true;
+    targetedProfileIds.add(profileId);
   }
 
-  return false;
+  for (const slug of identity.slugs ?? []) {
+    if (await suppressionBySlug(db, identity, slug, targetedProfileIds)) return true;
+  }
+  return suppressionByName(db, identity, targetedProfileIds);
 }
 
 /**
@@ -199,9 +194,5 @@ export function surfacedProfileNames(
 ): string[] {
   const aliasesAreVisible = getProfileFieldVisibility(profile, "aliases") !== "private";
 
-  return [
-    profile.displayName,
-    ...(aliasesAreVisible ? profile.aliases : []),
-    ...(profile.searchAliases ?? []),
-  ];
+  return [profile.displayName, ...(aliasesAreVisible ? profile.aliases : []), ...(profile.searchAliases ?? [])];
 }

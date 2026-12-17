@@ -10,14 +10,12 @@ import { createTwitchInput } from "../workers/restream/twitch-input.mjs";
 import { createProofWorker } from "./event-proof-fixtures.mjs";
 import { createProcessOwner } from "./event-proof-processes.mjs";
 import { probe, packetFacts } from "./event-capacity-media.mjs";
-import {
-  readCgroupCounters,
-  resourceInterval,
-} from "./event-capacity-resources.mjs";
+import { readCgroupCounters, resourceInterval } from "./event-capacity-resources.mjs";
 import { quantile } from "./event-capacity-contracts.mjs";
 import { readTaskMetadata } from "../workers/restream/task-metadata.mjs";
 import { validateTaskMetadata } from "../workers/restream/worker-allocation.mjs";
-import { captureNativePrelude } from './event-marker-native-prelude.mjs';
+import { captureNativePrelude } from "./event-marker-native-prelude.mjs";
+
 const publicKinds = new Set([
   "acquiring",
   "warming",
@@ -44,11 +42,9 @@ const publicReasons = new Set([
   "cancelled",
   "process_failed",
 ]);
+
 /** Typed bounded observations, independent of raw provider diagnostics. */
-export function createPublicObservations(
-  sourceIds,
-  clock = () => performance.now(),
-) {
+export function createPublicObservations(sourceIds, clock = () => performance.now()) {
   const start = clock();
   const sources = Object.fromEntries(
     sourceIds.map((id) => [
@@ -73,9 +69,7 @@ export function createPublicObservations(
       row.counts[event.kind]++;
       const typed = { atMs: Math.round(clock() - start), kind: event.kind };
       if (event.kind === "unavailable")
-        typed.reason = publicReasons.has(event.reason)
-          ? event.reason
-          : "provider_unavailable";
+        typed.reason = publicReasons.has(event.reason) ? event.reason : "provider_unavailable";
       row.latest = typed;
       if (event.kind !== "buffer") {
         if (row.events.length < 128) row.events.push(typed);
@@ -96,9 +90,7 @@ export function createPublicObservations(
       return JSON.parse(
         JSON.stringify({
           sources,
-          realAdMarkersObserved: Object.values(sources).some(
-            (row) => row.counts.ad_wait > 0,
-          ),
+          realAdMarkersObserved: Object.values(sources).some((row) => row.counts.ad_wait > 0),
           adEvidenceKind: "public_hls_ad_wait_state",
           realAdPlaybackObserved: false,
         }),
@@ -106,11 +98,8 @@ export function createPublicObservations(
     },
   };
 }
-/** Public access is recorded privately only. There is no sender or endpoint input. */
-export async function runPublicInputWorkload({ outputDir }, env = process.env, {
-  readMetadata = readTaskMetadata, ownerFactory = createProcessOwner,
-  prelude = captureNativePrelude, createRenderer = createProgramRenderer,
-} = {}) {
+
+function publicChannels(env) {
   const channels = JSON.parse(env.VRDEX_PROOF_PUBLIC_CHANNELS_JSON ?? "null");
   if (
     !Array.isArray(channels) ||
@@ -119,17 +108,114 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
     channels.some((c) => typeof c !== "string" || !/^[a-z0-9_]{3,25}$/.test(c))
   )
     throw Error("Two canonical public channels required");
-  const metadata = await readMetadata();
+  return channels;
+}
+
+function publicProofShape(metadata) {
   const cpuUnits = metadata.task.Limits?.CPU * 1024,
     memoryMiB = metadata.task.Limits?.Memory;
-  if (!["4096:8192", "8192:16384"].includes(`${cpuUnits}:${memoryMiB}`))
-    throw Error("Unapproved public proof shape");
+  if (!["4096:8192", "8192:16384"].includes(`${cpuUnits}:${memoryMiB}`)) throw Error("Unapproved public proof shape");
   validateTaskMetadata(
     {
       allocation: { cpuUnits, memoryMiB, evidenceId: "candidate-public-only" },
     },
     metadata,
   );
+  return { cpuUnits, memoryMiB };
+}
+
+function publicInputConfiguration(receipt, channels) {
+  const now = Date.now(),
+    configuration = {
+      mediaSettings: receipt.settings,
+      outputId: "private-recording",
+      outputs: [{ id: "private-recording" }],
+      sessionDeadline: now + 1980000,
+      mode: "automatic",
+      policy: {},
+      sources: channels.map((channel, i) => ({
+        id: `source-${i}`,
+        type: "twitch_watch",
+        input: { kind: "twitch", channel },
+        publicUrl: `https://www.twitch.tv/${channel}`,
+      })),
+      slots: [
+        {
+          slotKey: "a",
+          sourceId: "source-0",
+          startAt: now - 1000,
+          endAt: now + 60000,
+          available: true,
+        },
+        {
+          slotKey: "b",
+          sourceId: "source-1",
+          startAt: now + 60000,
+          endAt: now + 1950000,
+          available: true,
+        },
+      ],
+    };
+  return configuration;
+}
+
+async function waitForStartup(renderer, worker) {
+  const until = performance.now() + 30000;
+  while (
+    renderer.getInputs().length !== 2 ||
+    renderer.getInputs().some((i) => !i.getObservation().ready) ||
+    renderer.getState().renderedSourceId !== "source-0"
+  ) {
+    await sleep(100);
+    if (worker.getState().stopped || performance.now() > until) throw Error("Public dual startup failed");
+  }
+}
+
+async function verifyPublicRecording(outputDir, receipt) {
+  const verification = createProcessOwner();
+  try {
+    const media = await probe(verification, `${outputDir}/program.ts`);
+    receipt.format = {
+      durationSeconds: Number(media.format.duration),
+      streams: media.streams.map((s) => ({
+        codec: s.codec_name,
+        width: s.width,
+        height: s.height,
+        fps: s.r_frame_rate,
+        channels: s.channels,
+        sampleRate: s.sample_rate,
+      })),
+    };
+    receipt.packets = await packetFacts(verification, `${outputDir}/program.ts`);
+    assert(receipt.packets.maxGap < 0.2);
+    assert(receipt.packets.maxGop <= 1.05);
+  } finally {
+    await verification.close();
+  }
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(`${outputDir}/program.ts`)) hash.update(chunk);
+  receipt.recording = {
+    name: "program.ts",
+    bytes: (await stat(`${outputDir}/program.ts`)).size,
+    sha256: hash.digest("hex"),
+    complete: true,
+  };
+}
+
+/** Public access is recorded privately only. There is no sender or endpoint input. */
+export async function runPublicInputWorkload(
+  { outputDir },
+  env = process.env,
+  {
+    readMetadata = readTaskMetadata,
+    ownerFactory = createProcessOwner,
+    prelude = captureNativePrelude,
+    createRenderer = createProgramRenderer,
+  } = {},
+) {
+  const channels = publicChannels(env);
+  const metadata = await readMetadata();
+  const { cpuUnits, memoryMiB } = publicProofShape(metadata);
   await mkdir(outputDir, { recursive: false });
   const owner = ownerFactory();
   const observations = createPublicObservations(["source-0", "source-1"]);
@@ -162,9 +248,7 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
     outputFault = false;
   const previousReady = new Map(),
     samples = [];
-  try {
-    await prelude(`${outputDir}/native-binding`);
-    phase = "startup";
+  function prepareRuntime() {
     stream = createWriteStream(`${outputDir}/program.ts`, {
       flags: "wx",
       highWaterMark: 4 * 1048576,
@@ -178,12 +262,10 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
     renderer = createRenderer({
       quality: "720p30",
       audioBitrateKbps: 320,
-      createInput: (args) =>
-        createInputSupervisor({ ...args, spawnProcess: owner.start }),
+      createInput: (args) => createInputSupervisor({ ...args, spawnProcess: owner.start }),
       onObservation: (e) => {
         observations.decoder(e);
-        if (phase === "steady" && previousReady.get(e.sourceId) && !e.ready)
-          losses++;
+        if (phase === "steady" && previousReady.get(e.sourceId) && !e.ready) losses++;
         previousReady.set(e.sourceId, e.ready);
       },
     });
@@ -199,44 +281,11 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
           onState: (e) => {
             observations.state(args.source.id, e);
             args.onState(e);
-            bufferMax = Math.max(
-              bufferMax,
-              e.compressedBufferUpperBoundBytes ?? 0,
-            );
+            bufferMax = Math.max(bufferMax, e.compressedBufferUpperBoundBytes ?? 0);
           },
         }),
     });
-    const now = Date.now(),
-      configuration = {
-        mediaSettings: receipt.settings,
-        outputId: "private-recording",
-        outputs: [{ id: "private-recording" }],
-        sessionDeadline: now + 1980000,
-        mode: "automatic",
-        policy: {},
-        sources: channels.map((channel, i) => ({
-          id: `source-${i}`,
-          type: "twitch_watch",
-          input: { kind: "twitch", channel },
-          publicUrl: `https://www.twitch.tv/${channel}`,
-        })),
-        slots: [
-          {
-            slotKey: "a",
-            sourceId: "source-0",
-            startAt: now - 1000,
-            endAt: now + 60000,
-            available: true,
-          },
-          {
-            slotKey: "b",
-            sourceId: "source-1",
-            startAt: now + 60000,
-            endAt: now + 1950000,
-            available: true,
-          },
-        ],
-      };
+    const configuration = publicInputConfiguration(receipt, channels);
     const outputs = {
       start: async () => {},
       stopNow() {},
@@ -280,28 +329,14 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
               ? { granted: true, commands: [] }
               : { accepted: true },
     });
-    await worker.start();
-    watchdog = setInterval(() => worker.watchdog(), 50);
-    poll = setInterval(() => void worker.tick(), 100);
-    const until = performance.now() + 30000;
-    while (
-      renderer.getInputs().length !== 2 ||
-      renderer.getInputs().some((i) => !i.getObservation().ready) ||
-      renderer.getState().renderedSourceId !== "source-0"
-    ) {
-      await sleep(100);
-      if (worker.getState().stopped || performance.now() > until)
-        throw Error("Public dual startup failed");
-    }
-    phase = "steady";
+  }
+
+  async function measureSteadyState() {
     let previous = await readCgroupCounters();
     const start = previous.at;
     receipt.steadyStartedAt = new Date().toISOString();
     receipt.startOutputMs = renderer.getState().outputMs;
-    while (
-      performance.now() - start < 1800000 ||
-      renderer.getState().outputMs - receipt.startOutputMs < 1800000
-    ) {
+    while (performance.now() - start < 1800000 || renderer.getState().outputMs - receipt.startOutputMs < 1800000) {
       await sleep(1000);
       const state = renderer.getState();
       assert(!worker.getState().stopped && !outputFault && !state.error);
@@ -312,10 +347,7 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
       samples.push(resourceInterval(previous, next, cpuUnits));
       previous = next;
       if (samples.length % 30 === 0)
-        await writeFile(
-          `${outputDir}/samples.ndjson`,
-          samples.map((s) => JSON.stringify(s)).join("\n") + "\n",
-        );
+        await writeFile(`${outputDir}/samples.ndjson`, samples.map((s) => JSON.stringify(s)).join("\n") + "\n");
     }
     receipt.steadyDurationMs = performance.now() - start;
     receipt.endOutputMs = renderer.getState().outputMs;
@@ -332,6 +364,17 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
       samples: samples.length,
       sampleCoverageMs: samples.reduce((n, s) => n + s.elapsedMs, 0),
     };
+  }
+  try {
+    await prelude(`${outputDir}/native-binding`);
+    phase = "startup";
+    prepareRuntime();
+    await worker.start();
+    watchdog = setInterval(() => worker.watchdog(), 50);
+    poll = setInterval(() => void worker.tick(), 100);
+    await waitForStartup(renderer, worker);
+    phase = "steady";
+    await measureSteadyState();
     phase = "cleanup";
     clearInterval(watchdog);
     clearInterval(poll);
@@ -340,38 +383,7 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
     await closed;
     cleanup = await owner.close();
     phase = "verify";
-    const verification = createProcessOwner();
-    try {
-      const media = await probe(verification, `${outputDir}/program.ts`);
-      receipt.format = {
-        durationSeconds: Number(media.format.duration),
-        streams: media.streams.map((s) => ({
-          codec: s.codec_name,
-          width: s.width,
-          height: s.height,
-          fps: s.r_frame_rate,
-          channels: s.channels,
-          sampleRate: s.sample_rate,
-        })),
-      };
-      receipt.packets = await packetFacts(
-        verification,
-        `${outputDir}/program.ts`,
-      );
-      assert(receipt.packets.maxGap < 0.2);
-      assert(receipt.packets.maxGop <= 1.05);
-    } finally {
-      await verification.close();
-    }
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(`${outputDir}/program.ts`))
-      hash.update(chunk);
-    receipt.recording = {
-      name: "program.ts",
-      bytes: (await stat(`${outputDir}/program.ts`)).size,
-      sha256: hash.digest("hex"),
-      complete: true,
-    };
+    await verifyPublicRecording(outputDir, receipt);
     passed = true;
   } catch {
     receipt.failurePhase = phase;
@@ -397,11 +409,7 @@ export async function runPublicInputWorkload({ outputDir }, env = process.env, {
       forcedExpiryObserved: false,
       physicalPlaybackObserved: false,
     });
-    await writeFile(
-      `${outputDir}/receipt.json`,
-      JSON.stringify(receipt, null, 2) + "\n",
-      { mode: 0o600 },
-    );
+    await writeFile(`${outputDir}/receipt.json`, JSON.stringify(receipt, null, 2) + "\n", { mode: 0o600 });
   }
   if (!passed) throw Error("Private public-input proof failed");
 }

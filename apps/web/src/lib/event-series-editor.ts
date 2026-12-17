@@ -142,6 +142,22 @@ export function shiftSeriesTimes(fields: SeriesEditorFields, previousStart: stri
   return { ...fields, startTime, doorsTime: shift(fields.doorsTime), endTime: shift(fields.endTime) };
 }
 
+function editedSeriesRule(
+  series: EditableSeries,
+  fields: SeriesEditorFields,
+): NonNullable<SeriesEditorChanges["rule"]> {
+  return {
+    frequency: fields.frequency,
+    weekday: series.rule.weekday,
+    ...(fields.frequency === "monthly_weekday"
+      ? { ordinal: series.rule.ordinal ?? monthlyOrdinalOf(series.startsOn) }
+      : {}),
+    startTime: fields.startTime,
+    ...(fields.doorsTime ? { doorsTime: fields.doorsTime } : {}),
+    ...(fields.endTime ? { endTime: fields.endTime } : {}),
+  };
+}
+
 /** The `eventSeries.update` arguments for this form: only what differs from `series`, with null to clear. */
 export function changedSeriesFields(series: EditableSeries, fields: SeriesEditorFields): SeriesEditorChanges {
   const stored = seriesEditorFields(series);
@@ -154,14 +170,7 @@ export function changedSeriesFields(series: EditableSeries, fields: SeriesEditor
   if (fields.watchMode !== stored.watchMode) changes.watchMode = fields.watchMode;
   if (fields.watchSurfaceEnabled !== stored.watchSurfaceEnabled) changes.watchSurfaceEnabled = fields.watchSurfaceEnabled;
   if ((["frequency", "startTime", "doorsTime", "endTime"] as const).some(key => fields[key] !== stored[key])) {
-    changes.rule = {
-      frequency: fields.frequency,
-      weekday: series.rule.weekday,
-      ...(fields.frequency === "monthly_weekday" ? { ordinal: series.rule.ordinal ?? monthlyOrdinalOf(series.startsOn) } : {}),
-      startTime: fields.startTime,
-      ...(fields.doorsTime ? { doorsTime: fields.doorsTime } : {}),
-      ...(fields.endTime ? { endTime: fields.endTime } : {}),
-    };
+    changes.rule = editedSeriesRule(series, fields);
   }
   return changes;
 }

@@ -1,15 +1,58 @@
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 
 /** Called in the event mutation transaction. Submitted writes are already committed
  * to execution and must never be disguised as cancelled or silently replayed. */
-export async function syncClubEventOperations(
-  ctx: MutationCtx,
-  eventId: Id<"events">,
-  forceCancel = false,
-) {
+export async function syncClubEventOperations(ctx: MutationCtx, eventId: Id<"events">, forceCancel = false) {
   await syncClubEventOperationPage(ctx, { eventId, forceCancel, cursor: null }, true);
+}
+async function updateEventJob(
+  ctx: MutationCtx,
+  event: Doc<"events"> | null,
+  job: Doc<"clubOperations">,
+  forceCancel: boolean,
+  now: number,
+) {
+  if (job.state !== "pending" && job.state !== "claimed") return;
+  if (
+    forceCancel ||
+    !event ||
+    event.eventStatus === "cancelled" ||
+    event.communityProfileId !== job.communityProfileId
+  ) {
+    await ctx.db.patch(job._id, {
+      state: "cancelled",
+      claim: undefined,
+      code: !event ? "event_deleted" : "event_cancelled",
+      completedAt: now,
+      updatedAt: now,
+    });
+    return;
+  }
+  if (job.schedule.kind !== "event_relative") return;
+  if (event.startAt === undefined || event.scheduleKind === "date_only") {
+    // Restoring a time requires a new reviewed action; never replay a cancelled provider write.
+    await ctx.db.patch(job._id, {
+      state: "cancelled",
+      claim: undefined,
+      code: "event_time_tba",
+      completedAt: now,
+      updatedAt: now,
+    });
+    return;
+  }
+  const dueAt = event.startAt + job.schedule.offsetMs;
+  if (dueAt === job.dueAt) return;
+  // Clearing the claim invalidates any worker that fetched the old execution time.
+  await ctx.db.patch(job._id, {
+    state: "pending",
+    claim: undefined,
+    dueAt,
+    readyAt: Math.max(dueAt, job.retryAt ?? 0),
+    updatedAt: now,
+  });
+  return dueAt;
 }
 export async function syncClubEventOperationPage(
   ctx: MutationCtx,
@@ -18,9 +61,7 @@ export async function syncClubEventOperationPage(
 ) {
   const event = await ctx.db.get(args.eventId);
   const now = Date.now();
-  const query = ctx.db
-    .query("clubOperations")
-    .withIndex("by_event", (q) => q.eq("eventId", args.eventId));
+  const query = ctx.db.query("clubOperations").withIndex("by_event", (q) => q.eq("eventId", args.eventId));
   // Event import/fixture mutations can update several events. Each synchronous
   // hook uses a bounded read so it does not consume Convex's one pagination slot.
   // The continuation starts at the beginning and harmlessly revisits these rows.
@@ -30,48 +71,9 @@ export async function syncClubEventOperationPage(
     : await query.paginate({ numItems: 100, cursor: args.cursor });
   const hints = new Map<Id<"communityVrchatIntegrations">, number>();
   for (const job of page.page) {
-    if (job.state !== "pending" && job.state !== "claimed") continue;
-    if (
-      args.forceCancel ||
-      !event ||
-      event.eventStatus === "cancelled" ||
-      event.communityProfileId !== job.communityProfileId
-    ) {
-      await ctx.db.patch(job._id, {
-        state: "cancelled",
-        claim: undefined,
-        code: !event ? "event_deleted" : "event_cancelled",
-        completedAt: now,
-        updatedAt: now,
-      });
-      continue;
-    }
-    if (job.schedule.kind !== "event_relative") continue;
-    if (event.startAt === undefined || event.scheduleKind === "date_only") {
-      // Restoring a time requires a new reviewed action; never replay a cancelled provider write.
-      await ctx.db.patch(job._id, {
-        state: "cancelled",
-        claim: undefined,
-        code: "event_time_tba",
-        completedAt: now,
-        updatedAt: now,
-      });
-      continue;
-    }
-    const dueAt = event.startAt + job.schedule.offsetMs;
-    if (dueAt === job.dueAt) continue;
-    // Clearing the claim invalidates any worker that fetched the old execution time.
-    await ctx.db.patch(job._id, {
-      state: "pending",
-      claim: undefined,
-      dueAt,
-      readyAt: Math.max(dueAt, job.retryAt ?? 0),
-      updatedAt: now,
-    });
-    hints.set(
-      job.integrationId,
-      Math.min(hints.get(job.integrationId) ?? dueAt, dueAt),
-    );
+    const dueAt = await updateEventJob(ctx, event, job, args.forceCancel, now);
+    if (dueAt === undefined) continue;
+    hints.set(job.integrationId, Math.min(hints.get(job.integrationId) ?? dueAt, dueAt));
   }
   for (const [id, dueAt] of hints) {
     const integration = await ctx.db.get(id);

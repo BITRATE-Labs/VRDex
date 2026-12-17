@@ -6,32 +6,31 @@ import { eventDjTarget } from "@/lib/event-dj-target";
 import { createEventPlaybackAdapter } from "@/lib/event-playback-adapters";
 import { LocalPreviewPlayer } from "@/lib/local-preview-player";
 import type { PlaybackRequest } from "@/lib/event-playback-owner";
-export type PreviewSource = Pick<
-  OperatorSource,
-  "input" | "publicUrl" | "label"
->;
+export type PreviewSource = Pick<OperatorSource, "input" | "publicUrl" | "label">;
 type PreviewState = {
   handle: LocalPreviewPlayer;
   sourceKey: string;
   failed: boolean;
 };
-export function EventOperatorPreview({
-  source,
-  onClose,
-}: {
-  source: PreviewSource;
-  onClose?: () => void;
-}) {
-  const mount = useRef<HTMLDivElement>(null),
-    player = useRef<LocalPreviewPlayer | undefined>(undefined),
-    currentRequest = useRef<PlaybackRequest | undefined>(undefined);
-  const [view, setView] = useState<PreviewState | undefined>(undefined);
+
+function previewIdentity(source: PreviewSource) {
   const input = source.input,
     url = source.publicUrl,
     label = source.label;
   const kind = input?.kind,
     name = input?.kind === "twitch" ? input.channel : input?.kind === "vrcdn" ? input.streamId : input?.url;
   const sourceKey = `${kind}:${name}:${url}`;
+  return { input, url, label, kind, name, sourceKey };
+}
+
+export function EventOperatorPreview({ source, onClose }: { source: PreviewSource; onClose?: () => void }) {
+  const mount = useRef<HTMLDivElement>(null),
+    player = useRef<LocalPreviewPlayer | undefined>(undefined),
+    currentRequest = useRef<PlaybackRequest | undefined>(undefined);
+  const [view, setView] = useState<PreviewState | undefined>(undefined);
+
+  const { input, url, label, kind, name, sourceKey } = previewIdentity(source);
+
   const available = view?.sourceKey === sourceKey;
   const failed = available && view.failed;
   useEffect(() => {
@@ -51,17 +50,26 @@ export function EventOperatorPreview({
     const target = eventDjTarget(url);
     const request: PlaybackRequest | undefined =
       kind === "direct_media"
-        ? { ...identity, kind:"direct_media", src:name, transport:new URL(name).pathname.toLowerCase().endsWith(".m3u8") ? "hls" : new URL(name).pathname.toLowerCase().endsWith(".ts") ? "mpegts" : "video" }
+        ? {
+            ...identity,
+            kind: "direct_media",
+            src: name,
+            transport: new URL(name).pathname.toLowerCase().endsWith(".m3u8")
+              ? "hls"
+              : new URL(name).pathname.toLowerCase().endsWith(".ts")
+                ? "mpegts"
+                : "video",
+          }
         : kind === "twitch"
-        ? { ...identity, kind: "twitch", channel: name }
-        : target?.questUrl
-          ? {
-              ...identity,
-              kind: "vrcdn",
-              src: target.questUrl,
-              transport: "mpegts",
-            }
-          : undefined;
+          ? { ...identity, kind: "twitch", channel: name }
+          : target?.questUrl
+            ? {
+                ...identity,
+                kind: "vrcdn",
+                src: target.questUrl,
+                transport: "mpegts",
+              }
+            : undefined;
     currentRequest.current = request;
     function blockInteraction() {
       // React may batch state updates. Fence the existing iframe synchronously
@@ -100,9 +108,11 @@ export function EventOperatorPreview({
           return createEventPlaybackAdapter(currentRequest.current!, element!, (patch) => {
             if (disposed || player.current !== candidate || generation !== adapterGeneration) return;
             if (patch.status === "unavailable" || patch.status === "playing") {
-              setView(current => current?.handle === candidate
-                ? { ...current, failed: patch.status === "unavailable" }
-                : current);
+              setView((current) =>
+                current?.handle === candidate
+                  ? { ...current, failed: patch.status === "unavailable" }
+                  : current,
+              );
             }
           });
         },
@@ -110,9 +120,7 @@ export function EventOperatorPreview({
           adapterGeneration++;
           if (disposed || player.current !== candidate) return;
           blockInteraction();
-          setView(current => current?.handle === candidate
-            ? { ...current, failed: true }
-            : current);
+          setView((current) => (current?.handle === candidate ? { ...current, failed: true } : current));
         },
       );
       handle = candidate;
@@ -121,7 +129,7 @@ export function EventOperatorPreview({
       element!.inert = false;
       element!.style.pointerEvents = "auto";
       if (!candidate.enableControls()) {
-        setView(current => current?.handle === candidate ? { ...current, failed: true } : current);
+        setView((current) => (current?.handle === candidate ? { ...current, failed: true } : current));
       }
     }
     measure();
@@ -151,9 +159,11 @@ export function EventOperatorPreview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">{source.label}</h3>
         <div className="flex gap-2">
-          {onClose && <Button size="sm" variant="ghost" onClick={onClose}>
-            Close preview
-          </Button>}
+          {onClose && (
+            <Button size="sm" variant="ghost" onClick={onClose}>
+              Close preview
+            </Button>
+          )}
         </div>
       </div>
       <div
@@ -161,16 +171,31 @@ export function EventOperatorPreview({
         onPointerDownCapture={() => player.current?.acquireAudio()}
         onFocusCapture={() => player.current?.acquireAudio()}
         aria-label="Local preview player"
-        className={
-          input?.kind === "twitch"
-            ? "min-h-[300px] w-full"
-            : "aspect-video w-full"
-        }
+        className={input?.kind === "twitch" ? "min-h-[300px] w-full" : "aspect-video w-full"}
       />
       {!available || failed ? (
         <div className="flex gap-3 text-sm">
           <span>Unavailable</span>
-          {available && <Button size="sm" variant="secondary" onClick={()=>{const candidate=player.current;if (!candidate) return;const accepted=candidate.retry();if (accepted && mount.current) {mount.current.inert=false;mount.current.style.pointerEvents="auto";}setView(current=>current?.handle===candidate ? {...current,failed:!accepted} : current);}}>Retry preview</Button>}
+          {available && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const candidate = player.current;
+                if (!candidate) return;
+                const accepted = candidate.retry();
+                if (accepted && mount.current) {
+                  mount.current.inert = false;
+                  mount.current.style.pointerEvents = "auto";
+                }
+                setView((current) =>
+                  current?.handle === candidate ? { ...current, failed: !accepted } : current,
+                );
+              }}
+            >
+              Retry preview
+            </Button>
+          )}
           {url ? (
             <a href={url} target="_blank" rel="noreferrer">
               Open

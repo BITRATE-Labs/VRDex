@@ -31,7 +31,8 @@ function clone(value) {
  */
 function withoutEmpty(object) {
   for (const [key, entry] of Object.entries(object)) {
-    if (entry === null || entry === "" || (Array.isArray(entry) && entry.length === 0)) delete object[key];
+    if (entry === null || entry === "" || (Array.isArray(entry) && entry.length === 0))
+      delete object[key];
   }
   return object;
 }
@@ -41,9 +42,10 @@ function normalizedTaskDefinition(value) {
   if (!normalized) return normalized;
   for (const field of TASK_DEFINITION_COMPUTED_FIELDS) delete normalized[field];
   withoutEmpty(normalized);
-  const definitions = typeof normalized.container_definitions === "string"
-    ? JSON.parse(normalized.container_definitions)
-    : normalized.container_definitions;
+  const definitions =
+    typeof normalized.container_definitions === "string"
+      ? JSON.parse(normalized.container_definitions)
+      : normalized.container_definitions;
   assert.ok(Array.isArray(definitions), "task definition container_definitions must be an array");
   for (const container of definitions) {
     withoutEmpty(container);
@@ -73,9 +75,10 @@ function sameJson(left, right) {
 }
 
 function collectorContainer(taskDefinition) {
-  const definitions = typeof taskDefinition?.container_definitions === "string"
-    ? JSON.parse(taskDefinition.container_definitions)
-    : taskDefinition?.container_definitions;
+  const definitions =
+    typeof taskDefinition?.container_definitions === "string"
+      ? JSON.parse(taskDefinition.container_definitions)
+      : taskDefinition?.container_definitions;
   assert.ok(Array.isArray(definitions), "task definition container_definitions must be an array");
   const collector = definitions.find((container) => container.name === "collector");
   assert.ok(collector, "collector container is missing from task definition");
@@ -89,18 +92,14 @@ function releaseMetadata(taskDefinition) {
     image: collector.image,
     releaseSha: environment.get("VRDEX_GROUP_TELEMETRY_RELEASE_SHA"),
     releaseVersion: environment.get("VRDEX_GROUP_TELEMETRY_RELEASE_VERSION"),
-    capabilities: String(environment.get("VRDEX_GROUP_TELEMETRY_CAPABILITIES") ?? "").split(",").filter(Boolean).sort(),
+    capabilities: String(environment.get("VRDEX_GROUP_TELEMETRY_CAPABILITIES") ?? "")
+      .split(",")
+      .filter(Boolean)
+      .sort(),
   };
 }
 
-export function assertAutomaticPlan(plan, expected = {}) {
-  assert.equal(plan?.format_version?.startsWith("1."), true, "unsupported Terraform plan JSON format");
-  const resources = plan.resource_changes ?? [];
-  const changes = resources.filter((change) => {
-    const actions = change.change?.actions ?? [];
-    return !sameJson(actions, ["no-op"]) && !sameJson(actions, ["read"]);
-  });
-
+function assertAutomaticChanges(changes) {
   for (const resource of changes) {
     const actions = resource.change?.actions ?? [];
     if (resource.address === "aws_ecs_task_definition.worker") {
@@ -110,7 +109,10 @@ export function assertAutomaticPlan(plan, expected = {}) {
         `automatic collector plan has unsafe task-definition actions: ${actions.join(",")}`,
       );
       assert.equal(
-        sameJson(normalizedTaskDefinition(resource.change.before), normalizedTaskDefinition(resource.change.after)),
+        sameJson(
+          normalizedTaskDefinition(resource.change.before),
+          normalizedTaskDefinition(resource.change.after),
+        ),
         true,
         "automatic collector plan changes task-definition fields other than image and release metadata",
       );
@@ -118,7 +120,11 @@ export function assertAutomaticPlan(plan, expected = {}) {
     }
 
     if (resource.address === "aws_ecs_service.worker[0]") {
-      assert.equal(sameJson(actions, ["update"]), true, "automatic collector service change must be update-only");
+      assert.equal(
+        sameJson(actions, ["update"]),
+        true,
+        "automatic collector service change must be update-only",
+      );
       assert.equal(
         sameJson(normalizedService(resource.change.before), normalizedService(resource.change.after)),
         true,
@@ -127,10 +133,42 @@ export function assertAutomaticPlan(plan, expected = {}) {
       continue;
     }
 
-    assert.fail(`automatic collector release refuses infrastructure change ${resource.address} (${actions.join(",")})`);
+    assert.fail(
+      `automatic collector release refuses infrastructure change ${resource.address} (${actions.join(",")})`,
+    );
   }
+}
 
+function assertExpectedMetadata(metadata, expected) {
+  if (expected.image !== undefined)
+    assert.equal(
+      metadata.image,
+      expected.image,
+      "planned collector image does not match the built digest URI",
+    );
+  if (expected.releaseSha !== undefined)
+    assert.equal(
+      metadata.releaseSha,
+      expected.releaseSha,
+      "planned collector release SHA does not match the source SHA",
+    );
+  if (expected.capabilities !== undefined) {
+    assert.deepStrictEqual(
+      metadata.capabilities,
+      [...expected.capabilities].sort(),
+      "planned collector capabilities do not match the release contract",
+    );
+  }
+}
 
+export function assertAutomaticPlan(plan, expected = {}) {
+  assert.equal(plan?.format_version?.startsWith("1."), true, "unsupported Terraform plan JSON format");
+  const resources = plan.resource_changes ?? [];
+  const changes = resources.filter((change) => {
+    const actions = change.change?.actions ?? [];
+    return !sameJson(actions, ["no-op"]) && !sameJson(actions, ["read"]);
+  });
+  assertAutomaticChanges(changes);
   const taskChange = changes.find((change) => change.address === "aws_ecs_task_definition.worker");
   const taskResource = resources.find((change) => change.address === "aws_ecs_task_definition.worker");
   assert.ok(taskResource, "automatic collector plan must include the task definition");
@@ -142,36 +180,56 @@ export function assertAutomaticPlan(plan, expected = {}) {
     );
   }
   const metadata = releaseMetadata(taskResource.change.after ?? taskResource.change.before);
-  if (expected.image !== undefined) assert.equal(metadata.image, expected.image, "planned collector image does not match the built digest URI");
-  if (expected.releaseSha !== undefined) assert.equal(metadata.releaseSha, expected.releaseSha, "planned collector release SHA does not match the source SHA");
-  if (expected.capabilities !== undefined) {
-    assert.deepStrictEqual(metadata.capabilities, [...expected.capabilities].sort(), "planned collector capabilities do not match the release contract");
-  }
-
+  assertExpectedMetadata(metadata, expected);
   return { changedResources: changes.map((change) => change.address), ...metadata };
 }
 
-export function assertEcsDeployment({ serviceResponse, tasksResponse, expectedTaskDefinitionArn, expectedDigest }) {
+export function assertEcsDeployment({
+  serviceResponse,
+  tasksResponse,
+  expectedTaskDefinitionArn,
+  expectedDigest,
+}) {
   assert.match(expectedDigest, /^sha256:[0-9a-f]{64}$/, "expected digest must be sha256");
   const services = serviceResponse?.services ?? [];
   assert.equal(services.length, 1, "expected exactly one ECS service");
   const service = services[0];
   assert.equal(service.status, "ACTIVE", "collector service is not ACTIVE");
-  assert.equal(service.taskDefinition, expectedTaskDefinitionArn, "collector service uses another task definition");
+  assert.equal(
+    service.taskDefinition,
+    expectedTaskDefinitionArn,
+    "collector service uses another task definition",
+  );
   assert.equal(service.pendingCount, 0, "collector service still has pending tasks");
-  assert.equal(service.runningCount, service.desiredCount, "collector running task count does not match desired count");
+  assert.equal(
+    service.runningCount,
+    service.desiredCount,
+    "collector running task count does not match desired count",
+  );
   assert.ok(service.desiredCount > 0, "collector service has no desired tasks");
 
   const primary = (service.deployments ?? []).find((deployment) => deployment.status === "PRIMARY");
   assert.ok(primary, "collector service has no PRIMARY deployment");
-  assert.equal(primary.taskDefinition, expectedTaskDefinitionArn, "PRIMARY deployment uses another task definition");
+  assert.equal(
+    primary.taskDefinition,
+    expectedTaskDefinitionArn,
+    "PRIMARY deployment uses another task definition",
+  );
   assert.equal(primary.rolloutState, "COMPLETED", "PRIMARY deployment has not completed");
 
   const tasks = tasksResponse?.tasks ?? [];
-  assert.equal(tasks.length, service.desiredCount, "running task inspection did not return every desired task");
+  assert.equal(
+    tasks.length,
+    service.desiredCount,
+    "running task inspection did not return every desired task",
+  );
   for (const task of tasks) {
     assert.equal(task.lastStatus, "RUNNING", "collector task is not RUNNING");
-    assert.equal(task.taskDefinitionArn, expectedTaskDefinitionArn, "collector task uses another task definition");
+    assert.equal(
+      task.taskDefinitionArn,
+      expectedTaskDefinitionArn,
+      "collector task uses another task definition",
+    );
     const collector = (task.containers ?? []).find((container) => container.name === "collector");
     assert.ok(collector, "collector container is missing from a running task");
     assert.equal(collector.imageDigest, expectedDigest, "collector task uses another image digest");
@@ -181,9 +239,16 @@ export function assertEcsDeployment({ serviceResponse, tasksResponse, expectedTa
 }
 
 export function assertHeartbeat(health) {
-  assert.equal(health?.healthy, true, `collector operational health failed: ${(health?.issues ?? []).join(", ")}`);
+  assert.equal(
+    health?.healthy,
+    true,
+    `collector operational health failed: ${(health?.issues ?? []).join(", ")}`,
+  );
   assert.ok(health.freshCollectorCount >= 1, "no fresh collector heartbeat was reported");
-  assert.ok(health.matchingReleaseCount >= 1, "no fresh heartbeat matches the expected release and capabilities");
+  assert.ok(
+    health.matchingReleaseCount >= 1,
+    "no fresh heartbeat matches the expected release and capabilities",
+  );
   return {
     freshCollectorCount: health.freshCollectorCount,
     matchingReleaseCount: health.matchingReleaseCount,

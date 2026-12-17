@@ -18,6 +18,14 @@ type ApproveProfileClaimOptions = GrantProfileOwnerOptions & {
   note?: string;
 };
 
+export async function activeOwnedProfiles(db: DatabaseReader, userId: Id<"users">) {
+  const owners = await db
+    .query("profileOwners")
+    .withIndex("by_userId_state", (index) => index.eq("userId", userId).eq("state", "active"))
+    .collect();
+  return Promise.all(owners.map((owner) => db.get(owner.profileId)));
+}
+
 export async function getActiveProfileOwner(db: DatabaseReader, profileId: Id<"profiles">) {
   const owners = await db
     .query("profileOwners")
@@ -29,11 +37,7 @@ export async function getActiveProfileOwner(db: DatabaseReader, profileId: Id<"p
   return owners[0] ?? null;
 }
 
-export async function getActiveProfileOwnerForUser(
-  db: DatabaseReader,
-  profileId: Id<"profiles">,
-  userId: Id<"users">,
-) {
+export async function getActiveProfileOwnerForUser(db: DatabaseReader, profileId: Id<"profiles">, userId: Id<"users">) {
   const owners = await db
     .query("profileOwners")
     .withIndex("by_userId_state", (query) => query.eq("userId", userId).eq("state", "active"))
@@ -75,10 +79,7 @@ export async function grantProfileOwner(db: DatabaseWriter, options: GrantProfil
   });
 }
 
-export async function approveProfileClaimForUser(
-  db: DatabaseWriter,
-  options: ApproveProfileClaimOptions,
-) {
+export async function approveProfileClaimForUser(db: DatabaseWriter, options: ApproveProfileClaimOptions) {
   const targetClaimState =
     options.profile.claimState === "claimed_verified"
       ? "claimed_verified"

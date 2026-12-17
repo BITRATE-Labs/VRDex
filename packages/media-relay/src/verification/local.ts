@@ -2,15 +2,7 @@ import { createProcessOwnership } from "./process-ownership";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer, request, type ServerResponse } from "node:http";
 import { once } from "node:events";
-import {
-  mkdtemp,
-  mkdir,
-  readdir,
-  readFile,
-  stat,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, stat, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -37,12 +29,9 @@ async function disk(
     temporary = 0;
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
   for (const entry of entries.filter((e) => e.name.endsWith(".m3u8"))) {
-    const playlist = await readFile(join(path, entry.name), "utf8").catch(
-      () => "",
-    );
+    const playlist = await readFile(join(path, entry.name), "utf8").catch(() => "");
     for (const line of playlist.split(/\r?\n/))
-      if (/^(video|audio)-[0-9]+\.ts$/.test(line))
-        completed.add(join(path, line));
+      if (/^(video|audio)-[0-9]+\.ts$/.test(line)) completed.add(join(path, line));
   }
   for (const entry of entries) {
     const p = join(path, entry.name);
@@ -57,10 +46,7 @@ async function disk(
       if (entry.name.endsWith(".tmp")) {
         partial += size;
         temporary += size;
-      } else if (
-        /^(video|audio)-[0-9]+\.ts$/.test(entry.name) &&
-        !completed.has(p)
-      )
+      } else if (/^(video|audio)-[0-9]+\.ts$/.test(entry.name) && !completed.has(p))
         partial += size;
     }
   }
@@ -77,17 +63,8 @@ async function stopChild(child: ChildProcess) {
     clearTimeout(kill);
   }
 }
-/** Local provider double below the production immutable-upload cache. No AWS SDK client or credentials exist. */
-export async function runLocalProof(options: ProofOptions) {
-  const started = Date.now(),
-    abort = new AbortController();
-  const failures: string[] = [],
-    diagnostics: string[] = [];
-  const interrupt = () => {
-    failures.push("operator interrupted");
-    abort.abort();
-  };
-  const metrics = {
+function proofMetrics() {
+  return {
     maxActiveSources: 0,
     upstreamBytes: 0,
     videoBytes: 0,
@@ -111,6 +88,116 @@ export async function runLocalProof(options: ProofOptions) {
     uploadedBytes: 0,
     publicationCallbacks: 0,
   };
+}
+function createSyntheticClient(
+  metrics: ReturnType<typeof proofMetrics>,
+  objects: Map<string, Buffer>,
+  putsByKey: Map<string, number>,
+): S3Client {
+  return {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      const input = command.input,
+        key = String(input.Key ?? "");
+      switch (command.constructor.name) {
+        case "PutObjectCommand": {
+          metrics.storageOperations.PUT++;
+          putsByKey.set(key, (putsByKey.get(key) ?? 0) + 1);
+          const body = input.Body;
+          const chunks: Buffer[] = [];
+          if (typeof body === "string") chunks.push(Buffer.from(body));
+          else for await (const chunk of body as Readable) chunks.push(Buffer.from(chunk));
+          const data = Buffer.concat(chunks);
+          objects.set(key, data);
+          metrics.uploadedBytes += data.length;
+          return {};
+        }
+        case "GetObjectCommand":
+          metrics.storageOperations.GET++;
+          return {
+            Body: {
+              transformToWebStream: () =>
+                new ReadableStream({
+                  start(c) {
+                    c.enqueue(objects.get(key) ?? Buffer.alloc(0));
+                    c.close();
+                  },
+                }),
+            },
+          };
+        case "ListObjectsV2Command":
+          metrics.storageOperations.LIST++;
+          return { Contents: [] };
+        default:
+          throw Error("Unexpected local storage operation");
+      }
+    },
+  } as unknown as S3Client;
+}
+function syntheticSource(ffmpegPath: string, options: ProofOptions) {
+  return spawn(
+    ffmpegPath,
+    [
+      "-hide_banner",
+      "-loglevel",
+      "warning",
+      "-nostdin",
+      "-re",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=25",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=48000",
+      "-t",
+      String(options.duration + 10),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-threads",
+      "1",
+      "-b:v",
+      String(options.bitrate),
+      "-minrate",
+      String(options.bitrate),
+      "-maxrate",
+      String(options.bitrate),
+      "-bufsize",
+      String(options.bitrate * 2),
+      "-x264-params",
+      "nal-hrd=cbr:force-cfr=1",
+      "-g",
+      String(options.keyframe * 25),
+      "-bf",
+      "0",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-frag_duration",
+      "200000",
+      "-movflags",
+      "frag_keyframe+empty_moov+default_base_moof",
+      "-f",
+      "mp4",
+      "pipe:1",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+/** Local provider double below the production immutable-upload cache. No AWS SDK client or credentials exist. */
+export async function runLocalProof(options: ProofOptions) {
+  const started = Date.now(),
+    abort = new AbortController();
+  const failures: string[] = [],
+    diagnostics: string[] = [];
+  const interrupt = () => {
+    failures.push("operator interrupted");
+    abort.abort();
+  };
+  const metrics = proofMetrics();
   const scratch = await mkdtemp(join(tmpdir(), "relay-proof-work-"));
   process.once("SIGTERM", interrupt);
   process.once("SIGINT", interrupt);
@@ -144,54 +231,10 @@ export async function runLocalProof(options: ProofOptions) {
     const ticksPerSecond = Number(
       execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }),
     );
-    const pageBytes = Number(
-      execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" }),
-    );
+    const pageBytes = Number(execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" }));
     let previousCpu: number | undefined,
       previousSample = Date.now();
-    const syntheticClient = {
-      async send(command: {
-        constructor: { name: string };
-        input: Record<string, unknown>;
-      }) {
-        const input = command.input,
-          key = String(input.Key ?? "");
-        switch (command.constructor.name) {
-          case "PutObjectCommand": {
-            metrics.storageOperations.PUT++;
-            putsByKey.set(key, (putsByKey.get(key) ?? 0) + 1);
-            const body = input.Body;
-            const chunks: Buffer[] = [];
-            if (typeof body === "string") chunks.push(Buffer.from(body));
-            else
-              for await (const chunk of body as Readable)
-                chunks.push(Buffer.from(chunk));
-            const data = Buffer.concat(chunks);
-            objects.set(key, data);
-            metrics.uploadedBytes += data.length;
-            return {};
-          }
-          case "GetObjectCommand":
-            metrics.storageOperations.GET++;
-            return {
-              Body: {
-                transformToWebStream: () =>
-                  new ReadableStream({
-                    start(c) {
-                      c.enqueue(objects.get(key) ?? Buffer.alloc(0));
-                      c.close();
-                    },
-                  }),
-              },
-            };
-          case "ListObjectsV2Command":
-            metrics.storageOperations.LIST++;
-            return { Contents: [] };
-          default:
-            throw Error("Unexpected local storage operation");
-        }
-      },
-    } as unknown as S3Client;
+    const syntheticClient = createSyntheticClient(metrics, objects, putsByKey);
     const stored = createAwsStorage(syntheticClient, "local-synthetic");
     const storage = {
       ...stored,
@@ -204,8 +247,7 @@ export async function runLocalProof(options: ProofOptions) {
         );
         try {
           await stored.putSegment(args);
-          if ((putsByKey.get(args.objectKey) ?? 0) === before)
-            metrics.uploadCacheHits++;
+          if ((putsByKey.get(args.objectKey) ?? 0) === before) metrics.uploadCacheHits++;
         } finally {
           pending--;
         }
@@ -227,58 +269,7 @@ export async function runLocalProof(options: ProofOptions) {
       active++;
       metrics.maxActiveSources = Math.max(metrics.maxActiveSources, active);
       responses.add(res);
-      const source = spawn(
-        ffmpegPath,
-        [
-          "-hide_banner",
-          "-loglevel",
-          "warning",
-          "-nostdin",
-          "-re",
-          "-f",
-          "lavfi",
-          "-i",
-          "testsrc2=size=320x180:rate=25",
-          "-f",
-          "lavfi",
-          "-i",
-          "sine=frequency=440:sample_rate=48000",
-          "-t",
-          String(options.duration + 10),
-          "-c:v",
-          "libx264",
-          "-preset",
-          "ultrafast",
-          "-threads",
-          "1",
-          "-b:v",
-          String(options.bitrate),
-          "-minrate",
-          String(options.bitrate),
-          "-maxrate",
-          String(options.bitrate),
-          "-bufsize",
-          String(options.bitrate * 2),
-          "-x264-params",
-          "nal-hrd=cbr:force-cfr=1",
-          "-g",
-          String(options.keyframe * 25),
-          "-bf",
-          "0",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "128k",
-          "-frag_duration",
-          "200000",
-          "-movflags",
-          "frag_keyframe+empty_moov+default_base_moof",
-          "-f",
-          "mp4",
-          "pipe:1",
-        ],
-        { stdio: ["ignore", "pipe", "pipe"] },
-      );
+      const source = syntheticSource(ffmpegPath, options);
       children.add(source);
       res.writeHead(200, { "Content-Type": "video/mp4" });
       source.stdout?.on("data", (chunk: Buffer) => {
@@ -286,8 +277,7 @@ export async function runLocalProof(options: ProofOptions) {
       });
       source.stdout?.pipe(res);
       source.stderr?.on("data", (chunk: Buffer) => {
-        if (diagnostics.length < 200)
-          diagnostics.push(chunk.toString().slice(0, 4096));
+        if (diagnostics.length < 200) diagnostics.push(chunk.toString().slice(0, 4096));
       });
       source.on("error", () => {
         failures.push("synthetic source failed");
@@ -308,10 +298,7 @@ export async function runLocalProof(options: ProofOptions) {
       try {
         await ownership.scan();
         const bytes = await disk(jobs, completedFiles);
-        metrics.tmpDiskPeakBytes = Math.max(
-          metrics.tmpDiskPeakBytes,
-          bytes.temporary,
-        );
+        metrics.tmpDiskPeakBytes = Math.max(metrics.tmpDiskPeakBytes, bytes.temporary);
         metrics.diskPeakBytes = Math.max(metrics.diskPeakBytes, bytes.total);
         metrics.partialDiskPeakBytes = Math.max(
           metrics.partialDiskPeakBytes,
@@ -334,19 +321,14 @@ export async function runLocalProof(options: ProofOptions) {
             sampledProcesses++;
             const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
             const ticks = Number(fields[11]) + Number(fields[12]);
-            cpuByPid.set(
-              pid,
-              Math.max(cpuByPid.get(pid) ?? 0, ticks / ticksPerSecond),
-            );
+            cpuByPid.set(pid, Math.max(cpuByPid.get(pid) ?? 0, ticks / ticksPerSecond));
             rss += Number(fields[21]) * pageBytes;
             for (const thread of await readdir(`/proc/${pid}/task`)) {
               const descendants = await readFile(
                 `/proc/${pid}/task/${thread}/children`,
                 "utf8",
               ).catch(() => "");
-              todo.push(
-                ...descendants.trim().split(/\s+/).filter(Boolean).map(Number),
-              );
+              todo.push(...descendants.trim().split(/\s+/).filter(Boolean).map(Number));
             }
           } catch {
             /* exited between bounded samples */
@@ -378,6 +360,29 @@ export async function runLocalProof(options: ProofOptions) {
         packagingVersion: 1 as const,
       }),
     );
+    function trackReadiness(
+      snapshot: RenditionSnapshot,
+      prior: Partial<Record<"video" | "audio", RenditionSnapshot>>,
+    ) {
+      if (
+        prior.video &&
+        prior.audio &&
+        areRenditionsPlayable(prior, Date.now(), snapshot.epoch)
+      ) {
+        if (!firstReady.has(snapshot.streamKey))
+          firstReady.set(snapshot.streamKey, Date.now());
+        if (
+          reconnectAt &&
+          prior.video.generatedAt >= reconnectAt &&
+          prior.audio.generatedAt >= reconnectAt &&
+          prior.video.segments.some((s) => s.discontinuity) &&
+          prior.audio.segments.some((s) => s.discontinuity)
+        ) {
+          recovered.add(snapshot.streamKey);
+          if (recovered.size === options.sources && !recoveredAt) recoveredAt = Date.now();
+        }
+      }
+    }
     const control: RelayControl = {
       async list() {
         return sources.map((source) => ({
@@ -434,38 +439,20 @@ export async function runLocalProof(options: ProofOptions) {
             );
             if (!response.ok) throw Error("Local audience read failed");
             const bytes = (await response.arrayBuffer()).byteLength;
-            metrics[
-              snapshot.rendition === "video" ? "videoBytes" : "audioBytes"
-            ] += bytes;
+            metrics[snapshot.rendition === "video" ? "videoBytes" : "audioBytes"] += bytes;
             const replay = await fetch(
               `${audienceOrigin}/media/${encodeURIComponent(key)}`,
               { signal },
             );
             if (!replay.ok) throw Error("Local replay failed");
-            metrics.audienceReplayBytes += (
-              await replay.arrayBuffer()
-            ).byteLength;
+            metrics.audienceReplayBytes += (await replay.arrayBuffer()).byteLength;
           }
         }
-        if (prior.video && prior.audio && areRenditionsPlayable(prior, Date.now(), snapshot.epoch)) {
-          if (!firstReady.has(snapshot.streamKey))
-            firstReady.set(snapshot.streamKey, Date.now());
-          if (
-            reconnectAt &&
-            prior.video.generatedAt >= reconnectAt &&
-            prior.audio.generatedAt >= reconnectAt &&
-            prior.video.segments.some((s) => s.discontinuity) &&
-            prior.audio.segments.some((s) => s.discontinuity)
-          ) {
-            recovered.add(snapshot.streamKey);
-            if (recovered.size === options.sources && !recoveredAt)
-              recoveredAt = Date.now();
-          }
-        }
+        trackReadiness(snapshot, prior);
       },
     };
     const delivered = new Set<string>();
-    try {
+    async function exerciseRelay() {
       deadline = setTimeout(() => {
         failures.push("deadline exceeded");
         abort.abort();
@@ -528,10 +515,7 @@ export async function runLocalProof(options: ProofOptions) {
           packager({
             ...args,
             onFailure(failure) {
-              if (
-                failure.kind === "timestamp" ||
-                failure.kind === "unsupported"
-              ) {
+              if (failure.kind === "timestamp" || failure.kind === "unsupported") {
                 failures.push(failure.kind);
                 diagnostics.push(failure.message);
               }
@@ -539,10 +523,7 @@ export async function runLocalProof(options: ProofOptions) {
             },
           }),
         metrics(event) {
-          if (
-            (event.kind === "terminal" && !stopping) ||
-            event.kind === "cleanup_timeout"
-          )
+          if ((event.kind === "terminal" && !stopping) || event.kind === "cleanup_timeout")
             failures.push(event.kind);
         },
       });
@@ -551,10 +532,7 @@ export async function runLocalProof(options: ProofOptions) {
         void sample();
       }, 50);
       registry.reconcile();
-      while (
-        !abort.signal.aborted &&
-        Date.now() - started < options.duration * 1000
-      ) {
+      while (!abort.signal.aborted && Date.now() - started < options.duration * 1000) {
         if (
           !reconnectAt &&
           firstReady.size === options.sources &&
@@ -571,19 +549,13 @@ export async function runLocalProof(options: ProofOptions) {
           ? Math.max(...firstReady.values()) - started
           : 0;
       metrics.warmStartupMs =
-        reconnectAt && recovered.size === options.sources
-          ? recoveredAt - reconnectAt
-          : 0;
+        reconnectAt && recovered.size === options.sources ? recoveredAt - reconnectAt : 0;
       metrics.recoveredSources = recovered.size;
       if (firstReady.size !== options.sources)
         failures.push("not all sources became ready");
-      if (recovered.size !== options.sources)
-        failures.push("reconnect recovery unproven");
-    } catch (error) {
-      failures.push(
-        error instanceof Error ? error.message : "local proof failed",
-      );
-    } finally {
+      if (recovered.size !== options.sources) failures.push("reconnect recovery unproven");
+    }
+    async function stopRelay() {
       if (timer) clearInterval(timer);
       if (deadline) clearTimeout(deadline);
       stopping = true;
@@ -595,28 +567,28 @@ export async function runLocalProof(options: ProofOptions) {
       await sample();
       while (sampling) await delay(10);
     }
+    try {
+      await exerciseRelay();
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : "local proof failed");
+    } finally {
+      await stopRelay();
+    }
     metrics.cpuSeconds =
-      Object.entries(process.cpuUsage(initialCpu)).reduce(
-        (n, [, v]) => n + v,
-        0,
-      ) /
-        1e6 +
-      [...cpuByPid]
-        .filter(([pid]) => pid !== process.pid)
-        .reduce((n, [, v]) => n + v, 0);
+      Object.entries(process.cpuUsage(initialCpu)).reduce((n, [, v]) => n + v, 0) / 1e6 +
+      [...cpuByPid].filter(([pid]) => pid !== process.pid).reduce((n, [, v]) => n + v, 0);
     metrics.memoryPeakBytes = rssPeak;
-    if (
-      diagnostics.some((line) => /timestamp|non.monoton|DTS.*order/i.test(line))
-    )
+    if (diagnostics.some((line) => /timestamp|non.monoton|DTS.*order/i.test(line)))
       failures.push("timestamp diagnostics require investigation");
     const remaining = await disk(jobs);
     const ownedAlive = await ownership.scan();
     for (const process of ownedAlive) {
-      diagnostics.push(`cleanup-live pid=${process.pid} state=${process.state} ppid=${process.parent} group=${process.group} start=${process.start}`);
+      diagnostics.push(
+        `cleanup-live pid=${process.pid} state=${process.state} ppid=${process.parent} group=${process.group} start=${process.start}`,
+      );
     }
     const childrenAlive = Math.max(
-      [...children].filter((c) => c.exitCode === null && c.signalCode === null)
-        .length,
+      [...children].filter((c) => c.exitCode === null && c.signalCode === null).length,
       ownedAlive.length,
     );
     if (remaining.total || childrenAlive) failures.push("cleanup incomplete");

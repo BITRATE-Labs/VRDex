@@ -1,3 +1,14 @@
+import {
+  nonEmpty,
+  envFlag,
+  applySmokeArguments,
+  hostedDataFlags,
+  hostedSearchValues,
+  type HostedSearchArgs,
+  parseHostedSearchType,
+  parseHostedSearchLimit,
+  hostedAuthValues,
+} from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -10,16 +21,12 @@ import {
   mcpOAuthClientCredentialsFromOptions,
 } from "./mcp-oauth-client-credentials";
 
-type HostedSearchType = "all" | "community" | "event" | "person" | "profile" | "world";
-
-type JsonRpcMessage = {
-  error?: unknown;
-  id?: number | string | null;
-  jsonrpc: "2.0";
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-};
+import {
+  assertHttpStatus as assertMcpHttpStatus,
+  parseMcpHttpResponse,
+  postMcpJsonRpc,
+} from "./lib/mcp-compat-http";
+import { mcpEndpoint as hostedMcpUrl } from "./lib/mcp-url";
 
 type OpenAiMcpOptions = {
   apiKey?: string;
@@ -30,59 +37,13 @@ type OpenAiMcpOptions = {
   hostedOAuthClientId?: string;
   hostedOAuthClientSecret?: string;
   hostedOAuthToken?: string;
-  hostedSearch: {
-    limit: number;
-    query: string;
-    type: HostedSearchType;
-  };
+  hostedSearch: HostedSearchArgs;
   hostedUrl?: string;
   model: string;
   requestTimeoutMs: number;
 };
 
-const hostedSearchTypes = new Set<HostedSearchType>(["all", "community", "event", "person", "profile", "world"]);
 const openAiRequiredHostedTools = ["search", "fetch"] as const;
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
-function parseHostedSearchType(value: string | undefined): HostedSearchType {
-  const normalized = nonEmpty(value) ?? "all";
-
-  assert(
-    hostedSearchTypes.has(normalized as HostedSearchType),
-    `Hosted search type must be one of ${[...hostedSearchTypes].join(", ")}.`,
-  );
-
-  return normalized as HostedSearchType;
-}
-
-function parseHostedSearchLimit(value: string | undefined) {
-  const normalized = nonEmpty(value) ?? "1";
-  const parsed = Number.parseInt(normalized, 10);
-
-  assert(Number.isSafeInteger(parsed), "Hosted search limit must be an integer.");
-  assert(parsed >= 1 && parsed <= 50, "Hosted search limit must be between 1 and 50.");
-
-  return parsed;
-}
 
 function parseRequestTimeoutMs(value: string | undefined) {
   const normalized = nonEmpty(value) ?? "90000";
@@ -145,75 +106,21 @@ function parseArgs(argv: string[]): OpenAiMcpOptions {
     requestTimeoutMs: parseRequestTimeoutMs(process.env.VRDEX_OPENAI_MCP_REQUEST_TIMEOUT_MS),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--api-key-env": {
-        options.apiKeyEnvName = takeValue(argv, index, arg);
-        options.apiKey = nonEmpty(process.env[options.apiKeyEnvName]);
-        index += 1;
-        break;
-      }
-      case "--endpoint":
-        options.endpoint = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--fixture":
-        options.fixturePath = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-data":
-      case "--hosted-data-public-reads":
-        options.hostedDataPublicReads = true;
-        break;
-      case "--hosted-limit":
-        options.hostedSearch.limit = parseHostedSearchLimit(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-query":
-        options.hostedSearch.query = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--hosted-type":
-        options.hostedSearch.type = parseHostedSearchType(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--model":
-        options.model = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--oauth-token":
-        options.hostedOAuthToken = nonEmpty(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--oauth-client-id":
-        options.hostedOAuthClientId = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--oauth-client-secret-env": {
-        const envName = takeValue(argv, index, arg);
-        const secret = nonEmpty(process.env[envName]);
-
-        assert.ok(secret, `${arg} ${envName} did not resolve to a non-empty environment variable.`);
-        options.hostedOAuthClientSecret = secret;
-        index += 1;
-        break;
-      }
-      case "--request-timeout-ms":
-        options.requestTimeoutMs = parseRequestTimeoutMs(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: hostedDataFlags(options),
+    values: {
+      ...hostedSearchValues(options),
+      ...hostedAuthValues(options),
+      "--api-key-env": (name) => {
+        options.apiKeyEnvName = name;
+        options.apiKey = nonEmpty(process.env[name]);
+      },
+      "--endpoint": (value) => { options.endpoint = value; },
+      "--fixture": (value) => { options.fixturePath = value; },
+      "--model": (value) => { options.model = value; },
+      "--request-timeout-ms": (value) => { options.requestTimeoutMs = parseRequestTimeoutMs(value); },
+    },
+  });
 
   if (options.hostedDataPublicReads && !options.hostedSearch.query) {
     options.hostedSearch.query = "club";
@@ -361,74 +268,8 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function trimTrailingSlashes(value: string) {
-  let end = value.length;
-
-  while (end > 0 && value.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-
-  return value.slice(0, end);
-}
-
-function hostedMcpUrl(rawUrl: string) {
-  const url = new URL(rawUrl);
-  const pathname = trimTrailingSlashes(url.pathname);
-
-  if (!pathname.endsWith("/mcp")) {
-    url.pathname = `${pathname}/mcp`;
-  } else {
-    url.pathname = pathname;
-  }
-
-  return url;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function parseMcpHttpResponse(response: Response) {
-  const text = await response.text();
-  const trimmed = text.trim();
-
-  if (!trimmed) {
-    return undefined;
-  }
-
-  if (trimmed.startsWith("{")) {
-    return JSON.parse(trimmed) as unknown;
-  }
-
-  const dataLine = trimmed
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.startsWith("data:"));
-
-  return dataLine === undefined ? undefined : (JSON.parse(dataLine.slice("data:".length).trim()) as unknown);
-}
-
-async function assertMcpHttpStatus(response: Response, expectedStatus: number, label: string) {
-  if (response.status === expectedStatus) {
-    return;
-  }
-
-  const text = await response.text();
-  const body = text.trim() ? text.slice(0, 500) : "<empty body>";
-
-  throw new Error(`${label} expected HTTP ${expectedStatus}, got HTTP ${response.status}: ${body}`);
-}
-
-async function postMcpJsonRpc(url: URL, body: JsonRpcMessage) {
-  return fetch(url, {
-    body: JSON.stringify(body),
-    headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-      "mcp-protocol-version": "2025-06-18",
-    },
-    method: "POST",
-  });
 }
 
 function toolNamesFromListResponse(payload: unknown) {
@@ -507,7 +348,7 @@ async function assertOpenAiMcpTargetReady(options: OpenAiMcpOptions) {
       ? searchPayload.result.structuredContent.results
       : undefined;
 
-  assert.equal(Array.isArray(results), true, "OpenAI hosted MCP preflight search did not return results.");
+  assert.ok(Array.isArray(results), "OpenAI hosted MCP preflight search did not return results.");
   assert.ok(
     results.length > 0,
     `OpenAI hosted MCP preflight search returned no results for query ${JSON.stringify(options.hostedSearch.query)}.`,
@@ -539,7 +380,7 @@ async function assertOpenAiMcpTargetReady(options: OpenAiMcpOptions) {
       ? fetchPayload.result.structuredContent.text
       : undefined;
 
-  assert.equal(typeof text, "string", "OpenAI hosted MCP preflight fetch did not return document text.");
+  assert.ok(typeof text === "string", "OpenAI hosted MCP preflight fetch did not return document text.");
   assert.notEqual(text.trim(), "", "OpenAI hosted MCP preflight fetch returned empty document text.");
 }
 

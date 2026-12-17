@@ -48,6 +48,32 @@ export function createVrclinkingClient({
 
   const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
 
+  async function parseSearchPage(response) {
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      throw new VrclinkingProviderError(
+        error?.name === "AbortError"
+          ? "Provider request timed out."
+          : "Provider returned malformed JSON.",
+        { reason: error?.name === "AbortError" ? "timeout" : "schema_drift" },
+      );
+    }
+
+    // A missing or non-array `results` is schema drift, not an empty search. A
+    // caller that reads it as an empty search reports a real negative — the
+    // claimant is told they are not linked because the provider changed its
+    // response shape.
+    if (!Array.isArray(payload?.results)) {
+      throw new VrclinkingProviderError("Provider response had no results array.", {
+        reason: "schema_drift",
+      });
+    }
+
+    return payload;
+  }
+
   async function fetchPage(guildId, discordUserId, token, page, controller) {
     const query = new URLSearchParams({
       search: discordUserId,
@@ -79,8 +105,7 @@ export function createVrclinkingClient({
     // a TypeError off `.catch` — and that TypeError would replace the
     // `credential_rejected` classification the caller needs to evict a stale
     // token from the secret cache.
-    const discard = () =>
-      Promise.resolve(response.body?.cancel?.()).catch(() => undefined);
+    const discard = () => Promise.resolve(response.body?.cancel?.()).catch(() => undefined);
 
     if (response.status === 401 || response.status === 403) {
       // The delegation is no longer usable; surfaced so operators can be told
@@ -104,28 +129,7 @@ export function createVrclinkingClient({
         reason: response.status === 429 ? "rate_limited" : "provider_error",
       });
     }
-
-    let payload;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      throw new VrclinkingProviderError(
-        error?.name === "AbortError" ? "Provider request timed out." : "Provider returned malformed JSON.",
-        { reason: error?.name === "AbortError" ? "timeout" : "schema_drift" },
-      );
-    }
-
-    // A missing or non-array `results` is schema drift, not an empty search. A
-    // caller that reads it as an empty search reports a real negative — the
-    // claimant is told they are not linked because the provider changed its
-    // response shape.
-    if (!Array.isArray(payload?.results)) {
-      throw new VrclinkingProviderError("Provider response had no results array.", {
-        reason: "schema_drift",
-      });
-    }
-
-    return payload;
+    return parseSearchPage(response);
   }
 
   async function search(guildId, discordUserId, token, controller) {
@@ -171,10 +175,9 @@ export function createVrclinkingClient({
     // rows. Returning null would tell a claimant whose id sits past the cap
     // that they are not linked — a real negative they cannot act on — so report
     // it as a provider failure and let the caller answer "unavailable".
-    throw new VrclinkingProviderError(
-      "Search reached the page bound before finding an exact match.",
-      { reason: "search_incomplete" },
-    );
+    throw new VrclinkingProviderError("Search reached the page bound before finding an exact match.", {
+      reason: "search_incomplete",
+    });
   }
 
   /**

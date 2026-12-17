@@ -149,20 +149,20 @@ test("CLI fails developer mode when a runtime prerequisite is missing", () => {
   assert.match(result.stderr, /VRDEX_ENABLE_E2E_AUTH_HELPERS/);
   assert.doesNotMatch(result.stdout + result.stderr, /secret-sentinel-must-not-print/);
 });
+type StagingStep = {
+  if?: string;
+  name?: string;
+  env?: Record<string, string>;
+  run?: string;
+};
+
+const command = (step: StagingStep) => step.run ?? "";
+const condition = (step: StagingStep) => step.if ?? "";
 
 test("staging deploy parses and audits main before provider mutation", () => {
   const workflow = readFileSync(".github/workflows/staging-deploy.yml", "utf8");
   const parsed = parseYaml(workflow) as {
-    jobs?: {
-      "deploy-staging"?: {
-        steps?: Array<{
-          if?: string;
-          name?: string;
-          env?: Record<string, string>;
-          run?: string;
-        }>;
-      };
-    };
+    jobs?: { "deploy-staging"?: { steps?: StagingStep[] } };
   };
   const steps = parsed.jobs?.["deploy-staging"]?.steps;
   assert.ok(Array.isArray(steps));
@@ -193,16 +193,15 @@ test("staging deploy parses and audits main before provider mutation", () => {
   assert.ok(vercelDeployIndex > fixtureIndex);
   // After the deployment it tests, not before it.
   assert.ok(authSessionIndex > vercelDeployIndex);
-  assert.equal(steps[authSessionIndex]?.run, "pnpm test:e2e:hosted:auth-session");
+  assert.equal(steps[authSessionIndex].run, "pnpm test:e2e:hosted:auth-session");
   // Gated, or it reports a passing contract over assertions that never ran.
-  assert.match(steps[authSessionIndex]?.if ?? "", /VRDEX_HOSTED_E2E_CLERK_AUTH == 'true'/);
+  assert.match(condition(steps[authSessionIndex]), /VRDEX_HOSTED_E2E_CLERK_AUTH == 'true'/);
   // Distinct output locations, or it deletes the first run's evidence.
-  assert.equal(steps[authSessionIndex]?.env?.PLAYWRIGHT_OUTPUT_DIR, "test-results-auth-session");
+  assert.equal(steps[authSessionIndex].env?.PLAYWRIGHT_OUTPUT_DIR, "test-results-auth-session");
   assert.equal(
-    steps[authSessionIndex]?.env?.PLAYWRIGHT_HTML_REPORT_DIR,
+    steps[authSessionIndex].env?.PLAYWRIGHT_HTML_REPORT_DIR,
     "playwright-report-auth-session",
   );
-
 
   // Strictly before the deploy, not merely present. `auth.config.ts` reads
   // CLERK_JWT_ISSUER_DOMAIN at push time and the CLI refuses to push while it is
@@ -211,9 +210,9 @@ test("staging deploy parses and audits main before provider mutation", () => {
   // rather than trust it.
   assert.ok(authConfigIndex >= 0);
   assert.ok(authConfigIndex < convexDeployIndex);
-  assert.match(steps[authConfigIndex]?.run ?? "", /convex env set CLERK_JWT_ISSUER_DOMAIN/);
+  assert.match(command(steps[authConfigIndex]), /convex env set CLERK_JWT_ISSUER_DOMAIN/);
   assert.equal(
-    steps[authConfigIndex]?.env?.CLERK_JWT_ISSUER_DOMAIN,
+    steps[authConfigIndex].env?.CLERK_JWT_ISSUER_DOMAIN,
     "${{ vars.VRDEX_STAGING_CLERK_JWT_ISSUER_DOMAIN }}",
   );
   // Absence fails the job. Adding it to `missing` instead would write
@@ -239,7 +238,7 @@ test("staging deploy parses and audits main before provider mutation", () => {
   // the issuer has been written to the shared Convex deployment by then.
   assert.ok(preCheckIndex >= 0);
   assert.ok(preCheckIndex < authConfigIndex);
-  assert.match(steps[preCheckIndex]?.run ?? "", /check-clerk-issuer-match\.mjs/);
+  assert.match(command(steps[preCheckIndex]), /check-clerk-issuer-match\.mjs/);
   // Format validation is its own step and is never skipped, so a rotation that
   // legitimately bypasses the comparison cannot bypass it too.
   const formatIndex = steps.findIndex(
@@ -248,27 +247,27 @@ test("staging deploy parses and audits main before provider mutation", () => {
 
   assert.ok(formatIndex >= 0);
   assert.ok(formatIndex < authConfigIndex);
-  assert.match(steps[formatIndex]?.run ?? "", /--validate-issuer-only/);
-  assert.doesNotMatch(steps[formatIndex]?.if ?? "", /rotation/);
+  assert.match(command(steps[formatIndex]), /--validate-issuer-only/);
+  assert.doesNotMatch(condition(steps[formatIndex]), /rotation/);
 
   // The comparison reads the key the deployment serves, not Vercel's pending
   // configuration. Reading the pending config would have made a rotation an
   // ordinary run, but `vercel env pull` does not write the publishable key back
   // for this environment even though the audit confirms it is set — two staging
   // deploys failed before that premise was shown to be wrong.
-  assert.match(steps[preCheckIndex]?.run ?? "", /--base-url/);
-  assert.doesNotMatch(steps[preCheckIndex]?.run ?? "", /env pull/);
-  assert.match(steps[preCheckIndex]?.run ?? "", /--allow-missing-key/);
+  assert.match(command(steps[preCheckIndex]), /--base-url/);
+  assert.doesNotMatch(command(steps[preCheckIndex]), /env pull/);
+  assert.match(command(steps[preCheckIndex]), /--allow-missing-key/);
   // No rotation escape at all: instance moves are a manual sequence, so this
   // comparison and the format check above cover every path that writes the
   // issuer.
-  assert.doesNotMatch(steps[preCheckIndex]?.if ?? "", /rotation/);
+  assert.doesNotMatch(condition(steps[preCheckIndex]), /rotation/);
   assert.doesNotMatch(workflow, /clerk_instance_rotation/);
 
   // The authoritative pass, against what actually shipped, with no such escape.
   assert.ok(keyCheckIndex > vercelDeployIndex);
-  assert.match(steps[keyCheckIndex]?.run ?? "", /check-clerk-issuer-match\.mjs/);
-  assert.match(steps[keyCheckIndex]?.run ?? "", /--base-url/);
+  assert.match(command(steps[keyCheckIndex]), /check-clerk-issuer-match\.mjs/);
+  assert.match(command(steps[keyCheckIndex]), /--base-url/);
 
   // A run that changed the issuer and then failed must put it back, or Convex is
   // left trusting an instance the deployed app does not authenticate against and
@@ -281,41 +280,41 @@ test("staging deploy parses and audits main before provider mutation", () => {
 
   assert.ok(rollbackIndex > keyCheckIndex);
   assert.ok(rollbackIndex > steps.findIndex((step) => step.name === "Run hosted staging data-flow health"));
-  assert.match(steps[rollbackIndex]?.if ?? "", /failure\(\)/);
-  assert.match(steps[rollbackIndex]?.if ?? "", /steps\.vercel\.outcome != 'success'/);
+  assert.match(condition(steps[rollbackIndex]), /failure\(\)/);
+  assert.match(condition(steps[rollbackIndex]), /steps\.vercel\.outcome != 'success'/);
 
   // Keyed on a *confirmed* mismatch, not on the verifier step failing. A
   // transient fetch error fails the step too and proves nothing about the
   // pairing, so rolling back on one would break a pairing very likely correct.
-  assert.match(steps[rollbackIndex]?.if ?? "", /steps\.verify_issuer\.outputs\.mismatch == 'true'/);
-  assert.doesNotMatch(steps[rollbackIndex]?.if ?? "", /verify_issuer\.outcome/);
+  assert.match(condition(steps[rollbackIndex]), /steps\.verify_issuer\.outputs\.mismatch == 'true'/);
+  assert.doesNotMatch(condition(steps[rollbackIndex]), /verify_issuer\.outcome/);
 
   // ...which requires the verifier to record it, distinguishing exit 2 from any
   // other non-zero status.
-  assert.match(steps[keyCheckIndex]?.run ?? "", /status" -eq 2/);
-  assert.match(steps[keyCheckIndex]?.run ?? "", /mismatch=true/);
-  assert.match(steps[rollbackIndex]?.run ?? "", /convex env set CLERK_JWT_ISSUER_DOMAIN/);
+  assert.match(command(steps[keyCheckIndex]), /status" -eq 2/);
+  assert.match(command(steps[keyCheckIndex]), /mismatch=true/);
+  assert.match(command(steps[rollbackIndex]), /convex env set CLERK_JWT_ISSUER_DOMAIN/);
   // Re-pushes only when the Convex deploy that would have published the new
   // issuer actually succeeded. Otherwise nothing carrying it was published, so
   // restoring the variable is the whole repair — and re-pushing would publish
   // functions that just failed their typecheck.
-  assert.match(steps[rollbackIndex]?.run ?? "", /CONVEX_DEPLOY_OUTCOME" = "success"/);
-  assert.match(steps[rollbackIndex]?.run ?? "", /convex deploy --yes --typecheck=enable/);
-  assert.doesNotMatch(steps[rollbackIndex]?.run ?? "", /--typecheck=disable/);
+  assert.match(command(steps[rollbackIndex]), /CONVEX_DEPLOY_OUTCOME" = "success"/);
+  assert.match(command(steps[rollbackIndex]), /convex deploy --yes --typecheck=enable/);
+  assert.doesNotMatch(command(steps[rollbackIndex]), /--typecheck=disable/);
 
   // A retrieval failure must not read as "no previous value". That conflation
   // let the mutation proceed with nothing recorded, so a later failure found an
   // empty rollback value and declined to act — leaving Convex on the new issuer
   // with no way home.
-  assert.match(steps[authConfigIndex]?.run ?? "", /if ! env_dump=/);
-  assert.match(steps[authConfigIndex]?.run ?? "", /Refusing to change it without a rollback value/);
+  assert.match(command(steps[authConfigIndex]), /if ! env_dump=/);
+  assert.match(command(steps[authConfigIndex]), /Refusing to change it without a rollback value/);
   assert.equal(auditStep?.env?.VERCEL_TOKEN, "${{ secrets.VERCEL_TOKEN }}");
-  assert.match(auditStep?.run ?? "", /env ls staging --format=json/);
-  assert.match(auditStep?.run ?? "", /--require-developer-credentials/);
+  assert.match(command(auditStep), /env ls staging --format=json/);
+  assert.match(command(auditStep), /--require-developer-credentials/);
   assert.match(workflow, /VRDEX_HOSTED_E2E_DEVELOPER_CREDENTIALS/);
-  assert.match(steps[fixtureIndex]?.run ?? "", /VRDEX_DEPLOYMENT_ENV/);
-  assert.match(steps[fixtureIndex]?.run ?? "", /VRDEX_ENABLE_HOSTED_SMOKE_FIXTURE/);
-  assert.match(steps[fixtureIndex]?.run ?? "", /hostedSmokeFixtures:ensurePublicSearchFixture/);
+  assert.match(command(steps[fixtureIndex]), /VRDEX_DEPLOYMENT_ENV/);
+  assert.match(command(steps[fixtureIndex]), /VRDEX_ENABLE_HOSTED_SMOKE_FIXTURE/);
+  assert.match(command(steps[fixtureIndex]), /hostedSmokeFixtures:ensurePublicSearchFixture/);
 });
 
 test("staging media recovery accepts exact fixture inputs without deploying", () => {
@@ -327,16 +326,20 @@ test("staging media recovery accepts exact fixture inputs without deploying", ()
   const recovery = workflow.jobs?.["recover-media"];
   const deploy = workflow.jobs?.["deploy-staging"];
   const step = recovery?.steps?.find((item) => item.run === "pnpm exec tsx e2e/media-recovery.ts");
+  assert.ok(inputs);
+  assert.ok(recovery);
+  assert.ok(deploy);
+  assert.ok(step?.env);
 
-  assert.equal(inputs?.media_recovery_run_id?.default, "media-33990507621-1");
-  assert.equal(inputs?.media_recovery_profile_id?.default, "m5773mvep4dkdqc6mx9w9q9yh58dv5aj");
-  assert.equal(inputs?.media_recovery_expected_commit?.default, "267be4ea8526a9a5ab4e17e76a666fd490f271c3");
-  assert.equal(step?.env?.MEDIA_RECOVERY_RUN_ID, "${{ inputs.media_recovery_run_id }}");
-  assert.equal(step?.env?.MEDIA_RECOVERY_PROFILE_ID, "${{ inputs.media_recovery_profile_id }}");
-  assert.equal(step?.env?.MEDIA_RECOVERY_EXPECTED_COMMIT, "${{ inputs.media_recovery_expected_commit }}");
-  assert.ok((recovery?.["timeout-minutes"] ?? 0) >= 20, "Recovery job must outlive the signed-transfer retry window");
-  assert.match(recovery?.if ?? "", /inputs\.media_recovery/);
-  assert.match(deploy?.if ?? "", /!inputs\.media_recovery/);
+  assert.equal(inputs.media_recovery_run_id?.default, "media-33990507621-1");
+  assert.equal(inputs.media_recovery_profile_id?.default, "m5773mvep4dkdqc6mx9w9q9yh58dv5aj");
+  assert.equal(inputs.media_recovery_expected_commit?.default, "267be4ea8526a9a5ab4e17e76a666fd490f271c3");
+  assert.equal(step.env.MEDIA_RECOVERY_RUN_ID, "${{ inputs.media_recovery_run_id }}");
+  assert.equal(step.env.MEDIA_RECOVERY_PROFILE_ID, "${{ inputs.media_recovery_profile_id }}");
+  assert.equal(step.env.MEDIA_RECOVERY_EXPECTED_COMMIT, "${{ inputs.media_recovery_expected_commit }}");
+  assert.ok((recovery["timeout-minutes"] ?? 0) >= 20, "Recovery job must outlive the signed-transfer retry window");
+  assert.match(recovery.if ?? "", /inputs\.media_recovery/);
+  assert.match(deploy.if ?? "", /!inputs\.media_recovery/);
 });
 
 test("web environment example inventories every required staged variable", () => {

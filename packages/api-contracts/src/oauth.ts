@@ -430,26 +430,9 @@ function scopeValues(value: unknown) {
   return value.trim().split(/\s+/);
 }
 
-export function normalizeDynamicMcpClientRegistration(
-  input: Record<string, unknown>,
-  options: {
-    discardKnownNonMcpScopes?: boolean;
-  } = {},
-): DynamicMcpClientRegistration {
-  const clientName = normalizeOAuthApplicationName(optionalString(input.client_name, "client_name") ?? "VRDex MCP Client");
-  const redirectUris = normalizeOAuthRedirectUris(stringArray(input.redirect_uris, "redirect_uris") ?? []);
-  const grantTypes = normalizeOAuthGrantTypes(stringArray(input.grant_types, "grant_types"), "public").filter(
-    (grantType) => grantType !== "client_credentials",
-  );
-  const responseTypes = normalizeOAuthResponseTypes(stringArray(input.response_types, "response_types"));
-  const tokenEndpointAuthMethod = normalizeOAuthTokenEndpointAuthMethod(
-    optionalString(input.token_endpoint_auth_method, "token_endpoint_auth_method"),
-  );
-  const supportedScopes = allowedDynamicMcpScopes;
-  const supportedScopeSet = new Set<ApiScope>(supportedScopes);
-  const recognizedMcpScopeSet = supportedScopeSet;
-  const requestedScopeValues = scopeValues(input.scope);
-  const requestedScopes = options.discardKnownNonMcpScopes === true
+function requestedMcpScopes(value: unknown, discardKnownNonMcpScopes: boolean) {
+  const requestedScopeValues = scopeValues(value);
+  const requestedScopes = discardKnownNonMcpScopes
     ? [...new Set(requestedScopeValues)].map((scope) => {
       if (!(apiScopes as readonly string[]).includes(scope)) {
         throw new Error(`Unsupported OAuth scope: ${scope}`);
@@ -458,20 +441,18 @@ export function normalizeDynamicMcpClientRegistration(
       return scope as ApiScope;
     })
     : normalizeOAuthScopes(requestedScopeValues);
-  const requestedMcpScopes = requestedScopes.filter((scope) => recognizedMcpScopeSet.has(scope));
-  const unsupportedScopes = requestedScopes.filter((scope) => {
-    if (recognizedMcpScopeSet.has(scope)) {
-      return !supportedScopeSet.has(scope);
-    }
+  const supported = new Set<ApiScope>(allowedDynamicMcpScopes);
+  const allowedScopes = requestedScopes.filter((scope) => supported.has(scope));
 
-    return options.discardKnownNonMcpScopes !== true || requestedMcpScopes.length === 0;
-  });
-
-  if (unsupportedScopes.length > 0) {
-    throw new Error(`Dynamic MCP clients can only request ${supportedScopes.join(" ")}.`);
+  if (allowedScopes.length !== requestedScopes.length &&
+      (!discardKnownNonMcpScopes || allowedScopes.length === 0)) {
+    throw new Error(`Dynamic MCP clients can only request ${allowedDynamicMcpScopes.join(" ")}.`);
   }
 
-  const allowedScopes = requestedMcpScopes;
+  return allowedScopes;
+}
+
+function assertMcpScopePairing(allowedScopes: readonly ApiScope[]) {
   const writeScopesRequested = allowedScopes.includes("mcp:write") || allowedScopes.some((scope) =>
     (dynamicMcpResourceWriteScopes as readonly ApiScope[]).includes(scope)
     && !(dynamicMcpDualUseResourceScopes as readonly ApiScope[]).includes(scope)
@@ -493,6 +474,25 @@ export function normalizeDynamicMcpClientRegistration(
       `Dynamic MCP clients must request mcp:read, or mcp:write with at least one of ${resourceWriteScopeList}.`,
     );
   }
+}
+
+export function normalizeDynamicMcpClientRegistration(
+  input: Record<string, unknown>,
+  options: {
+    discardKnownNonMcpScopes?: boolean;
+  } = {},
+): DynamicMcpClientRegistration {
+  const clientName = normalizeOAuthApplicationName(optionalString(input.client_name, "client_name") ?? "VRDex MCP Client");
+  const redirectUris = normalizeOAuthRedirectUris(stringArray(input.redirect_uris, "redirect_uris") ?? []);
+  const grantTypes = normalizeOAuthGrantTypes(stringArray(input.grant_types, "grant_types"), "public").filter(
+    (grantType) => grantType !== "client_credentials",
+  );
+  const responseTypes = normalizeOAuthResponseTypes(stringArray(input.response_types, "response_types"));
+  const tokenEndpointAuthMethod = normalizeOAuthTokenEndpointAuthMethod(
+    optionalString(input.token_endpoint_auth_method, "token_endpoint_auth_method"),
+  );
+  const allowedScopes = requestedMcpScopes(input.scope, options.discardKnownNonMcpScopes === true);
+  assertMcpScopePairing(allowedScopes);
 
   if (!grantTypes.includes("authorization_code")) {
     throw new Error("Dynamic MCP clients must support authorization_code.");

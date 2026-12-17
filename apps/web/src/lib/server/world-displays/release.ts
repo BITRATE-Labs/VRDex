@@ -103,34 +103,57 @@ function gallery(artwork: Channel["prints"], prints: number[]): Sheet | null {
   return { tiles, width: columns * w, height: rows * h };
 }
 
+function validDisplayChannel({ slot, code, communitySlug }: Channel) {
+  if (
+    !safeId(communitySlug) ||
+    !/^[A-Z0-9]{4,10}$/.test(code) ||
+    !Number.isInteger(slot) ||
+    slot < 1 ||
+    slot > 8
+  )
+    return false;
+  return true;
+}
+
+function channelArtwork(
+  files: Map<string, Buffer | Sheet>,
+  slot: number,
+  posters: Channel["prints"],
+) {
+  const artRevision = revision(
+    posters.some(Boolean) ? posters.map((p) => p && [p.sha256, p.width, p.height]) : [],
+  );
+  const bank = bankFor(slot, artRevision);
+  const prints = Array<number>(48).fill(0);
+  const image = (kind: string, sheet: Sheet | null): FileRef => {
+    if (!sheet) return [0, 0, 0];
+    files.set(filename(kind, bank), sheet);
+    return [bank, sheet.width, sheet.height];
+  };
+  return {
+    revision: artRevision,
+    featured: image("featured", posters[0] ? featured(posters[0]) : null),
+    gallery: image("gallery", gallery(posters.slice(1), prints)),
+    prints,
+  };
+}
+
 export function release(display: string, channels: Channel[], mirror: boolean) {
   const files = new Map<string, Buffer | Sheet>();
   const groups: Array<{ code: string; slot: number; name: string; revision: string;
     featured: FileRef; gallery: FileRef; prints: number[];
     lineup?: { bank: number; communitySlug: string; revision: string } }> = [];
   for (const c of [...channels].sort((a, b) => a.slot - b.slot)) {
-    const { slot, code, communitySlug } = c;
-    if (!safeId(communitySlug) || !/^[A-Z0-9]{4,10}$/.test(code) || !Number.isInteger(slot) ||
-        slot < 1 || slot > 8 || groups.some(g => g.code === code || g.slot === slot)) continue;
+    const { slot, code } = c;
+    if (!validDisplayChannel(c) || groups.some(g => g.code === code || g.slot === slot)) continue;
     const name = groupName(c.name, 48);
     if (!name) continue;
     const lineup = lineupFile(display, c);
     const posters = mirror && !c.mirrorArt ? [] : c.prints;
     if (!lineup && !posters.some(Boolean)) continue;
     if (lineup) files.set(filename("lineup", lineup.reference.bank), lineup.bytes);
-    const artRevision = revision(posters.some(Boolean)
-      ? posters.map(p => p && [p.sha256, p.width, p.height]) : []);
-    const bank = bankFor(slot, artRevision);
-    const prints = Array<number>(48).fill(0);
-    const image = (kind: string, sheet: Sheet | null): FileRef => {
-      if (!sheet) return [0, 0, 0];
-      files.set(filename(kind, bank), sheet);
-      return [bank, sheet.width, sheet.height];
-    };
     groups.push({
-      code, name, slot, revision: artRevision,
-      featured: image("featured", posters[0] ? featured(posters[0]) : null),
-      gallery: image("gallery", gallery(posters.slice(1), prints)), prints,
+      code, name, slot, ...channelArtwork(files, slot, posters),
       ...(lineup ? { lineup: lineup.reference } : {}),
     });
   }

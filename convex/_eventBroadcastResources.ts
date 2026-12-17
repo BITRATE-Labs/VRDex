@@ -3,10 +3,7 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { workerSessionArgs } from "./_eventBroadcastInputs";
 import { estimateComputeRate } from "../workers/restream/broadcast-rates.mjs";
-import {
-  RESOURCE_STALE_AFTER_MS,
-  RESOURCE_REQUEST_ALLOWANCE_MS,
-} from "../workers/restream/resource-policy.mjs";
+import { RESOURCE_STALE_AFTER_MS, RESOURCE_REQUEST_ALLOWANCE_MS } from "../workers/restream/resource-policy.mjs";
 
 /** Stored measurements are optional independently; absence means unknown. */
 export const resourceSnapshotValidator = v.object({
@@ -26,21 +23,8 @@ type ResourceSnapshot = Infer<typeof resourceSnapshotValidator>;
 const requestValidator = v.object(workerSessionArgs);
 const nonnegative = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
-function parseSnapshot(value: unknown): ResourceSnapshot | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return undefined;
-  const allowed = new Set([
-    "sampleSequence",
-    "windowMs",
-    "sampleAgeMs",
-    "cpuUsagePercent",
-    "memoryUsedBytes",
-  ]);
-  if (
-    Object.keys(value).length > 5 ||
-    Object.keys(value).some((key) => !allowed.has(key))
-  )
-    return undefined;
+type SnapshotTiming = Pick<ResourceSnapshot, "sampleSequence" | "windowMs" | "sampleAgeMs">;
+function validTiming(value: object): value is SnapshotTiming {
   if (
     !("sampleSequence" in value) ||
     !nonnegative(value.sampleSequence) ||
@@ -53,23 +37,35 @@ function parseSnapshot(value: unknown): ResourceSnapshot | undefined {
     !nonnegative(value.sampleAgeMs) ||
     value.sampleAgeMs + RESOURCE_REQUEST_ALLOWANCE_MS >= RESOURCE_STALE_AFTER_MS
   )
+    return false;
+  return true;
+}
+function validKeys(value: object) {
+  const allowed = new Set(["sampleSequence", "windowMs", "sampleAgeMs", "cpuUsagePercent", "memoryUsedBytes"]);
+  if (Object.keys(value).length > 5 || Object.keys(value).some((key) => !allowed.has(key))) return false;
+  return true;
+}
+function hasResourceLease(session: Doc<"eventMediaSessions">, args: Infer<typeof requestValidator>, now: number) {
+  return (
+    session.eventId === args.eventId &&
+    session.workerId === args.workerId &&
+    session.epoch === args.epoch &&
+    !((session.leaseExpiresAt ?? 0) <= now) &&
+    !["ended", "error"].includes(session.status)
+  );
+}
+
+function snapshotEnvelope(value: unknown): value is SnapshotTiming {
+  return !!value && typeof value === "object" && !Array.isArray(value) && validKeys(value) && validTiming(value);
+}
+function parseSnapshot(value: unknown): ResourceSnapshot | undefined {
+  if (!snapshotEnvelope(value)) return undefined;
+  const cpuUsagePercent = "cpuUsagePercent" in value ? value.cpuUsagePercent : undefined;
+  const memoryUsedBytes = "memoryUsedBytes" in value ? value.memoryUsedBytes : undefined;
+  if (cpuUsagePercent !== undefined && (!nonnegative(cpuUsagePercent) || value.windowMs === 0)) return undefined;
+  if (memoryUsedBytes !== undefined && (!nonnegative(memoryUsedBytes) || !Number.isSafeInteger(memoryUsedBytes)))
     return undefined;
-  const cpuUsagePercent =
-    "cpuUsagePercent" in value ? value.cpuUsagePercent : undefined;
-  const memoryUsedBytes =
-    "memoryUsedBytes" in value ? value.memoryUsedBytes : undefined;
-  if (
-    cpuUsagePercent !== undefined &&
-    (!nonnegative(cpuUsagePercent) || value.windowMs === 0)
-  )
-    return undefined;
-  if (
-    memoryUsedBytes !== undefined &&
-    (!nonnegative(memoryUsedBytes) || !Number.isSafeInteger(memoryUsedBytes))
-  )
-    return undefined;
-  if (cpuUsagePercent === undefined && memoryUsedBytes === undefined)
-    return undefined;
+  if (cpuUsagePercent === undefined && memoryUsedBytes === undefined) return undefined;
   return {
     sampleSequence: value.sampleSequence,
     windowMs: value.windowMs,
@@ -92,27 +88,13 @@ export async function recordResourceSnapshot(
     session = await ctx.db.get(args.sessionId);
   if (
     !session ||
-    session.eventId !== args.eventId ||
-    session.workerId !== args.workerId ||
-    session.epoch !== args.epoch ||
-    (session.leaseExpiresAt ?? 0) <= now ||
-    ["ended", "error"].includes(session.status) ||
+    !hasResourceLease(session, args, now) ||
     sample.sampleSequence <= (session.resourceSnapshot?.sampleSequence ?? 0)
   )
     return;
-  const [event, program] = await Promise.all([
-    ctx.db.get(args.eventId),
-    ctx.db.get(session.programId),
-  ]);
-  if (
-    !event ||
-    !program ||
-    program.eventId !== event._id ||
-    program.activeSessionId !== session._id
-  )
-    return;
-  const resourceObservedAt =
-    now - sample.sampleAgeMs - RESOURCE_REQUEST_ALLOWANCE_MS;
+  const [event, program] = await Promise.all([ctx.db.get(args.eventId), ctx.db.get(session.programId)]);
+  if (!event || !program || program.eventId !== event._id || program.activeSessionId !== session._id) return;
+  const resourceObservedAt = now - sample.sampleAgeMs - RESOURCE_REQUEST_ALLOWANCE_MS;
   if (resourceObservedAt < (session.resourceObservedAt ?? -Infinity)) return;
   await ctx.db.patch(session._id, {
     resourceSnapshot: sample,
@@ -127,13 +109,8 @@ export function trustedComputeRuntime(
   taskArn: string,
   definitionArn: string,
 ) {
-  const task = /^arn:aws:ecs:([a-z0-9-]+):(\d{12}):task\/[A-Za-z0-9_/-]+$/.exec(
-    taskArn,
-  );
-  const definition =
-    /^arn:aws:ecs:([a-z0-9-]+):(\d{12}):task-definition\/[A-Za-z0-9_-]+:\d+$/.exec(
-      definitionArn,
-    );
+  const task = /^arn:aws:ecs:([a-z0-9-]+):(\d{12}):task\/[A-Za-z0-9_/-]+$/.exec(taskArn);
+  const definition = /^arn:aws:ecs:([a-z0-9-]+):(\d{12}):task-definition\/[A-Za-z0-9_-]+:\d+$/.exec(definitionArn);
   return runtime &&
     task &&
     definition &&
@@ -146,16 +123,11 @@ export function trustedComputeRuntime(
 /** Authorized console projection only; Task 8 ages observedAt from serverNow
  * plus local monotonic elapsed time without adding frontend polling.
  */
-export function projectSessionResources(
-  session: Doc<"eventMediaSessions">,
-  now: number,
-) {
+export function projectSessionResources(session: Doc<"eventMediaSessions">, now: number) {
   const sample = session.resourceSnapshot,
     observedAt = session.resourceObservedAt;
-  const ageMs =
-    observedAt === undefined ? undefined : Math.max(0, now - observedAt);
-  const fresh =
-    !!sample && ageMs !== undefined && ageMs < RESOURCE_STALE_AFTER_MS;
+  const ageMs = observedAt === undefined ? undefined : Math.max(0, now - observedAt);
+  const fresh = !!sample && ageMs !== undefined && ageMs < RESOURCE_STALE_AFTER_MS;
   return {
     allocation: session.allocation,
     provider: session.workerProvider,

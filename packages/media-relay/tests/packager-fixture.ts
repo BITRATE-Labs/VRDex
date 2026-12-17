@@ -8,15 +8,10 @@ import { createServer, request, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { createSourceRelay } from "../../../workers/restream/source-relay.mjs";
-import { parseSourceDescriptor } from "../src/contracts";
+import { streamSource } from "./stream-fixture";
 import { createPackager } from "../src/worker/packager";
 const run = promisify(execFile);
-export const source = parseSourceDescriptor({
-  streamKey: "vrcdn/DJ_Case/1",
-  streamId: "DJ_Case",
-  inputFormat: "vrcdn_fmp4",
-  packagingVersion: 1,
-});
+export const source = streamSource("DJ_Case");
 export async function fixture(
   codec = "libx264",
   broken: "partial" | "timestamps" | "playlist" | null = null,
@@ -108,28 +103,23 @@ http://127.0.0.1:${address.port}/nested.ts
     await chmod(wrapper, 0o700);
   }
   const createRelay = () =>
-      createSourceRelay({
-        inputFormat: "vrcdn_fmp4",
-        resolveAddresses: async () => [{ address: "93.184.216.34", family: 4 }],
-        requestSource: (
-          url: URL,
-          _options: unknown,
-          cb: (res: IncomingMessage) => void,
-        ) => {
-          assert.equal(
-            url.href,
-            "https://stream.vrcdn.live/live/DJ_Case.live.mp4",
-          );
-          return request(`http://127.0.0.1:${address.port}`, cb);
-        },
-      });
-  const start = createPackager({ ...(captureChild ? { ffmpegPath: wrapper } : {}), createRelay });
+    createSourceRelay({
+      inputFormat: "vrcdn_fmp4",
+      resolveAddresses: async () => [{ address: "93.184.216.34", family: 4 }],
+      requestSource: (url: URL, _options: unknown, cb: (res: IncomingMessage) => void) => {
+        assert.equal(url.href, "https://stream.vrcdn.live/live/DJ_Case.live.mp4");
+        return request(`http://127.0.0.1:${address.port}`, cb);
+      },
+    });
+  const start = createPackager({
+    ...(captureChild ? { ffmpegPath: wrapper } : {}),
+    createRelay,
+  });
   return {
     directory,
     start,
     createRelay,
-    childPid: async () =>
-      Number(await readFile(join(directory, "child.pid"), "utf8")),
+    childPid: async () => Number(await readFile(join(directory, "child.pid"), "utf8")),
     disconnect: () => provider.closeAllConnections(),
     counts: () => ({ acquisitions, active, maximum }),
     async close() {

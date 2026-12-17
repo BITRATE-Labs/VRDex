@@ -4,19 +4,11 @@ import {
   type RegistryOptions,
   type RelayControl,
 } from "../src/worker/registry";
-import {
-  parseSourceDescriptor,
-  type RenditionSnapshot,
-  type WorkerObservation,
-} from "../src/contracts";
+import { type RenditionSnapshot, type WorkerObservation } from "../src/contracts";
 import type { PackagerOptions } from "../src/worker/packager";
 import type { RelayStorage } from "../src/worker/publisher";
-export const source = parseSourceDescriptor({
-  streamKey: "vrcdn/Alpha/1",
-  streamId: "Alpha",
-  inputFormat: "vrcdn_fmp4",
-  packagingVersion: 1,
-});
+import { streamSource } from "./stream-fixture";
+export const source = streamSource("Alpha");
 export async function flush() {
   for (let i = 0; i < 15; i++) await new Promise((r) => setImmediate(r));
 }
@@ -140,13 +132,13 @@ export function output(
       sequence,
       discontinuitySequence: 0,
       generatedAt: now,
-      segments: Array.from({length: segmentCount}, (_, offset) => ({
-          sequence: sequence + offset,
-          objectKey: `attempt-1-test/${rendition}-${sequence + offset}.ts`,
-          durationSeconds: 2,
-          programDateTime: now,
-          discontinuity: sequence > 0 && offset === 0,
-        })),
+      segments: Array.from({ length: segmentCount }, (_, offset) => ({
+        sequence: sequence + offset,
+        objectKey: `attempt-1-test/${rendition}-${sequence + offset}.ts`,
+        durationSeconds: 2,
+        programDateTime: now,
+        discontinuity: sequence > 0 && offset === 0,
+      })),
     },
     attempt.signal,
   );

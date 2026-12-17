@@ -8,17 +8,24 @@ import {
   parseTemporalExpression,
   parseTemporalPlanPlannerOutput,
 } from "../src/index";
+import { parsePredictedPlanIr } from "../src/graph/endpoint-contract";
 import { stripResolvedTimeZoneText } from "../src/timezones";
+
+function referenceCalendar() {
+  return parseCalendarContext("America/Indianapolis", "2026-07-22T12:00:00.000Z");
+}
+
+async function resolveTestTimeZone(text: string) {
+  const implementations = createDeterministicTemporalToolImplementations();
+  return implementations.resolveTimeZone({ text, calendarContext: referenceCalendar() });
+}
 
 async function execute(input: unknown, text: string) {
   return executeTemporalPlanPlannerOutput(
     parseTemporalPlanPlannerOutput(input),
     {
       text,
-      calendarContext: parseCalendarContext(
-        "America/Indianapolis",
-        "2026-07-22T12:00:00.000Z",
-      ),
+      calendarContext: referenceCalendar(),
     },
     {
       implementations: createDeterministicTemporalToolImplementations(),
@@ -79,6 +86,33 @@ describe("migrated temporal Plan-IR executor", () => {
     assert.equal(requestedUrl, "https://model.test/v1/completions");
   });
 
+  it("extracts only the first complete plan from wrapped text with escaped delimiters", () => {
+    const plan = { ...tomorrowAtEight, reason: 'A literal " } { and trailing backslash \\' };
+    const wrapped = 'Plan follows ' + JSON.stringify(plan) + ' ignored {"outcome":"no_plan"}';
+    assert.deepEqual(parsePredictedPlanIr(wrapped), parseTemporalPlanPlannerOutput(plan));
+    assert.throws(() => parsePredictedPlanIr('prefix {"plans": []'), /not balanced/);
+  });
+
+  it("records a missing clock before the parallel calendar tool settles", async () => {
+    const result = await execute({
+      ...tomorrowAtEight,
+      plans: [{
+        ...tomorrowAtEight.plans[0],
+        steps: [
+          { op: "resolve_calendar_query", query: "<t:1785643200:t>" },
+          { op: "resolve_clock_time" },
+        ],
+      }],
+    }, "<t:1785643200:t> 1 day earlier at 2");
+
+    assert.equal(result.status, "failed");
+    assert.equal(result.debug?.toolPasses, 0);
+    assert.deepEqual(result.debug?.trace?.map((step) => step.name), [
+      "plan_ir_plan_failed",
+      "resolve_calendar_query",
+    ]);
+  });
+
   it("resolves a date and clock time to one canonical instant", async () => {
     const result = await execute(tomorrowAtEight, "tomorrow at 8pm");
 
@@ -89,43 +123,19 @@ describe("migrated temporal Plan-IR executor", () => {
     assert.equal(result.epoch, 1784851200);
   });
 
-  it("recognizes standalone Eastern as America/New_York", async () => {
-    const implementations = createDeterministicTemporalToolImplementations();
-    const resolution = await implementations.resolveTimeZone({
-      text: "next Friday at 8pm Eastern",
-      calendarContext: parseCalendarContext(
-        "America/Indianapolis",
-        "2026-07-22T12:00:00.000Z",
-      ),
+  for (const [label, zone] of [
+    ["Eastern", "America/New_York"],
+    ["Pacific", "America/Los_Angeles"],
+  ] as const) {
+    it(`recognizes standalone ${label} as ${zone}`, async () => {
+      const resolution = await resolveTestTimeZone(`next Friday at 8pm ${label}`);
+      assert.equal(resolution.status, "resolved");
+      assert.equal(resolution.candidates[0]?.timeZone, zone);
     });
-
-    assert.equal(resolution.status, "resolved");
-    assert.equal(resolution.candidates[0]?.timeZone, "America/New_York");
-  });
-
-  it("recognizes standalone Pacific as America/Los_Angeles", async () => {
-    const implementations = createDeterministicTemporalToolImplementations();
-    const resolution = await implementations.resolveTimeZone({
-      text: "next Friday at 8pm Pacific",
-      calendarContext: parseCalendarContext(
-        "America/Indianapolis",
-        "2026-07-22T12:00:00.000Z",
-      ),
-    });
-
-    assert.equal(resolution.status, "resolved");
-    assert.equal(resolution.candidates[0]?.timeZone, "America/Los_Angeles");
-  });
+  }
 
   it("strips the resolved abbreviation instead of matching letters inside a date", async () => {
-    const implementations = createDeterministicTemporalToolImplementations();
-    const resolution = await implementations.resolveTimeZone({
-      text: "Sept 1 at 8pm PT",
-      calendarContext: parseCalendarContext(
-        "America/Indianapolis",
-        "2026-07-22T12:00:00.000Z",
-      ),
-    });
+    const resolution = await resolveTestTimeZone("Sept 1 at 8pm PT");
 
     assert.equal(resolution.status, "resolved");
     const candidate = resolution.candidates[0];

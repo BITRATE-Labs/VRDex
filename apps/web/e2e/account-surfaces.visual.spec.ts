@@ -13,6 +13,7 @@ import {
   type ClerkTestAccount,
 } from "./clerk-auth";
 import { captureRouteScreenshot, prepareVisualPage, waitForVisualReady } from "./public-routes";
+import { disposableTarget, accountDataSettled } from "./disposable-account-cleanup";
 
 /**
  * Signed-in screenshot coverage.
@@ -45,6 +46,110 @@ const clerkTestAuth = clerkTestAuthAvailability();
  * the strengthened signed-in assertions the flakiest part of the suite.
  */
 const hostedExpectOptions = { timeout: process.env.PLAYWRIGHT_BASE_URL ? 30_000 : 10_000 };
+
+type CleanupCheck = {
+  created: ClerkTestAccount | undefined;
+  target: ReturnType<typeof disposableTarget>;
+  authenticated: boolean;
+  drain: Awaited<ReturnType<typeof drainClerkTestAccountData>>;
+  clerkDeletion: Awaited<ReturnType<typeof deleteClerkTestAccount>>;
+  clerkRecovery: Awaited<ReturnType<typeof deleteClerkTestAccountByEmail>> | undefined;
+};
+function deletionDetail({ created, clerkDeletion, clerkRecovery }: CleanupCheck) {
+  if (created !== undefined) return clerkDeletion ? `HTTP ${clerkDeletion.status}` : "no response";
+  return clerkRecovery?.checked === true
+    ? `creation returned no id; the recovery lookup found ${clerkRecovery.failed} user(s) it could not delete`
+    : "creation returned no id and the recovery lookup did not complete";
+}
+function cleanupFailure(check: CleanupCheck) {
+  const {
+    created,
+    target,
+    authenticated,
+    clerkDeletion,
+    clerkRecovery,
+    drain: { lastCleanup, cleaned, drained },
+  } = check;
+  const email = target?.email;
+
+  // No response is not success. `deleteClerkTestAccount` never throws — it runs
+  // from `finally` blocks elsewhere — so a DNS failure, reset connection, or
+  // timeout comes back as `undefined`, indistinguishable from a 200 to anything
+  // that only checks the response it did get. This branch runs only once
+  // `cleaned` is true, so the request was definitely attempted.
+  //
+  // 404 is success: the user being absent is the state this is trying to reach.
+  //
+  // On the recovery path it takes both fields. `checked` alone only says the
+  // lookup ran — a user it found and could not delete (429, 5xx) still leaves a
+  // disposable account in the tenant, so `failed` has to be zero as well.
+  // `deleted: 0` with `checked` and no failures is the ordinary answer when the
+  // creation request never landed, and is not a failure.
+  const clerkDeleted =
+    created !== undefined
+      ? clerkDeletion !== undefined && (clerkDeletion.ok || clerkDeletion.status === 404)
+      : clerkRecovery?.checked === true && clerkRecovery.failed === 0;
+
+  // `!cleaned` is only a failure when the account reached an authenticated
+  // page, since that is the only case where a row should exist. A sign-in that
+  // failed earlier legitimately leaves nothing to delete, and the Clerk user
+  // has already been removed above.
+  if (!drained)
+    return `Convex cleanup for ${email} never reached a clean pass in ${CLEANUP_DRAIN_PASSES} attempts (HTTP ${lastCleanup?.status()}). The Clerk user was kept so the pair can still be cleaned up by hand.`;
+  if (authenticated && !cleaned)
+    return `Convex cleanup did not delete a row for ${email} (HTTP ${lastCleanup?.status()}) even though sign-in completed. The Clerk user was kept rather than orphaning a row that may still land.`;
+  if (!clerkDeleted)
+    return `Clerk did not confirm deletion of ${email} (${deletionDetail(check)}). A disposable user is left in the staging tenant.`;
+}
+function pageviewProperties(event: unknown) {
+  if (
+    typeof event !== "object" ||
+    event === null ||
+    !("event" in event) ||
+    event.event !== "$pageview" ||
+    !("properties" in event) ||
+    typeof event.properties !== "object" ||
+    event.properties === null
+  )
+    return;
+  return event.properties;
+}
+function observePageviews() {
+  const identities: string[] = [];
+  const identifiedIds: unknown[] = [];
+  const protectedIdentities: string[] = [];
+  const ingestionTokens = new Set<unknown>();
+  function record(props: object) {
+    ingestionTokens.add("token" in props ? props.token : undefined);
+    if (
+      "analytics_mode" in props &&
+      props.analytics_mode === "full" &&
+      "deployment_category" in props &&
+      props.deployment_category === "preview" &&
+      "distinct_id" in props &&
+      typeof props.distinct_id === "string"
+    ) {
+      identities.push(props.distinct_id);
+      identifiedIds.push("$user_id" in props ? props.$user_id : undefined);
+      if ("route_class" in props && props.route_class === "protected")
+        protectedIdentities.push(props.distinct_id);
+    }
+  }
+  function ingest(buffer: Buffer) {
+    try {
+      const data: unknown = JSON.parse(
+        buffer[0] === 31 && buffer[1] === 139 ? gunzipSync(buffer).toString() : buffer.toString(),
+      );
+      for (const event of Array.isArray(data) ? data : [data]) {
+        const props = pageviewProperties(event);
+        if (props) record(props);
+      }
+    } catch {
+      /* Config requests have no event envelope. */
+    }
+  }
+  return { identities, identifiedIds, protectedIdentities, ingestionTokens, ingest };
+}
 
 /** Same resolution the flow specs use: required hosted, defaulted locally. */
 function e2eBrowserToken() {
@@ -182,6 +287,31 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
     });
   });
 
+  async function cleanSecondAccount(request: APIRequestContext, browserStopped: boolean) {
+    const secondTarget = disposableTarget(other, otherEmail);
+    if (!secondTarget) return;
+    const drain = await drainClerkTestAccountData(request, e2eBrowserToken(), secondTarget);
+    const settled = accountDataSettled(browserStopped, otherAuthenticated, drain);
+    const deletion = settled
+      ? other
+        ? await deleteClerkTestAccount(other)
+        : await deleteClerkTestAccountByEmail(secondTarget.email)
+      : undefined;
+    const deleted =
+      deletion &&
+      ("checked" in deletion
+        ? deletion.checked && deletion.failed === 0
+        : deletion.ok || deletion.status === 404);
+    expect
+      .soft(
+        settled,
+        `Second synthetic account ${secondTarget.email} must drain before identity deletion`,
+      )
+      .toBe(true);
+    expect
+      .soft(deleted, `Second synthetic identity ${secondTarget.email} must be removed`)
+      .toBe(true);
+  }
   test.afterEach(async ({ page, context, request }) => {
     await context.setOffline(false).catch(() => {});
     // Closed before anything is deleted, because the page is still signed in and
@@ -200,18 +330,15 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
     // would keep the page but flips `isAuthenticated` asynchronously, so the
     // subscription outlives the call by an unbounded amount; navigating to
     // `about:blank` would snapshot `about:blank`.
-    const browserStopped = await page.close().then(() => true, () => false);
-    expect.soft(browserStopped, "Browser close failed; attempt data cleanup and preserve the identity").toBe(true);
+    const browserStopped = await page.close().then(
+      () => true,
+      () => false,
+    );
+    expect
+      .soft(browserStopped, "Browser close failed; attempt data cleanup and preserve the identity")
+      .toBe(true);
 
-    const secondTarget = other ?? (otherEmail ? { email: otherEmail } : undefined);
-    if (secondTarget) {
-      const { cleaned, drained } = await drainClerkTestAccountData(request, e2eBrowserToken(), secondTarget);
-      const settled = browserStopped && (otherAuthenticated ? cleaned && drained : drained);
-      const deletion = settled ? other ? await deleteClerkTestAccount(other) : await deleteClerkTestAccountByEmail(secondTarget.email) : undefined;
-      const deleted = deletion && ("checked" in deletion ? deletion.checked && deletion.failed === 0 : deletion.ok || deletion.status === 404);
-      expect.soft(settled, `Second synthetic account ${secondTarget.email} must drain before identity deletion`).toBe(true);
-      expect.soft(deleted, `Second synthetic identity ${secondTarget.email} must be removed`).toBe(true);
-    }
+    await cleanSecondAccount(request, browserStopped);
     other = undefined;
     otherEmail = undefined;
 
@@ -251,14 +378,12 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
     // all the Convex route resolves by, and `deleteClerkTestAccountByEmail`
     // covers the Clerk side by lookup.
     const created = account;
-    const target = created ?? (reservedEmail ? { email: reservedEmail } : undefined);
+    const target = disposableTarget(created, reservedEmail);
 
     account = undefined;
     reservedEmail = undefined;
 
-    const { lastCleanup, cleaned, drained } = await drainClerkTestAccountData(
-      request, e2eBrowserToken(), target,
-    );
+    const drain = await drainClerkTestAccountData(request, e2eBrowserToken(), target);
 
     // The Clerk identity is deleted only once the Convex row is confirmed gone
     // and confirmed to have stayed gone, and that ordering is the whole point.
@@ -276,7 +401,7 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
     // `ensureCurrentUser` could have run and there is no row to protect. Requiring
     // `cleaned` there kept the Clerk user on every attempt, which is a plain leak
     // rather than a recoverable pair: absence is confirmed, not raced.
-    const rowSettled = browserStopped && (authenticated ? cleaned && drained : drained);
+    const rowSettled = accountDataSettled(browserStopped, authenticated, drain);
 
     // Two deletion paths, because a lost creation response leaves no user id.
     // With one, delete by id — cheapest and exact. Without one, look the email up
@@ -289,45 +414,14 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
         ? await deleteClerkTestAccountByEmail(target.email)
         : undefined;
 
-    const email = target?.email;
-
-    // No response is not success. `deleteClerkTestAccount` never throws — it runs
-    // from `finally` blocks elsewhere — so a DNS failure, reset connection, or
-    // timeout comes back as `undefined`, indistinguishable from a 200 to anything
-    // that only checks the response it did get. This branch runs only once
-    // `cleaned` is true, so the request was definitely attempted.
-    //
-    // 404 is success: the user being absent is the state this is trying to reach.
-    //
-    // On the recovery path it takes both fields. `checked` alone only says the
-    // lookup ran — a user it found and could not delete (429, 5xx) still leaves a
-    // disposable account in the tenant, so `failed` has to be zero as well.
-    // `deleted: 0` with `checked` and no failures is the ordinary answer when the
-    // creation request never landed, and is not a failure.
-    const clerkDeleted =
-      created !== undefined
-        ? clerkDeletion !== undefined && (clerkDeletion.ok || clerkDeletion.status === 404)
-        : clerkRecovery?.checked === true && clerkRecovery.failed === 0;
-
-    // `!cleaned` is only a failure when the account reached an authenticated
-    // page, since that is the only case where a row should exist. A sign-in that
-    // failed earlier legitimately leaves nothing to delete, and the Clerk user
-    // has already been removed above.
-    const failure = !drained
-      ? `Convex cleanup for ${email} never reached a clean pass in ${CLEANUP_DRAIN_PASSES} attempts (HTTP ${lastCleanup?.status()}). The Clerk user was kept so the pair can still be cleaned up by hand.`
-      : authenticated && !cleaned
-        ? `Convex cleanup did not delete a row for ${email} (HTTP ${lastCleanup?.status()}) even though sign-in completed. The Clerk user was kept rather than orphaning a row that may still land.`
-        : !clerkDeleted
-          ? `Clerk did not confirm deletion of ${email} (${
-              created === undefined
-                ? clerkRecovery?.checked === true
-                  ? `creation returned no id; the recovery lookup found ${clerkRecovery.failed} user(s) it could not delete`
-                  : "creation returned no id and the recovery lookup did not complete"
-                : clerkDeletion
-                  ? `HTTP ${clerkDeletion.status}`
-                  : "no response"
-            }). A disposable user is left in the staging tenant.`
-          : undefined;
+    const failure = cleanupFailure({
+      created,
+      target,
+      authenticated,
+      drain,
+      clerkDeletion,
+      clerkRecovery,
+    });
 
     expect(failure, failure ?? "").toBeUndefined();
   });
@@ -427,45 +521,35 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
   });
 
   if (process.env.VRDEX_ANALYTICS_ACCEPTANCE === "true") {
-    test("signed-in analytics preserves identity, retries offline and separates accounts", async ({ page, context }, testInfo) => {
+    test("signed-in analytics preserves identity, retries offline and separates accounts", async ({
+      page,
+      context,
+    }, testInfo) => {
       test.setTimeout(180_000);
-      const identities: string[] = [];
-      const identifiedIds: unknown[] = [];
-      const protectedIdentities: string[] = [];
-      const ingestionTokens = new Set<unknown>();
+      const { identities, identifiedIds, protectedIdentities, ingestionTokens, ingest } =
+        observePageviews();
       let off = false;
       let requestsWhileOff = 0;
-      await context.route("**/ingest/**", async route => {
+      await context.route("**/ingest/**", async (route) => {
         if (off) requestsWhileOff++;
         const buffer = route.request().postDataBuffer();
-        if (buffer) {
-          try {
-            const data: unknown = JSON.parse(buffer[0] === 31 && buffer[1] === 139 ? gunzipSync(buffer).toString() : buffer.toString());
-            for (const event of Array.isArray(data) ? data : [data]) {
-              if (typeof event !== "object" || event === null || !("event" in event) || event.event !== "$pageview"
-                || !("properties" in event) || typeof event.properties !== "object" || event.properties === null) continue;
-              const props = event.properties;
-              ingestionTokens.add("token" in props ? props.token : undefined);
-              if ("analytics_mode" in props && props.analytics_mode === "full" && "deployment_category" in props
-                && props.deployment_category === "preview" && "distinct_id" in props && typeof props.distinct_id === "string") {
-                identities.push(props.distinct_id);
-                identifiedIds.push("$user_id" in props ? props.$user_id : undefined);
-                if ("route_class" in props && props.route_class === "protected") protectedIdentities.push(props.distinct_id);
-              }
-            }
-          } catch { /* Config requests have no event envelope. */ }
-        }
+        if (buffer) ingest(buffer);
         await route.fulfill({ json: { status: 1, featureFlags: {}, sessionRecording: false } });
       });
       const panel = page.getByRole("region", { name: "Usage & privacy", exact: true });
       const openChoices = async () => {
-        await expect(page.getByRole("heading", { name: "No owned profiles yet", exact: true })).toBeVisible(hostedExpectOptions);
-        if (!await panel.isVisible()) await page.getByRole("button", { name: "Usage & privacy", exact: true }).first().click();
+        await expect(
+          page.getByRole("heading", { name: "No owned profiles yet", exact: true }),
+        ).toBeVisible(hostedExpectOptions);
+        if (!(await panel.isVisible()))
+          await page.getByRole("button", { name: "Usage & privacy", exact: true }).first().click();
         await expect(panel).toBeVisible(hostedExpectOptions);
       };
       await page.goto("/account/privacy");
       await openChoices();
-      await expect(panel.getByRole("button", { name: "On", exact: true })).toBeEnabled(hostedExpectOptions);
+      await expect(panel.getByRole("button", { name: "On", exact: true })).toBeEnabled(
+        hostedExpectOptions,
+      );
       await panel.getByRole("button", { name: "On", exact: true }).click();
       await expect(panel).toHaveCount(0, hostedExpectOptions);
       await expect.poll(() => identities.length, hostedExpectOptions).toBeGreaterThan(0);
@@ -483,7 +567,12 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
       await openChoices();
       await context.setOffline(true);
       await panel.getByRole("button", { name: "Off", exact: true }).click();
-      await expect.poll(() => page.evaluate(() => localStorage.getItem("vrdex-analytics-choice")), hostedExpectOptions).toBe("off");
+      await expect
+        .poll(
+          () => page.evaluate(() => localStorage.getItem("vrdex-analytics-choice")),
+          hostedExpectOptions,
+        )
+        .toBe("off");
       off = true;
       await page.evaluate(() => history.pushState({}, "", "/account/privacy?offline=synthetic"));
       await context.setOffline(false);
@@ -494,7 +583,10 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
       });
       await page.reload();
       await openChoices();
-      await expect(panel.getByRole("button", { name: "Off", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(panel.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       expect(requestsWhileOff).toBe(0);
       off = false;
       const beforeOn = identities.length;
@@ -508,12 +600,23 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
       await page.getByRole("button", { name: "Sign out", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
       await expect(page).toHaveURL(/\/sign-in(?:\?|$)/, hostedExpectOptions);
-      other = await createClerkTestAccount(`analytics-${testInfo.workerIndex}-${Date.now()}`, { onEmailReserved: email => { otherEmail = email; } });
+      other = await createClerkTestAccount(`analytics-${testInfo.workerIndex}-${Date.now()}`, {
+        onEmailReserved: (email) => {
+          otherEmail = email;
+        },
+      });
       const beforeSwitch = protectedIdentities.length;
-      await signInClerkTestAccount(page, other, { onAuthenticated: () => { otherAuthenticated = true; } });
+      await signInClerkTestAccount(page, other, {
+        onAuthenticated: () => {
+          otherAuthenticated = true;
+        },
+      });
       await page.goto("/account/privacy");
       await openChoices();
-      await expect(panel.getByRole("button", { name: "On", exact: true })).toHaveAttribute("aria-pressed", "false");
+      await expect(panel.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
       expect(protectedIdentities).toHaveLength(beforeSwitch);
       const beforeOther = identities.length;
       await panel.getByRole("button", { name: "On", exact: true }).click();
@@ -524,12 +627,16 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
       expect(identifiedIds.at(-1)).toBe(second);
       const beforeOtherReload = identities.length;
       await page.reload();
-      await expect.poll(() => identities.length, hostedExpectOptions).toBeGreaterThan(beforeOtherReload);
+      await expect
+        .poll(() => identities.length, hostedExpectOptions)
+        .toBeGreaterThan(beforeOtherReload);
       expect(identities.at(-1)).toBe(second);
       expect(identifiedIds.at(-1)).toBe(second);
       expect([...ingestionTokens]).toEqual(["phc_synthetic_analytics_acceptance"]);
       await openChoices();
-      await captureRouteScreenshot(page, testInfo, "account-analytics", { mask: unstableSignedInRegions(page, other.email) });
+      await captureRouteScreenshot(page, testInfo, "account-analytics", {
+        mask: unstableSignedInRegions(page, other.email),
+      });
     });
   }
 

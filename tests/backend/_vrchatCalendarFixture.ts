@@ -1,13 +1,17 @@
 import type { SuiteContext, TestContext } from "node:test";
 import type { TestConvex, TestConvexForDataModel } from "convex-test";
 import type { Infer } from "convex/values";
-import type schema from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
 import { internal } from "../../convex/_generated/api";
 import type { DataModel, Doc, Id } from "../../convex/_generated/dataModel";
 import type { ConnectorDirection, ConnectorMode } from "../../convex/_eventConnectors";
 import type { ClubIntegrationFeature } from "../../convex/_clubOperationPolicy";
 import type { operationResult, VrchatCalendarItem } from "../../convex/_clubOperations";
 import { loadEventsWithFixtureCapacity } from "./_eventCapacityFixture";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
+import { seedClubIntegration } from "./_connectedClubFixture";
+
+export { schema };
 
 type T = TestConvex<typeof schema>;
 
@@ -58,23 +62,14 @@ export async function seedVrchatConnector(t: T, options: {
   return t.run(async (ctx) => {
     const now = Date.now();
     const owner = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "basic-nights", displayName: "Basic Nights", sortName: "basic nights", aliases: [], tags: [],
-      claimState: "claimed_verified", publicationState: "published", publicSurfacingState: "public",
-      creationSource: "self", updatedAt: now, profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", { profileId: communityProfileId, userId: owner, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: BOT_ID, accountAlias: "bot", state: "ready", capacity: 10, reservedHeadroom: 0, assignedGroupCount: 1,
-      requestsPerMinute: 30, secretRef: "secret", workerKeyHash: "hash", credentialGeneration: 1, killSwitchEnabled: false,
-      createdAt: now, updatedAt: now,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId, vrchatGroupId: GROUP_ID, groupVisibility: "public", joinPolicy: "free", state: "active",
-      ...(options.assigned === false ? {} : { assignedCollectorAccountId: collectorAccountId }),
-      killSwitchEnabled: false, requestsPerMinute: 10, leaseGeneration: 1,
-      publicMetrics: { currentPopulation: false, populationHistory: false, groupMemberCount: false, groupMemberGrowth: false, eventRecaps: false },
-      consecutiveFailures: 0, telemetryEpochStartedAt: now - 1000, createdAt: now - 1000, updatedAt: now,
+    const communityProfileId = await ctx.db.insert("profiles", publishedCommunity("basic-nights", "Basic Nights", "basic nights", now));
+    await ctx.db.insert("profileOwners", activeOwner(communityProfileId, owner, now));
+    const { collectorAccountId, integrationId } = await seedClubIntegration(ctx.db, {
+      communityProfileId,
+      vrchatUserId: BOT_ID,
+      vrchatGroupId: GROUP_ID,
+      now,
+      assigned: options.assigned,
       enabledFeatures: (options.features ?? ["calendar"]) as ClubIntegrationFeature[],
     });
     await ctx.db.insert("collectorAccountLeases", {

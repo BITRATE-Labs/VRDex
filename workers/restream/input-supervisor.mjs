@@ -10,6 +10,25 @@ const MAX_PCM_FRAME_SAMPLES = MAX_DECODER_ALLOCATION_BYTES / 4; // Stereo s16.
 
 export const reconnectDelay = (attempt) =>
   Math.min(10000, 1000 * 2 ** Math.min(attempt, 4));
+
+function copyAudioWindow(buffer, ranges, start, end, result) {
+  let filledUntil = start;
+  for (const row of ranges) {
+    const from = Math.max(start, filledUntil, row.start),
+      to = Math.min(end, row.end);
+    if (to <= from) continue;
+    const offset = (row.index + from - row.start - buffer.audioStartIndex) * 4;
+    buffer.pcm.copy(
+      result,
+      (from - start) * 4,
+      offset,
+      offset + (to - from) * 4,
+    );
+    filledUntil = to;
+    if (filledUntil === end) break;
+  }
+}
+
 /** One timestamp-matched frame, one partial/pending frame, and a 250ms PCM tail.
  * Metadata is numeric only and capped independently of raw media. */
 export class LatestMediaBuffer {
@@ -214,21 +233,7 @@ export class LatestMediaBuffer {
     }
     const start = this.audioCursor,
       end = start + bytes / 4;
-    let filledUntil = start;
-    for (const row of ranges) {
-      const from = Math.max(start, filledUntil, row.start),
-        to = Math.min(end, row.end);
-      if (to <= from) continue;
-      const offset = (row.index + from - row.start - this.audioStartIndex) * 4;
-      this.pcm.copy(
-        result,
-        (from - start) * 4,
-        offset,
-        offset + (to - from) * 4,
-      );
-      filledUntil = to;
-      if (filledUntil === end) break;
-    }
+    copyAudioWindow(this, ranges, start, end, result);
     this.audioCursor = end;
     // Preserve unknown future metadata and skip timestamp-overlapping decoded samples.
     let keep = Math.min(this.audioMetadataSamples, this.audioSamplesReceived);
@@ -321,10 +326,9 @@ export function createInputSupervisor({
     };
   }
   attachPlayback(buffer);
-  function getObservation() {
-    const now = clock();
+  function hasRecentMedia(now) {
     timedAudioObserved ||= buffer.hasAudioTiming;
-    let progressing =
+    return (
       frames >= 2 &&
       buffer.frame !== undefined &&
       !buffer.timingFailed &&
@@ -332,7 +336,11 @@ export function createInputSupervisor({
       now - audioTimingAt < 1000 &&
       now - videoAt < 1000 &&
       now - audioAt < 1000 &&
-      now - mediaProgressAt < 1000;
+      now - mediaProgressAt < 1000
+    );
+  }
+  function playbackReadiness(now) {
+    let progressing = hasRecentMedia(now);
     if (progressing && source.finite && !playbackStarted && !prerollPaused) {
       // A prepared finite clip must not finish while the current program stays
       // on air. Keep a decoded frame/PCM tail and resume only at selection.
@@ -342,6 +350,11 @@ export function createInputSupervisor({
     if (heldBuffer && (progressing || now - heldAt >= 5000)) heldBuffer = undefined;
     const prerollReady = prerollPaused && buffer.frame !== undefined && buffer.hasAudioTiming;
     const ready = progressing || heldBuffer !== undefined || prerollReady;
+    return { progressing, prerollReady, ready };
+  }
+  function getObservation() {
+    const now = clock();
+    const { progressing, prerollReady, ready } = playbackReadiness(now);
     const analysisActive =
       progressing && audioLevelDb !== undefined && now - sourceAudioAt < 1000;
     if (!analysisActive) silenceSince = undefined;
@@ -529,6 +542,22 @@ export function createInputSupervisor({
         sourceAudioAt = -Infinity;
         pts = level = sampleCount = lastEnd = undefined;
       };
+      function recordSourceLevel() {
+        const now = clock();
+        if (
+          lastEnd !== undefined &&
+          (Math.abs(pts - lastEnd) >= AUDIO_GAP_SAMPLES || now - sourceAudioAt >= 1000)
+        ) {
+          silenceSince = undefined;
+        }
+        lastEnd = pts + sampleCount;
+        sourceAudioAt = now;
+        audioLevelDb = level;
+        if (level < silenceThresholdDb && getObservation().progressing)
+          silenceSince ??= now;
+        else silenceSince = undefined;
+        pts = level = sampleCount = undefined;
+      }
       boundedLines(child.stdio[6], 1024, (line) => {
         if (!owns()) return;
         const header = line.match(/^frame:\d+\s+pts:(-?\d+)\s+pts_time:[^ ]+$/);
@@ -546,20 +575,7 @@ export function createInputSupervisor({
         if (rms) level = rms[1] === "-inf" ? -120 : Math.max(-120, Number(rms[1]));
         if (samples) sampleCount = Number(samples[1]);
         if (level === undefined || sampleCount === undefined) return;
-        const now = clock();
-        if (
-          lastEnd !== undefined &&
-          (Math.abs(pts - lastEnd) >= AUDIO_GAP_SAMPLES || now - sourceAudioAt >= 1000)
-        ) {
-          silenceSince = undefined;
-        }
-        lastEnd = pts + sampleCount;
-        sourceAudioAt = now;
-        audioLevelDb = level;
-        if (level < silenceThresholdDb && getObservation().progressing)
-          silenceSince ??= now;
-        else silenceSince = undefined;
-        pts = level = sampleCount = undefined;
+        recordSourceLevel();
       }, () => {
         if (!owns()) return;
         clearEvidence();

@@ -21,21 +21,37 @@ export function createConnectionTestRenderer({connectionTest,mediaSettings,onErr
  let child,stopped=false,bytes=0,outputMs=0;const listeners=new Set();
  return {subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},getState:()=>({outputMs,running:!!child&&!stopped&&child.exitCode===null,publishing:bytes>0}),async start(){if(stopped)throw Error('Test stopped');child=launch('ffmpeg',connectionTestEncoderArguments({marker:connectionTest.marker,mediaSettings}),{stdio:['ignore','pipe','ignore','pipe']});createInterface({input:child.stdio[3]}).on('line',line=>{if(line.startsWith('out_time_us='))outputMs=Number(line.slice(12))/1000;});child.stdout.on('data',chunk=>{bytes+=chunk.length;for(const listener of listeners)listener(chunk);});child.on('error',onError);child.on('exit',()=>{if(!stopped)onError();});},async stop(){stopped=true;if(!child||child.exitCode!==null)return;await new Promise(resolve=>{child.once('exit',resolve);child.kill('SIGKILL');});}};
 }
+function playbackEndpoint(url) {
+  const endpoint = new URL(url);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port ||
+      /^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[)/i.test(endpoint.hostname)) {
+    throw Error('Invalid test playback URL');
+  }
+  return endpoint;
+}
+
+function twitchChannel(endpoint) {
+  if (endpoint.hostname.replace(/^www\./, '') !== 'twitch.tv') return undefined;
+  const parts = endpoint.pathname.split('/').filter(Boolean);
+  const channel = parts[0]?.toLowerCase();
+  const reserved = new Set(['directory', 'downloads', 'jobs', 'p', 'settings', 'subscriptions', 'turbo', 'videos']);
+  if (endpoint.search || endpoint.hash || parts.length !== 1 ||
+      !channel || !/^[a-z0-9_]{3,25}$/.test(channel) || reserved.has(channel)) {
+    throw Error('Invalid Twitch channel');
+  }
+  return channel;
+}
+
 /** Readback decodes pixels, never treats a response, timer, socket or byte count as success. */
 export async function decodeConnectionTest({url,marker,mediaSettings,timeoutMs=10000,launch=spawn,acquireTwitch=createTwitchInput,createRelay}){
  markerBits(marker);
  const startedAt=Date.now(),profile=VIDEO_PROFILES[parseMediaSettings(mediaSettings).videoPreset];
- const endpoint=new URL(url);
- if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port||/^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[)/i.test(endpoint.hostname))throw Error('Invalid test playback URL');
+ const endpoint=playbackEndpoint(url);
  const deadlineAt=startedAt+timeoutMs,signal=AbortSignal.timeout(timeoutMs);
- const twitchHost=endpoint.hostname.replace(/^www\./,'')==='twitch.tv';
- const channelParts=endpoint.pathname.split('/').filter(Boolean);
- const channel=channelParts[0]?.toLowerCase();
- const reserved=new Set(['directory','downloads','jobs','p','settings','subscriptions','turbo','videos']);
- if(twitchHost&&(endpoint.search||endpoint.hash||channelParts.length!==1||!channel||!/^[a-z0-9_]{3,25}$/.test(channel)||reserved.has(channel)))throw Error('Invalid Twitch channel');
+ const channel=twitchChannel(endpoint);
  let handle,relay;
  try {
-  if(twitchHost){
+  if(channel){
    handle=acquireTwitch({source:{kind:'twitch',channel},settings:parseMediaSettings(mediaSettings),signal,preparationExpiresAt:deadlineAt,sessionExpiresAt:deadlineAt});
   }else{
    const factory=createRelay??(await import('./direct-media-input.mjs')).createDirectMediaRelay;
@@ -44,7 +60,7 @@ export async function decodeConnectionTest({url,marker,mediaSettings,timeoutMs=1
   }
   const descriptor=await handle.transportReady;
   if(Date.now()>=deadlineAt||signal.aborted)return false;
-  return await decodeMarkerFrame({input:descriptor.url,demuxer:twitchHost?'mpegts':descriptor.demuxer,marker,encodedSize:profile,timeoutMs:Math.max(1,deadlineAt-Date.now()),launch});
+  return await decodeMarkerFrame({input:descriptor.url,demuxer:channel?'mpegts':descriptor.demuxer,marker,encodedSize:profile,timeoutMs:Math.max(1,deadlineAt-Date.now()),launch});
  } finally {await handle?.dispose();relay?.stop();}
 }
 export async function decodeMarkerFrame({input,demuxer,marker,encodedSize,timeoutMs=10000,launch=spawn}) {

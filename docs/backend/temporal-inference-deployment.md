@@ -126,3 +126,30 @@ precision, prompt format, and rollback result.
 
 Do not point the public route at the endpoint until required cases pass and the
 previous container plus kill switch have both been exercised.
+
+### 2026-12-17 offline executor comparison
+
+The [runtime refactor](temporal-runtime-migration-manifest.md#2026-12-17-runtime-refactor)
+produced the same results as VRDex commit
+`9ccf67b71d961611b22af43d85ad96935c53026e` on all 3,537 inputs. The fixtures
+came from `BASIC-BIT/discord-time-app` at
+`69a49e7464130cdfd139aebbdd58376b029203ba`.
+
+| Offline input | Resolved | Needs clarification | Ambiguous | Failed | Changed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 207 evaluation inputs | 135 | 25 | 14 | 33 | 0 |
+| 3,330 synthetic plans | 2,248 | 661 | 0 | 421 | 0 |
+
+For each evaluation input, the comparison called `parseTemporalExpression`
+with the supplied text, time zone and reference instant. For each synthetic
+plan it called `parseTemporalPlanPlannerOutput` and then
+`executeTemporalPlanPlannerOutput` with the deterministic tools. Both runs
+enabled Plan-IR and deterministic preflight. A fetch guard recorded zero
+attempts. The comparison included tool counts, trace order, warnings and failures.
+It omitted `generationId` and elapsed times.
+All 16 runtime tests passed.
+
+The counts measure preserved behavior, including failed inputs. Model accuracy,
+latency, cost, rollback and live serving were not tested. This comparison does
+not qualify a release or change the [promotion gate](../planning/temporal-parsing-service.md#accuracy-boundary)
+of 153 required cases and one diagnostic case.

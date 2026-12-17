@@ -95,38 +95,90 @@ async function sample(label, expected) {
   assert.equal(outputs.getState().publishing, true);
   mediaSamples.push({ label, expected, outputMs: renderer.getState().outputMs - 500 });
 }
-async function next(type, expected) {
-  const ack = await command(type);
-  assert.equal(ack.outcome, expected === undefined ? 'failed' : 'succeeded');
-  if (expected !== undefined) {
-    assert.equal(ack.observedSourceId, expected);
-    assert.equal(ack.renderedSourceId, expected);
-  }
-  return ack;
+
+function assertPublishedSource(ack, expected) {
+  assert.equal(ack.outcome, 'succeeded');
+  assert.equal(ack.observedSourceId, expected);
+  assert.equal(ack.renderedSourceId, expected);
 }
+
+function processRole(pid, cmd) {
+  if (pid === process.pid) return 'controller';
+  if (pid === receiver.pid) return 'receiver';
+  if ([...sources].some((child) => child.pid === pid)) return 'generator';
+  if (cmd.includes('showinfo,scale=')) return 'decoder';
+  if (cmd.includes('-video_size 1280x720')) return 'renderer-encoder';
+  return cmd.includes('ffmpeg') ? 'sender' : 'other';
+}
+
 async function sampleResources() {
   if (samplingResources) return;
   samplingResources = true;
   try {
     const processes = [];
-    for (const id of (await readdir('/proc')).filter(id => /^\d+$/.test(id))) {
+    for (const id of (await readdir('/proc')).filter((id) => /^\d+$/.test(id))) {
       try {
-        const raw = await readFile(`/proc/${id}/stat`, 'utf8'), fields = raw.slice(raw.lastIndexOf(')') + 2).split(' ');
+        const raw = await readFile(`/proc/${id}/stat`, 'utf8'),
+          fields = raw.slice(raw.lastIndexOf(')') + 2).split(' ');
         const cmd = (await readFile(`/proc/${id}/cmdline`, 'utf8')).replaceAll('\0', ' ');
         const pid = Number(id);
-        const role = pid === process.pid ? 'controller' : pid === receiver.pid ? 'receiver' : [...sources].some(child => child.pid === pid) ? 'generator' : cmd.includes('showinfo,scale=') ? 'decoder' : cmd.includes('-video_size 1280x720') ? 'renderer-encoder' : cmd.includes('ffmpeg') ? 'sender' : 'other';
-        processes.push({ pid, parent: Number(fields[1]), role, cpuTicks: Number(fields[11]) + Number(fields[12]), rssBytes: Number(fields[21]) * 4096, threads: Number(fields[17]), minorFaults: Number(fields[7]), majorFaults: Number(fields[9]) });
-      } catch { /* Exited between reads. */ }
+        const role = processRole(pid, cmd);
+        processes.push({
+          pid,
+          parent: Number(fields[1]),
+          role,
+          cpuTicks: Number(fields[11]) + Number(fields[12]),
+          rssBytes: Number(fields[21]) * 4096,
+          threads: Number(fields[17]),
+          minorFaults: Number(fields[7]),
+          majorFaults: Number(fields[9])
+        });
+      } catch {
+        /* Exited between reads. */
+      }
     }
     const cpu = await readFile('/sys/fs/cgroup/cpu.stat', 'utf8').catch(() => '');
     const memory = {};
-    for (const name of ['memory.current', 'memory.stat', 'memory.events', 'memory.pressure', 'cpu.pressure', 'cpu.max', 'memory.max']) memory[name] = await readFile(`/sys/fs/cgroup/${name}`, 'utf8').catch(() => 'unavailable');
-    const cpuStat = Object.fromEntries(cpu.trim().split('\n').filter(Boolean).map(line => {const [key,value] = line.split(' ');return [key,Number(value)];}));
-    resourceSamples.push({ at: Date.now(), monotonicNow: performance.now(), cpuStat, cgroupMemory: memory, memory: process.memoryUsage(), loopDelayMs: { max: loopDelay.max / 1e6, p99: loopDelay.percentile(99) / 1e6 }, gcEvents: gcEvents.slice(gcCursor), renderer: renderer.getState(), generatorCount: sources.size, processes });
+    for (const name of [
+      'memory.current',
+      'memory.stat',
+      'memory.events',
+      'memory.pressure',
+      'cpu.pressure',
+      'cpu.max',
+      'memory.max'
+    ])
+      memory[name] = await readFile(`/sys/fs/cgroup/${name}`, 'utf8').catch(() => 'unavailable');
+    const cpuStat = Object.fromEntries(
+      cpu
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [key, value] = line.split(' ');
+          return [key, Number(value)];
+        })
+    );
+    resourceSamples.push({
+      at: Date.now(),
+      monotonicNow: performance.now(),
+      cpuStat,
+      cgroupMemory: memory,
+      memory: process.memoryUsage(),
+      loopDelayMs: { max: loopDelay.max / 1e6, p99: loopDelay.percentile(99) / 1e6 },
+      gcEvents: gcEvents.slice(gcCursor),
+      renderer: renderer.getState(),
+      generatorCount: sources.size,
+      processes
+    });
     await writeFile(`${directory}/resource-samples.json`, JSON.stringify(resourceSamples, null, 2));
-    gcCursor = gcEvents.length; loopDelay.reset();
-  } finally { samplingResources = false; }
+    gcCursor = gcEvents.length;
+    loopDelay.reset();
+  } finally {
+    samplingResources = false;
+  }
 }
+
 try {
   await sleep(300); await worker.start(); await sampleResources(); resourceTimer = setInterval(() => void sampleResources(), 1000); watchdog = setInterval(() => worker.watchdog(), 50);
   await until(() => outputs.getState().publishing && renderer.getState().outputMs > 1000);
@@ -134,10 +186,10 @@ try {
   await sample('established automatic A red', 'a');
   await step(); await step();
   const manualC = await command('switch_source', 'c');
-  assert.equal(manualC.outcome, 'succeeded'); assert.equal(manualC.observedSourceId, 'c'); assert.equal(manualC.renderedSourceId, 'c');
+  assertPublishedSource(manualC, 'c');
   await sample('expired C is actually decodable blue', 'c');
   const automaticA = await command('set_automatic_mode');
-  assert.equal(automaticA.outcome, 'succeeded'); assert.equal(automaticA.observedSourceId, 'a'); assert.equal(automaticA.renderedSourceId, 'a');
+  assertPublishedSource(automaticA, 'a');
   await sample('return automatic A red', 'a');
   const obsoleteEndAt = configuration.slots.find(slot => slot.slotKey === 'a').endAt;
   configuration.slots = [configuration.slots[0], { ...configuration.slots[2], startAt: begun - 1000 }];

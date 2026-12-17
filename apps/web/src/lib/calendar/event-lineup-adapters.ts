@@ -50,11 +50,39 @@ export function timeUntimedLineupRow({ row, offsetMinutes, eventStartAt }: {
     durationMinutes: "", startAtOverride: eventStartAt + Number(offsetMinutes) * 60_000 };
 }
 
+function staffSlotEnd(row: SlotFormRow, startAt: number | undefined) {
+  if (row.endAtOverride != null) return row.endAtOverride;
+  if (startAt === undefined) return undefined;
+  if (row.durationMsOverride !== undefined) return startAt + row.durationMsOverride;
+  if (!row.durationMinutes.trim()) return undefined;
+  const minutes = Number(row.durationMinutes);
+  return Number.isInteger(minutes) && minutes > 0 ? startAt + minutes * 60_000 : undefined;
+}
+
+function staffTimingOverrides(timing: LineupTimingRow, eventStartAt: number) {
+  if (Number.isFinite(eventStartAt))
+    return {
+      startAtOverride: timing.startAt,
+      endAtOverride: timing.endAt,
+      offsetMsOverride: undefined,
+      durationMsOverride: undefined,
+    };
+  return {
+    startAtOverride: undefined,
+    endAtOverride: undefined,
+    offsetMsOverride: timing.startAt,
+    durationMsOverride:
+      timing.startAt !== undefined && timing.endAt !== undefined
+        ? timing.endAt - timing.startAt
+        : undefined,
+  };
+}
+
 export function readStaffLineupTimings(rows: readonly SlotFormRow[], eventStartAt: number): LineupTimingRow[] {
   return rows.map(row => {
     const offsetMs = row.offsetMsOverride ?? (row.offsetMinutes.trim() && Number.isInteger(Number(row.offsetMinutes)) ? Number(row.offsetMinutes) * 60_000 : undefined);
     const startAt = row.startAtOverride ?? (offsetMs === undefined ? undefined : (Number.isFinite(eventStartAt) ? eventStartAt : 0) + offsetMs);
-    const endAt = row.endAtOverride ?? (startAt !== undefined && row.durationMsOverride !== undefined ? startAt + row.durationMsOverride : undefined) ?? (startAt !== undefined && row.durationMinutes.trim() && Number.isInteger(Number(row.durationMinutes)) && Number(row.durationMinutes) > 0 ? startAt + Number(row.durationMinutes) * 60_000 : undefined);
+    const endAt = staffSlotEnd(row, startAt);
     return { key: row.id, ...(startAt === undefined ? {} : { startAt }), ...(endAt === undefined ? {} : { endAt }) };
   });
 }
@@ -74,9 +102,7 @@ export function applyStaffLineupTimings(rows: readonly SlotFormRow[], timings: r
     const row = originals.get(timing.key) ?? { id: timing.key, offsetMinutes: "", durationMinutes: "", personSlug: "", displayLabel: "", roleLabel: "Participant" };
     const old = previous.get(timing.key);
     if (old?.startAt === timing.startAt && old?.endAt === timing.endAt) return { ...row, position };
-    return { ...row, position, startAtOverride: Number.isFinite(eventStartAt) ? timing.startAt : undefined, endAtOverride: Number.isFinite(eventStartAt) ? timing.endAt : undefined,
-      offsetMsOverride: Number.isFinite(eventStartAt) ? undefined : timing.startAt,
-      durationMsOverride: !Number.isFinite(eventStartAt) && timing.startAt !== undefined && timing.endAt !== undefined ? timing.endAt - timing.startAt : undefined,
+    return { ...row, position, ...staffTimingOverrides(timing, eventStartAt),
       offsetMinutes: timing.startAt === undefined ? "" : String((timing.startAt - (Number.isFinite(eventStartAt) ? eventStartAt : 0)) / 60_000),
       durationMinutes: timing.startAt === undefined || timing.endAt === undefined ? "" : String((timing.endAt - timing.startAt) / 60_000),
     };
