@@ -40,3 +40,18 @@ export async function automaticProfileImage(db: DatabaseReader, profile: Doc<"pr
   }
   return undefined;
 }
+
+export async function automaticClubBanner(db: DatabaseReader, profile: Doc<"profiles">): Promise<string | undefined> {
+  if (profile.profileType !== "community" || profile.imageFallback?.disabled || profile.bannerImageUrl
+    || !isProfileFieldVisible(profile, "bannerImageUrl", "profile_page")) return undefined;
+  const groups = profileImageSources(profile, "profile_page").filter(source => source.kind === "vrchat_group");
+  const keys = new Set(groups.map(source => source.key));
+  if (profile.primaryGroupSelectionDisabled) return undefined;
+  const selectedKey = profile.primaryGroupReference?.key ?? profile.imageFallback?.vrchatGroupKey;
+  const key = selectedKey ?? (keys.size === 1 ? groups[0]?.key : undefined);
+  if (!key || !keys.has(key)) return undefined;
+  const cached = await db.query("profileLinkDestinations").withIndex("by_key", q => q.eq("key", key)).unique();
+  if (cached?.status !== "resolved" || cached.groupMetadata?.visibility !== "public" || !cached.bannerSourceUrl
+    || cached.observedAt === undefined) return undefined;
+  return `/api/profile-link-artwork/${encodeURIComponent(key)}?v=${cached.observedAt}&profile=${encodeURIComponent(profile._id)}&size=banner`;
+}

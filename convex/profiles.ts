@@ -18,13 +18,14 @@ import {
   requireSha256Hex,
 } from "./_mcpWriteReceipts";
 import { normalizeOAuthClientId } from "./_oauth";
-import { getPublicCommunityHostedEvents, getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "./_eventPublic";
+import { getPublicCommunityHostedEvents, getPublicCommunityRecentEvents, getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "./_eventPublic";
 import { recentPerformerSets } from "./_eventSets";
 import type { AuthSubject } from "./_communityAuthority";
 import {
   activeBrowserSessionOrNull,
   requireActiveBrowserSessionSubject,
 } from "./_browserSessionAuthority";
+import { automaticClubBanner } from "./_profileImageFallback";
 import { getPublicCommunityTelemetry, getPublicGroupMembership } from "./_communityTelemetryPublic";
 import {
   apiWriteAuditActorKindValidator,
@@ -465,6 +466,7 @@ export const getPublicBySlug = query({
     now: v.optional(v.number()),
     includeTelemetry: v.optional(v.boolean()),
     includeShareCard: v.optional(v.boolean()),
+    includeClubPage: v.optional(v.boolean()),
     includeRecentSets: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -530,10 +532,10 @@ export const getPublicBySlug = query({
         ? publicProfile.bannerImageUrl
         : undefined;
     const telemetry = profile.profileType === "community" && args.includeTelemetry !== false
-      ? await getPublicCommunityTelemetry(ctx.db, profile._id, now, range)
+      ? await getPublicCommunityTelemetry(ctx.db, profile._id, now, range, args.includeClubPage)
       : null;
     const groupMembership = profile.profileType === "community" && args.includeTelemetry !== false
-      ? await getPublicGroupMembership(ctx.db, profile._id)
+      ? await getPublicGroupMembership(ctx.db, profile._id, args.includeClubPage)
       : null;
     const avatarIdentityVisible = isProfileFieldVisible(
       profile,
@@ -552,7 +554,11 @@ export const getPublicBySlug = query({
           ?? legacyAvatarImageUrl
           ?? mediaKit.automaticAvatarImageUrl
         : mediaKit.profileImage?.imageUrl ?? legacyAvatarImageUrl ?? mediaKit.automaticAvatarImageUrl,
-      bannerImageUrl: mediaKit.banner?.imageUrl ?? legacyBannerImageUrl,
+      bannerImageUrl: mediaKit.banner?.imageUrl ?? legacyBannerImageUrl
+        ?? (args.includeClubPage ? await automaticClubBanner(ctx.db, profile) : undefined),
+      ...(args.includeClubPage && profile.profileType === "community"
+        ? { recentEvents: await getPublicCommunityRecentEvents(ctx.db, profile._id, now) }
+        : {}),
       ...(args.includeShareCard
         ? { shareCard: toPublicProfileShareCard(profile, shareCardMediaKit) }
         : {}),

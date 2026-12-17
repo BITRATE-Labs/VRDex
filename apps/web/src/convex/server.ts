@@ -76,6 +76,7 @@ export async function fetchPublicProfileBySlug(
       ...(profileType === undefined ? {} : { profileType }),
       now: yearReferenceAt,
       includeShareCard: true,
+      includeClubPage: true,
       ...(options.includeRecentSets ? { includeRecentSets: true } : {}),
     });
 

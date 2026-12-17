@@ -161,6 +161,10 @@ export async function resolveProfileLinkDestination(target, { requestVrchat, fet
     const displayName = name(isGroup ? entity.name : entity.displayName);
     if (!displayName) return { status: "transient" };
     const artworkSourceUrl = isGroup ? allowedDestinationArtworkUrl(entity.iconUrl, target.kind) : await personArtwork(entity, requestVrchat);
-    return { status: "resolved", entityId: entity.id.toLowerCase(), displayName, ...(groupMetadata ? { groupMetadata } : {}), ...(artworkSourceUrl ? { artworkSourceUrl, artworkType: isGroup ? "group_icon" : "user_icon" } : {}) };
+    const bannerSourceUrl = isGroup ? allowedDestinationArtworkUrl(entity.bannerUrl, target.kind) : undefined;
+    return { status: "resolved", entityId: entity.id.toLowerCase(), displayName, ...(groupMetadata ? { groupMetadata } : {}),
+      ...(artworkSourceUrl ? { artworkSourceUrl, artworkType: isGroup ? "group_icon" : "user_icon" } : {}),
+      ...(bannerSourceUrl ? { bannerSourceUrl } : {}),
+    };
   } catch (error) { return providerFailure(error); }
 }

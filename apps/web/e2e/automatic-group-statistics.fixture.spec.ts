@@ -6,7 +6,7 @@ test("public population preserves gaps, zero and actual pointer/keyboard observa
   const errors: string[] = [];
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto("/playwright-group-population");
+  await page.goto("/playwright/community-telemetry?state=public");
   await expect(page.getByRole("img", { name: "Population history" })).toBeVisible();
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
   await expect(page.getByText("0 people", { exact: true })).toBeVisible();
@@ -31,7 +31,7 @@ test("public profile JSON, DOM, links and history exclude private server fixture
   const requests: string[] = [];
   page.on("request", request => { if (request.url().includes("/api/v0/communities/")) requests.push(request.url()); });
   const initialResponse = page.waitForResponse(response => response.url().endsWith("/api/v0/communities/playwright-group-population"));
-  await page.goto("/playwright-group-population");
+  await page.goto("/playwright/community-telemetry?state=public");
   const initial = await initialResponse;
   expect(initial.ok()).toBeTruthy();
   const json = await initial.json();
@@ -64,7 +64,7 @@ test("public profile JSON, DOM, links and history exclude private server fixture
 
 test("current zero expires without a reload @visual", async ({ page }) => {
   await page.clock.install({ time: new Date() });
-  await page.goto("/playwright-group-population");
+  await page.goto("/playwright/community-telemetry?state=public");
   await expect(page.getByText("0 people", { exact: true })).toBeVisible();
   await page.clock.fastForward(7 * 60_000);
   await expect(page.getByText("Stale", { exact: true })).toBeVisible();
@@ -73,7 +73,7 @@ test("current zero expires without a reload @visual", async ({ page }) => {
 });
 
 test("a failed range read keeps the last successful range and existing control can retry @visual", async ({ page }) => {
-  await page.goto("/playwright-group-population");
+  await page.goto("/playwright/community-telemetry?state=public");
   await expect(page.getByRole("img", { name: "Population history" })).toBeVisible();
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
   await page.route("**/api/v0/communities/*?statisticsStartAt=*", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
@@ -89,7 +89,7 @@ test("a failed range read keeps the last successful range and existing control c
 });
 
 test("dense 24-hour observations retain exact keyboard times and pointer details @visual", async ({ page }, testInfo) => {
-  await page.goto("/playwright-group-population-dense");
+  await page.goto("/playwright/community-telemetry?state=public-dense");
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
   const slider = page.getByRole("slider", { name: "Observation" });
   await expect(slider).toHaveAttribute("max", "719");
@@ -108,7 +108,7 @@ test("dense 24-hour observations retain exact keyboard times and pointer details
 });
 
 for (const omission of ["telemetry", "populationSeries"] as const) test(`successful refresh removes previously visible ${omission} @visual`, async ({ page }, testInfo) => {
-  await page.goto("/playwright-group-population");
+  await page.goto("/playwright/community-telemetry?state=public");
   await expect(page.getByRole("img", { name: "Population history" })).toBeVisible();
   await expect(page.getByText("0 people", { exact: true })).toBeVisible();
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
@@ -129,7 +129,7 @@ for (const omission of ["telemetry", "populationSeries"] as const) test(`success
 });
 
 for (const keepMembership of [true, false]) test(`refresh ${keepMembership ? "keeps" : "withdraws"} independently published membership @visual`, async ({ page }, testInfo) => {
-  await page.goto("/playwright-group-population-membership");
+  await page.goto("/playwright/community-telemetry?state=public-membership");
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
   await expect(page.getByText("0 people", { exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
@@ -154,7 +154,7 @@ for (const keepMembership of [true, false]) test(`refresh ${keepMembership ? "ke
 });
 
 test("a managed refresh replaces published instance and event recap entries @visual", async ({ page }) => {
-  await page.goto("/playwright-group-population-managed");
+  await page.goto("/playwright/community-telemetry?state=public-managed");
   await expect(page.locator(".population-history").locator("..")).toHaveAttribute("aria-busy", "false");
   await expect(page.getByRole("heading", { name: "Recent instances" })).toBeVisible();
   await expect(page.getByText("Afterglow night", { exact: true })).toBeVisible();
@@ -173,7 +173,7 @@ test("a managed refresh replaces published instance and event recap entries @vis
 
 test("empty, stale and managed-disabled population states remain usable at ordinary widths @visual", async ({ page }, testInfo) => {
   for (const state of ["empty", "stale", "managed-disabled", "managed"]) {
-    await page.goto(`/playwright-group-population-${state}`);
+    await page.goto(`/playwright/community-telemetry?state=public-${state}`);
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
     if (state === "empty") await expect(page.getByText("No observations", { exact: true })).toBeVisible();
     if (state === "stale") { await expect(page.getByText("Stale", { exact: true })).toBeVisible(); await expect(page.getByText("0 people", { exact: true })).toHaveCount(0); }

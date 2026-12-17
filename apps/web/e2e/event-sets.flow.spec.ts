@@ -86,6 +86,9 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
       return element.dispatchEvent(event);
     }, text);
     const upload = (payload: unknown) => files.setInputFiles({ name: "set.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(payload)) });
+    const exported = process.env.VRDEX_SET_TRACKLIST_FIXTURE;
+    if (exported) expect(JSON.parse(readFileSync(exported, "utf8"))).toStrictEqual(recording.timeline);
+    const validUpload = () => exported ? files.setInputFiles(exported) : upload(recording.timeline);
     await add.focus();
     await page.keyboard.press("Enter");
     await input.fill("https://soundcloud.com/example-artist/example-set/s-private");
@@ -95,7 +98,7 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     await expect(dialog.getByRole("alert")).toHaveText("Invalid tracklist");
     await expect(publish).toBeDisabled();
     await expect(page.getByText("PRIVATE.wav")).toHaveCount(0);
-    await upload(recording.timeline);
+    await validUpload();
     await expect(dialog.getByText("Signal Blue")).toHaveCount(2);
     await expect(publish).toBeEnabled();
     await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -120,7 +123,7 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     await add.click();
     await input.fill(recording.url + "?utm_source=demo");
     await paste.click();
-    const json = JSON.stringify(recording.timeline);
+    const json = exported ? readFileSync(exported, "utf8") : JSON.stringify(recording.timeline);
     await pasteText(" ".repeat(192 * 1024) + json);
     await expect(dialog.getByRole("alert")).toHaveText("Invalid tracklist");
     await expect(publish).toBeDisabled();
@@ -136,6 +139,7 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
     expect(JSON.stringify(published)).not.toMatch(/PRIVATE|utm_source|wav/);
     const saved = (await send({ type: "readback" })).result as { set: { id: string } };
     expect(saved.set.id).toBeTruthy();
+    expect(saved.set).toMatchObject({ recordings: [{ timeline: recording.timeline }] });
     const anchor = "#set-" + saved.set.id;
     await expect(page.locator(anchor)).toContainText("Noa");
     visitor = true;

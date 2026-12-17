@@ -1962,6 +1962,29 @@ export function getPlaywrightPublicEventFixture(slug: string): PublicEvent | nul
     return null;
   }
 
+  if (slug === playwrightGuestEventSlugs.clubNight) {
+    const slots = ["Aurora on vinyl", "DJ Lumen", "Lyric", "Orbit"].map((displayLabel, position) => {
+      const startAt = watchEventStartAt + position * 45 * 60_000;
+      return {
+        ...publicWatchEvent.slots[position === 0 ? 0 : 1]!,
+        position,
+        displayLabel,
+        startAt,
+        endAt: startAt + 45 * 60_000,
+        discord: createDiscordTimestampSet(startAt),
+      };
+    });
+    return {
+      ...publicWatchEvent,
+      id: "event-" + slug,
+      title: "Night Shift",
+      slug,
+      slots,
+      nextSlots: slots.slice(0, 3),
+      slotCount: slots.length,
+    };
+  }
+
   if (slug === nightShift.slug) {
     return {
       ...publicEvent, ...nightShift, id: "event-" + slug,

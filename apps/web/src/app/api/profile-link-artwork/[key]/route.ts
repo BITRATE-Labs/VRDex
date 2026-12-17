@@ -16,8 +16,13 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
     if (!profileId || profileId.length > 100) return new Response(null, { status: 404 });
     const surface = params.get("surface");
     if (surface !== null && surface !== "profile_page" && surface !== "discovery") return new Response(null, {status:404});
-    const size = params.get("size") === "512" ? 512 : 128;
-    const source = await fetchQuery(api.profileLinkDestinations.lookupArtworkSource, { key, profileId, ...(surface ? {surface} : {}), ...(size === 512 ? {profileImage:true} : {}) });
+    const requestedSize = params.get("size");
+    const size = requestedSize === "banner" ? "banner" : requestedSize === "512" ? 512 : 128;
+    const source = await fetchQuery(api.profileLinkDestinations.lookupArtworkSource, {
+      key, profileId, ...(surface ? { surface } : {}),
+      ...(size === 512 ? { profileImage: true } : {}),
+      ...(size === "banner" ? { banner: true } : {}),
+    });
     if (!source) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     if (!canonicalDestinationArtworkQuery(params, source.observedAt)) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     const bytes = await cachedProfileLinkDestinationArtwork({ key, ...source, artworkSourceUrl: source.artworkSourceUrl! }, size);
