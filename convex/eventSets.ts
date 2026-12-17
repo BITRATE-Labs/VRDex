@@ -180,7 +180,7 @@ export const remove = mutation({
     const owner = await db.get(link.ownershipId);
     const event = await db.get(link.eventId);
     const activation = await getBrowserAdminMode(ctx, actor.userId);
-    const self = owner?.userId === actor.userId && owner.profileId === link.artistId;
+    const self = owner?.state === "active" && owner.userId === actor.userId && owner.profileId === link.artistId;
     if (!self && !(event && await canUpdateEvent(db, event, actor.subject, actor.userId, Boolean(activation)))) {
       throw Error("Recording unavailable.");
     }

@@ -848,7 +848,7 @@ export function ProfilePublicPage({
           <ChevronRight aria-hidden="true" className="size-4 text-white/90" />
         </Link>
       ) : null}
-      {featuredEvent?.nextSlots?.length ? (
+      {featuredEvent?.nextSlots?.length && featuredEvent.scheduleKind !== "date_only" ? (
         <details className="w-full max-w-lg px-3 text-sm text-white">
           <summary className="w-fit cursor-pointer py-2 font-medium">Lineup preview</summary>
           <ul className="grid gap-1 pb-2">

@@ -285,22 +285,20 @@ flowchart LR
 `eventSets.listPublic` and `eventSets.getPublic` follow the public lineup's
 visibility and inferred ends. Only confirmed timed slots have set IDs.
 
-A verified owner of a credited public profile can publish one link per set.
-`eventSetRecordings` binds it to the ownership grant and full billing. Edits
-check slot time of last update and recording version. Identical retries return
-the saved version. Managers can remove a recording with an audit entry.
+A credited public profile's verified owner can publish one link per set.
+`eventSetRecordings` binds it to that grant and billing. Edits check the slot
+timestamp and recording version. Identical retries return the saved version.
+Only the original active owner or an event manager can withdraw it. Manager
+removals are logged. Withdrawal clears the URL and optional `eventSetTimelines`
+row and advances the version. Moving a set keeps its recordings. Rebilling
+or deleting it removes them atomically. New owners never inherit links.
 
-Withdrawing clears the URL, deletes the optional `eventSetTimelines` row and
-advances the version. Moving the same artists preserves recordings. Rebilling
-or deleting a slot removes them atomically. New owners never inherit links.
-
-With `includeRecentSets`, `profiles.getPublicBySlug` scans up to eight started
-events for confirmed, completed timed credits with public club routes. Missing
-ends use the runtime window. Of the newest 16 eligible rows it returns four at
-most, prioritizing the artist's public recordings, then recency within each group.
-It skips timelines, workers and unrelated artists. A generic `Session N` uses the
-same public feed artist as the event. Both DJs reach the [same row](../developers/public-api.md#dj-sets-and-recordings).
-Listen opens only the profiled artist's recording. Withdrawal leaves the credit.
+With `includeRecentSets`, `profiles.getPublicBySlug` checks eight started events
+for completed, confirmed sets with public club routes. Missing ends use the runtime
+window. Of the latest 16 matches, it returns up to four, recordings first, then
+newest first within each group. It skips timelines and workers. Generic `Session N`
+rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
+Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
 ## Participant associations
 

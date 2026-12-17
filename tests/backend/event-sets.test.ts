@@ -353,7 +353,7 @@ test("identity, ownership, lineup and recording version each gate edits", async 
   });
   assert.deepEqual((await f.detail())?.set.recordings, []);
   await assert.rejects(publish(), /ownership/);
-  await artist.mutation(api.eventSets.remove, newest);
+  await assert.rejects(artist.mutation(api.eventSets.remove, newest), /Recording unavailable/);
 });
 
 test("a real schedule move preserves the link, recasting and then restoring the artists cannot restore it", async () => {
