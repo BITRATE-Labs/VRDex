@@ -236,8 +236,9 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
   await expect(allow).toBeFocused();
   await expect(manager.getByRole("link", { name: /Noa.*SoundCloud/ })).toHaveCount(0);
   await capture("moderator-paused", manager);
-  await allow.click();
+  await allow.press("Enter");
   await expect(allow).toHaveCount(0);
+  await expect(manager.locator(anchor)).toBeFocused();
   await reload();
   await expect(add).toBeVisible();
   await expect(link).toHaveCount(0);

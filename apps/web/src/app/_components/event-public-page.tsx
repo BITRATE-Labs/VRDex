@@ -550,6 +550,7 @@ function EventPublicLineup({ event, resolved, lineup, listRef, rememberLineupRow
 
           return (
             <li
+              tabIndex={-1}
               id={row.startAt === undefined ? undefined : "set-" + row.key}
               aria-current={isCurrent ? (onAir ? "true" : "time") : undefined} data-lineup-row={row.key} key={row.key}
             >

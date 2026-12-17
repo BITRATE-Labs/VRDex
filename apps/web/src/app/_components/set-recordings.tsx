@@ -3,7 +3,7 @@
 import type { FunctionReturnType } from "convex/server";
 import { useMutation } from "convex/react";
 import { ExternalLink, Headphones, ListMusic, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
@@ -29,10 +29,17 @@ function service(url: string) {
 function AllowRecording({ entry }: { entry: RecordingRow["paused"][number] }) {
   const allow = useMutation(api.eventSets.allow);
   const [state, setState] = useState<"saving" | "failed">();
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => () => {
+    const button = trigger.current;
+    if (button && document.activeElement === button) button.closest<HTMLElement>("[data-lineup-row]")?.focus();
+  }, []);
   return (
     <Button type="button" data-recording-artist={entry.artistId} variant="secondary" size="sm"
-      className="min-h-11 max-w-full justify-self-start whitespace-normal" disabled={state === "saving"}
-      onClick={async () => {
+      className="min-h-11 max-w-full justify-self-start whitespace-normal aria-disabled:opacity-60" aria-disabled={state === "saving"}
+      onClick={async event => {
+        if (state === "saving") return;
+        trigger.current = event.currentTarget;
         setState("saving");
         try {
           await allow({ id: entry.id, version: entry.version });
@@ -53,18 +60,14 @@ export function SetRecordings({ slug, row }: { slug: string; row: RecordingRow }
     setAction(action);
   }
   const container = useRef<HTMLDivElement>(null);
-  const restoreFocus = useRef<{ id: string; kind: "A" | "BUTTON" } | null>(null);
+  const restoreFocus = useRef("");
 
-  // The original button disappears after publish or removal. Wait until the
-  // updated row has rendered and the dialog has released browser focus.
+  // Wait for both the replacement control and the dialog releasing focus.
   useEffect(() => {
-    const pending = restoreFocus.current;
-    if (!pending || action) return;
-    const controls = container.current?.querySelectorAll<HTMLElement>("[data-recording-artist]");
-    const target = Array.from(controls ?? []).find(item =>
-      item.dataset.recordingArtist === pending.id && item.tagName === pending.kind);
+    if (action || !restoreFocus.current) return;
+    const target = container.current?.querySelector<HTMLElement>(restoreFocus.current);
     if (!target) return;
-    restoreFocus.current = null;
+    restoreFocus.current = "";
     if (document.activeElement?.contains(target) || container.current?.contains(document.activeElement)) {
       target.focus({ preventScroll: true });
     }
@@ -111,7 +114,8 @@ export function SetRecordings({ slug, row }: { slug: string; row: RecordingRow }
         </Button>
       ))}
       {action ? <RecordingDialog slug={slug} row={row} action={action} close={changedArtist => {
-        restoreFocus.current = changedArtist ? { id: changedArtist, kind: action.kind === "remove" ? "BUTTON" : "A" } : null;
+        const tag = action.kind === "remove" ? "button" : "a";
+        restoreFocus.current = changedArtist ? `${tag}[data-recording-artist="${CSS.escape(changedArtist)}"]` : "";
         setAction(undefined);
       }} /> : null}
     </div>
