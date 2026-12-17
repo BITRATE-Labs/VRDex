@@ -8,10 +8,12 @@ import {
   getPublicCommunityHostedEvents,
   getPublicEventBySlug,
   getPublicEventPreviews,
+  getReusableLineup,
 } from "./_eventPublic";
 import { dateOnlyEventsEnabled, eventSortAt, eventSortEndAt, publicEventSchedule } from "./_eventSchedule";
 import { toPublicEventShareCard } from "./_eventShareCard";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
+import type { Doc } from "./_generated/dataModel";
 import { internalMutation, query, type QueryCtx } from "./_generated/server";
 import { requireUser } from "./_identity";
 import { getPublicProfileMediaKit } from "./_profileAssets";
@@ -27,6 +29,7 @@ import {
   getEditableEventBySlug,
   managedCommunitiesForBrowser,
   requireAuthenticatedSubject,
+  requireBrowserManagedCommunity,
 } from "./events.access";
 import { boundedLimit } from "./events.inputs";
 import { v } from "convex/values";
@@ -149,6 +152,7 @@ export const listPublicUpcoming = query({
   args: {
     now: v.number(),
     limit: v.optional(v.number()),
+    includeDiscoveryCredits: v.optional(v.literal(true)),
   },
   handler: async (ctx, args) => {
     const limit = boundedLimit(args.limit, 8, 24);
@@ -191,7 +195,12 @@ export const listPublicUpcoming = query({
       );
     const events = [...ongoing, ...upcoming];
 
-    return await getPublicEventPreviews(ctx.db, events, { now: args.now, limit, order: "input" });
+    return await getPublicEventPreviews(ctx.db, events, {
+      now: args.now,
+      limit,
+      order: "input",
+      includeDiscoveryCredits: args.includeDiscoveryCredits,
+    });
   },
 });
 
@@ -453,5 +462,49 @@ export const getPersonBroadcastInputChoices = query({
       .withIndex("by_slug", (q) => q.eq("slug", personSlug))
       .unique();
     return profile?.profileType === "person" ? eventProfileBroadcastInputChoices(profile) : [];
+  },
+});
+
+async function requireLineupCommunity(ctx: QueryCtx, communitySlug: string) {
+  const { subject, user } = await requireActiveBrowserSessionSubject(ctx);
+  return requireBrowserManagedCommunity(ctx.db, communitySlug, subject, user._id, Boolean(await getBrowserAdminMode(ctx, user._id)));
+}
+
+function isLineupSource(event: Doc<"events">, currentSlug?: string): event is Doc<"events"> & { slug: string } {
+  return !!event.slug && event.slug !== currentSlug && event.publicationState === "published" &&
+    event.eventStatus === "scheduled" && event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined;
+}
+
+const lineupSourceArgs = { communitySlug: v.string(), currentSlug: v.optional(v.string()) };
+
+export const listLineupSources = query({
+  args: lineupSourceArgs,
+  handler: async (ctx, { communitySlug, currentSlug }) => {
+    const community = await requireLineupCommunity(ctx, communitySlug);
+    const byDate = dateOnlyEventsEnabled();
+    const now = Date.now();
+    // Reserve room for recent shows even when a series has many future nights.
+    const candidates = (recent: boolean) => ctx.db.query("events")
+      .withIndex(byDate ? "by_communityProfileId_publicationState_eventStatus_sortAt" : "by_communityProfileId_publicationState_eventStatus_startAt", q => {
+        const club = q.eq("communityProfileId", community._id).eq("publicationState", "published").eq("eventStatus", "scheduled");
+        const field = byDate ? "sortAt" : "startAt";
+        return recent ? club.lt(field, now) : club.gte(field, now);
+      }).order(recent ? "desc" : "asc").take(recent ? 16 : 8);
+    const [recent, upcoming] = await Promise.all([candidates(true), candidates(false)]);
+    return [...recent, ...upcoming].flatMap(event => isLineupSource(event, currentSlug)
+      ? [{ slug: event.slug, title: event.title, eventDate: publicEventSchedule(event).eventDate }]
+      : []);
+  },
+});
+
+export const previewLineupSource = query({
+  args: { ...lineupSourceArgs, sourceSlug: v.string() },
+  handler: async (ctx, { communitySlug, currentSlug, sourceSlug }) => {
+    const community = await requireLineupCommunity(ctx, communitySlug);
+    const validated = validateEventSlug(sourceSlug);
+    if (!validated.ok) return null;
+    const event = await getEventBySlug(ctx.db, validated.slug);
+    if (!event || event.communityProfileId !== community._id || !isLineupSource(event, currentSlug)) return null;
+    return getReusableLineup(ctx.db, event);
   },
 });

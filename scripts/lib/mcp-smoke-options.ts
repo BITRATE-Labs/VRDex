@@ -131,3 +131,12 @@ export function redactSensitiveOutput(text: string, options: HostedAuthOptions) 
 
   return redacted;
 }
+
+export function readinessOptions(argv: string[], envName: string) {
+  const options = { requireReady: envFlag(envName) };
+  applySmokeArguments(argv, {
+    flags: { "--require-ready": () => { options.requireReady = true; } },
+    values: {},
+  });
+  return options;
+}

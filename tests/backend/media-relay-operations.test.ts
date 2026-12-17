@@ -189,54 +189,12 @@ test("operator drain denies new claims but permits renewal; disable fences renew
     /disabled/,
   );
 });
-import { ReleaseEvidenceSchema } from "../../packages/media-relay/src/worker/release-evidence";
-test("release evidence cannot turn sampled disk, alerts, or local measurements into hosted safety approval", () => {
-  const evidence = {
-    target: "hosted",
-    evidenceId: "reviewed-proof",
-    measuredAt: Date.now(),
-    deployment: "https://selected.convex.cloud",
-    sourceCap: 2,
-    cpuPeakPercent: 50,
-    memoryPeakBytes: 500000000,
-    diskPeakBytes: 4000000,
-    partialDiskPeakBytes: 3000000,
-    diskLimitBytes: 10000000,
-    partialDiskBoundVerified: true,
-    queuePeak: 2,
-    upstreamBytes: 10000000,
-    videoBytes: 9000000,
-    audioBytes: 1000000,
-    coldStartupMs: 4000,
-    warmStartupMs: 2000,
-    reconnectMs: 5000,
-    remoteOperations: 20,
-    cleanupPassed: true,
-    timestampWarnings: 0,
-    trafficDecision: "owner-accepted-payg-exposure",
-    ownerApprovalReference: "review-ticket-123",
-    monthlyBudgetUsd: 200,
-  };
-  assert.equal(ReleaseEvidenceSchema.safeParse(evidence).success, false);
-  for (const patch of [
-    { target: "local" },
-    { partialDiskBoundVerified: false },
-    { trafficDecision: "billing-alert-hard-stop" },
-    { timestampWarnings: 1 },
-    { cpuPeakPercent: 90 },
-    { diskLimitBytes: 1000 },
-    { remoteOperations: 0 },
-  ])
-    assert.equal(
-      ReleaseEvidenceSchema.safeParse({ ...evidence, ...patch }).success,
-      false,
-    );
-});
-function configureReviewedRelease(payg = false) {
-  process.env.MEDIA_RELAY_ENABLED = "true";
-  process.env.MEDIA_RELAY_MAX_SOURCES = "2";
-  process.env.CONVEX_CLOUD_URL = "https://selected.convex.cloud";
-  process.env.MEDIA_RELAY_RELEASE_EVIDENCE = JSON.stringify({
+import {
+  HostedMeasurementsSchema,
+  ReleaseEvidenceSchema,
+} from "../../packages/media-relay/src/worker/release-evidence";
+function reviewedReleaseEvidence(payg: boolean) {
+  return {
     target: "hosted",
     evidenceId: "reviewed-proof",
     measuredAt: Date.now(),
@@ -263,7 +221,40 @@ function configureReviewedRelease(payg = false) {
       ownerApprovalReference: "review-ticket-123",
       monthlyBudgetUsd: 200,
     } : {}),
-  });
+  };
+}
+
+test("release evidence cannot turn sampled disk, alerts, or local measurements into hosted safety approval", () => {
+  const measurements = reviewedReleaseEvidence(false);
+  assert.equal(HostedMeasurementsSchema.safeParse(measurements).success, true);
+  assert.equal(ReleaseEvidenceSchema.safeParse(measurements).success, false);
+  const evidence = reviewedReleaseEvidence(true);
+  assert.equal(ReleaseEvidenceSchema.safeParse(evidence).success, false);
+  for (const patch of [
+    { target: "local" },
+    { partialDiskBoundVerified: false },
+    { trafficDecision: "billing-alert-hard-stop" },
+    { timestampWarnings: 1 },
+    { cpuPeakPercent: 90 },
+    { diskLimitBytes: 1000 },
+    { remoteOperations: 0 },
+  ]) {
+    assert.equal(
+      HostedMeasurementsSchema.safeParse({ ...measurements, ...patch }).success,
+      false,
+      JSON.stringify(patch),
+    );
+    assert.equal(
+      ReleaseEvidenceSchema.safeParse({ ...evidence, ...patch }).success,
+      false,
+    );
+  }
+});
+function configureReviewedRelease(payg = false) {
+  process.env.MEDIA_RELAY_ENABLED = "true";
+  process.env.MEDIA_RELAY_MAX_SOURCES = "2";
+  process.env.CONVEX_CLOUD_URL = "https://selected.convex.cloud";
+  process.env.MEDIA_RELAY_RELEASE_EVIDENCE = JSON.stringify(reviewedReleaseEvidence(payg));
 }
 test("enable cannot count configured or persisted drained slots as recovery capacity", async () => {
   configureReviewedRelease();

@@ -147,14 +147,19 @@ function isProfileProjection(source: Doc<"eventMediaSources">) {
       source.key === `slot-${source.eventSlotId}`)
   );
 }
+async function overrideSlotAvailable(db: DatabaseReader, source: Doc<"eventMediaSources">) {
+  if (!source.eventSlotId || !source.key.startsWith("override-")) return true;
+  const slot = await db.get(source.eventSlotId);
+  return slot?.eventId === source.eventId;
+}
+
 export async function eventMediaSourceProjectionAvailable(db: DatabaseReader, source: Doc<"eventMediaSources">) {
-  if (!isProfileProjection(source)) {
-    if (!source.eventSlotId || !source.key.startsWith("override-")) return true;
-    const slot = await db.get(source.eventSlotId);
-    return slot?.eventId === source.eventId;
-  }
+  if (!isProfileProjection(source)) return overrideSlotAvailable(db, source);
   const slot = source.eventSlotId === undefined ? null : await db.get(source.eventSlotId);
   if (!slot?.personProfileId || slot.eventId !== source.eventId) return false;
+  // A replacement can use the same channel. Keep a legacy projection without
+  // an ID playable, but never use a known previous artist's projection.
+  if (source.sourceProfileId !== undefined && source.sourceProfileId !== slot.personProfileId) return false;
   if (await assignedEventMediaSource(db, source.programId, slot)) return false;
   const profile = await db.get(slot.personProfileId);
   if (!profile || !canReadProfile("public", profile)) return false;

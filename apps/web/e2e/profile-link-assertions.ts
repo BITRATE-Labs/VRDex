@@ -1,4 +1,26 @@
 import { expect, type Page, type Locator } from "@playwright/test";
+import { waitForSiteMenuHydration } from "./flow-navigation";
+
+export async function checkClubOptions(hero: Locator, slug: string) {
+  await expect(hero.getByText("Unclaimed", { exact: true })).toHaveCount(0);
+  const options = hero.getByRole("button", { name: "Club options" });
+  await waitForSiteMenuHydration(options);
+  await options.click();
+  const link = (name: string) => hero.getByRole("link", { name, exact: true });
+  const addEvent = link("Add event");
+  const claim = link("Claim profile");
+  const suggest = link("Suggest an edit");
+  await expect(claim).toHaveAttribute("href", `/claim/${slug}?source=profile`);
+  await expect(suggest).toHaveAttribute("href", `/${slug}/edit?intent=suggest`);
+  await expect(addEvent).toHaveAttribute("href", `/events/new?community=${slug}`);
+  for (const control of [options, claim, suggest, addEvent]) {
+    expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await expect(addEvent).toBeInViewport({ ratio: 1 });
+  await options.click();
+  await expect(addEvent).toBeHidden();
+}
+
 export async function observeProfileCopies(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -158,54 +180,26 @@ async function expectGroupedEventEntry(page: Page, groupUrl: string) {
   expect(richGroupBox.height).toBeGreaterThanOrEqual(44);
   await expect(groupedEntry).toBeInViewport({ ratio: 1 });
   await expect(richGroup).toBeInViewport({ ratio: 1 });
-  await expect(groupedEntry.getByText("Hosted event", { exact: true })).toBeVisible();
+  await expect(groupedEntry.getByText(/^(Hosted|Next) event$/)).toBeVisible();
   return { richIdentity, richGroup };
 }
 async function expectCommunityContent(
   page: Page,
   richIdentity: Locator,
   richGroup: Locator,
-  ownership: Locator,
-  claim: Locator,
 ) {
   await page.setViewportSize({ width: 320, height: 720 });
   expect((await page.goto("/playwright-afterglow-social"))?.status()).toBe(200);
   await expect(richGroup).toHaveCount(0);
-  await expect(richIdentity.getByText("Unclaimed", { exact: true })).toBeVisible();
-  await expect(page.getByText("Unclaimed", { exact: true })).toHaveCount(1);
-  await expect(claim).toHaveAttribute("href", "/claim/playwright-afterglow-social?source=profile");
-  await expect(
-    ownership.getByRole("link", { name: "Suggest an edit", exact: true }),
-  ).toHaveAttribute("href", "/playwright-afterglow-social/edit?intent=suggest");
-  const richEventsHeading = page.getByRole("heading", { name: "Hosted events", exact: true });
-  const richAddEvent = page.getByRole("link", { name: "Add event", exact: true });
-  await expect(richAddEvent).toHaveAttribute(
-    "href",
-    "/events/new?community=playwright-afterglow-social",
-  );
-  const [headingBounds, addEventBounds] = await Promise.all([
-    richEventsHeading.boundingBox(),
-    richAddEvent.boundingBox(),
-  ]);
-  if (!headingBounds || !addEventBounds)
-    throw new Error("Missing hosted events heading or action bounds");
-  expect(addEventBounds.height).toBeGreaterThanOrEqual(44);
-  expect(addEventBounds.x).toBeGreaterThan(headingBounds.x + headingBounds.width);
-  expect(addEventBounds.y).toBeLessThan(headingBounds.y + headingBounds.height);
-  expect(addEventBounds.y + addEventBounds.height).toBeGreaterThan(headingBounds.y);
+  await checkClubOptions(richIdentity, "playwright-afterglow-social");
+  await expect(page.getByRole("heading", { name: "Hosted events", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add event", exact: true })).toHaveCount(0);
   const visitorContent = [
     page.getByText("Afterglow event archive", { exact: true }),
     page.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true }),
     page.getByRole("heading", { name: "Worlds", exact: true }),
   ];
-  const richClaims = await claim.boundingBox();
-  if (!richClaims) throw new Error("Missing populated community claim bounds");
-  for (const content of visitorContent) {
-    await expect(content).toBeVisible();
-    const bounds = await content.boundingBox();
-    if (!bounds) throw new Error("Missing populated community content bounds");
-    expect(bounds.y + bounds.height).toBeLessThan(richClaims.y);
-  }
+  for (const content of visitorContent) await expect(content).toBeVisible();
   await expect(page.getByText("No events", { exact: true })).toHaveCount(0);
 }
 async function expectHostedEventLinks(page: Page, richIdentity: Locator) {
@@ -251,11 +245,9 @@ async function expectHostedEventLinks(page: Page, richIdentity: Locator) {
 export async function expectPopulatedCommunity(
   page: Page,
   groupUrl: string,
-  ownership: Locator,
-  claim: Locator,
 ) {
   const { richIdentity, richGroup } = await expectGroupedEventEntry(page, groupUrl);
-  await expectCommunityContent(page, richIdentity, richGroup, ownership, claim);
+  await expectCommunityContent(page, richIdentity, richGroup);
   await expectHostedEventLinks(page, richIdentity);
 }
 

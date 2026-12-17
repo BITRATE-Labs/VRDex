@@ -92,7 +92,7 @@ it("public media protocol lists a strict anonymous read and refuses revoked visi
   assert.match(output, /public media protocol passed/);
 });
 
-function assertPublicReadSecuritySchemes(value: unknown) {
+function securitySchemes(value: unknown) {
   assert.equal(typeof value, "object");
   assert.notEqual(value, null);
 
@@ -102,25 +102,18 @@ function assertPublicReadSecuritySchemes(value: unknown) {
       type?: unknown;
     }>;
   };
+  return metadata.securitySchemes;
+}
 
-  assert.deepEqual(metadata.securitySchemes, [
+function assertPublicReadSecuritySchemes(value: unknown) {
+  assert.deepEqual(securitySchemes(value), [
     { type: "noauth" },
     { scopes: ["mcp:read"], type: "oauth2" },
   ]);
 }
 
 function assertAuthenticatedReadSecuritySchemes(value: unknown) {
-  assert.equal(typeof value, "object");
-  assert.notEqual(value, null);
-
-  const metadata = value as {
-    securitySchemes?: Array<{
-      scopes?: unknown;
-      type?: unknown;
-    }>;
-  };
-
-  assert.deepEqual(metadata.securitySchemes, [
+  assert.deepEqual(securitySchemes(value), [
     { scopes: ["mcp:read"], type: "oauth2" },
   ]);
 }
@@ -168,17 +161,7 @@ function isWriteToolName(name: string | undefined) {
 }
 
 function assertWriteSecuritySchemes(value: unknown, resourceScope: string) {
-  assert.equal(typeof value, "object");
-  assert.notEqual(value, null);
-
-  const metadata = value as {
-    securitySchemes?: Array<{
-      scopes?: unknown;
-      type?: unknown;
-    }>;
-  };
-
-  assert.deepEqual(metadata.securitySchemes, [
+  assert.deepEqual(securitySchemes(value), [
     { scopes: ["mcp:write", resourceScope], type: "oauth2" },
   ]);
 }

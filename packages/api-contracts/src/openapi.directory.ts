@@ -1,6 +1,9 @@
 import { type ZodOpenApiObject } from "zod-openapi";
 import { eventsWriteSecurity, jsonContent, problemResponse, publicReadProblemResponses } from "./openapi.shared";
+import { PublicEventSetSchema, PublicEventSetsSchema } from "./event-sets";
 import {
+  ApiProblemSchema,
+  z,
   ApiEventCreateRequestSchema,
   ApiEventUpdateRequestSchema,
   ApiEventWriteResponseSchema,
@@ -85,6 +88,32 @@ export const directoryPaths = {
           description: "Public upcoming events for the community profile.",
           content: jsonContent(PublicEventsResponseSchema),
         },
+        ...publicReadProblemResponses,
+      },
+    },
+  },
+  "/api/v0/events/{slug}/sets": {
+    get: {
+      operationId: "listPublicEventSets",
+      tags: ["Events"],
+      summary: "List timed sets and the observed public program",
+      requestParams: { path: SlugPathParamsSchema },
+      responses: {
+        "200": { description: "Confirmed timed sets for the event.", content: jsonContent(PublicEventSetsSchema) },
+        "503": { description: "Set data temporarily unavailable.", content: jsonContent(ApiProblemSchema) },
+        ...publicReadProblemResponses,
+      },
+    },
+  },
+  "/api/v0/events/{slug}/sets/{setId}": {
+    get: {
+      operationId: "getPublicEventSet",
+      tags: ["Events"],
+      summary: "Get a set with public recordings and tracklists",
+      requestParams: { path: SlugPathParamsSchema.extend({ setId: z.string().min(1).max(128) }) },
+      responses: {
+        "200": { description: "The requested set in this event.", content: jsonContent(PublicEventSetSchema) },
+        "503": { description: "Set data temporarily unavailable.", content: jsonContent(ApiProblemSchema) },
         ...publicReadProblemResponses,
       },
     },

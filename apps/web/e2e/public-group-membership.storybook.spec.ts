@@ -1,33 +1,10 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-const story = (name: string) =>
-  `/iframe.html?id=profiles-public-group-membership--${name}&viewMode=story`;
+const story = (name: string) => `/iframe.html?id=profiles-public-group-membership--${name}&viewMode=story`;
 
-async function expectActivityCard(page: Page, testInfo: TestInfo, name: "neither" | "count-only") {
-  const activity = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Activity", exact: true }) });
-  const label = activity.getByText(name === "neither" ? "Member growth" : "Group members", {
-    exact: true,
-  });
-  const card = label.locator("..");
-  await expect(label).toBeVisible();
-  await expect(activity.getByText("Stale", { exact: true })).toHaveCount(0);
-  const cardWidth = (await card.boundingBox())!.width;
-  const sectionWidth = (await activity.boundingBox())!.width;
-  if (page.viewportSize()!.width >= 640) {
-    expect(cardWidth).toBeGreaterThan(240);
-    expect(cardWidth).toBeLessThan(sectionWidth * 0.7);
-  } else {
-    expect(cardWidth).toBeCloseTo(sectionWidth);
-  }
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await testInfo.attach(`membership-${name}`, {
-      body: await activity.screenshot(),
-      contentType: "image/png",
-    });
-  }
-}
+const historyLabel = "Total group membership";
+const historyToggle = (page: Page) => page.locator("summary", { hasText: historyLabel });
+
 test("count and graph switches stay independent @storybook-visual", async ({ page }, testInfo) => {
   for (const [name, count, graph] of [
     ["both", true, true],
@@ -36,30 +13,29 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
     ["neither", false, false],
   ] as const) {
     await page.goto(story(name));
-    await expect(page.getByRole("heading", { name: "Afterglow Social", level: 1 })).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(page.getByText("Group members", { exact: true })).toHaveCount(count ? 1 : 0);
-    await expect(page.getByRole("group", { name: "Total group membership" })).toHaveCount(
-      graph ? 1 : 0,
-    );
-    await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
-    if (name === "both") {
-      if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-        await testInfo.attach("membership-both", {
-          body: await page.screenshot({ fullPage: true }),
-          contentType: "image/png",
-        });
-      }
+    await expect(page.getByRole("heading", { name: "Afterglow Social", level: 1 })).toBeVisible({ timeout: 20_000 });
+    const activity = page.getByRole("region", { name: "Group activity" });
+    await expect(activity).toHaveCount(count || graph ? 1 : 0);
+    await expect(page.getByText("1,234 members", { exact: true })).toHaveCount(count ? 1 : 0);
+    for (const label of ["+20", "Stale"]) await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+    const toggle = historyToggle(page);
+    await expect(toggle).toHaveCount(graph ? 1 : 0);
+    if (graph) {
+      const chart = page.getByRole("group", { name: historyLabel });
+      await expect(chart).toBeHidden();
+      await toggle.press("Enter");
+      await expect(chart).toBeVisible();
+      await expect(page.getByText(historyLabel, { exact: true })).toHaveCount(1);
+      await expect(chart.locator(".recharts-line")).toHaveCount(1);
+      await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
     }
-    if (name === "neither" || name === "count-only") {
-      await expectActivityCard(page, testInfo, name);
+    if (count) {
+      const total = activity.getByText("1,234 members", { exact: true });
+      await expect(total).toBeVisible();
+      expect((await total.boundingBox())!.width).toBeLessThan((await activity.boundingBox())!.width);
     }
-    if (name === "neither") {
-      await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
-      await expect(page.getByText("Member growth", { exact: true })).toBeVisible();
-      await expect(page.getByText("+20", { exact: true })).toBeVisible();
-      await expect(page.getByText(/Sep 20\s*–\s*28, 2026/)).toBeVisible();
+    if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
+      await testInfo.attach(`membership-${name}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
     }
   }
 });
@@ -70,6 +46,8 @@ test("the narrow chart skips years without observations and labels the measured 
 }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(story("graph-only"));
+  if (isMobile) await historyToggle(page).tap();
+  else await historyToggle(page).click();
   const chart = page.getByRole("group", { name: "Total group membership" });
   const labels = chart.locator(".recharts-xAxis-tick-labels text");
   await expect(labels).toHaveText(["Sep 24, 2026", "Sep 28, 2026"]);

@@ -1,3 +1,4 @@
+import { assertLocalSearchRequest, parseJsonLines, hasNonEmptyResults } from "./lib/mcp-smoke-output";
 import {
   nonEmpty,
   envFlag,
@@ -10,18 +11,12 @@ import {
 } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createSmokeProject, runSmokeCli, removeSmokeProject, writeClientSettings } from "./lib/mcp-smoke-project";
+import { createSmokeProject, type RunResult, runSmokeProcess, runSmokeCli, removeSmokeProject, writeClientSettings } from "./lib/mcp-smoke-project";
 import { stdioTransport } from "./lib/mcp-session-config";
 
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 
 type SmokeMode = "hosted-http" | "local-stdio";
-
-type RunResult = {
-  code: number | null;
-  stderr: string;
-  stdout: string;
-};
 
 type CursorAgentOptions = {
   command?: string;
@@ -115,41 +110,16 @@ export function runCursorAgent(
     platform: process.platform,
   });
 
-  return new Promise<RunResult>((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
+  return runSmokeProcess(
+    () => spawn(launch.command, launch.args, {
       cwd,
       detached: process.platform !== "win32",
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-    });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      terminateCursorAgentProcessTree(child);
-      reject(new Error(`${command} timed out after ${timeoutMs}ms.`));
-    }, timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      if (timedOut) {
-        return;
-      }
-      resolve({
-        code,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
+    }),
+    command, timeoutMs, terminateCursorAgentProcessTree,
+  );
 }
 
 function terminateCursorAgentProcessTree(child: ChildProcess) {
@@ -237,11 +207,7 @@ function hostedHttpConfig(hostedUrl: string) {
 }
 
 export function parseCursorAgentStream(stdout: string) {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as unknown);
+  return parseJsonLines(stdout);
 }
 
 export function redactCursorAgentOutput(text: string) {
@@ -253,37 +219,6 @@ export function redactCursorAgentOutput(text: string) {
   }
 
   return redacted;
-}
-
-function hasNonEmptyResults(value: unknown, depth = 0): boolean {
-  if (depth > 12) {
-    return false;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-
-    if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
-      return false;
-    }
-    try {
-      return hasNonEmptyResults(JSON.parse(trimmed), depth + 1);
-    } catch {
-      return false;
-    }
-  }
-  if (Array.isArray(value)) {
-    return value.some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-
-    if (Array.isArray(record.results) && record.results.length > 0) {
-      return true;
-    }
-    return Object.values(record).some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-
-  return false;
 }
 
 function hasExpectedSearchArgs(
@@ -407,12 +342,8 @@ async function smokeLocalStdio(
       marker: "club-night",
       requireNonEmptyResults: true,
     });
-    const searchRequest = fixture.captured.find((request) => request.pathname.endsWith("/api/v0/search"));
+    assertLocalSearchRequest(fixture.captured, "Cursor Agent");
 
-    assert.ok(searchRequest, "Cursor Agent did not call the VRDex search API through the MCP server.");
-    assert.equal(searchRequest.searchParams.get("q"), "club");
-    assert.equal(searchRequest.searchParams.get("type"), "event");
-    assert.equal(searchRequest.searchParams.get("limit"), "1");
     console.log("| Cursor Agent local stdio MCP | pass | completed vrdex_search and fixture captured the expected API request |");
   } finally {
     await fixture.close();

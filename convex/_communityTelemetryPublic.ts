@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import { PublicStatisticsRangeInputSchema } from "../packages/api-contracts/src/schemas";
 import { buildGroupPopulationSeries } from "./_groupPopulationSeries";
 import { readIntegrationRollups, readPublicGroupId, resolveGroupObservationPolicy } from "./_groupObservationPolicy";
+import { MEMBERSHIP_POLL_GAP_MS } from "./_collectionCoverage";
 import { readClubVisibility } from "./_clubAccess";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
@@ -233,14 +234,51 @@ async function markSampling(
   });
   return points;
 }
+type GroupPolicy = Awaited<ReturnType<typeof resolveGroupObservationPolicy>>;
+
+async function canShowRecentGrowth(db: DatabaseReader, profileId: Id<"profiles">, policy: GroupPolicy) {
+  if (policy.kind === "automatic_aggregate") return true;
+  return policy.kind === "managed" &&
+    policy.categories.membership_movement.audience === "public" &&
+    (await readClubVisibility(db, profileId)).membership_movement.audience === "public";
+}
+
+function recentMemberGrowth(
+  points: Array<{ observedAt: number; value: number }>,
+  lastObservedAt: number | undefined,
+  now: number,
+) {
+  const latest = points[points.length - 1]!;
+  const dayMs = 86_400_000;
+  // An unchanged membership count still advances the observation timestamp.
+  const endAt = Math.max(latest.observedAt, lastObservedAt ?? 0);
+  if (endAt > now || now - endAt > MEMBERSHIP_POLL_GAP_MS) return {};
+  const start = points.find((point) => point.observedAt >= now - 30 * dayMs);
+  if (!start) return {};
+  const days = Math.floor((endAt - start.observedAt) / dayMs);
+  if (days <= 0) return {};
+  return { recentGrowth: { value: latest.value - start.value, startAt: start.observedAt, endAt, days } };
+}
+
+function groupCreationTime({ groupMetadata, groupRecent, groupFirst }: Sources) {
+  return groupMetadata?.groupCreatedAt ??
+    groupRecent.find((row) => row.groupCreatedAt !== undefined)?.groupCreatedAt ??
+    groupFirst?.groupCreatedAt;
+}
+
 /** Group counts are shared; the profile's own Group size setting grants access. */
-export async function getPublicGroupMembership(db: DatabaseReader, communityProfileId: Id<"profiles">) {
+export async function getPublicGroupMembership(
+  db: DatabaseReader,
+  communityProfileId: Id<"profiles">,
+  includeRecentGrowth = false,
+  now = Date.now(),
+) {
   const groupId = await readPublicGroupId(db, communityProfileId);
   if (!groupId) return null;
   const policy = await resolveGroupObservationPolicy(db, {
     vrchatGroupId: groupId,
     profileId: communityProfileId,
-    now: Date.now(),
+    now,
   });
   if (policy.kind === "hidden" || (policy.kind === "managed" && policy.categories.group_size.audience !== "public"))
     return null;
@@ -249,6 +287,7 @@ export async function getPublicGroupMembership(db: DatabaseReader, communityProf
     (await readClubVisibility(db, communityProfileId)).group_size.audience !== "public"
   )
     return null;
+  const showGrowth = includeRecentGrowth && (await canShowRecentGrowth(db, communityProfileId, policy));
   const sources = await membershipSources(db, groupId, policy.integration, policy.historyStartAt);
   const range = observedRange(sources);
   if (!range) return null;
@@ -256,15 +295,12 @@ export async function getPublicGroupMembership(db: DatabaseReader, communityProf
   const allPoints = observationsByTime(sources, historical);
   if (allPoints.length === 0) return null;
   const points = await markSampling(db, sources, range, allPoints, historical);
-  const { groupMetadata, groupRecent, groupFirst } = sources;
   const latest = allPoints[allPoints.length - 1]!;
-  const groupCreatedAt =
-    groupMetadata?.groupCreatedAt ??
-    groupRecent.find((row) => row.groupCreatedAt !== undefined)?.groupCreatedAt ??
-    groupFirst?.groupCreatedAt;
+  const groupCreatedAt = groupCreationTime(sources);
   return {
     ...(groupCreatedAt === undefined ? {} : { groupCreatedAt }),
     latest,
+    ...(showGrowth ? recentMemberGrowth(allPoints, sources.groupMetadata?.lastObservedAt, now) : {}),
     points,
   };
 }
@@ -377,9 +413,12 @@ async function getAutomaticGroupTelemetry(
   historyStartAt: number,
   now: number,
   range: { startAt: number; endAt: number },
+  summaryOnly: boolean,
 ) {
   historyStartAt = Math.max(historyStartAt, integration.telemetryEpochStartedAt ?? integration.createdAt);
-  const populationSeries = await readPopulationSeries(db, integration._id, historyStartAt, now, range);
+  const populationSeries = summaryOnly
+    ? undefined
+    : await readPopulationSeries(db, integration._id, historyStartAt, now, range);
   const [latestPopulation, membership, hourlyRollups] = await Promise.all([
     db
       .query("communityPopulationObservations")
@@ -388,21 +427,17 @@ async function getAutomaticGroupTelemetry(
       )
       .order("desc")
       .first(),
-    getPublicGroupMembership(db, profileId),
-    readIntegrationRollups(db, integration, { grain: "hour", startAt: historyStartAt, endAt: now + 1, limit: 168 }),
+    summaryOnly ? null : getPublicGroupMembership(db, profileId),
+    summaryOnly ? [] : readIntegrationRollups(db, integration, { grain: "hour", startAt: historyStartAt, endAt: now + 1, limit: 168 }),
   ]);
   const latest = membership?.latest;
   const first = membership?.points[0];
-  const freshness =
-    latestPopulation && now - latestPopulation.observedAt <= CURRENT_FRESHNESS_MS
-      ? ("current" as const)
-      : ("stale" as const);
   return {
     schemaVersion: 1 as const,
     publicationPolicy: "automatic_aggregate" as const,
     populationSeries,
     rollupVersion: TELEMETRY_ROLLUP_VERSION,
-    freshness,
+    ...currentPopulation(latestPopulation, now, true),
     ...(latestPopulation ? { observedAt: latestPopulation.observedAt } : {}),
     definitions: {
       currentPopulation: PUBLIC_TELEMETRY_DEFINITIONS.currentPopulation,
@@ -410,16 +445,6 @@ async function getAutomaticGroupTelemetry(
       groupMemberCount: PUBLIC_TELEMETRY_DEFINITIONS.groupMemberCount,
       groupMemberGrowth: { unit: "members", grain: "retained_observation_range", gapPolicy: "observed_start" },
     },
-    ...(freshness === "current" && latestPopulation
-      ? {
-          currentPopulation: {
-            value: latestPopulation.totalPopulation,
-            activeInstanceCount: latestPopulation.activeInstanceCount,
-            observedAt: latestPopulation.observedAt,
-            coverage: latestPopulation.coverageState,
-          },
-        }
-      : {}),
     populationHistory: hourlyRollups.reverse().map(publicPopulationBucket),
     ...(latest ? { groupMemberCount: { value: latest.value, observedAt: latest.observedAt } } : {}),
     ...(latest && first
@@ -528,19 +553,38 @@ async function visibleInstanceHistory(
   return instanceHistory;
 }
 
+function currentPopulation(
+  latest: Doc<"communityPopulationObservations"> | null,
+  now: number,
+  visible: boolean,
+) {
+  const freshness = latest && now - latest.observedAt <= CURRENT_FRESHNESS_MS ? "current" as const : "stale" as const;
+  if (!visible || freshness !== "current" || !latest) return { freshness };
+  return {
+    freshness,
+    currentPopulation: {
+      value: latest.totalPopulation,
+      activeInstanceCount: latest.activeInstanceCount,
+      observedAt: latest.observedAt,
+      coverage: latest.coverageState,
+    },
+  };
+}
+
 async function managedTelemetry(
   db: DatabaseReader,
   communityProfileId: Id<"profiles">,
   policy: ManagedPolicy,
   now: number,
   bounds: ReturnType<typeof publicStatisticsRange>,
+  summaryOnly: boolean,
 ) {
   const integration = policy.integration;
   const publicMetrics = await managedMetrics(db, communityProfileId, policy);
   if (!Object.values(publicMetrics).some(Boolean)) return null;
   const epochStartedAt = Math.max(policy.historyStartAt, integration.telemetryEpochStartedAt ?? integration.createdAt);
 
-  const populationSeries = publicMetrics.populationHistory
+  const populationSeries = !summaryOnly && publicMetrics.populationHistory
     ? await readPopulationSeries(db, integration._id, epochStartedAt, now, bounds)
     : undefined;
   const [latestPopulation, memberCounts, hourlyRollups, eventRollups] = await Promise.all([
@@ -558,11 +602,13 @@ async function managedTelemetry(
       )
       .order("desc")
       .take(500),
-    readIntegrationRollups(db, integration, { grain: "hour", startAt: epochStartedAt, limit: 168 }),
-    readIntegrationRollups(db, integration, { grain: "event", startAt: epochStartedAt, limit: 20 }),
+    summaryOnly ? [] : readIntegrationRollups(db, integration, { grain: "hour", startAt: epochStartedAt, limit: 168 }),
+    publicMetrics.eventRecaps
+      ? readIntegrationRollups(db, integration, { grain: "event", startAt: epochStartedAt, limit: 20 })
+      : [],
   ]);
   const members = await membershipMetrics(db, policy, publicMetrics, memberCounts);
-  const instanceHistory = await visibleInstanceHistory(db, publicMetrics, integration, epochStartedAt);
+  const instanceHistory = summaryOnly ? [] : await visibleInstanceHistory(db, publicMetrics, integration, epochStartedAt);
   const eventRecaps = (
     await Promise.all(
       eventRollups.map(async (rollup) => {
@@ -581,27 +627,12 @@ async function managedTelemetry(
       }),
     )
   ).filter((recap) => recap !== null);
-  const freshness =
-    latestPopulation && now - latestPopulation.observedAt <= CURRENT_FRESHNESS_MS
-      ? ("current" as const)
-      : ("stale" as const);
-
   return {
     schemaVersion: 1 as const,
     rollupVersion: TELEMETRY_ROLLUP_VERSION,
-    freshness,
+    ...currentPopulation(latestPopulation, now, publicMetrics.currentPopulation),
     observedAt: integration.lastSuccessfulObservationAt,
     definitions: PUBLIC_TELEMETRY_DEFINITIONS,
-    ...(publicMetrics.currentPopulation && freshness === "current" && latestPopulation
-      ? {
-          currentPopulation: {
-            value: latestPopulation.totalPopulation,
-            activeInstanceCount: latestPopulation.activeInstanceCount,
-            observedAt: latestPopulation.observedAt,
-            coverage: latestPopulation.coverageState,
-          },
-        }
-      : {}),
     ...(populationSeries ? { populationSeries } : {}),
     ...(publicMetrics.populationHistory
       ? { populationHistory: hourlyRollups.reverse().map((rollup) => publicRollup(rollup, publicMetrics)) }
@@ -616,6 +647,7 @@ export async function getPublicCommunityTelemetry(
   communityProfileId: Id<"profiles">,
   now: number,
   range?: { startAt: number; endAt: number },
+  summaryOnly = false,
 ) {
   const bounds = publicStatisticsRange(now, range);
   const groupId = await readPublicGroupId(db, communityProfileId);
@@ -627,6 +659,6 @@ export async function getPublicCommunityTelemetry(
   });
   if (policy.kind === "hidden" || policy.kind === "member_metadata") return null;
   if (policy.kind === "automatic_aggregate")
-    return getAutomaticGroupTelemetry(db, communityProfileId, policy.integration, policy.historyStartAt, now, bounds);
-  return managedTelemetry(db, communityProfileId, policy, now, bounds);
+    return getAutomaticGroupTelemetry(db, communityProfileId, policy.integration, policy.historyStartAt, now, bounds, summaryOnly);
+  return managedTelemetry(db, communityProfileId, policy, now, bounds, summaryOnly);
 }

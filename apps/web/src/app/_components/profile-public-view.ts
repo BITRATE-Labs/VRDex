@@ -58,6 +58,8 @@ function safeHttpsUrl(url: string): string | null {
 function profileEvents(profile: PublicProfile, embedded: boolean, yearReferenceAt?: number) {
   const isPerson = profile.profileType === "person";
   const eventPreviews = isPerson ? profile.upcomingEvents : profile.hostedEvents;
+  const recentEventsOnly = !isPerson && !embedded && eventPreviews.length === 0 && Boolean(profile.recentEvents?.length);
+  const recentSets = isPerson && !embedded ? profile.recentSets ?? [] : [];
   const scheduleNow = embedded ? undefined : yearReferenceAt;
   const eventSchedules = new Map(
     eventPreviews.map((event) => {
@@ -80,13 +82,12 @@ function profileEvents(profile: PublicProfile, embedded: boolean, yearReferenceA
       ] as const;
     }),
   );
-  const eventSectionLabel = [...eventSchedules.values()].some((schedule) => schedule?.started)
-    ? "Events"
-    : "Upcoming events";
+  const eventSectionLabel = recentSets.length && !eventPreviews.length ? "Recent sets"
+    : recentSets.length || [...eventSchedules.values()].some((schedule) => schedule?.started) ? "Events" : "Upcoming events";
   const nextEventTransition = Math.min(
     ...[...eventSchedules.values()].map((schedule) => schedule?.nextTransition ?? Infinity),
   );
-  return { eventPreviews, scheduleNow, eventSchedules, eventSectionLabel, nextEventTransition };
+  return { eventPreviews, recentSets, recentEventsOnly, scheduleNow, eventSchedules, eventSectionLabel, nextEventTransition };
 }
 
 function profileIdentity(profile: PublicProfile) {
@@ -114,9 +115,10 @@ function profileIdentity(profile: PublicProfile) {
   return { canClaim, aboutCopy, focusItems, aliases, remainingAliases, metadata };
 }
 
-function profileMedia(profile: PublicProfile, mediaKitGalleryEnabled: boolean) {
+function profileMedia(profile: PublicProfile, mediaKitGalleryEnabled: boolean, embedded: boolean) {
   const bannerStyle = safeImageBackground(profile.bannerImageUrl);
   const avatarImageUrl = safeImageUrl(profile.avatarImageUrl);
+  const showUnframedClubImage = profile.profileType === "community" && !embedded && !!avatarImageUrl;
   const mediaKit = profile.mediaKit ?? {
     additionalLogos: [],
     logos: [],
@@ -125,7 +127,12 @@ function profileMedia(profile: PublicProfile, mediaKitGalleryEnabled: boolean) {
     compactDisplay: "profile_image" as const,
   };
   const avatarAppearance = mediaKit.avatarAppearance ?? defaultAvatarAppearance;
-  const avatarStyle: CSSProperties = avatarFrameStyle(undefined, avatarAppearance);
+  const hasDefaultAvatarFrame = Object.entries(defaultAvatarAppearance).every(
+    ([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value,
+  );
+  const avatarStyle: CSSProperties = avatarFrameStyle(undefined,
+    showUnframedClubImage && hasDefaultAvatarFrame ? { ...avatarAppearance, borderEnabled: false } : avatarAppearance,
+  );
   const galleryAssets = mediaKit.galleryAssets ?? [];
   const galleryAssetIds = new Set([
     ...galleryAssets.map((asset) => asset.assetId),
@@ -141,6 +148,8 @@ function profileMedia(profile: PublicProfile, mediaKitGalleryEnabled: boolean) {
   });
   return {
     bannerStyle,
+    showUnframedClubImage,
+    hasDefaultAvatarFrame,
     avatarImageUrl,
     mediaKit,
     avatarAppearance,
@@ -220,14 +229,12 @@ type ProfileData = {
 };
 
 function isDefaultPresentation(
-  { media: { mediaKit, avatarAppearance } }: ProfileData,
+  { media: { mediaKit, hasDefaultAvatarFrame } }: ProfileData,
   sectionOrder: ProfilePublicSectionKey[],
 ) {
   return (
     mediaKit.compactDisplay === "profile_image" &&
-    Object.entries(defaultAvatarAppearance).every(
-      ([key, value]) => avatarAppearance[key as keyof AvatarAppearance] === value,
-    ) &&
+    hasDefaultAvatarFrame &&
     sectionOrder.every((section, index) => section === defaultProfileSectionOrder[index])
   );
 }
@@ -269,6 +276,7 @@ function isSparse(data: ProfileData, sectionOrder: ProfilePublicSectionKey[]) {
     !hasIdentityMedia(data) &&
     !hasIdentityDetails(data) &&
     data.events.eventPreviews.length === 0 &&
+    data.events.recentSets.length === 0 &&
     data.profile.worldCredits.length === 0
   );
 }
@@ -300,6 +308,7 @@ function profileLayout(data: ProfileData, sectionOrder: ProfilePublicSectionKey[
   const useSideBySideMobileIdentity = isRichPublicCommunity || isRichPublicPerson;
   const moveOwnershipBelowContent = !embedded && (!isPerson || isRichPublicPerson);
   return {
+    showCommunityActions: !isPerson && !embedded,
     useCompactCommunity,
     useCompactIdentity,
     isRichPublicCommunity,
@@ -341,12 +350,16 @@ function featuredGroup(creatorLinks: ProfileData["links"]["creatorLinks"], featu
 }
 
 function communityFeature(
-  { events: { eventPreviews }, links: { creatorLinks } }: ProfileData,
+  { events: { eventPreviews, eventSchedules }, links: { creatorLinks } }: ProfileData,
   isRichPublicCommunity: boolean,
 ) {
   const hasSingleCommunityEvent = isRichPublicCommunity && eventPreviews.length === 1;
   const hasCommunityEvents = isRichPublicCommunity && eventPreviews.length > 0;
-  const featuredEvent = hasCommunityEvents ? eventPreviews.find((event) => publicEventPath(event)) : undefined;
+  const featuredEvent = hasCommunityEvents
+    ? eventPreviews.find(event => publicEventPath(event) && eventSchedules.get(event)?.scheduledNow)
+      ?? eventPreviews.find(event => publicEventPath(event) && !eventSchedules.get(event)?.started)
+      ?? eventPreviews.find(event => publicEventPath(event))
+    : undefined;
   const featuredEventPath = featuredEvent ? publicEventPath(featuredEvent) : undefined;
   const featuredGroupLink = featuredGroup(creatorLinks, featuredEventPath);
   const showCommunityEventListLink = hasCommunityEvents && (!featuredEventPath || eventPreviews.length > 1);
@@ -368,7 +381,7 @@ function profileNavigation(
   const {
     profile,
     links: { creatorLinks, discordHandles, vrcdnStreams },
-    events: { eventPreviews, eventSectionLabel },
+    events: { eventPreviews, eventSectionLabel, recentSets },
     media: { hasMediaKit },
   } = data;
   const secondaryOrder = sectionOrder.filter(
@@ -381,7 +394,7 @@ function profileNavigation(
       available: creatorLinks.length > 0 || discordHandles.length > 0,
     },
     streams: { id: "profile-streams", label: "VRCDN", available: vrcdnStreams.length > 0 },
-    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 },
+    events: { id: "profile-events", label: eventSectionLabel, available: eventPreviews.length > 0 || recentSets.length > 0 },
     media_kit: { id: "profile-media-kit", label: "Media kit", available: hasMediaKit },
     worlds: { id: "profile-worlds", label: "Worlds", available: profile.worldCredits.length > 0 },
   };
@@ -408,7 +421,7 @@ export function publicProfileView(
     embedded,
     yearReferenceAt,
     mediaKitGalleryEnabled,
-    media: profileMedia(profile, mediaKitGalleryEnabled),
+    media: profileMedia(profile, mediaKitGalleryEnabled, embedded),
     events: profileEvents(profile, embedded, yearReferenceAt),
     identity: profileIdentity(profile),
     links: profileDestinations(profile),

@@ -55,7 +55,10 @@ function membershipSeries(observations: GroupMembership["points"]) {
   return { observedLine, sampledLine, unobservedLine };
 }
 
-export function PublicGroupMembershipChart({ membership }: { membership: GroupMembership }) {
+export function PublicGroupMembershipChart({
+  membership,
+  showHeading = true,
+}: { membership: GroupMembership; showHeading?: boolean }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -79,10 +82,10 @@ export function PublicGroupMembershipChart({ membership }: { membership: GroupMe
 
   return (
     <div className="min-w-0">
-      <h3 className="flex items-center gap-2 text-sm font-semibold">
+      {showHeading ? <h3 className="flex items-center gap-2 text-sm font-semibold">
         <span aria-hidden="true" className="w-4 border-t-2 border-accent" />
         Total group membership
-      </h3>
+      </h3> : null}
       {unobservedLine.length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">

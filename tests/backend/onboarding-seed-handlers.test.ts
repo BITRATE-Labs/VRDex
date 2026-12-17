@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
+import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
 import schemaModule from "../../convex/schema";
 
@@ -105,6 +106,35 @@ function privateProfile(claimState: "unclaimed" | "claimed_unverified" | "claime
     profileType: "person" as const,
     person: { roleTags: [] },
   };
+}
+
+function publishedSeedProfile(slug: string, creationSource: "community" | "import") {
+  return {
+    ...privateProfile("unclaimed"),
+    slug,
+    publicationState: "published" as const,
+    publicSurfacingState: "public" as const,
+    creationSource,
+    fieldVisibility: { bio: "private" as const },
+    bio: "Withheld biography",
+  };
+}
+
+async function publishSeedCandidate(
+  ctx: Pick<MutationCtx, "db">, candidate: Awaited<ReturnType<typeof importCandidate>>, profileId: Id<"profiles">,
+) {
+  await ctx.db.patch(candidate._id, {
+    publicationState: "published_unclaimed",
+    publishedProfileId: profileId,
+    publishedAt: NOW,
+    reviewState: "accepted",
+    updatedAt: NOW,
+  });
+  await ctx.db.patch(candidate.batchId, {
+    publicationPolicy: "reviewed_publication_allowed",
+    reviewState: "approved",
+    updatedAt: NOW,
+  });
 }
 
 describe("private seed Convex handlers", () => {
@@ -545,29 +575,9 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-merged-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        // The matched profile was created by a community submission and keeps
-        // saying so after the merge.
-        creationSource: "community" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
-      await ctx.db.patch(candidate._id, {
-        publicationState: "published_unclaimed",
-        publishedProfileId: profileId,
-        publishedAt: NOW,
-        reviewState: "accepted",
-        updatedAt: NOW,
-      });
-      await ctx.db.patch(candidate.batchId, {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        updatedAt: NOW,
-      });
+      // The matched profile keeps its community origin after the merge.
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-merged-import", "community"));
+      await publishSeedCandidate(ctx, candidate, profileId);
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Merge lookup operator" });
@@ -593,15 +603,7 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-crowded-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        creationSource: "import" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-crowded-import", "import"));
 
       // Twelve rejected batches ahead of the live one, comfortably past the eight
       // the old bound would have read.
@@ -677,27 +679,8 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-published-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        creationSource: "import" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
-      await ctx.db.patch(candidate._id, {
-        publicationState: "published_unclaimed",
-        publishedProfileId: profileId,
-        publishedAt: NOW,
-        reviewState: "accepted",
-        updatedAt: NOW,
-      });
-      await ctx.db.patch(candidate.batchId, {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        updatedAt: NOW,
-      });
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-published-import", "import"));
+      await publishSeedCandidate(ctx, candidate, profileId);
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", {

@@ -208,6 +208,18 @@ function groupDetails(entity) {
   return { visibility: groupVisibility(entity.privacy), joinPolicy: joinPolicy(entity.joinState) };
 }
 
+async function vrchatArtwork(entity, kind, requestVrchat) {
+  const isGroup = kind === "vrchat_group";
+  const bannerSourceUrl = isGroup ? allowedDestinationArtworkUrl(entity.bannerUrl, kind) : undefined;
+  const artworkSourceUrl = isGroup
+    ? allowedDestinationArtworkUrl(entity.iconUrl, kind)
+    : await personArtwork(entity, requestVrchat);
+  return {
+    ...(artworkSourceUrl ? { artworkSourceUrl, artworkType: isGroup ? "group_icon" : "user_icon" } : {}),
+    ...(bannerSourceUrl ? { bannerSourceUrl } : {}),
+  };
+}
+
 async function vrchatDestination(target, id, requestVrchat) {
   const isGroup = target.kind === "vrchat_group";
   if (!(isGroup ? GROUP_ID : USER_ID).test(id)) return { status: "invalid" };
@@ -220,15 +232,13 @@ async function vrchatDestination(target, id, requestVrchat) {
   if (isGroup && groupMetadata.visibility !== "public") return { status: "inaccessible", groupMetadata };
   const displayName = name(isGroup ? entity.name : entity.displayName);
   if (!displayName) return { status: "transient" };
-  const artworkSourceUrl = isGroup
-    ? allowedDestinationArtworkUrl(entity.iconUrl, target.kind)
-    : await personArtwork(entity, requestVrchat);
+  const artwork = await vrchatArtwork(entity, target.kind, requestVrchat);
   return {
     status: "resolved",
     entityId: entity.id.toLowerCase(),
     displayName,
     ...(groupMetadata ? { groupMetadata } : {}),
-    ...(artworkSourceUrl ? { artworkSourceUrl, artworkType: isGroup ? "group_icon" : "user_icon" } : {}),
+    ...artwork,
   };
 }
 

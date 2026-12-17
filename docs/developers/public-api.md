@@ -119,7 +119,9 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/people/:slug/events` | Read public upcoming events for a person profile. |
 | `GET /api/v0/communities/:slug` | Read a public community profile. |
 | `GET /api/v0/communities/:slug/events` | Read public upcoming hosted events for a community profile. |
-| `GET /api/v0/events/:slug` | Read a public event. |
+| `GET /api/v0/events/:slug` | Read an event and its [playback links](#dj-sets-and-recordings). |
+| `GET /api/v0/events/:slug/sets` | List confirmed timed sets, linked performers, published recordings and the observed public program. |
+| `GET /api/v0/events/:slug/sets/:setId` | Read one confirmed timed set and its published tracklists. |
 | `GET /api/v0/events/upcoming` | List upcoming public events from discovery data. |
 | `GET /api/v0/worlds/:slug` | Read a public world. |
 | `GET /api/v0/worlds/:slug/events` | Read recent and upcoming public events linked to a world. |
@@ -230,7 +232,11 @@ so its existing recap remains attached to the original group. Event updates
 preserve fields and relations that are omitted from the PATCH body. Set an
 optional scalar or `worldSlug` to `null` to clear it. Supply an empty array to clear
 `mediaLinks`; schedule and lineup replacements supply `slotLinks` and
-`participantLinks` together, using two empty arrays to clear both.
+`participantLinks` together, using two empty arrays to clear both. With legacy
+`slotLinks`, a solo artist's single booking keeps its ID and recording across
+time or stream changes. Start times distinguish repeat bookings. To move those
+sets, pass each public `lineup[].key` as `clientKey` in a `lineup` edit.
+Don't send both the editor key and public ID for one row.
 
 Developer list routes require `developer:read` plus user authority. Developer
 creation and revocation routes require `developer:write` plus user authority.
@@ -358,6 +364,56 @@ Current token validation behavior:
 - OAuth access tokens must be issued for the API resource to count as authenticated API traffic
 - OAuth access tokens issued for the MCP resource and carrying `mcp:read` count as authenticated MCP traffic
 - anonymous public reads still work without credentials
+
+## DJ sets and recordings
+
+`GET /api/v0/events/:slug` and `vrdex_get_event` can now return separate
+`vrcdn` entries in `mediaLinks` for PC (`rtspt://`) and Quest (HTTPS transport
+stream). Follow `presentation` for both `mediaLinks` and `onAir.playbackLinks`.
+For `copy`, copy the exact URL for a player. Only `open` links go to a browser.
+
+Both set routes are read-only with `Cache-Control: no-store`.
+
+- `GET /api/v0/events/:slug/sets` lists confirmed timed sets or `sets: []`. Keep
+  `eventId` and `sets[].id` together. Set IDs match `lineup[].key` across
+  moves. Recheck artist IDs after edits.
+- Link to `/<communitySlug>/events/<slug>#set-<setId>` if public. Show shared
+  `artists` in order under one time range. Link a label only with a `profile`.
+  Before using a picture, check its profile ID and visibility via
+  `GET /api/v0/people/:slug`.
+- Match `onAir.setId` to this list. A schedule or pending switch cannot prove
+  live output. Both samples must be under 15 seconds old. Clear status and
+  links at `expiresAt` (Unix ms), on missing evidence or a failed read
+  (including 503). Respect rate limits.
+- `GET /api/v0/events/:slug/sets/:setId` adds the optional `timeline` to each
+  recording's `artistId`, URL and `entryCount`. Missing, private or removed
+  sets return 404. Credited owners review links on the event page. VRDex
+  checks the format of SoundCloud tracks, Mixcloud shows, YouTube videos and
+  Internet Archive items without fetching them. Choose a public page.
+
+In this tracklist, Signal Blue overlaps Night Tide twice.
+
+```json
+{
+  "version": 1,
+  "sampleRate": 48000,
+  "frames": 3177931,
+  "entries": [
+    { "label": "Night Tide", "start": 0, "end": 3177931 },
+    { "label": "Signal Blue", "start": 2118621, "end": 2648276 },
+    { "label": "Signal Blue", "start": 2913103, "end": 3177931 }
+  ]
+}
+```
+
+Use 48 kHz integer frames relative to each recording, start inclusive and
+end exclusive. Sort by start and preserve overlaps, gaps and repeats.
+`trimSetTimeline` in `@vrdex/api-contracts` clips and rebases selected
+entries to the retained audio. Omit an empty tracklist.
+
+Limits are 512 entries, 160 characters per label, 24 hours and 192 KiB.
+Share only public labels and times. Cues, deck state, hidden titles, projects,
+local IDs and audio stay on the device.
 
 ## Locked Direction
 

@@ -191,6 +191,7 @@ export async function applyOwnerEventUpdate(
     community,
     world,
     updateFields,
+    ownerApiLineup: authority.kind === "api_owner",
     ...(authority.kind === "staff"
       ? {
           preserveSlotAssociationIds: authority.preserveSlotAssociationIds,

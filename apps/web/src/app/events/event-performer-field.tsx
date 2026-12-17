@@ -298,7 +298,7 @@ export function LineupPerformerFields({
         <Button
           type="button"
           variant="secondary"
-          className="w-fit"
+          className="w-fit max-w-full px-[min(1rem,16px)]"
           onClick={() => {
             const existing =
               people ??

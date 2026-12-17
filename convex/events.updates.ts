@@ -21,7 +21,9 @@ import {
   syncPreservedEventAssociations,
 } from "./events.associations";
 import { reconcileEventMediaScheduleChange } from "./events.commands";
-import { replaceEventSlots } from "./events.slots";
+import { deleteEventSlot } from "./_eventSetBilling";
+import { moveUnusedDraftProgram } from "./events.program";
+import { matchOwnerSlots, replaceEventSlots } from "./events.slots";
 import { ConvexError } from "convex/values";
 
 type CommunityEventUpdate = {
@@ -34,6 +36,7 @@ type CommunityEventUpdate = {
   preserveCommunityName?: boolean;
   preserveParticipantAssociationIds?: Id<"eventParticipants">[];
   preserveSlotAssociationIds?: Id<"eventSlots">[];
+  ownerApiLineup?: boolean;
   storedSlots?: ReadonlyMap<number, Doc<"eventSlots">>;
   preserveWorldAssociationIds?: Id<"eventWorlds">[];
   preserveLineupConfirmation?: boolean;
@@ -73,6 +76,7 @@ export async function updateCommunityEventRecord(ctx: MutationCtx, options: Comm
     if (confirmed) {
       throw new Error("You do not have permission to move this event to another community.");
     }
+    await moveUnusedDraftProgram(db, event, community._id, now);
   }
   const previousWorldSlug =
     event.seriesId === undefined ? undefined : (await linkedPublishedEventWorld(db, event._id))?.slug;
@@ -226,15 +230,17 @@ async function moveSlotsToUntimedLineup(db: DatabaseWriter, event: Doc<"events">
       sourceUrl: slot.sourceUrl,
       notes: slot.notes,
     });
-    await db.delete(slot._id);
+    await deleteEventSlot(db, slot);
   }
 }
 
-async function requireLegacyLineup(db: DatabaseWriter, event: Doc<"events">) {
+async function legacySlotMatches(db: DatabaseWriter, options: CommunityEventUpdate, replaceSlots: boolean) {
+  const { event, input, ownerApiLineup, storedSlots } = options;
   const [slots, untimed] = await authoredLineup(db, event._id);
   if ([...slots, ...untimed].some((row) => row.performers !== undefined)) {
     throw new Error("Use the lineup field to update an event with shared sets.");
   }
+  return replaceSlots && ownerApiLineup ? matchOwnerSlots(db, slots, input.slotLinks) : storedSlots;
 }
 
 async function updateEventWorld(
@@ -274,7 +280,9 @@ async function updateAssociations(
   const replaceLineup = input.lineup !== undefined;
   const replaceSlots = !replaceLineup && shouldUpdate("slotLinks");
   const replaceParticipants = !replaceLineup && shouldUpdate("participantLinks");
-  if (replaceSlots || replaceParticipants) await requireLegacyLineup(db, event);
+  const storedSlots = replaceSlots || replaceParticipants
+    ? await legacySlotMatches(db, options, replaceSlots)
+    : options.storedSlots;
   if (replaceLineup)
     await replaceEventLineup(db, updatedEvent, input.lineup!, now, {
       preserveSlotAssociationIds,
@@ -282,6 +290,7 @@ async function updateAssociations(
       sharedLineup: input.sharedLineup,
       preservePersonConfirmation: options.preserveLineupConfirmation,
       retainedAssociations: options.retainedLineupAssociations,
+      acceptPublicKeys: options.ownerApiLineup,
     });
   if (!replaceLineup && !replaceSlots && scheduleKind === "date_only") {
     await moveSlotsToUntimedLineup(db, event, now);
@@ -292,7 +301,7 @@ async function updateAssociations(
       preserveNonPublic: preserveNonPublicAssociations,
       preserveAssociationIds: preserveSlotAssociationIds,
       previousEventStartAt: event.startAt,
-      storedSlots: options.storedSlots,
+      storedSlots,
     });
   }
 

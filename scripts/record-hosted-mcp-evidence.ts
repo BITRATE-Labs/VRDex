@@ -1,29 +1,12 @@
 import { nonEmpty } from "./lib/mcp-smoke-options";
-import { applyEvidenceArguments, assertConcreteValue, evidenceDefaults, todayUtc } from "./lib/mcp-smoke-record";
+import { applyEvidenceArguments, assertConcreteValue, evidenceDefaults, updateEvidence, writeMatrix } from "./lib/mcp-smoke-record";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
-type HostedReadinessStatus = "fail" | "pass" | "pending";
-
-type HostedReadinessCheck = {
-  environment?: string;
-  evidence?: string;
-  id: string;
-  lastRunAt?: string;
-  notes?: string;
-  requiredForExternalReadiness: boolean;
-  status: HostedReadinessStatus;
-};
-
-type SmokeMatrix = {
-  hostedReadiness?: {
-    checks: HostedReadinessCheck[];
-  };
-  lastReviewed: string;
-  readinessMode: string;
-  schemaVersion: 1;
-  targetEnvironment: string | null;
-};
+import {
+  type HostedReadinessStatus, type SmokeMatrix,
+  hostedEvidenceTargetPattern, pendingHostedEvidencePattern, sensitiveEvidencePattern, hostedDataBackedEvidenceTerms
+} from "./lib/mcp-smoke-matrix";
 
 type RecordOptions = {
   checkId: string;
@@ -39,11 +22,6 @@ type RecordOptions = {
 };
 
 const allowedStatuses = new Set<HostedReadinessStatus>(["fail", "pass", "pending"]);
-const hostedEvidenceTargetPattern = /\b(same-branch|production-like|staging|production)\b/i;
-const pendingHostedEvidencePattern = /\b(pending|need|needs|lack|lacks|skipped|unavailable|not deployed|without data-backed)\b/i;
-const sensitiveEvidencePattern =
-  /\b(authorization\s*:\s*bearer|bearer\s+[a-z0-9._~+/-]{12,}|client_secret\s*[=:]|vrdex_(?:api|mcp)?_?token\s*[=:]|secret\s*[=:]\s*[a-z0-9._~+/-]{12,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})\b/i;
-const hostedDataBackedEvidenceTerms = ["vrdex_search", "search", "fetch"];
 const knownHostedChecks = new Set([
   "hosted-data-backed-anonymous-read",
   "hosted-dynamic-client-registration",
@@ -132,33 +110,7 @@ function applyStatusUpdate(matrix: SmokeMatrix, options: RecordOptions) {
 
   check.status = options.status;
 
-  if (options.status === "pass" || options.status === "fail") {
-    check.environment = nonEmpty(options.environment);
-    check.evidence = nonEmpty(options.evidence);
-    check.lastRunAt = nonEmpty(options.lastRunAt);
-  } else {
-    delete check.environment;
-    delete check.evidence;
-    delete check.lastRunAt;
-  }
-
-  const notes = nonEmpty(options.notes);
-  if (notes !== undefined) {
-    check.notes = notes;
-  }
-
-  if (options.targetEnvironment !== undefined) {
-    matrix.targetEnvironment = options.targetEnvironment === null ? null : nonEmpty(options.targetEnvironment) ?? null;
-  }
-
-  if (options.readinessMode !== undefined) {
-    const readinessMode = nonEmpty(options.readinessMode);
-
-    assert.ok(readinessMode, "--readiness-mode must not be empty.");
-    matrix.readinessMode = readinessMode;
-  }
-
-  matrix.lastReviewed = todayUtc();
+  updateEvidence(matrix, check, "evidence", options);
 
   return check;
 }
@@ -168,21 +120,7 @@ async function main() {
   const raw = await readFile(options.matrixPath, "utf8");
   const matrix = JSON.parse(raw) as SmokeMatrix;
   const check = applyStatusUpdate(matrix, options);
-  const output = `${JSON.stringify(matrix, null, 2)}\n`;
-
-  if (options.dryRun) {
-    process.stdout.write(output);
-  } else {
-    await writeFile(options.matrixPath, output, "utf8");
-  }
-
-  console.log(
-    [
-      `Recorded hosted MCP evidence ${check.id}: ${check.status}`,
-      `Matrix: ${options.matrixPath}`,
-      options.dryRun ? "Dry run only; no file was written." : "File updated.",
-    ].join("\n"),
-  );
+  await writeMatrix(matrix, options, `Recorded hosted MCP evidence ${check.id}: ${check.status}`);
 }
 
 main().catch((error: unknown) => {

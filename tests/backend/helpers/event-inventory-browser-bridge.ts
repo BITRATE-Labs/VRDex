@@ -17,6 +17,7 @@ async function seedInventory() {
     schema,
     modules: {
       "../../../convex/_generated/api.ts": () => import("../../../convex/_generated/api"),
+      "../../../convex/eventSets.ts": () => import("../../../convex/eventSets"),
       "../../../convex/events.ts": () => import("../../../convex/events"),
       "../../../convex/eventInventory.ts": () => import("../../../convex/eventInventory"),
       "../../../convex/eventIntake.ts": () => import("../../../convex/eventIntake"),
@@ -146,6 +147,8 @@ async function main() {
   }
 
   const queries = new Set([
+    "eventSets:forLineup",
+    "events:getHostAccess",
     "events:getPublicBySlug",
     "events:listVrcdnOutputAccounts",
     "events:getEventMediaControlStatus",

@@ -26,6 +26,8 @@ import {
   auroraProfileImage,
   auroraPrimaryLogo,
   basicBitProfile,
+  communityProfile,
+  personProfile,
   sparseImportedProfile,
 } from "./playwright-fixture-profiles";
 
@@ -280,7 +282,7 @@ export const discoveryResults: PublicSearchResult[] = [
 export const discoveryData: PublicDiscoveryData = {
   featured: [discoveryResults[0]!, discoveryResults[5]!],
   upcomingEvents: [discoveryResults[0]!],
-  eventSchedule: [discoveryScheduleEvent],
+  eventSchedule: [{ ...discoveryScheduleEvent, discoveryProfileIds: [communityProfile.id!, personProfile.id!] }],
   people: [discoveryResults[1]!, discoveryResults[2]!, discoveryResults[3]!],
   communities: [discoveryResults[4]!],
   worlds: [discoveryResults[5]!],

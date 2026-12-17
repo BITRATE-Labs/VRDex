@@ -172,33 +172,16 @@ describe("public API rate limiting", () => {
   it("separates anonymous IP and authenticated token identities", () => {
     const store = createMemoryApiRateLimitStore();
     const policy = { limit: 1, windowMs: 1_000 };
-    const anonymous = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "anonymous_public_read",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 1_000,
-    });
-    const authenticated = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "authenticated_public_read",
-      identity: { kind: "api_token", value: "token123" },
-      now: 1_000,
-    });
-    const oauthClient = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "authenticated_public_read",
-      identity: { kind: "oauth_client", value: "client123" },
-      now: 1_000,
-    });
-    const dynamicRegistration = checkMemoryApiRateLimit({
-      store,
-      policy,
-      routeClass: "oauth_dynamic_client_registration",
-      identity: { kind: "ip", value: "203.0.113.10" },
-      now: 1_000,
+    type LimitArgs = Parameters<typeof checkMemoryApiRateLimit>[0];
+    const check = (routeClass: LimitArgs["routeClass"], identity: LimitArgs["identity"]) =>
+      checkMemoryApiRateLimit({ store, policy, routeClass, identity, now: 1_000 });
+
+    const anonymous = check("anonymous_public_read", { kind: "ip", value: "203.0.113.10" });
+    const authenticated = check("authenticated_public_read", { kind: "api_token", value: "token123" });
+    const oauthClient = check("authenticated_public_read", { kind: "oauth_client", value: "client123" });
+    const dynamicRegistration = check("oauth_dynamic_client_registration", {
+      kind: "ip",
+      value: "203.0.113.10",
     });
 
     assert.equal(anonymous.allowed, true);

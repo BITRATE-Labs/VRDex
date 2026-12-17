@@ -1,5 +1,7 @@
-import { worldDisplayKeyPattern } from "@vrdex/api-contracts";
-import { release, sha256, type Channel, type Sheet } from "./release";
+import { worldDisplayKeyPattern, WorldDisplayObservationSchema } from "@vrdex/api-contracts";
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@convex-generated-api";
+import { displayText, release, sha256, type Channel, type Sheet } from "./release";
 import { render, verifySources, type ReadPoster } from "./render";
 
 type DirectoryArgs = { display: string; mirror: boolean; scheduleMinute: number };
@@ -51,6 +53,7 @@ type Source = {
     part?: "artwork" | "lineup";
     scheduleMinute?: number;
   }) => Promise<Channel | null>;
+  observed?: (args: { display: string; slot: number }) => Promise<FunctionReturnType<typeof api.worldDisplays.publicObservation>>;
   read: ReadPoster;
 };
 
@@ -70,6 +73,7 @@ async function readDirectory(source: Source, args: DirectoryArgs) {
       display,
       channels.filter((c): c is Channel => c !== null),
       mirror,
+      { observed: Boolean(source.observed) },
     );
     // Keep only a bounded index of snapshot labels, never grants, source IDs or bytes.
     const cache = source.mirrorDigests;
@@ -162,15 +166,16 @@ function unavailable(status: number) {
 function displayPath(display: string, path: string[]) {
   const mirror = path.length === 2 && path[0] === "pages";
   const name = path.at(-1) ?? "";
+  const observed = !mirror && /^observed-0([1-8])\.json$/.exec(name);
   const image = /^(?:featured|gallery)-(0[1-9]|1[0-6])\.png$/.exec(name);
   const lineup = /^lineup-(0[1-9]|1[0-6])\.json$/.exec(name);
   if (
     !worldDisplayKeyPattern.test(display) ||
     (!mirror && path.length !== 1) ||
-    (name !== "display.json" && !lineup && !image)
+    (name !== "display.json" && !lineup && !image && !observed)
   )
     return null;
-  return { mirror, name, image, lineup };
+  return { mirror, name, image, lineup, observed };
 }
 
 type PathInfo = NonNullable<ReturnType<typeof displayPath>>;
@@ -288,12 +293,30 @@ async function sendImage(
   return sendFile(response, etag, bytes, length);
 }
 
+async function observation(request: Request, source: Source, display: string, slot: number) {
+  const result = await source.observed?.({ display, slot });
+  if (!result || result.display !== display || result.slot !== slot) return unavailable(404);
+  // A response can age out in transit, including during a cached Convex read.
+  const { current, ...channel } = result;
+  const now = Date.now();
+  const fresh = current && current.observedAt <= now && now < current.expiresAt
+    ? { ...current, labels: current.labels.map(label => displayText(label, 128)) } : null;
+  const data = WorldDisplayObservationSchema.parse({ ...channel, current: fresh });
+  const body = JSON.stringify(data);
+  if (Buffer.byteLength(body) > 8192) return unavailable(503);
+  return new Response(request.method === "HEAD" ? null : body, { headers: {
+    "Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store", "Content-Length": String(Buffer.byteLength(body)),
+  } });
+}
+
 export async function serveDisplay(request: Request, display: string, path: string[], source: Source) {
   const target = displayPath(display, path);
   if (!target) return unavailable(404);
-  const { mirror, name, image } = target;
+  const { mirror, name, image, observed } = target;
   const args = { display, mirror };
   try {
+    if (observed) return await observation(request, source, display, Number(observed[1]));
     // Only a directory or the common Pages digest needs every club.
     const schedule = { ...args, scheduleMinute: Math.floor(Date.now() / 60_000) };
     const single = singleChannel(schedule, target);

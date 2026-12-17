@@ -329,6 +329,19 @@ function savedAssociations(
   };
 }
 
+function lineupSourceQuery(event: EditableEvent, name: string, args: FixtureArgs) {
+  const sources = JSON.parse(localStorage.getItem("fixture-lineup-sources") ?? "[]") as Array<
+    FunctionReturnType<typeof api.events.listLineupSources>[number] & {
+      rows: FunctionReturnType<typeof api.events.previewLineupSource>;
+    }
+  >;
+  if (args.communitySlug !== event.communitySlug || localStorage.getItem("fixture-lineup-revoked")) throw new Error("Edit access ended.");
+  const available = sources.filter(source => source.slug !== args.currentSlug);
+  return name === "events:listLineupSources"
+    ? available.map(({ slug, title, eventDate }) => ({ slug, title, eventDate }))
+    : available.find(source => source.slug === args.sourceSlug)?.rows ?? null;
+}
+
 // Only this guarded route installs the local transport. The production form still
 // calls its real query/mutation hooks and runs the normal serialization path.
 function fixtureClient() {
@@ -339,6 +352,20 @@ function fixtureClient() {
     localStorage.getItem("event-lineup-fixture-public") ?? "null",
   ) as PublicEvent | null;
   const listeners = new Set<() => void>();
+  const connectionListeners = new Set<(state: { isWebSocketConnected: boolean }) => void>();
+  let isWebSocketConnected = true;
+  let observation: FunctionReturnType<typeof api.eventSets.publicOnAir> | "error" = null;
+  window.addEventListener("event-lineup-fixture-signal", raw => {
+    const update = (raw as CustomEvent<{ connected?: boolean; observation?: typeof observation }>).detail;
+    if (update.connected !== undefined) {
+      isWebSocketConnected = update.connected;
+      connectionListeners.forEach(listener => listener({ isWebSocketConnected }));
+    }
+    if (update.observation !== undefined) {
+      observation = update.observation;
+      listeners.forEach(listener => listener());
+    }
+  });
   window.addEventListener("event-lineup-fixture-refresh", () => {
     event = JSON.parse(localStorage.getItem(storageKey)!) as EditableEvent;
     listeners.forEach((listener) => listener());
@@ -370,7 +397,7 @@ function fixtureClient() {
     sessions: [],
     queuedCommandCount: 0,
   };
-  const read = (name: string, args: FixtureArgs) => {
+  const readStandardQuery = (name: string, args: FixtureArgs) => {
     switch (name) {
       case "events:getHostAccess":
         return localStorage.getItem("fixture-host-access") !== "denied";
@@ -400,11 +427,27 @@ function fixtureClient() {
         return empty;
     }
   };
+  const read = (name: string, args: FixtureArgs) => {
+    if (name === "eventSets:forLineup") return [];
+    if (name === "eventSets:publicOnAir") {
+      if (observation === "error") throw new Error("Fixture observation unavailable");
+      return observation;
+    }
+    if (name === "events:listLineupSources" || name === "events:previewLineupSource") {
+      return lineupSourceQuery(event, name, args);
+    }
+    return readStandardQuery(name, args);
+  };
   return {
     setAuth(_fetch: unknown, onChange: (authenticated: boolean) => void) {
       onChange(true);
     },
     clearAuth() {},
+    connectionState: () => ({ isWebSocketConnected }),
+    subscribeToConnectionState(listener: (state: { isWebSocketConnected: boolean }) => void) {
+      connectionListeners.add(listener);
+      return () => connectionListeners.delete(listener);
+    },
     async query(query: FunctionReference<"query">, args: Record<string, unknown>) {
       return read(getFunctionName(query), args);
     },

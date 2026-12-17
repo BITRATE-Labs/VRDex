@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createNativeObservedSource } from "../../apps/web/src/lib/native-hls-observed-source";
 import type { ReadyPlayback } from "../../apps/web/src/lib/native-hls-adapter";
-const grant: ReadyPlayback = { kind: "ready", grant: { id: "grant", streamKey: "vrcdn/DJ/1", context: { kind: "event", eventId: "event", selectedSourceId: "slot" }, contextRevision: 1, issuedAt: 1, expiresAt: 9999999999999, renditions: ["video", "audio"] }, videoPlaylist: "https://media/video.m3u8", audioPlaylist: "https://media/audio.m3u8", metadata: { displayName: "DJ", artworkAssetId: null, artworkRevision: null } };
-class Media extends EventTarget {
-  src = ""; paused = true; muted = false; volume = 1; hidden = false; currentTime = 0; readyState = 3; ended = false; error = null;
-  canPlayType() { return "probably"; }
-  async play() { this.paused = false; this.dispatchEvent(new Event("playing")); }
-  pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
-  removeAttribute() { this.src = ""; }
-  load() {} remove() {}
+import { PlaybackMedia, readyGrant } from "./_playbackFixture";
+
+const grant = readyGrant({
+  context: { kind: "event", eventId: "event", selectedSourceId: "slot" },
+});
+
+class Media extends PlaybackMedia {
+  currentTime = 0;
+  readyState = 3;
+  ended = false;
+  error = null;
 }
 test("native observed media measures progress without Web Audio or invented levels", async () => {
   const before = globalThis.document;

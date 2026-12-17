@@ -1,10 +1,10 @@
 "use client";
 
 import { inferLineupEnds } from "@vrdex/api-contracts";
-import { useQuery } from "convex/react";
+import { useQueries, useQuery } from "convex/react";
 import { ArrowUp, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { type CSSProperties, useId, useState } from "react";
+import { type CSSProperties, useId, useMemo, useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { EventContributionControls } from "../events/event-contribution-controls";
@@ -28,11 +28,13 @@ import { EventWatchForEvent } from "./event-live-watch";
 import { useCurrentTimestamp } from "./event-watch-surface";
 import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
+import { useEventOnAir } from "./use-event-on-air";
+import { SetRecordings, type RecordingRow } from "./set-recordings";
 import { useEventVenueReturn } from "./event-venue-return";
 import { LineupBilling } from "./lineup-billing";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
 import styles from "./event-public-page.module.css";
-import { authoredEventSchedule } from "../../../../../convex/_eventRuntime";
+import { authoredEventSchedule, isInScheduledWatchWindow, timedEventRuntimeEndAt } from "../../../../../convex/_eventRuntime";
 import { ViewerLocalEventTimeRange } from "./viewer-local-event-times";
 import { EventScheduleNowLabel } from "./event-preview-card";
 import {
@@ -244,7 +246,7 @@ export function eventLineupForDisplay(event: PublicEvent): PublicEventLineupEntr
 export function EventPublicPage({ event: initialEvent }: { event: PublicEvent }) {
   const projection = useQuery(api.events.getPublicBySlug, { slug: initialEvent.slug });
   const event = projection === undefined ? initialEvent : projection;
-  return event ? <EventPublicPageContent event={event} /> : null;
+  return event ? <EventPublicPageContent event={event} resolved={projection !== undefined} /> : null;
 }
 
 type LineupReturn = ReturnType<typeof useEventLineupReturn>;
@@ -293,19 +295,70 @@ function lineupBilling(
   );
 }
 
+type CurrentLabel = "On air" | "Scheduled now";
+
+function useLineupRecordings(event: PublicEvent, hasSets: boolean) {
+  // An unavailable recordings query (including during a rolling deploy)
+  // must not take down the published schedule.
+  const recordingQueries = useMemo((): Parameters<typeof useQueries>[0] => hasSets
+    ? { links: { query: api.eventSets.forLineup, args: { slug: event.slug } } }
+    : {}, [event.slug, hasSets]);
+  const { links } = useQueries(recordingQueries) as { links?: FunctionReturnType<typeof api.eventSets.forLineup> | Error };
+  return links instanceof Error ? undefined : links;
+}
+
+function lineupWatchWindow(event: PublicEvent, resolved: boolean, hasSets: boolean) {
+  return resolved && hasSets && event.watchSurfaceEnabled && event.watchMode !== "performer_sequence"
+    && event.scheduleKind !== "date_only" && event.startAt !== undefined
+    ? { doorsOpenAt: event.doorsOpenAt, startAt: event.startAt, endAt: event.endAt } : null;
+}
+
+function useCurrentLineupRow(
+  event: PublicEvent,
+  lineup: PublicEventLineupEntry[],
+  watchWindow: ReturnType<typeof lineupWatchWindow>,
+) {
+  const authoredRows = (event.lineup ?? []).flatMap(({ key, displayLabel, startAt, authoredEndAt: endAt }) => {
+    if (
+      startAt === undefined ||
+      !Number.isFinite(startAt) ||
+      endAt === undefined ||
+      !Number.isFinite(endAt) ||
+      endAt <= startAt
+    )
+      return [];
+    return [{ key, displayLabel, startAt, endAt }];
+  });
+  const now = useCurrentTimestamp([
+    event.startAt ?? Infinity,
+    event.endAt === undefined ? Infinity : event.endAt + 1,
+    ...(watchWindow ? [watchWindow.doorsOpenAt ?? watchWindow.startAt, timedEventRuntimeEndAt(watchWindow) + 1] : []),
+    ...authoredRows.flatMap((row) => [row.startAt, row.endAt]),
+  ]);
+  const onAirKey = useEventOnAir(event.id,
+    watchWindow && isInScheduledWatchWindow({ ...watchWindow, now }) ? event.slug : undefined);
+  const onAir = lineup.find(row => row.key === onAirKey && row.startAt !== undefined);
+  const scheduledRows =
+    now !== null && authoredEventSchedule(event, now).scheduledNow
+      ? authoredRows.filter((row) => row.startAt <= now && now < row.endAt)
+      : [];
+  const scheduledRow = scheduledRows.length === 1 ? scheduledRows[0] : undefined;
+  return { onAir, scheduledRow };
+}
+
 function lineupMetadata(
   row: PublicEventLineupEntry,
   metadataId: string | undefined,
   roleLabel: string | undefined,
   hideRole: boolean,
-  isScheduledNow: boolean,
+  currentLabel: CurrentLabel | undefined,
 ) {
   if (!metadataId) return null;
   return (
     <div className={styles.lineupMeta} id={metadataId}>
-      {isScheduledNow || roleLabel ? (
-        <span className={hideRole && !isScheduledNow ? "contents" : styles.lineupNotes}>
-          {isScheduledNow ? <span className={styles.currentSlot}>Scheduled now</span> : null}
+      {currentLabel || roleLabel ? (
+        <span className={hideRole && !currentLabel ? "contents" : styles.lineupNotes}>
+          {currentLabel ? <span className={styles.currentSlot}>{currentLabel}</span> : null}
           {roleLabel ? <span className={hideRole ? "sr-only" : "text-muted"}>{roleLabel}</span> : null}
         </span>
       ) : null}
@@ -321,15 +374,21 @@ function lineupMetadata(
   );
 }
 
+function currentRowAria(label: CurrentLabel | undefined) {
+  if (!label) return undefined;
+  return label === "On air" ? "true" : "time";
+}
+
 function lineupItem(
   row: PublicEventLineupEntry,
   index: number,
-  scheduledKey: string | undefined,
+  currentLabel: CurrentLabel | undefined,
+  slug: string,
+  links: RecordingRow | undefined,
   repeatedTimedDj: boolean,
   lineupMetadataId: string,
   rememberLineupRow: LineupReturn["rememberLineupRow"],
 ) {
-  const isScheduledNow = row.key === scheduledKey;
   const roleLabel = row.roleLabel?.trim().toLowerCase() === "participant" ? undefined : row.roleLabel;
   const hideRole = repeatedTimedDj && roleLabel?.trim() === "DJ";
   const metadataId = roleLabel || row.startAt !== undefined ? `${lineupMetadataId}-${index}` : undefined;
@@ -337,7 +396,7 @@ function lineupItem(
   const content = (
     <>
       {lineupBilling(row, soloSlug, metadataId, rememberLineupRow)}
-      {lineupMetadata(row, metadataId, roleLabel, hideRole, isScheduledNow)}
+      {lineupMetadata(row, metadataId, roleLabel, hideRole, currentLabel)}
       {row.performer?.imageUrl || row.performer?.avatarAppearance ? (
         <span className={styles.portrait}>
           <EventAvatar
@@ -351,7 +410,13 @@ function lineupItem(
   );
 
   return (
-    <li aria-current={isScheduledNow ? "time" : undefined} data-lineup-row={row.key} key={row.key}>
+    <li
+      tabIndex={-1}
+      id={row.startAt === undefined ? undefined : "set-" + row.key}
+      aria-current={currentRowAria(currentLabel)}
+      data-lineup-row={row.key}
+      key={row.key}
+    >
       {soloSlug ? (
         <Link
           aria-label={row.displayLabel}
@@ -365,41 +430,29 @@ function lineupItem(
       ) : (
         <div className={styles.lineupEntry}>{content}</div>
       )}
+      {links ? <SetRecordings slug={slug} row={links} /> : null}
     </li>
   );
 }
 
 function EventPublicLineup({
   event,
+  resolved,
   lineup,
   listRef,
   rememberLineupRow,
 }: {
   event: PublicEvent;
+  resolved: boolean;
   lineup: PublicEventLineupEntry[];
 } & Pick<ReturnType<typeof useEventLineupReturn>, "listRef" | "rememberLineupRow">) {
   const lineupMetadataId = useId();
-  const authoredRows = (event.lineup ?? []).flatMap(({ key, displayLabel, startAt, authoredEndAt: endAt }) => {
-    if (
-      startAt === undefined ||
-      !Number.isFinite(startAt) ||
-      endAt === undefined ||
-      !Number.isFinite(endAt) ||
-      endAt <= startAt
-    )
-      return [];
-    return [{ key, displayLabel, startAt, endAt }];
-  });
-  const now = useCurrentTimestamp([
-    event.startAt ?? Infinity,
-    event.endAt === undefined ? Infinity : event.endAt + 1,
-    ...authoredRows.flatMap((row) => [row.startAt, row.endAt]),
-  ]);
-  const scheduledRows =
-    now !== null && authoredEventSchedule(event, now).scheduledNow
-      ? authoredRows.filter((row) => row.startAt <= now && now < row.endAt)
-      : [];
-  const scheduledRow = scheduledRows.length === 1 ? scheduledRows[0] : undefined;
+  const hasSets = event.status === "scheduled" && Boolean(event.lineup?.some(row => row.startAt !== undefined));
+  const recordings = useLineupRecordings(event, hasSets);
+  const watchWindow = lineupWatchWindow(event, resolved, hasSets);
+  const { onAir, scheduledRow } = useCurrentLineupRow(event, lineup, watchWindow);
+  const current = onAir ?? scheduledRow;
+  const label = onAir ? "On air" : "Scheduled now";
   const djRows = lineup.filter((row) => row.roleLabel?.trim() === "DJ");
   const repeatedTimedDj = djRows.length > 1 && djRows.every((row) => row.startAt !== undefined);
 
@@ -426,21 +479,32 @@ function EventPublicLineup({
           Watch
         </Link>
       </div>
-      {scheduledRow && lineup.length > 4 ? (
-        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-          <EventScheduleNowLabel label="Scheduled now" />
-          <strong className="min-w-0 [overflow-wrap:anywhere]">{scheduledRow.displayLabel}</strong>
-          <ViewerLocalEventTimeRange
-            className={cn(styles.summaryTime, "text-muted")}
-            disambiguateOffset
-            endAt={scheduledRow.endAt}
-            startAt={scheduledRow.startAt}
-          />
+      {current && lineup.length > 4 ? (
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm" role="status">
+          <EventScheduleNowLabel label={label} />
+          <strong className="min-w-0 [overflow-wrap:anywhere]">{current.displayLabel}</strong>
+          {!onAir && scheduledRow ? (
+            <ViewerLocalEventTimeRange
+              className={cn(styles.summaryTime, "text-muted")}
+              disambiguateOffset
+              endAt={scheduledRow.endAt}
+              startAt={scheduledRow.startAt}
+            />
+          ) : null}
         </p>
       ) : null}
       <ol ref={listRef} className="mt-2 divide-y divide-border">
         {lineup.map((row, index) =>
-          lineupItem(row, index, scheduledRow?.key, repeatedTimedDj, lineupMetadataId, rememberLineupRow),
+          lineupItem(
+            row,
+            index,
+            row.key === current?.key ? label : undefined,
+            event.slug,
+            recordings?.find(item => item.eventId === event.id && item.setId === row.key),
+            repeatedTimedDj,
+            lineupMetadataId,
+            rememberLineupRow,
+          ),
         )}
       </ol>
     </Card>
@@ -593,7 +657,7 @@ function eventMedia(
   );
 }
 
-function EventPublicPageContent({ event }: { event: PublicEvent }) {
+function EventPublicPageContent({ event, resolved }: { event: PublicEvent; resolved: boolean }) {
   const [reportOpen, setReportOpen] = useState(false);
   const fragmentScope = useFragmentBackFocus<HTMLDivElement>();
   const canHost = useQuery(
@@ -638,6 +702,7 @@ function EventPublicPageContent({ event }: { event: PublicEvent }) {
           {lineup.length > 0 ? (
             <EventPublicLineup
               event={event}
+              resolved={resolved}
               lineup={lineup}
               listRef={listRef}
               rememberLineupRow={rememberLineupRow}

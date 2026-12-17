@@ -4,11 +4,30 @@ import {
   type RegistryOptions,
   type RelayControl,
 } from "../src/worker/registry";
-import { type RenditionSnapshot, type WorkerObservation } from "../src/contracts";
+import type { RenditionSnapshot, SourceDescriptor, WorkerObservation } from "../src/contracts";
 import type { PackagerOptions } from "../src/worker/packager";
 import type { RelayStorage } from "../src/worker/publisher";
 import { streamSource } from "./stream-fixture";
 export const source = streamSource("Alpha");
+
+export function admission(source: SourceDescriptor, state: "queued" | "draining" = "queued") {
+  return { source, admissionRevision: 0, state };
+}
+
+export function workerBinding(maxSources: number): RegistryOptions["binding"] {
+  return {
+    workerId: "one",
+    workerEpoch: 1,
+    allocation: {
+      cpuUnits: 1024,
+      memoryMiB: 2048,
+      evidenceId: "test-proof-1",
+    },
+    maxSources,
+    draining: false,
+  };
+}
+
 export async function flush() {
   for (let i = 0; i < 15; i++) await new Promise((r) => setImmediate(r));
 }
@@ -18,7 +37,7 @@ export function harness(overrides: Partial<RegistryOptions> = {}) {
     stopped: PackagerOptions[] = [],
     committed: RenditionSnapshot[] = [],
     observations: WorkerObservation[] = [];
-  let sources = [{ source, admissionRevision: 0, state: "queued" as const }];
+  let sources = [admission(source)];
   const control: RelayControl = {
     async list() {
       return sources;
@@ -58,17 +77,7 @@ export function harness(overrides: Partial<RegistryOptions> = {}) {
     control,
     storage,
     clock: { monotonic: () => now, wall: () => now },
-    binding: {
-      workerId: "one",
-      workerEpoch: 1,
-      allocation: {
-        cpuUnits: 1024,
-        memoryMiB: 2048,
-        evidenceId: "test-proof-1",
-      },
-      maxSources: 2,
-      draining: false,
-    },
+    binding: workerBinding(2),
     directory: "/tmp/vrdex-registry-unit",
     demand: {
       async read() {

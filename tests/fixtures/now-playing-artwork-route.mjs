@@ -12,7 +12,7 @@ b.onResolve({filter:/^@\/lib\/server\//},a=> {
 if(a.path.endsWith('/convex-http'))return {path:'convex',namespace:'fixture'};
 if(a.path.endsWith('/profile-asset-storage'))return {path:'storage',namespace:'fixture'};
 if(a.path.endsWith('/api-v0'))return {path:'boundary',namespace:'fixture'};
-return {path:path.join(root,'apps/web/src',a.path.slice(2)+'.ts'),external:true};
+return {path:pathToFileURL(path.join(root,'apps/web/src',a.path.slice(2)+'.ts')).href,external:true};
 });
 b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents: a.path==='api'?'export const api={profileAssets:{getPublicAssetForStorage:"asset"}}':a.path==='convex'?'export const convexHttpClient=()=>({query:async()=>globalThis.__task10Asset})':a.path==='storage'?'export const isProfileAssetStorageConfigured=()=>true; export const getProfileAssetObject=async()=>({body:globalThis.__task10Bytes})':'export const rejectBearerTokenQuery=()=>null; export const rejectInvalidOrRateLimitedPublicApiRequest=async()=>null;',loader:'js'}));
 }}]});

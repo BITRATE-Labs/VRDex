@@ -608,6 +608,23 @@ function evaluateAutomationSurfaces(): AutomationSurfaceResult[] {
   ];
 }
 
+function printSurfaceResults(results: (AutomationSurfaceResult | SurfacePreconditionResult)[]) {
+  console.log("| Client | Surface | Status | Evidence | Next action |");
+  console.log("| --- | --- | --- | --- | --- |");
+
+  for (const result of results) {
+    console.log(
+      `| ${[
+        markdownCell(result.client),
+        markdownCell(result.surface),
+        result.status,
+        markdownCell(result.evidence),
+        markdownCell(result.nextAction),
+      ].join(" | ")} |`,
+    );
+  }
+}
+
 function printResults(
   results: ClientResult[],
   automationResults: AutomationSurfaceResult[],
@@ -640,40 +657,14 @@ function printResults(
   console.log("");
   console.log("## CLI Automation Surface Notes");
   console.log("");
-  console.log("| Client | Surface | Status | Evidence | Next action |");
-  console.log("| --- | --- | --- | --- | --- |");
-
-  for (const result of automationResults) {
-    console.log(
-      `| ${[
-        markdownCell(result.client),
-        markdownCell(result.surface),
-        result.status,
-        markdownCell(result.evidence),
-        markdownCell(result.nextAction),
-      ].join(" | ")} |`,
-    );
-  }
+  printSurfaceResults(automationResults);
 
   console.log("");
   console.log("## Desktop And Hosted Product Preconditions");
   console.log("");
   console.log("These checks are setup signals only. They do not list MCP tools or replace manual matrix evidence.");
   console.log("");
-  console.log("| Client | Surface | Status | Evidence | Next action |");
-  console.log("| --- | --- | --- | --- | --- |");
-
-  for (const result of surfaceResults) {
-    console.log(
-      `| ${[
-        markdownCell(result.client),
-        markdownCell(result.surface),
-        result.status,
-        markdownCell(result.evidence),
-        markdownCell(result.nextAction),
-      ].join(" | ")} |`,
-    );
-  }
+  printSurfaceResults(surfaceResults);
 
   console.log("");
   console.log("## Model Provider Credential Preconditions");

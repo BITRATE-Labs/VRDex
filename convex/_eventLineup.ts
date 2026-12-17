@@ -2,6 +2,7 @@ import { authoredBroadcastInput, resetSlotAssignmentForPerformerChange } from ".
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseWriter, DatabaseReader } from "./_generated/server";
 import { EVENT_PARTICIPANT_MAX_COUNT, sanitizeEventLineupInput, type EventLineupInput } from "./_eventInputs";
+import { deleteEventSlot, dropReplacedRecordings } from "./_eventSetBilling";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import { canReadProfile } from "./_profilePermissions";
 import { eventProfileStreamChoices } from "./_eventPlayback";
@@ -30,6 +31,7 @@ type LineupOptions = {
   confirmPersonLinks?: boolean;
   sharedLineup?: boolean;
   preservePersonConfirmation?: boolean;
+  acceptPublicKeys?: boolean;
   retainedAssociations?: { participantIds: Id<"eventParticipants">[]; slotIds: Id<"eventSlots">[] };
 };
 type Entry = ReturnType<typeof sanitizeEventLineupInput>[number];
@@ -37,7 +39,31 @@ type Performer = NonNullable<Entry["performers"]>[number];
 type Slot = Doc<"eventSlots">;
 type Untimed = Doc<"eventLineupEntries">;
 
-async function lineupSnapshot(db: DatabaseWriter, event: Doc<"events">, options: LineupOptions, now: number) {
+// Owner API clients may refer to a public row ID. Resolve it inside this
+// event before preserving people, feeds or recordings by the stable editor key.
+function lineupKeys(slots: Slot[], untimed: Untimed[], normalized: Entry[], acceptPublicKeys?: boolean) {
+  const keyedSlots = new Map<string, Slot>(slots.map((slot) => [slot.clientKey ?? slot._id, slot]));
+  const requestedKeys = new Set<string>();
+  const publicKeys = acceptPublicKeys
+    ? new Map<string, string>([...slots, ...untimed].map((row) => [row._id, row.clientKey ?? row._id]))
+    : undefined;
+  for (const entry of normalized) {
+    const storedKey = publicKeys?.get(entry.clientKey);
+    if (storedKey && storedKey !== entry.clientKey) {
+      if (keyedSlots.has(entry.clientKey) || untimed.some((row) => row.clientKey === entry.clientKey)) {
+        throw new Error("Lineup key matches more than one row.");
+      }
+      entry.clientKey = storedKey;
+    }
+    if (requestedKeys.has(entry.clientKey)) throw new Error("Lineup keys must be unique.");
+    requestedKeys.add(entry.clientKey);
+  }
+  return { keyedSlots, requestedKeys };
+}
+
+async function lineupSnapshot(
+  db: DatabaseWriter, event: Doc<"events">, options: LineupOptions, now: number, normalized: Entry[],
+) {
   const [[slots, untimed], participants] = await Promise.all([
     authoredLineup(db, event._id),
     db
@@ -50,7 +76,8 @@ async function lineupSnapshot(db: DatabaseWriter, event: Doc<"events">, options:
   const previousParticipant = (key: string) =>
     participants.find((row) => row._id === key && options.preserveParticipantAssociationIds?.includes(row._id));
   const previousRows = [...slots, ...untimed];
-  return { db, event, options, now, slots, untimed, participants, previousParticipant, previousRows };
+  const keys = lineupKeys(slots, untimed, normalized, options.acceptPublicKeys);
+  return { db, event, options, now, slots, untimed, participants, previousParticipant, previousRows, ...keys };
 }
 type Snapshot = Awaited<ReturnType<typeof lineupSnapshot>>;
 type History = {
@@ -68,10 +95,10 @@ function checkSchedule(event: Doc<"events">, entry: Entry) {
   }
 }
 
-function entryHistory({ slots, untimed, options }: Snapshot, entry: Entry) {
+function entryHistory({ keyedSlots, untimed, options }: Snapshot, entry: Entry) {
   // Editor projections omit private profiles. Only preserve a current event
   // association that was included in the editor's authorized readback.
-  const previousSlot = slots.find((row) => (row.clientKey ?? row._id) === entry.clientKey);
+  const previousSlot = keyedSlots.get(entry.clientKey);
   const previousUntimed = untimed.find((row) => row.clientKey === entry.clientKey);
   const previousRow = previousSlot ?? previousUntimed;
   if (!options.sharedLineup && previousRow?.performers !== undefined && entry.performers === undefined) {
@@ -296,7 +323,7 @@ type Resolved = {
 };
 
 function confirmations(
-  { slots, untimed, participants, previousParticipant, previousRows, options, now }: Snapshot,
+  { keyedSlots, untimed, participants, previousParticipant, previousRows, options, now }: Snapshot,
   resolved: Resolved[],
 ) {
   // A new explicit match confirms that person even if another unchanged row for
@@ -304,7 +331,7 @@ function confirmations(
   const authoredMatches = new Set<Id<"profiles">>();
   for (const { entry, explicitIds } of resolved) {
     const previous =
-      slots.find((row) => (row.clientKey ?? row._id) === entry.clientKey) ??
+      keyedSlots.get(entry.clientKey) ??
       untimed.find((row) => row.clientKey === entry.clientKey) ??
       previousParticipant(entry.clientKey);
     for (const id of explicitIds) if (!eventLineupPersonIds(previous).includes(id)) authoredMatches.add(id);
@@ -362,18 +389,24 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
 }
 type Retained = ReturnType<typeof retainedRows>;
 
-function existingSlot({ slots }: Snapshot, { entry, personProfileId }: Resolved, keptSlots: Retained["keptSlots"]) {
-  const existing = slots.find(
-    (slot) =>
-      !keptSlots.has(slot._id) &&
-      ((slot.clientKey ?? slot._id) === entry.clientKey ||
-        (slot.clientKey === undefined &&
-          slot.startAt === entry.startAt &&
-          slot.personProfileId === personProfileId &&
-          (personProfileId !== undefined || slot.displayLabel === entry.performerLabel))),
+function existingSlot(
+  { slots, keyedSlots, requestedKeys }: Snapshot,
+  { entry, personProfileId }: Resolved,
+  keptSlots: Retained["keptSlots"],
+) {
+  // An earlier new booking must not take a recording from a later, explicitly keyed set.
+  const existing = keyedSlots.get(entry.clientKey) ?? slots.find((slot) =>
+    slot.clientKey === undefined &&
+    !requestedKeys.has(slot._id) &&
+    !keptSlots.has(slot._id) &&
+    slot.startAt === entry.startAt &&
+    slot.personProfileId === personProfileId &&
+    (personProfileId !== undefined || slot.displayLabel === entry.performerLabel)
   );
+  if (existing && keptSlots.has(existing._id)) throw new Error("Lineup keys must be unique.");
   return existing;
 }
+
 function streamForSlot({ entry, profile, personProfileId }: Resolved, existing: Slot | undefined) {
   const selectedStreamId =
     entry.selectedStreamId === undefined
@@ -473,17 +506,18 @@ async function writeTimedSlot(
   if (existing !== undefined) {
     keptSlots.add(existing._id);
     await preserveAssignment(snapshot, existing, fields);
+    await dropReplacedRecordings(db, existing, fields);
     await db.patch(existing._id, fields);
   } else await db.insert("eventSlots", { ...fields, createdAt: now });
 }
 
 async function writeUntimedEntry(
-  { db, event, slots, untimed, previousParticipant, now }: Snapshot,
+  { db, event, keyedSlots, untimed, previousParticipant, now }: Snapshot,
   { entry, personProfileId, profile, performers }: Resolved,
 ) {
   const source =
     untimed.find((row) => row.clientKey === entry.clientKey) ??
-    slots.find((row) => (row.clientKey ?? row._id) === entry.clientKey) ??
+    keyedSlots.get(entry.clientKey) ??
     previousParticipant(entry.clientKey);
   const broadcastInput = authoredBroadcastInput({
     value: entry.broadcastInput,
@@ -554,8 +588,8 @@ export async function replaceEventLineup(
   options: LineupOptions = {},
 ): Promise<void> {
   const normalized = sanitizeEventLineupInput(entries);
-  const snapshot = await lineupSnapshot(db, event, options, now);
-  const { previousRows, slots, participants, untimed } = snapshot;
+  const snapshot = await lineupSnapshot(db, event, options, now, normalized);
+  const { previousRows } = snapshot;
   if (
     !options.sharedLineup &&
     previousRows.some(
@@ -568,19 +602,25 @@ export async function replaceEventLineup(
   }
   const resolved = await Promise.all(normalized.map((entry) => resolveEntry(snapshot, entry)));
   const kept = retainedRows(snapshot, resolved);
-  const { keptSlots, keptParticipants } = kept;
+  const { keptSlots } = kept;
   const matchedPeople = new Set<Id<"profiles">>();
   for (const row of resolved) {
     if (row.entry.startAt !== undefined) await writeTimedSlot(snapshot, row, keptSlots, row.entry.startAt);
     else await writeUntimedEntry(snapshot, row);
     await writeCredits(snapshot, row, kept, matchedPeople);
   }
-  for (const row of [
-    ...slots.filter((slot) => !keptSlots.has(slot._id)),
-    ...untimed,
-    ...participants.filter((row) => !keptParticipants.has(row._id)),
-  ])
+  await removeReplacedRows(snapshot, kept);
+}
+
+async function removeReplacedRows(
+  { db, slots, untimed, participants }: Snapshot, { keptSlots, keptParticipants }: Retained,
+) {
+  for (const slot of slots) {
+    if (!keptSlots.has(slot._id)) await deleteEventSlot(db, slot);
+  }
+  for (const row of [...untimed, ...participants.filter((row) => !keptParticipants.has(row._id))]) {
     await db.delete(row._id);
+  }
 }
 
 export function authoredLineup(db: DatabaseReader, eventId: Id<"events">, slots?: Slot[]) {

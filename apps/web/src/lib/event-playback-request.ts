@@ -4,7 +4,7 @@ import type { PlaybackRequest } from "./event-playback-owner";
 import { parseVrcdnStreamLinks } from "../../../../convex/_vrcdnLinks";
 import { publicEventPath } from "./event-path";
 import { joinSlot, type PlaybackSlot } from "./event-playback";
-import { isInScheduledWatchWindow } from "../../../../convex/_eventRuntime";
+import { isInScheduledWatchWindow, preferredWatchLink } from "../../../../convex/_eventRuntime";
 
 /** Ambiguity keeps manual selection reachable only when an active public source exists. */
 export function canStartLineupPlayback(slots: readonly PlaybackSlot[], now: number | null) {
@@ -31,13 +31,6 @@ function eventIdentity(event: PublicEvent, startAt: number) {
     doorsOpenAt: event.doorsOpenAt,
     endAt: event.endAt,
   };
-}
-
-function preferredStreamLink(event: PublicEvent) {
-  const rank = ["watch", "stream", "vrcdn"];
-  return event.mediaLinks
-    .filter((link) => rank.includes(link.type))
-    .sort((a, b) => rank.indexOf(a.type) - rank.indexOf(b.type))[0];
 }
 
 function hasAutomaticLineup(event: PublicEvent) {
@@ -158,7 +151,7 @@ export function eventPlaybackRequest(
       },
     };
   if (!event.watchSurfaceEnabled) return null;
-  const link = preferredStreamLink(event);
+  const link = preferredWatchLink(event.mediaLinks);
   if (!link) return null;
   const stream = parseVrcdnStreamLinks(link.url);
   if (stream)

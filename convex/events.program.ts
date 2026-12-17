@@ -201,3 +201,27 @@ export async function recordEventMediaAuditEvent(
     createdAt: input.createdAt,
   });
 }
+
+function unusedDraft(program: Doc<"eventMediaPrograms">, event: Doc<"events">) {
+  return program.communityProfileId === event.communityProfileId &&
+    program.state === "draft" && !program.activeSessionId && !program.currentOutputId &&
+    !program.currentSourceId && !program.currentSceneId && !program.publicLinks.length && !program.directFallbackLinks.length;
+}
+
+// Displays find live programs by club. Never carry a club's setup or history across a move.
+export async function moveUnusedDraftProgram(
+  db: DatabaseWriter, event: Doc<"events">, communityProfileId: Id<"profiles">, now: number,
+) {
+  const [program, another] = await db.query("eventMediaPrograms")
+    .withIndex("by_eventId", (q) => q.eq("eventId", event._id)).take(2);
+  if (!program || another || !unusedDraft(program, event)) return;
+
+  const attached = await Promise.all([
+    db.query("eventMediaOutputs").withIndex("by_programId_key", (q) => q.eq("programId", program._id)).first(),
+    db.query("eventMediaSources").withIndex("by_programId_key", (q) => q.eq("programId", program._id)).first(),
+    db.query("eventMediaScenes").withIndex("by_programId_key", (q) => q.eq("programId", program._id)).first(),
+    db.query("eventMediaSessions").withIndex("by_programId_status", (q) => q.eq("programId", program._id)).first(),
+    db.query("eventBroadcastConnectionGrants").withIndex("by_event_request", (q) => q.eq("eventId", event._id)).first(),
+  ]);
+  if (!attached.some(Boolean)) await db.patch(program._id, { communityProfileId, updatedAt: now });
+}

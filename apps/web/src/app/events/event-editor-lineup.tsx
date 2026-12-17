@@ -1,4 +1,5 @@
 import type { EventEditorState } from "./use-event-editor-state";
+import { CopyLineup } from "./copy-lineup";
 import { SlotBroadcastInputSelect } from "./slot-broadcast-input-select";
 import type { BroadcastInputRef, BroadcastInputChoice } from "../../../../../convex/_eventBroadcastSources";
 import { formatLineupTimeRange } from "@/lib/calendar/event-lineup-display";
@@ -36,6 +37,9 @@ import { lineupPerformerLabel } from "@/lib/calendar/lineup-billing";
 import { EventPerformerField, LineupPerformerFields, type LineupPerformer } from "./event-performer-field";
 import { eventTargetValue, storedTimeOccurrence } from "./event-editor-model";
 import { type EditorSectionProps } from "./event-editor-schedule";
+
+// Keep native selects within a narrow column even when their options have long labels in WebKit.
+const lineupCardClassName = "grid min-w-0 scroll-mt-20 grid-cols-1 gap-3 px-[min(1rem,16px)] [overflow-wrap:anywhere] [&_select]:truncate [&_select]:pl-[min(0.875rem,14px)] [&_select]:pr-[min(2.5rem,40px)]";
 
 function sharedFeedChange(personSlug: string) {
   return {
@@ -395,7 +399,7 @@ function SlotCard({ editor, display, slot, index }: EditorSectionProps & { slot:
     <>
       <EventSlotGap startAt={timing.startAt} previousEnd={timings[index - 1]?.endAt} />
 
-      <Card data-lineup-row={slot.id} className="grid gap-3" padding="sm" surface="dashed">
+      <Card data-lineup-row={slot.id} tabIndex={-1} className={lineupCardClassName} padding="sm" surface="dashed">
         <div
           className={
             fractionalDuration ? "grid gap-3" : "grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem] sm:items-end"
@@ -447,7 +451,8 @@ function UntimedSlot({ editor, display, row }: EditorSectionProps & { row: Untim
     <Card
       data-lineup-row={row.clientKey}
       key={row.clientKey}
-      className="grid gap-3"
+      tabIndex={-1}
+      className={lineupCardClassName}
       padding="sm"
       surface="dashed"
     >
@@ -606,6 +611,35 @@ export function EditorConflict({ editor, display }: EditorSectionProps) {
   return conflictNotice;
 }
 
+function LineupCopyAction({ editor, display }: EditorSectionProps) {
+  const { communitySlug, demoMode, event } = editor.inputs;
+  const { isSubmitting, currentSlug, associationSnapshot } = editor.persistence;
+  if (
+    demoMode || isSubmitting || event?.lineup?.length || event?.slots.length ||
+    associationSnapshot.preservedSlotAssociationIds.length ||
+    associationSnapshot.preservedParticipantAssociationIds.length
+  ) return null;
+
+  const { formRef } = editor.navigation;
+  const { timeTba, editingTimezone, setScheduleChanged } = editor.schedule;
+  const { updateSlotRows, updateUntimedRows } = editor.lineup;
+  return (
+    <CopyLineup
+      communitySlug={communitySlug}
+      currentSlug={currentSlug}
+      startAt={display.clock.previewStart}
+      dateOnly={timeTba}
+      timezone={editingTimezone}
+      onAccept={({ slots, untimed }) => {
+        updateSlotRows(() => slots);
+        updateUntimedRows(() => untimed);
+        setScheduleChanged(true);
+        requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[data-lineup-row]')?.focus());
+      }}
+    />
+  );
+}
+
 export function EditorLineup({ editor, display }: EditorSectionProps) {
   const { activeStep, formRef } = editor.navigation;
   const { timeTba, setTimeTba } = editor.schedule;
@@ -631,7 +665,7 @@ export function EditorLineup({ editor, display }: EditorSectionProps) {
   return (
     <div hidden={activeStep !== "Lineup"} data-editor-step="Lineup">
       <EditorSection title="Lineup">
-        {slotRows.length + untimedRows.length === 0 ? (
+        {displayRows.length === 0 ? (
           <EventLineupSetup
             onAddPerformer={() => addUntimed()}
             onGenerate={(count, durationMinutes) => {
@@ -645,7 +679,9 @@ export function EditorLineup({ editor, display }: EditorSectionProps) {
                 }),
               );
             }}
-          />
+          >
+            <LineupCopyAction editor={editor} display={display} />
+          </EventLineupSetup>
         ) : null}
         <div className="grid gap-3">
           {slotRows.length + untimedRows.length > 0 ? insertion(0) : null}

@@ -1,11 +1,12 @@
 import type { RefObject } from "react";
 
-import { eventEditorHistoryPosition } from "@/lib/event-editor-history";
+import { eventEditorHistoryPosition, historyTraversalHref } from "@/lib/event-editor-history";
 import { clickedLocalLink } from "./navigation-links";
 
 const profileSections = {
   worlds: { headingId: "profile-worlds", linkSelector: "a[data-profile-world]" },
   events: { headingId: "profile-events", linkSelector: "a[data-profile-event]" },
+  recent: { headingId: "recent-club-events", linkSelector: "a[data-recent-event]" },
 };
 export type ProfileReturnSection = keyof typeof profileSections;
 
@@ -16,6 +17,9 @@ const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home"
 type SectionVisit = {
   profile: string;
   destination: string;
+  section: ProfileReturnSection;
+  credit?: string;
+  setLink: boolean;
   top: number;
   width: number;
   keyboard: boolean;
@@ -31,13 +35,33 @@ function focusSection(
 ) {
   const { headingId } = profileSections[section];
   const focused = document.activeElement;
-  const needsFocus = focused === document.body || focused?.id === "main-content" || focused?.id === headingId;
-  if (section === "events") {
-    if (needsFocus) focusEvent(main, headingId, visit, link);
+  const needsFocus = focused === document.body || focused?.id === "main-content";
+  if (visit.setLink) {
+    focusSet(link, visit, needsFocus);
+    return;
+  }
+  const sectionFocused = needsFocus || focused?.id === headingId;
+  if (section === "recent") {
+    if (sectionFocused) link.focus({ preventScroll: true });
+  } else if (section === "events") {
+    if (sectionFocused) focusEvent(main, headingId, visit, link);
   } else {
-    if (visit.keyboard && needsFocus) link.focus({ preventScroll: true });
+    if (visit.keyboard && sectionFocused) link.focus({ preventScroll: true });
     visit.keyboard = false;
   }
+}
+
+function focusSet(link: HTMLAnchorElement, visit: SectionVisit, needsFocus: boolean) {
+  if (visit.keyboard && (needsFocus || document.activeElement?.id === "profile-events")) {
+    link.focus({ preventScroll: true });
+  }
+}
+
+function findReturnLink(main: HTMLElement, visit: SectionVisit) {
+  const selector = visit.setLink ? "a[data-profile-set]" : profileSections[visit.section].linkSelector;
+  return Array.from(main.querySelectorAll<HTMLAnchorElement>(selector)).find(
+    (candidate) => candidate.href === visit.destination && candidate.dataset.recentEvent === visit.credit,
+  );
 }
 
 function focusEvent(main: HTMLElement, headingId: string, visit: SectionVisit, link: HTMLAnchorElement) {
@@ -56,7 +80,7 @@ export function createProfileReturnHistory() {
   const visits = new Map<number, SectionVisit>();
   let leavingSection: SectionVisit | undefined;
   let pending: PendingVisit | undefined;
-  let applyOnProfile: (() => void) | undefined;
+  const applyOnProfile = new Map<ProfileReturnSection, () => void>();
 
   function onTraversal(event: PopStateEvent) {
     pending?.input.abort();
@@ -67,9 +91,10 @@ export function createProfileReturnHistory() {
     if (position === undefined) return;
 
     // An actual Forward to the destination can be followed by another Back to the same list.
+    const destination = historyTraversalHref(event);
     const forward = visits.get(position - 1);
-    if (forward?.destination === location.href) leavingSection = forward;
-    if (!departed || visits.get(position) !== departed || departed.profile !== location.href) return;
+    if (forward?.destination === destination) leavingSection = forward;
+    if (!departed || visits.get(position) !== departed || departed.profile !== destination) return;
 
     const input = new AbortController();
     const cancel = (interaction: Event) => {
@@ -82,7 +107,7 @@ export function createProfileReturnHistory() {
     }
     pending = { visit: departed, position, input };
     // On a cached return the profile can commit before this popstate listener runs.
-    applyOnProfile?.();
+    applyOnProfile.get(departed.section)?.();
   }
 
   function matchesProfileEntry({ visit, position }: PendingVisit) {
@@ -114,10 +139,8 @@ export function createProfileReturnHistory() {
     }
 
     // The cached transition can run before the previous navigation has been replaced.
-    if (waitForNavigation && !nav.current?.isConnected) return;
-    const link = Array.from(
-      main.querySelectorAll<HTMLAnchorElement>(profileSections[section].linkSelector),
-    ).find((candidate) => candidate.href === visit.destination);
+    if (waitForNavigation && (!nav.current?.isConnected || !main.isConnected)) return;
+    const link = findReturnLink(main, visit);
     if (!link) return;
     if (waitForNavigation) consume();
     const shift = link.getBoundingClientRect().top - visit.top;
@@ -140,11 +163,19 @@ export function createProfileReturnHistory() {
       if (nav.current?.contains(link) && link.hash === hash && location.hash !== hash) {
         visits.delete((position ?? 0) + 1);
       }
-      if (position === undefined || location.hash !== hash || !link.matches(linkSelector)) return;
+      if (position === undefined) return;
+      // Person profiles use the same navigation for world and set links.
+      const setLink = waitForNavigation && link.hasAttribute("data-profile-set");
+      if (!setLink && (!link.matches(linkSelector) ||
+        (section === "recent" ? !nav.current?.contains(link) : location.hash !== hash))) return;
 
       const visit = {
         profile: location.href,
         destination: link.href,
+        section,
+        // The same performer can appear in several events or twice on one bill.
+        credit: link.dataset.recentEvent,
+        setLink,
         top: link.getBoundingClientRect().top,
         width: innerWidth,
         keyboard: event.detail === 0,
@@ -156,7 +187,7 @@ export function createProfileReturnHistory() {
 
     const restore = () => {
       const returned = pending;
-      if (!returned || returned.visit.profile !== location.href) return;
+      if (!returned || returned.visit.section !== section || returned.visit.profile !== location.href) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -171,12 +202,12 @@ export function createProfileReturnHistory() {
       if (position !== undefined && visits.get(position)?.profile === location.href) visits.delete(position);
     };
 
-    applyOnProfile = restore;
+    applyOnProfile.set(section, restore);
     restore();
     document.addEventListener("click", remember, true);
     for (const type of scrollEvents) window.addEventListener(type, forgetAfterScroll, { passive: true });
     return () => {
-      if (applyOnProfile === restore) applyOnProfile = undefined;
+      if (applyOnProfile.get(section) === restore) applyOnProfile.delete(section);
       cancelAnimationFrame(frame);
       document.removeEventListener("click", remember, true);
       for (const type of scrollEvents) window.removeEventListener(type, forgetAfterScroll);

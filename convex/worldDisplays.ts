@@ -3,7 +3,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import { queuePagesRefresh } from "./worldDisplayPages";
 import { manager, reservationWindow, selectedPoster } from "./worldDisplayPosters";
-import { getDisplayLineup, getPublishedCommunity } from "./_eventPublic";
+import { getDisplayLineup, getPublishedCommunity, getPublicSetRows } from "./_eventPublic";
+import { observedPublicSet } from "./_eventSets";
+import { isInScheduledWatchWindow } from "./_eventRuntime";
 import { dateOnlyEventsEnabled, eventSortEndAt } from "./_eventSchedule";
 import { artworkGrant, print, printCount, slotCount } from "./_worldDisplayModel";
 
@@ -390,3 +392,41 @@ export const publicChannel = query({
     };
   },
 });
+
+// One fixed address per enrolled channel. Never load the club's full calendar,
+// poster grants or recordings on an observation read.
+export const publicObservation = query({
+  args: { display: v.string(), slot: v.number() },
+  handler: async ({ db }, { display, slot }) => {
+    if (!Number.isInteger(slot) || slot < 1 || slot > slotCount) return null;
+    const row = await db.query("worldDisplayConnections")
+      .withIndex("by_display_slot", q => q.eq("display", display).eq("slot", slot)).unique();
+    if (!row?.enabled || !row.lineups) return null;
+    const club = await getPublishedCommunity(db, row);
+    if (!club) return null;
+    const channel = { version: 1 as const, display, slot, code: row.code, communitySlug: club.slug };
+    const current = await observedClubSet(db, club._id);
+    return { ...channel, current };
+  },
+});
+
+async function observedClubSet(db: DatabaseReader, communityProfileId: Id<"profiles">) {
+  const programs = await db.query("eventMediaPrograms")
+    .withIndex("by_communityProfileId_state", q => q.eq("communityProfileId", communityProfileId).eq("state", "live"))
+    .take(2);
+  // There is no authoritative choice between two independent club outputs.
+  if (programs.length !== 1 || !programs[0].activeSessionId) return null;
+  const event = await db.get(programs[0].eventId);
+  const now = Date.now();
+  if (!event?.watchSurfaceEnabled || event.communityProfileId !== communityProfileId || event.startAt === undefined ||
+      !isInScheduledWatchWindow({ ...event, startAt: event.startAt, now })) return null;
+  const rows = await getPublicSetRows(db, event);
+  if (!rows?.length || rows.length > 64) return null;
+  const observed = await observedPublicSet(db, event, rows, now);
+  if (!observed) return null;
+  const set = rows.find(candidate => candidate.slot._id === observed.setId);
+  if (!set) return null;
+  const { setId, observedAt, expiresAt } = observed;
+  const labels = set.summary.artists.map(artist => artist.label);
+  return { eventId: event._id, setId, labels, observedAt, expiresAt };
+}

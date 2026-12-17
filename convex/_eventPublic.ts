@@ -10,6 +10,7 @@ import {
   type PublicEventLineupEntry,
   type PublicEventPreview,
   type PublicEventRecord,
+  type PublicEventSlotRecord,
 } from "./_eventPublic.model";
 import {
   publicLineup,
@@ -34,9 +35,50 @@ export {
   toPublicEventPreviewFromRecord,
   toPublicEvent,
   isPublicEventPerformer,
+  createOutputEventMediaLinks,
+  createPublicEventMediaLinks,
+  safePublicEventMediaLink,
   getPublicEventCommunityImage,
 } from "./_eventPublic.projection";
-export { getPublishedCommunity } from "./_eventPublic.roster";
+export { getPublishedCommunity, getPublicEventMediaRecord } from "./_eventPublic.roster";
+
+/** Only timed, confirmed slots are sets. Keep participant fallbacks and untimed
+ * entries in the event lineup, including their effect on inferred end times. */
+export async function getPublicSetRows(db: DatabaseReader, event: Doc<"events">) {
+  return (await getPublicSetContext(db, event))?.rows ?? null;
+}
+
+export async function getPublicSetContext(db: DatabaseReader, event: Doc<"events">, onlyArtistId?: Id<"profiles">) {
+  if (!event.slug || event.draftDiscardedAt !== undefined || event.moderationRemovedAt !== undefined ||
+      event.eventStatus !== "scheduled") return null;
+  const record = await getPublicEventRecord(db, event, {
+    // History needs every timing barrier, but only profiles that supply the requested credit or label.
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true, onlyArtistId,
+  });
+  if (!record) return null;
+  const community = record.community && { slug: record.community.slug, name: record.community.displayName };
+  return { community, rows: publicSetRows(record) };
+}
+
+function publicSetRows(record: PublicEventRecord) {
+  if (record.event.scheduleKind === "date_only") return [];
+  const byId = new Map<string, PublicEventSlotRecord>(record.slots.map(row => [row.slot._id, row]));
+  return publicLineup(record).flatMap(row => {
+    const original = byId.get(row.key);
+    if (!original || row.startAt === undefined) return [];
+    const { slot, profile } = original;
+    const credit = (label: string, person?: Doc<"profiles">) => person
+      ? { label, profile: { id: person._id, slug: person.slug } } : { label };
+    const artists = slot.performers?.map(person => credit(person.label,
+      person.personProfileId ? record.visibleLineupPeople?.get(person.personProfileId) : undefined))
+      ?? [credit(row.displayLabel, profile)];
+    return [{ slot, summary: {
+      id: slot._id, position: row.position, displayLabel: row.displayLabel,
+      ...optionalField("roleLabel", row.roleLabel), startAt: row.startAt,
+      ...(row.endAt !== undefined ? { endAt: row.endAt } : {}), artists,
+    } }];
+  });
+}
 
 // Use the same confirmed slots, shared billing and participant fallbacks as the
 // public event page. No playback, media kit, world or outbound link is exported.
@@ -70,6 +112,35 @@ export async function getDisplayLineup(db: DatabaseReader, event: Doc<"events">)
         }),
     lineup,
   };
+}
+
+export type ReusableLineupRow = Pick<PublicEventLineupEntry, "displayLabel" | "roleLabel" | "performers"> & {
+  personSlug?: string;
+  offsetMs?: number;
+  durationMs?: number;
+};
+
+/** Reuse only public billing and authored timings. Inferred ends belong to the old event. */
+export async function getReusableLineup(db: DatabaseReader, event: Doc<"events">): Promise<ReusableLineupRow[] | null> {
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false, lineupOnly: true, includeLineupPeople: true,
+  });
+  if (!record?.community) return null;
+
+  // Public billing may mention a contributed match that staff have never confirmed.
+  const confirmed = new Set(record.participants.map(({ profile }) => profile.slug));
+  const credit = (slug?: string) => slug && confirmed.has(slug) ? { personSlug: slug } : {};
+  return publicLineup(record, false).map(row => ({
+    displayLabel: row.displayLabel,
+    ...optionalField("roleLabel", row.roleLabel),
+    ...(row.performers === undefined
+      ? credit(row.performer?.slug)
+      : { performers: row.performers.map(({ label, personSlug }) => ({ label, ...credit(personSlug) })) }),
+    ...(row.startAt === undefined || event.startAt === undefined ? {} : {
+      offsetMs: row.startAt - event.startAt,
+      ...(row.endAt === undefined ? {} : { durationMs: row.endAt - row.startAt }),
+    }),
+  }));
 }
 
 export async function getPublicEventBySlug(
@@ -246,11 +317,33 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
       };
 }
 
+/** Match the full public lineup, including shared billing outside the three preview slots. */
+function discoveryProfileIds(record: PublicEventRecord): string[] {
+  const ids = new Set(record.participants.map(({ profile }) => profile._id));
+  if (record.community) ids.add(record.community._id);
+  const rows = [
+    ...(record.event.scheduleKind === "date_only" ? [] : record.slots.map(({ slot, profile }) => ({ entry: slot, profile }))),
+    ...(record.lineupEntries ?? []),
+  ];
+  for (const { entry, profile } of rows) {
+    for (const id of eventLineupPersonIds(entry)) {
+      if (profile?._id === id || record.visibleLineupPeople?.has(id)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
-  options: { now?: number; limit?: number; order?: "start" | "input" } = {},
-): Promise<PublicEventPreview[]> {
+  options: {
+    now?: number;
+    limit?: number;
+    order?: "start" | "input";
+    includeDiscoveryCredits?: boolean;
+    includeClubCredits?: boolean;
+  } = {},
+): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
   const now = options.now;
   const limit = Math.max(1, Math.min(options.limit ?? EVENT_PREVIEW_DEFAULT_LIMIT, EVENT_PREVIEW_MAX_LIMIT));
   const eligibleEvents = events.filter(
@@ -277,11 +370,19 @@ export async function getPublicEventPreviews(
   const selectedEvents = readableEvents.slice(0, limit);
   const records = (
     await Promise.all(
-      selectedEvents.map((event) => getPublicEventRecord(db, event, { includeAssociationMediaKits: false })),
+      selectedEvents.map((event) =>
+        getPublicEventRecord(db, event, {
+          includeAssociationMediaKits: false,
+          includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits,
+        }),
+      ),
     )
   ).filter((record): record is PublicEventRecord => record !== null);
 
-  return records.map((record) => toPublicEventPreviewFromRecord(record, { now }));
+  return records.map((record) => ({
+    ...toPublicEventPreviewFromRecord(record, { now, includeClubCredits: options.includeClubCredits }),
+    ...(options.includeDiscoveryCredits ? { discoveryProfileIds: discoveryProfileIds(record) } : {}),
+  }));
 }
 
 export async function getPublicCommunityHostedEvents(
@@ -290,6 +391,21 @@ export async function getPublicCommunityHostedEvents(
   now: number,
   limit = EVENT_PREVIEW_DEFAULT_LIMIT,
 ): Promise<PublicEventPreview[]> {
+  return (await getPublicCommunityEventContext(db, communityProfileId, now, false, limit)).hostedEvents;
+}
+
+export type RecentClubSlot = PublicEventPreview["nextSlots"][number] & Pick<PublicEventLineupEntry, "performers">;
+
+export async function getPublicCommunityEventContext(
+  db: DatabaseReader,
+  communityProfileId: Id<"profiles">,
+  now: number,
+  includeRecent: boolean,
+  limit = EVENT_PREVIEW_DEFAULT_LIMIT,
+): Promise<{
+  hostedEvents: PublicEventPreview[];
+  recentEvents?: Array<Omit<PublicEventPreview, "nextSlots"> & { nextSlots: RecentClubSlot[] }>;
+}> {
   const [startedCandidates, upcoming] = await Promise.all([
     db
       .query("events")
@@ -324,9 +440,18 @@ export async function getPublicCommunityHostedEvents(
   const started = startedCandidates
     .filter((event) => eventEndsAt(event) >= now)
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
-  const events = [...started, ...upcoming];
-
-  return getPublicEventPreviews(db, events, { now, limit, order: "input" });
+  // The index scopes every candidate to this one club. Use the same past
+  // scan for current and recent events, and expand only the visible rows.
+  const count = Math.max(1, Math.min(limit, EVENT_PREVIEW_MAX_LIMIT));
+  const [hostedEvents, recentEvents] = await Promise.all([
+    getPublicEventPreviews(db, [...started, ...upcoming].slice(0, count), { now, limit, order: "input" }),
+    includeRecent
+      ? getPublicEventPreviews(db, startedCandidates.filter(event => eventEndsAt(event) < now).slice(0, 6), {
+          limit: 6, order: "input", includeClubCredits: true,
+        })
+      : undefined,
+  ]);
+  return { hostedEvents, ...(recentEvents ? { recentEvents } : {}) };
 }
 
 export async function getPublicPersonUpcomingEvents(
@@ -335,6 +460,15 @@ export async function getPublicPersonUpcomingEvents(
   now: number,
   limit = EVENT_PREVIEW_DEFAULT_LIMIT,
 ): Promise<PublicEventPreview[]> {
+  return (await getPublicPersonEventContext(db, personProfileId, now, limit)).upcomingEvents;
+}
+
+export async function getPublicPersonEventContext(
+  db: DatabaseReader,
+  personProfileId: Id<"profiles">,
+  now: number,
+  limit = EVENT_PREVIEW_DEFAULT_LIMIT,
+) {
   // ponytail: Current events use a bounded started-candidate scan. If real volume
   // can hide a valid multi-day event, replace this with indexed active state.
   function confirmedParticipants(started: boolean) {
@@ -375,7 +509,8 @@ export async function getPublicPersonUpcomingEvents(
     .filter((event): event is Doc<"events"> => event !== null)
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
 
-  return getPublicEventPreviews(db, events, { now, limit, order: "input" });
+  const upcomingEvents = await getPublicEventPreviews(db, events, { now, limit, order: "input" });
+  return { upcomingEvents, startedCandidates };
 }
 
 function editableWorld(projected: PublicEvent | null, record: PublicEventRecord | null) {

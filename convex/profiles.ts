@@ -1,5 +1,5 @@
 import { PublicProfileReadInputSchema } from "../packages/api-contracts/src/schemas";
-import { profileAtRoute, communityStatistics, publicEvents, profilePageImages } from "./profiles.public";
+import { profileAtRoute, communityStatistics, publicEvents, publicPageImages } from "./profiles.public";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type MutationCtx } from "./_generated/server";
 import { getWorldBySlug as getGlobalWorldBySlug } from "./_globalSlugs";
@@ -51,6 +51,8 @@ export const getPublicBySlug = query({
     now: v.optional(v.number()),
     includeTelemetry: v.optional(v.boolean()),
     includeShareCard: v.optional(v.boolean()),
+    includeClubPage: v.optional(v.boolean()),
+    includeRecentSets: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const profile = await profileAtRoute(ctx.db, args);
@@ -67,7 +69,7 @@ export const getPublicBySlug = query({
         ? { startAt: args.statisticsStartAt, endAt: args.statisticsEndAt }
         : undefined;
     const now = args.now ?? Date.now();
-    const eventContext = await publicEvents(ctx.db, profile, now);
+    const eventContext = await publicEvents(ctx.db, profile, now, args);
 
     const baseProfile = toPublicProfile(profile);
     const publicProfile = {
@@ -89,6 +91,7 @@ export const getPublicBySlug = query({
       now,
       range,
       args.includeTelemetry,
+      args.includeClubPage,
     );
 
     return {
@@ -96,7 +99,7 @@ export const getPublicBySlug = query({
       verifiedConnections: await getPublicVerifiedConnections(ctx.db, profile, "profile_page"),
       appearance,
       mediaKit,
-      ...profilePageImages(profile, publicProfile, mediaKit),
+      ...(await publicPageImages(ctx.db, profile, publicProfile, mediaKit, args.includeClubPage)),
       ...(args.includeShareCard ? { shareCard: toPublicProfileShareCard(profile, shareCardMediaKit) } : {}),
       worldCredits: await getPublicProfileWorldCredits(ctx.db, {
         profileType: profile.profileType,

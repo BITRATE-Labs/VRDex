@@ -3,6 +3,7 @@ import { createDiscordTimestampSet } from "../../../../convex/_discordTimestamps
 import { playwrightGuestEventSlugs } from "./playwright-event-access";
 import {
   personSlug,
+  communitySlug,
   worldSlug,
   eventSlug,
   eventWatchSlug,
@@ -261,6 +262,50 @@ export const publicWatchEvent: PublicEvent = {
     },
   ],
 };
+
+const nightShift = { slug: "playwright-night-shift", title: "Night Shift", communitySlug, communityName: "Afterglow Social" };
+export const ellisSets = [
+  { ...nightShift, setId: "duo", displayLabel: "Noa b2b Ellis", startAt: eventStartAt,
+    recordingUrl: "https://soundcloud.com/ellis/night-shift" },
+  { ...nightShift, setId: "solo", displayLabel: "Ellis", startAt: secondSlotStartAt },
+];
+
+export function recentClubEventFixture(slug: string): PublicEvent | null {
+  if (slug === playwrightGuestEventSlugs.clubNight) {
+    const slots = ["Aurora on vinyl", "DJ Lumen", "Lyric", "Orbit"].map((displayLabel, position) => {
+      const startAt = watchEventStartAt + position * 45 * 60_000;
+      return {
+        ...publicWatchEvent.slots[position === 0 ? 0 : 1]!,
+        position,
+        displayLabel,
+        startAt,
+        endAt: startAt + 45 * 60_000,
+        discord: createDiscordTimestampSet(startAt),
+      };
+    });
+    return {
+      ...publicWatchEvent,
+      id: "event-" + slug,
+      title: "Night Shift",
+      slug,
+      slots,
+      nextSlots: slots.slice(0, 3),
+      slotCount: slots.length,
+    };
+  }
+
+  if (slug === nightShift.slug) {
+    return {
+      ...publicEvent, ...nightShift, id: "event-" + slug,
+      lineup: ellisSets.map(({ setId, displayLabel, startAt }, position) => ({
+        key: setId, position, displayLabel, startAt, endAt: position === 0 ? firstSlotEndAt : secondSlotEndAt,
+        performers: [...(position ? [] : [{ label: "Noa" }]), { label: "Ellis", personSlug: "playwright-ellis" }],
+      })),
+    };
+  }
+
+  return null;
+}
 
 export const seriesId = "playwright-afterglow-series";
 export const emptySeriesId = "playwright-afterglow-series-empty";

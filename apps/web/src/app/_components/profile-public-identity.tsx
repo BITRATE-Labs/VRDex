@@ -2,7 +2,9 @@ import Link from "next/link";
 import { ArrowDown, ChevronRight, ExternalLink } from "lucide-react";
 import { type ReactNode } from "react";
 import { EventScheduleNowLabel } from "./event-public-page";
-import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
+import { ViewerLocalEventDateTime, ViewerLocalEventTime } from "./viewer-local-event-times";
+import { CommunityProfileActions } from "./community-profile-actions";
+import { searchProfileNote } from "@/lib/public-search";
 import { ProfileAvatarImage } from "./profile-avatar-image";
 import streamStyles from "./profile-vrcdn-streams.module.css";
 import { ProfileSectionNavigation } from "./profile-section-navigation";
@@ -16,6 +18,23 @@ import { type ProfileView } from "./profile-public-view";
 
 export const quietContributionStyle =
   "!text-muted underline decoration-border-strong underline-offset-4 hover:decoration-current";
+
+function lineupPreview(featuredEvent: ProfileView["feature"]["featuredEvent"]) {
+  if (!featuredEvent?.nextSlots?.length || featuredEvent.scheduleKind === "date_only") return null;
+  return (
+    <details className="w-full max-w-lg px-3 text-sm text-white">
+      <summary className="w-fit cursor-pointer py-2 font-medium">Lineup preview</summary>
+      <ul className="grid gap-1 pb-2">
+        {featuredEvent.nextSlots.map((slot, index) => (
+          <li className="flex flex-wrap gap-x-2" key={index}>
+            <ViewerLocalEventTime timestamp={slot.startAt} />
+            <span>{slot.performer?.displayName ?? slot.displayLabel}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 function communityEvent(view: ProfileView) {
   const {
@@ -41,7 +60,7 @@ function communityEvent(view: ProfileView) {
         >
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 font-medium text-white/85">
-              <span>Hosted event</span>
+              <span>{eventSchedules.get(featuredEvent)?.started ? "Hosted event" : "Next event"}</span>
               {eventSchedules.get(featuredEvent)?.scheduledNow ? <EventScheduleNowLabel onArtwork /> : null}
             </span>
             <span className="block wrap-anywhere text-base leading-5 font-bold group-hover:underline">
@@ -58,6 +77,7 @@ function communityEvent(view: ProfileView) {
           <ChevronRight aria-hidden="true" className="size-4 text-white/90" />
         </Link>
       ) : null}
+      {lineupPreview(featuredEvent)}
       {featuredGroupLink ? (
         <a
           className={cn(
@@ -139,7 +159,7 @@ export function profileOwnershipPrompt(view: ProfileView) {
     identity: { canClaim },
     layout: { useCompactIdentity, useCompactCommunity, moveOwnershipBelowContent },
   } = view;
-  return canClaim ? (
+  return canClaim && !view.layout.showCommunityActions ? (
     <aside
       aria-label="Profile ownership"
       className={
@@ -164,8 +184,8 @@ export function profileOwnershipPrompt(view: ProfileView) {
 function profileAvatar(view: ProfileView) {
   const {
     profile,
-    media: { avatarImageUrl, avatarStyle },
-    layout: { useCompactCommunity, useCompactIdentity, useSideBySideMobileIdentity },
+    media: { avatarImageUrl, avatarStyle, showUnframedClubImage },
+    layout: { useCompactCommunity, useCompactIdentity, useSideBySideMobileIdentity, isRichPublicCommunity },
   } = view;
   return (
     <div
@@ -179,9 +199,11 @@ function profileAvatar(view: ProfileView) {
           "relative flex items-center justify-center overflow-hidden font-semibold",
           useCompactIdentity
             ? "size-14 rounded-control border border-border-strong bg-surface-elevated text-xl text-foreground sm:size-16"
-            : "size-24 bg-white/20 text-3xl shadow-panel",
+            : "size-24 text-3xl",
+          !useCompactIdentity && !showUnframedClubImage && "bg-white/20 shadow-panel",
           useCompactCommunity && "max-sm:size-[56px] max-sm:text-[min(1.25rem,24px)]",
           useSideBySideMobileIdentity && "max-sm:size-14 max-sm:text-xl",
+          isRichPublicCommunity && "@max-[14rem]/club-identity:size-[56px] @max-[14rem]/club-identity:text-[24px]",
         )}
         style={useCompactIdentity ? undefined : avatarStyle}
       >
@@ -204,6 +226,7 @@ function nameAndTrust(view: ProfileView) {
     identity: { canClaim },
     layout: { useCompactCommunity, useCompactIdentity, moveOwnershipBelowContent, useSideBySideMobileIdentity },
   } = view;
+  const clubSource = view.layout.showCommunityActions ? searchProfileNote(profile.trustLabel) : undefined;
   return (
     <div className="min-w-0">
       <h1
@@ -211,20 +234,17 @@ function nameAndTrust(view: ProfileView) {
           "break-words font-semibold",
           useCompactIdentity ? "text-3xl leading-tight sm:text-4xl" : "text-4xl leading-none sm:text-5xl",
           (useCompactCommunity || useSideBySideMobileIdentity) && "max-sm:text-2xl max-sm:leading-tight",
+          view.layout.isRichPublicCommunity && "@max-[14rem]/club-identity:text-xl",
         )}
         id={`profile-title-${profile.slug}`}
       >
         {profile.displayName}
       </h1>
-      {canClaim && moveOwnershipBelowContent ? (
-        <p
-          className={cn(
-            "mt-1 text-sm font-semibold",
-            useCompactCommunity ? "text-foreground" : "text-white/75",
-          )}
-        >
-          Unclaimed
-        </p>
+      {clubSource ? (
+        <p className={cn("mt-1 text-sm", useCompactCommunity ? "text-muted" : "text-white/75")}>{clubSource}</p>
+      ) : null}
+      {profile.profileType === "person" && canClaim && moveOwnershipBelowContent ? (
+        <p className="mt-1 text-sm font-semibold text-white/75">Unclaimed</p>
       ) : null}
     </div>
   );
@@ -244,6 +264,7 @@ function profileSummary(view: ProfileView) {
         useCompactCommunity && "max-sm:@container/compact-community max-sm:flex-wrap max-sm:gap-[12px]",
         useSideBySideMobileIdentity &&
           "max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-0",
+        view.layout.isRichPublicCommunity && "@max-[14rem]/club-identity:flex @max-[14rem]/club-identity:gap-[12px]",
       )}
     >
       {profileAvatar(view)}
@@ -320,24 +341,37 @@ function visitorNavigation(view: ProfileView) {
   ) : null;
 }
 
+function bannerClassName(view: ProfileView) {
+  const { bannerStyle } = view.media;
+  const { useCompactIdentity, useCompactCommunity, isRichPublicCommunity, showCommunityActions } = view.layout;
+  const { creatorLinks } = view.links;
+  return cn(
+    useCompactIdentity
+      ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
+      : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6",
+    isRichPublicCommunity && "max-sm:@container/club-identity max-sm:p-[16px]",
+    showCommunityActions && !bannerStyle && (useCompactCommunity && creatorLinks.length > 0
+      ? "max-lg:pe-16" : "pe-16"),
+    showCommunityActions && !useCompactIdentity && "rounded-b-[inherit]",
+    showCommunityActions && !useCompactIdentity && !bannerStyle && "rounded-t-[inherit]",
+  );
+}
+
 function profileBanner(view: ProfileView) {
   const {
     identity: { aboutCopy },
     media: { bannerStyle },
     navigation: { visitorLinks },
     feature: { hasCommunityEvents },
-    layout: { useCompactIdentity, useCompactCommunity, isRichPublicCommunity },
+    layout: { isRichPublicCommunity },
   } = view;
+  const isPerson = view.profile.profileType === "person";
   return (
     <div
-      className={
-        useCompactIdentity
-          ? cn("p-4 sm:p-6", useCompactCommunity && "max-sm:p-[16px]")
-          : "relative bg-media bg-cover bg-center p-5 text-white sm:p-6"
-      }
-      style={bannerStyle}
+      className={bannerClassName(view)}
+      style={isPerson ? bannerStyle : undefined}
     >
-      {bannerStyle ? <span aria-hidden="true" className="absolute inset-0 bg-black/60" /> : null}
+      {isPerson && bannerStyle ? <span aria-hidden="true" className="absolute inset-0 bg-black/60" /> : null}
       <div
         className={cn(
           "relative grid gap-7",
@@ -364,12 +398,31 @@ function profileBanner(view: ProfileView) {
   );
 }
 
+function heroClassName(view: ProfileView) {
+  const { useCompactIdentity, useCompactCommunity, isRichPublicPerson, showCommunityActions } = view.layout;
+  if (useCompactIdentity) {
+    return cn(
+      showCommunityActions && "relative",
+      useCompactCommunity && view.links.creatorLinks.length > 0 &&
+        "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center lg:pe-14",
+    );
+  }
+  return cn(
+    "rounded-card border border-border bg-media shadow-panel",
+    showCommunityActions ? "relative" : "overflow-hidden",
+    isRichPublicPerson && "max-sm:[html[data-theme=light]_&]:shadow-sm",
+  );
+}
+
 export function profileHero(view: ProfileView, profileLinks: ReactNode, profileOwnership: ReactNode) {
   const {
     profile,
     links: { creatorLinks },
-    layout: { useCompactCommunity, useCompactIdentity, isRichPublicPerson, moveOwnershipBelowContent },
+    layout: { useCompactCommunity, useCompactIdentity, moveOwnershipBelowContent, showCommunityActions },
+    identity: { canClaim },
+    media: { bannerStyle },
   } = view;
+  const isPerson = profile.profileType === "person";
   return (
     <div
       className={
@@ -383,19 +436,12 @@ export function profileHero(view: ProfileView, profileLinks: ReactNode, profileO
     >
       <section
         aria-labelledby={`profile-title-${profile.slug}`}
-        className={
-          useCompactIdentity
-            ? cn(
-                useCompactCommunity &&
-                  creatorLinks.length > 0 &&
-                  "lg:grid lg:grid-cols-[minmax(0,1fr)_13rem] lg:items-center",
-              )
-            : cn(
-                "overflow-hidden rounded-card border border-border bg-media shadow-panel",
-                isRichPublicPerson && "max-sm:[html[data-theme=light]_&]:shadow-sm",
-              )
-        }
+        className={heroClassName(view)}
       >
+        {!isPerson && bannerStyle ? (
+          <div aria-hidden="true" className={cn("aspect-[5.5] border-b border-border bg-cover bg-center", showCommunityActions && "rounded-t-[inherit]")} style={bannerStyle} />
+        ) : null}
+        {showCommunityActions ? <CommunityProfileActions slug={profile.slug} canClaim={canClaim} /> : null}
         {profileBanner(view)}
         {useCompactCommunity && creatorLinks.length > 0 ? profileLinks : null}
       </section>

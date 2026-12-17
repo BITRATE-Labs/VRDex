@@ -326,6 +326,7 @@ function linkGrid(
   const linkCards = links.map(describeLink);
   const linkCardClassName = cn(
     profileLinkCardClassName,
+    !compactLinks && styles.linkCard,
     "focus-visible:ring-accent-strong",
     linksHeadingId && "max-sm:min-h-[4.25rem] max-sm:py-2",
   );
@@ -542,7 +543,7 @@ export function ProfileVrcdnStreams({
         linksColumnContent && "lg:grid-rows-[min-content_1fr]",
       )}
     >
-      <div>
+      <div className="min-w-0">
         {hasLinks
           ? linkGrid(
               { links, discordHandles, compactLinks, compactMobileSpacing, linksHeadingId },

@@ -4,7 +4,7 @@ import { canReadProfile } from "./_profilePermissions";
 import { visibleProfileList } from "./_profileFieldVisibility";
 import { destinationGroupMetadataValidator, parseProfileLinkDestination } from "./_profileLinkDestination";
 import { v, type ObjectType } from "convex/values";
-import { automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
+import { automaticClubBannerSource, automaticProfileImage, hasDestinationArtwork } from "./_profileImageFallback";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -153,6 +153,7 @@ const resultArgs = {
     entityId: v.optional(v.string()),
     displayName: v.optional(v.string()),
     artworkSourceUrl: v.optional(v.string()),
+    bannerSourceUrl: v.optional(v.string()),
     artworkType: v.optional(
       v.union(v.literal("profile_picture"), v.literal("user_icon"), v.literal("group_icon"), v.literal("server_icon")),
     ),
@@ -209,6 +210,10 @@ function destinationBranding(row: Destination, result: Result, now: number) {
     entityId: resolved ? result.entityId : undefined,
     name: resolved ? result.displayName!.trim().slice(0, 120) : undefined,
     artworkSourceUrl: resolved ? allowedDestinationArtworkUrl(result.artworkSourceUrl, row.kind) : undefined,
+    bannerSourceUrl:
+      resolved && row.kind === "vrchat_group" && result.groupMetadata?.visibility === "public"
+        ? allowedDestinationArtworkUrl(result.bannerSourceUrl, row.kind)
+        : undefined,
     artworkType: resolved ? result.artworkType : undefined,
     groupMetadata: row.kind === "vrchat_group" ? result.groupMetadata : undefined,
     observedAt: now,
@@ -278,26 +283,35 @@ export const release = internalMutation({
   },
 });
 
+async function visibleArtworkProfile(
+  db: DatabaseReader, id: string, key: string, surface: "profile_page" | "discovery",
+) {
+  // Authorize against the exact rendering profile, so stale references on
+  // unrelated profiles cannot hide a valid destination or widen its access.
+  const profileId = db.normalizeId("profiles", id);
+  const profile = profileId ? await db.get(profileId) : null;
+  if (!profile || !canReadProfile("public", profile)) return null;
+  const links = visibleProfileList(profile, "outboundLinks", profile.outboundLinks ?? [], surface);
+  return links.some((link) => parseProfileLinkDestination(link)?.key === key) ? profile : null;
+}
+
 export const lookupArtworkSource = query({
   args: {
     key: v.string(),
     profileId: v.string(),
     surface: v.optional(v.union(v.literal("profile_page"), v.literal("discovery"))),
     profileImage: v.optional(v.boolean()),
+    banner: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    // Authorize against the exact rendering profile, so stale references on
-    // unrelated profiles cannot hide a valid destination or widen its access.
-    const profileId = ctx.db.normalizeId("profiles", args.profileId);
-    const profile = profileId ? await ctx.db.get(profileId) : null;
-    if (!profile || !canReadProfile("public", profile)) return null;
     const surface = args.surface ?? "profile_page";
-    if (
-      !visibleProfileList(profile, "outboundLinks", profile.outboundLinks ?? [], surface).some(
-        (link) => parseProfileLinkDestination(link)?.key === args.key,
-      )
-    )
-      return null;
+    const profile = await visibleArtworkProfile(ctx.db, args.profileId, args.key, surface);
+    if (!profile) return null;
+    if (args.banner) {
+      if (surface !== "profile_page" || args.profileImage) return null;
+      const selected = await automaticClubBannerSource(ctx.db, profile);
+      return selected?.key === args.key ? selected.source : null;
+    }
     if (args.profileImage) {
       const placements = await ctx.db
         .query("profileAssetPlacements")

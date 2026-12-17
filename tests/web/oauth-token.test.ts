@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import {
+  clientId,
+  tokenId,
+  refreshToken,
+  oauthRouteFixture,
+  unexpectedMutation,
+} from "./_oauthFixture";
 import { describe, it } from "node:test";
 
 import { createOAuthClientSecretValue } from "../../packages/api-contracts/src/oauth";
@@ -14,90 +20,72 @@ import {
 } from "../../apps/web/src/lib/server/oauth-token";
 
 const now = 1_800_000_000_000;
-const tokenId = "vrdx_at_0123456789abcdef0123456789abcdef";
-const refreshToken = "vrdx_rt_0123456789abcdef0123456789abcdef0123456789abcdef";
-const replacementRefreshToken = "vrdx_rt_fedcba9876543210fedcba9876543210fedcba9876543210";
-const clientId = "vrdx_app_0123456789abcdef01234567";
+const replacementRefreshToken =
+  "vrdx_rt_fedcba9876543210fedcba9876543210fedcba9876543210";
 const userId = "user_0123456789abcdef";
 
-function tokenRequest(params: Record<string, string>, headers: HeadersInit = {}) {
-  return new Request("https://app.example.test/oauth/token", {
-    body: new URLSearchParams(params),
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      ...headers,
-    },
-    method: "POST",
-  });
-}
-
-function unexpectedMutation(name: string) {
-  return async () => {
-    throw new Error(`Unexpected ${name} mutation.`);
-  };
-}
+const { request: tokenRequest, withOAuthEnv } = oauthRouteFixture("token");
 
 function defaultMutations(): OAuthTokenMutations {
   return {
     consumeAuthorizationCode: unexpectedMutation("consumeAuthorizationCode"),
-    issueClientCredentialsAccessToken: unexpectedMutation("issueClientCredentialsAccessToken"),
+    issueClientCredentialsAccessToken: unexpectedMutation(
+      "issueClientCredentialsAccessToken",
+    ),
     rotateRefreshToken: unexpectedMutation("rotateRefreshToken"),
   };
 }
 
-async function withOAuthEnv<T>(callback: () => Promise<T>) {
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const previousSigningKey = process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY;
-  const previousSigningKid = process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID;
-  const previousAdditionalJwks = process.env.VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS;
-  const previousClientSecretPepper = process.env.VRDEX_OAUTH_CLIENT_SECRET_PEPPER;
-  const previousRefreshTokenPepper = process.env.VRDEX_OAUTH_REFRESH_TOKEN_PEPPER;
-  const previousApiBaseUrl = process.env.VRDEX_PUBLIC_API_BASE_URL;
-  const previousMcpResource = process.env.VRDEX_MCP_RESOURCE_URI;
-  const previousIssuer = process.env.VRDEX_OAUTH_ISSUER_URL;
+async function jsonBody(response: Response) {
+  return (await response.json()) as Record<string, unknown>;
+}
 
-  process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY = privateKey
-    .export({ format: "pem", type: "pkcs8" })
-    .toString();
-  process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID = "token-route-test";
-  process.env.VRDEX_OAUTH_CLIENT_SECRET_PEPPER = "client-secret-pepper";
-  process.env.VRDEX_OAUTH_REFRESH_TOKEN_PEPPER = "refresh-token-pepper";
-  delete process.env.VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS;
-  delete process.env.VRDEX_PUBLIC_API_BASE_URL;
-  delete process.env.VRDEX_MCP_RESOURCE_URI;
-  delete process.env.VRDEX_OAUTH_ISSUER_URL;
+const code = "vrdx_code_0123456789abcdef0123456789abcdef";
+const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+function authorizationCodeRequest(overrides: Record<string, string> = {}) {
+  return tokenRequest({
+    client_id: clientId,
+    code,
+    code_verifier: codeVerifier,
+    grant_type: "authorization_code",
+    redirect_uri: "http://localhost:8765/callback",
+    ...overrides,
+  });
+}
+function authorizationCodeOptions(mutations: OAuthTokenMutations) {
+  return {
+    createAccessTokenId: () => tokenId,
+    createRefreshTokenValue: () => refreshToken,
+    mutations,
+    now: () => now,
+  };
+}
+
+async function captureWarnings(run: () => Promise<Response>) {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+
+  console.warn = (...values: unknown[]) => {
+    warnings.push(values.map(String).join(" "));
+  };
 
   try {
-    return await callback();
+    return { response: await run(), warnings };
   } finally {
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY", previousSigningKey);
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID", previousSigningKid);
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS", previousAdditionalJwks);
-    restoreEnv("VRDEX_OAUTH_CLIENT_SECRET_PEPPER", previousClientSecretPepper);
-    restoreEnv("VRDEX_OAUTH_REFRESH_TOKEN_PEPPER", previousRefreshTokenPepper);
-    restoreEnv("VRDEX_PUBLIC_API_BASE_URL", previousApiBaseUrl);
-    restoreEnv("VRDEX_MCP_RESOURCE_URI", previousMcpResource);
-    restoreEnv("VRDEX_OAUTH_ISSUER_URL", previousIssuer);
+    console.warn = originalWarn;
   }
-}
-
-function restoreEnv(name: string, value: string | undefined) {
-  if (value === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = value;
-  }
-}
-
-async function jsonBody(response: Response) {
-  return await response.json() as Record<string, unknown>;
 }
 
 describe("OAuth token route helper", () => {
   it("issues client credentials access tokens with resource-bound JWT claims", async () => {
     await withOAuthEnv(async () => {
       const secret = createOAuthClientSecretValue();
-      let mutationInput: Parameters<OAuthTokenMutations["issueClientCredentialsAccessToken"]>[0] | undefined;
+      let mutationInput:
+        | Parameters<
+            OAuthTokenMutations["issueClientCredentialsAccessToken"]
+          >[0]
+        | undefined;
       const mutations = defaultMutations();
 
       mutations.issueClientCredentialsAccessToken = async (input) => {
@@ -139,7 +127,10 @@ describe("OAuth token route helper", () => {
       assert.equal(mutationInput.secretPrefix, secret.secretPrefix);
       assert.match(mutationInput.verifierHash, /^[0-9a-f]{64}$/);
       assert.notEqual(mutationInput.verifierHash, secret.secretValue);
-      assert.deepEqual(mutationInput.requestedScopes, ["public:read", "mcp:read"]);
+      assert.deepEqual(mutationInput.requestedScopes, [
+        "public:read",
+        "mcp:read",
+      ]);
       assert.equal(mutationInput.resource, "https://app.example.test/mcp");
       assert.equal(mutationInput.tokenId, tokenId);
       assert.equal(mutationInput.expiresAt, oauthAccessTokenExpiresAt(now));
@@ -165,10 +156,10 @@ describe("OAuth token route helper", () => {
 
   it("uses an authorization code's bound resource when the token request omits resource", async () => {
     await withOAuthEnv(async () => {
-      const code = "vrdx_code_0123456789abcdef0123456789abcdef";
-      const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
       const expectedChallenge = await deriveS256CodeChallenge(codeVerifier);
-      let mutationInput: Parameters<OAuthTokenMutations["consumeAuthorizationCode"]>[0] | undefined;
+      let mutationInput:
+        | Parameters<OAuthTokenMutations["consumeAuthorizationCode"]>[0]
+        | undefined;
       const mutations = defaultMutations();
 
       mutations.consumeAuthorizationCode = async (input) => {
@@ -187,19 +178,8 @@ describe("OAuth token route helper", () => {
       };
 
       const response = await oauthTokenResponse(
-        tokenRequest({
-          client_id: clientId,
-          code,
-          code_verifier: codeVerifier,
-          grant_type: "authorization_code",
-          redirect_uri: "http://localhost:8765/callback",
-        }),
-        {
-          createAccessTokenId: () => tokenId,
-          createRefreshTokenValue: () => refreshToken,
-          mutations,
-          now: () => now,
-        },
+        authorizationCodeRequest(),
+        authorizationCodeOptions(mutations),
       );
 
       assert.equal(response.status, 200);
@@ -213,7 +193,10 @@ describe("OAuth token route helper", () => {
       assert.equal(mutationInput.tokenId, tokenId);
       assert.match(mutationInput.refreshTokenHash, /^[0-9a-f]{64}$/);
       assert.notEqual(mutationInput.refreshTokenHash, refreshToken);
-      assert.equal(mutationInput.refreshTokenExpiresAt, now + 30 * 24 * 60 * 60 * 1000);
+      assert.equal(
+        mutationInput.refreshTokenExpiresAt,
+        now + 30 * 24 * 60 * 60 * 1000,
+      );
 
       const body = await jsonBody(response);
       assert.equal(body.refresh_token, refreshToken);
@@ -233,24 +216,9 @@ describe("OAuth token route helper", () => {
 
   it("logs only a sanitized authorization-code rejection category", async () => {
     await withOAuthEnv(async () => {
-      const code = "vrdx_code_0123456789abcdef0123456789abcdef";
-      const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-      const redirectUri = "http://localhost:8765/callback";
-      const warnings: string[] = [];
-      const originalWarn = console.warn;
-
-      console.warn = (...values: unknown[]) => {
-        warnings.push(values.map(String).join(" "));
-      };
-
-      try {
-        const response = await oauthTokenResponse(
-          tokenRequest({
-            client_id: clientId,
-            code,
-            code_verifier: codeVerifier,
-            grant_type: "authorization_code",
-            redirect_uri: redirectUri,
+      const { response, warnings } = await captureWarnings(() =>
+        oauthTokenResponse(
+          authorizationCodeRequest({
             resource: "https://app.example.test/mcp",
           }),
           {
@@ -264,77 +232,58 @@ describe("OAuth token route helper", () => {
             },
             now: () => now,
           },
-        );
+        ),
+      );
 
-        assert.equal(response.status, 400);
-        assert.deepEqual(await jsonBody(response), {
-          error: "invalid_grant",
-          error_description: "The authorization code is invalid, expired, or already used.",
-        });
-        assert.deepEqual(warnings, [
-          JSON.stringify({
-            event: "oauth_authorization_code_rejected",
-            reason: "pkce_mismatch",
-          }),
-        ]);
-      } finally {
-        console.warn = originalWarn;
-      }
+      assert.equal(response.status, 400);
+      assert.deepEqual(await jsonBody(response), {
+        error: "invalid_grant",
+        error_description:
+          "The authorization code is invalid, expired, or already used.",
+      });
+      assert.deepEqual(warnings, [
+        JSON.stringify({
+          event: "oauth_authorization_code_rejected",
+          reason: "pkce_mismatch",
+        }),
+      ]);
     });
   });
 
   it("logs only numeric redirect mismatch diagnostics", async () => {
     await withOAuthEnv(async () => {
-      const warnings: string[] = [];
-      const originalWarn = console.warn;
-
-      console.warn = (...values: unknown[]) => {
-        warnings.push(values.map(String).join(" "));
-      };
-
-      try {
-        const response = await oauthTokenResponse(
-          tokenRequest({
-            client_id: clientId,
-            code: "vrdx_code_0123456789abcdef0123456789abcdef",
-            code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
-            grant_type: "authorization_code",
-            redirect_uri: "http://localhost:8765/callback",
-          }),
-          {
-            mutations: {
-              ...defaultMutations(),
-              consumeAuthorizationCode: async () => ({
-                ok: false,
-                reason: "invalid_grant",
-                rejectionReason: "redirect_mismatch",
-                redirectDiagnostics: {
-                  authorizationLength: 36,
-                  firstMismatchIndex: 7,
-                  tokenRequestLength: 36,
-                },
-              }),
-            },
-            now: () => now,
+      const { response, warnings } = await captureWarnings(() =>
+        oauthTokenResponse(authorizationCodeRequest(), {
+          mutations: {
+            ...defaultMutations(),
+            consumeAuthorizationCode: async () => ({
+              ok: false,
+              reason: "invalid_grant",
+              rejectionReason: "redirect_mismatch",
+              redirectDiagnostics: {
+                authorizationLength: 36,
+                firstMismatchIndex: 7,
+                tokenRequestLength: 36,
+              },
+            }),
           },
-        );
+          now: () => now,
+        }),
+      );
 
-        assert.equal(response.status, 400);
-        assert.deepEqual(warnings, [
-          JSON.stringify({
-            event: "oauth_authorization_code_rejected",
-            reason: "redirect_mismatch",
-            redirectDiagnostics: {
-              authorizationLength: 36,
-              firstMismatchIndex: 7,
-              tokenRequestLength: 36,
-            },
-          }),
-        ]);
-        assert.doesNotMatch(warnings[0] ?? "", /localhost|127\.0\.0\.1|callback/);
-      } finally {
-        console.warn = originalWarn;
-      }
+      assert.equal(response.status, 400);
+      assert.deepEqual(warnings, [
+        JSON.stringify({
+          event: "oauth_authorization_code_rejected",
+          reason: "redirect_mismatch",
+          redirectDiagnostics: {
+            authorizationLength: 36,
+            firstMismatchIndex: 7,
+            tokenRequestLength: 36,
+          },
+        }),
+      ]);
+      assert.doesNotMatch(warnings[0] ?? "", /localhost|127\.0\.0\.1|callback/);
     });
   });
 
@@ -354,19 +303,8 @@ describe("OAuth token route helper", () => {
       });
 
       const response = await oauthTokenResponse(
-        tokenRequest({
-          client_id: clientId,
-          code: "vrdx_code_0123456789abcdef0123456789abcdef",
-          code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
-          grant_type: "authorization_code",
-          redirect_uri: "http://localhost:8765/callback",
-        }),
-        {
-          createAccessTokenId: () => tokenId,
-          createRefreshTokenValue: () => refreshToken,
-          mutations,
-          now: () => now,
-        },
+        authorizationCodeRequest(),
+        authorizationCodeOptions(mutations),
       );
 
       assert.equal(response.status, 200);
@@ -378,7 +316,9 @@ describe("OAuth token route helper", () => {
 
   it("uses a refresh token's bound resource when the refresh request omits resource", async () => {
     await withOAuthEnv(async () => {
-      let mutationInput: Parameters<OAuthTokenMutations["rotateRefreshToken"]>[0] | undefined;
+      let mutationInput:
+        | Parameters<OAuthTokenMutations["rotateRefreshToken"]>[0]
+        | undefined;
       const mutations = defaultMutations();
 
       mutations.rotateRefreshToken = async (input) => {
@@ -416,7 +356,10 @@ describe("OAuth token route helper", () => {
       assert.match(mutationInput.refreshTokenHash, /^[0-9a-f]{64}$/);
       assert.notEqual(mutationInput.refreshTokenHash, refreshToken);
       assert.match(mutationInput.replacementRefreshTokenHash, /^[0-9a-f]{64}$/);
-      assert.notEqual(mutationInput.replacementRefreshTokenHash, replacementRefreshToken);
+      assert.notEqual(
+        mutationInput.replacementRefreshTokenHash,
+        replacementRefreshToken,
+      );
       assert.deepEqual(mutationInput.requestedScopes, ["public:read"]);
       assert.equal(mutationInput.resource, undefined);
 
@@ -451,7 +394,8 @@ describe("OAuth token route helper", () => {
       assert.equal(malformed.headers.get("cache-control"), "no-store");
       assert.deepEqual(await jsonBody(malformed), {
         error: "invalid_request",
-        error_description: "OAuth token requests must use application/x-www-form-urlencoded.",
+        error_description:
+          "OAuth token requests must use application/x-www-form-urlencoded.",
       });
 
       const unsupported = await oauthTokenResponse(
@@ -463,7 +407,8 @@ describe("OAuth token route helper", () => {
       assert.equal(unsupported.headers.get("cache-control"), "no-store");
       assert.deepEqual(await jsonBody(unsupported), {
         error: "unsupported_grant_type",
-        error_description: "Supported grant types are authorization_code, refresh_token, and client_credentials.",
+        error_description:
+          "Supported grant types are authorization_code, refresh_token, and client_credentials.",
       });
     });
   });

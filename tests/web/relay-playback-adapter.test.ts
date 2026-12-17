@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRelayPlaybackAdapter } from "../../apps/web/src/lib/relay-playback-adapter";
 import type { Admission } from "../../packages/media-relay/src";
+import { readyGrant } from "./_playbackFixture";
 import { readyNativePlayback } from "../fixtures/relay-native-playback";
 
 const request = {
@@ -14,22 +15,36 @@ const request = {
   src: "https://legacy",
   transport: "mpegts",
 } as const;
-test("admission occurs only on Play and pending admission is released after Close", async () => {
-  let opened = 0,
-    released = "";
+
+function pendingAdmission() {
+  let opened = 0;
   let settle: (value: Admission) => void = () => {};
+  return {
+    get opened() {
+      return opened;
+    },
+    open() {
+      opened++;
+      return new Promise<Admission>((resolve) => {
+        settle = resolve;
+      });
+    },
+    settle(value: Admission) {
+      settle(value);
+    },
+  };
+}
+
+test("admission occurs only on Play and pending admission is released after Close", async () => {
+  let released = "";
+  const admission = pendingAdmission();
   const adapter = createRelayPlaybackAdapter({
     request,
     mode: "video",
     mount: {} as HTMLElement,
     notify() {},
     client: {
-      open: () => {
-        opened++;
-        return new Promise((resolve) => {
-          settle = resolve;
-        });
-      },
+      open: admission.open,
       get: async () => ({ kind: "unavailable", reason: "unavailable" }),
       release: async (id) => {
         released = id;
@@ -38,38 +53,19 @@ test("admission occurs only on Play and pending admission is released after Clos
       refresh: async () => ({ kind: "unavailable", reason: "unavailable" }),
     },
   });
-  assert.equal(opened, 0);
+  assert.equal(admission.opened, 0);
   const playing = adapter.play();
-  assert.equal(opened, 1);
+  assert.equal(admission.opened, 1);
   adapter.dispose();
-  settle({ kind: "preparing", grantId: "grant", retryAfterMs: 1 });
+  admission.settle({ kind: "preparing", grantId: "grant", retryAfterMs: 1 });
   assert.equal(await playing, false);
   assert.equal(released, "grant");
 });
 test("ready grant is reused for mode changes and metadata updates, paused admission never starts media", async () => {
-  let opened = 0,
-    created = 0,
+  let created = 0,
     plays = 0;
-  let settle: (value: Admission) => void = () => {};
-  const ready: Admission = {
-    kind: "ready",
-    grant: {
-      id: "grant",
-      streamKey: "vrcdn/DJ/1",
-      context: { kind: "profile", profileId: "profile", linkId: "DJ" },
-      contextRevision: 1,
-      issuedAt: 1,
-      expiresAt: 9999999999999,
-      renditions: ["video", "audio"],
-    },
-    videoPlaylist: "https://media/video.m3u8",
-    audioPlaylist: "https://media/audio.m3u8",
-    metadata: {
-      displayName: "DJ",
-      artworkAssetId: null,
-      artworkRevision: null,
-    },
-  };
+  const admission = pendingAdmission();
+  const ready = readyGrant();
   const modes: string[] = [];
   const adapter = createRelayPlaybackAdapter({
     request,
@@ -77,12 +73,7 @@ test("ready grant is reused for mode changes and metadata updates, paused admiss
     mount: {} as HTMLElement,
     notify() {},
     client: {
-      open: () => {
-        opened++;
-        return new Promise((resolve) => {
-          settle = resolve;
-        });
-      },
+      open: admission.open,
       get: async () => ready,
       release: async () => {},
       restart: async () => ({ kind: "unavailable", reason: "unavailable" }),
@@ -106,14 +97,14 @@ test("ready grant is reused for mode changes and metadata updates, paused admiss
   });
   const pending = adapter.play();
   adapter.pause();
-  settle(ready);
+  admission.settle(ready);
   assert.equal(await pending, false);
   assert.equal(created, 0);
   assert.equal(plays, 0);
   await adapter.play();
   await adapter.setMode!("audio");
   adapter.update({ ...request, title: "Renamed" });
-  assert.equal(opened, 1);
+  assert.equal(admission.opened, 1);
   assert.equal(created, 1);
   assert.deepEqual(modes, ["video", "audio"]);
   adapter.dispose();
@@ -148,25 +139,7 @@ test("foreground grant refresh is inactive while hidden and stops after cleanup"
 test("deliberate resume after capability expiry uses ordinary admission again", async () => {
   let opened = 0,
     disposed = 0;
-  const ready: Admission = {
-    kind: "ready",
-    grant: {
-      id: "grant",
-      streamKey: "vrcdn/DJ/1",
-      context: { kind: "profile", profileId: "profile", linkId: "DJ" },
-      contextRevision: 1,
-      issuedAt: 1,
-      expiresAt: Date.now() + 10,
-      renditions: ["video", "audio"],
-    },
-    videoPlaylist: "https://media/video.m3u8",
-    audioPlaylist: "https://media/audio.m3u8",
-    metadata: {
-      displayName: "DJ",
-      artworkAssetId: null,
-      artworkRevision: null,
-    },
-  };
+  const ready = readyGrant({ expiresAt: Date.now() + 10 });
   const adapter = createRelayPlaybackAdapter({
     request,
     mode: "video",
@@ -231,25 +204,7 @@ test("explicit retry retains its grant and Close fences a delayed restart reply"
   let releaseId = "",
     opened = 0;
   let settle: (value: unknown) => void = () => {};
-  const ready: Admission = {
-    kind: "ready",
-    grant: {
-      id: "retained",
-      streamKey: "vrcdn/DJ/1",
-      context: { kind: "profile", profileId: "profile", linkId: "DJ" },
-      contextRevision: 1,
-      issuedAt: 1,
-      expiresAt: 9999999999999,
-      renditions: ["video", "audio"],
-    },
-    videoPlaylist: "https://media/video.m3u8",
-    audioPlaylist: "https://media/audio.m3u8",
-    metadata: {
-      displayName: "DJ",
-      artworkAssetId: null,
-      artworkRevision: null,
-    },
-  };
+  const ready = readyGrant({ id: "retained" });
   let created = 0;
   const restarts: string[] = [];
   const adapter = createRelayPlaybackAdapter({

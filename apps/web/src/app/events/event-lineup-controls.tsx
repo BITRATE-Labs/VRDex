@@ -1,6 +1,6 @@
 "use client";
 import { usePendingEventInput } from "./use-event-editor-leave-guard";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { formatZonedDateTimeInput } from "@/lib/calendar/zoned-date-time";
@@ -11,7 +11,9 @@ const validDuration = (value: string) =>
 export function EventLineupSetup({
   onGenerate,
   onAddPerformer,
+  children,
 }: {
+  children?: ReactNode;
   onGenerate: (count: number, durationMinutes: number) => void;
   onAddPerformer: () => void;
 }) {
@@ -44,6 +46,7 @@ export function EventLineupSetup({
         <Button type="button" variant="secondary" onClick={onAddPerformer}>
           Add performer
         </Button>
+        {children}
       </div>
     </div>
   );

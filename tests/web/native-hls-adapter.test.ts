@@ -1,47 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Admission } from "../../packages/media-relay/src";
+import { PlaybackMedia, readyGrant } from "./_playbackFixture";
 import { createNativeHlsAdapter } from "../../apps/web/src/lib/native-hls-adapter";
-const grant: Extract<Admission, { kind: "ready" }> = {
-  kind: "ready",
-  grant: {
-    id: "grant",
-    streamKey: "vrcdn/DJ/1",
-    context: { kind: "profile", profileId: "profile", linkId: "DJ" },
-    contextRevision: 1,
-    issuedAt: 1,
-    expiresAt: 9999999999999,
-    renditions: ["video", "audio"],
-  },
-  videoPlaylist: "https://media/video.m3u8",
-  audioPlaylist: "https://media/audio.m3u8",
-  metadata: { displayName: "DJ", artworkAssetId: null, artworkRevision: null },
-};
-class Media extends EventTarget {
-  src = "";
-  paused = true;
-  muted = false;
-  volume = 1;
-  hidden = false;
+const grant = readyGrant();
+
+class Media extends PlaybackMedia {
   removed = false;
   plays = 0;
-  canPlayType() {
-    return "probably";
-  }
-  async play() {
+
+  override play() {
     this.plays++;
-    this.paused = false;
-    this.dispatchEvent(new Event("playing"));
+    return super.play();
   }
-  pause() {
-    this.paused = true;
-    this.dispatchEvent(new Event("pause"));
-  }
-  removeAttribute() {
-    this.src = "";
-  }
-  load() {}
-  remove() {
+
+  override remove() {
     this.removed = true;
   }
 }
@@ -82,17 +54,24 @@ function dom() {
 }
 
 async function withVideoAdapter(
-  run: (f: ReturnType<typeof dom>, adapter: ReturnType<typeof createNativeHlsAdapter>) => Promise<void>,
+  run: (
+    f: ReturnType<typeof dom>,
+    adapter: ReturnType<typeof createNativeHlsAdapter>,
+    states: string[],
+  ) => Promise<void>,
 ) {
   const f = dom();
+  const states: string[] = [];
   try {
     const adapter = createNativeHlsAdapter({
       grant,
       mode: "video",
       mount: f.mount,
-      notify() {},
+      notify(state) {
+        if (state.status) states.push(state.status);
+      },
     });
-    await run(f, adapter);
+    await run(f, adapter, states);
   } finally {
     f.restore();
   }
@@ -264,40 +243,18 @@ test("rapid toggle rejects a late old-mode play event while the new mode remains
   }),
 );
 
-test("queued playing event cannot report playback while the selected element is already paused", async () => {
-  const f = dom();
-  const states: string[] = [];
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify: (state) => {
-        if (state.status) states.push(state.status);
-      },
-    });
+test("queued playing event cannot report playback while the selected element is already paused", () =>
+  withVideoAdapter(async (f, adapter, states) => {
     await adapter.play();
     states.length = 0;
     f.nodes[0].paused = true;
     f.nodes[0].dispatchEvent(new Event("playing"));
     assert.equal(states.includes("playing"), false);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
-test("genuine native play event resumes after native pause while a late playing event alone stays fenced", async () => {
-  const f = dom();
-  const states: string[] = [];
-  try {
-    const adapter = createNativeHlsAdapter({
-      grant,
-      mode: "video",
-      mount: f.mount,
-      notify: (state) => {
-        if (state.status) states.push(state.status);
-      },
-    });
+  }),
+);
+test("genuine native play event resumes after native pause while a late playing event alone stays fenced", () =>
+  withVideoAdapter(async (f, adapter, states) => {
     await adapter.play();
     adapter.pause();
     f.nodes[0].paused = false;
@@ -310,7 +267,5 @@ test("genuine native play event resumes after native pause while a late playing 
     assert.equal(f.nodes[0].paused, false);
     assert.deepEqual(states, ["playing"]);
     adapter.dispose();
-  } finally {
-    f.restore();
-  }
-});
+  }),
+);

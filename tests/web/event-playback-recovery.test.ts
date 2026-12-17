@@ -225,15 +225,20 @@ test("a direct startup/stall becomes retryable without discarding recovering med
   } finally { owner.close(); fixture.restore(); }
 });
 
-test("a never-starting direct stream has a fifteen-second startup allowance", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+function stalledStartup(play = () => new Promise<void>(() => {})) {
   const fixture = dom();
-  const pending = new Promise<void>(() => {});
   const owner = new EventPlaybackOwner((value, notify) => {
     const adapter = createEventPlaybackAdapter(value, fixture.mount, notify);
-    fixture.nodes[0].play = () => pending;
+    fixture.nodes[0].play = play;
     return adapter;
   });
+  return { fixture, owner };
+}
+
+test("a never-starting direct stream has a fifteen-second startup allowance", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = new Promise<void>(() => {});
+  const { fixture, owner } = stalledStartup(() => pending);
   try {
     const start = owner.play(request);
     await Promise.resolve(); await Promise.resolve();
@@ -246,12 +251,7 @@ test("a never-starting direct stream has a fifteen-second startup allowance", as
 
 test("growing startup media extends the deadline, unchanged buffers do not", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const fixture = dom();
-  const owner = new EventPlaybackOwner((value, notify) => {
-    const adapter = createEventPlaybackAdapter(value, fixture.mount, notify);
-    fixture.nodes[0].play = () => new Promise<void>(() => {});
-    return adapter;
-  });
+  const { fixture, owner } = stalledStartup();
   try {
     void owner.play(request); await Promise.resolve(); await Promise.resolve();
     const video = fixture.nodes[0];
@@ -338,12 +338,7 @@ test("failed transport setup cannot re-arm its startup watchdog on foreground re
 test("continuously growing undecodable startup media still expires within one minute", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let clock = 0; t.mock.method(performance, "now", () => clock);
-  const fixture = dom();
-  const owner = new EventPlaybackOwner((value, notify) => {
-    const adapter = createEventPlaybackAdapter(value, fixture.mount, notify);
-    fixture.nodes[0].play = () => new Promise<void>(() => {});
-    return adapter;
-  });
+  const { fixture, owner } = stalledStartup();
   try {
     void owner.play(request); await Promise.resolve(); await Promise.resolve();
     const video = fixture.nodes[0];

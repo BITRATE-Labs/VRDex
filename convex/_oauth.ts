@@ -1,7 +1,26 @@
 import { v } from "convex/values";
+import { normalizeOAuthRedirectUris } from "../packages/api-contracts/src/oauth";
+import { isLoopbackHostname, normalizeUrlString } from "../packages/api-contracts/src/oauth-url";
 
 import type { Id } from "./_generated/dataModel";
 import { apiScopeValidator, hasRequiredApiScopes, type ApiScope } from "./_apiTokens";
+
+// The wire contract and Convex accept the same client metadata. Ownership,
+// redirect matching and granted scopes are checked separately below.
+export {
+  normalizeOAuthApplicationDescription,
+  normalizeOAuthApplicationName,
+  normalizeOAuthClientId,
+  normalizeOAuthClientMetadataDocumentUrl,
+  normalizeOAuthClientType,
+  normalizeOAuthContactValues,
+  normalizeOAuthGrantTypes,
+  normalizeOAuthOptionalUrl,
+  normalizeOAuthRedirectUris,
+  normalizeOAuthResponseTypes,
+  normalizeOAuthSoftwareValue,
+  normalizeOAuthTokenEndpointAuthMethod,
+} from "../packages/api-contracts/src/oauth";
 
 export const oauthClientSecretHashVersion = "sha256-pepper-v1";
 
@@ -118,12 +137,6 @@ const apiScopes = new Set<ApiScope>([
   "mcp:read",
   "mcp:write",
 ]);
-const oauthGrantTypes = new Set<OAuthGrantType>([
-  "authorization_code",
-  "refresh_token",
-  "client_credentials",
-]);
-const oauthResponseTypes = new Set<OAuthResponseType>(["code"]);
 // Mirrors `dynamicMcpClientScopes` in @vrdex/api-contracts. `profile:read` is
 // requestable because `vrdex_list_my_profiles` needs it; what a client gets for
 // naming no scopes stays public-read only, and that default lives in the
@@ -150,7 +163,6 @@ const dynamicMcpResourceWriteScopes = new Set<ApiScope>([
 const dynamicMcpWriteScopes = new Set<ApiScope>(["mcp:write", ...dynamicMcpResourceWriteScopes]);
 const resourceWriteScopeList = [...dynamicMcpResourceWriteScopes].join(", ");
 const dynamicMcpClientScopeList = [...dynamicMcpReadScopes, ...dynamicMcpWriteScopes].join(", ");
-const clientMetadataDocumentMaxLength = 2048;
 const clientIdPattern = /^vrdx_app_[0-9a-f]{24}$/;
 const secretPrefixPattern = /^vrdx_secret_[0-9a-f]{16}$/;
 const verifierHashPattern = /^[0-9a-f]{64}$/;
@@ -158,54 +170,6 @@ const tokenIdPattern = /^vrdx_at_[0-9a-f]{32}$/;
 const authorizationCodeHashPattern = /^[0-9a-f]{64}$/;
 const refreshTokenHashPattern = /^[0-9a-f]{64}$/;
 const codeChallengePattern = /^[A-Za-z0-9_-]{43,128}$/;
-
-function isLoopbackHostname(hostname: string) {
-  const normalized = hostname.toLowerCase();
-
-  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "[::1]" || normalized === "::1";
-}
-
-function normalizeUrlString(value: string, options: { label: string; allowLoopbackHttp?: boolean }) {
-  let url: URL;
-
-  try {
-    url = new URL(value.trim());
-  } catch {
-    throw new Error(`${options.label} must be an absolute URL.`);
-  }
-
-  if (url.username || url.password) {
-    throw new Error(`${options.label} must not contain credentials.`);
-  }
-
-  if (url.hash) {
-    throw new Error(`${options.label} must not contain a fragment.`);
-  }
-
-  if (url.protocol === "https:") {
-    return url.toString();
-  }
-
-  if (options.allowLoopbackHttp === true && url.protocol === "http:" && isLoopbackHostname(url.hostname)) {
-    return url.toString();
-  }
-
-  throw new Error(`${options.label} must use HTTPS${options.allowLoopbackHttp ? " or loopback HTTP" : ""}.`);
-}
-
-export function normalizeOAuthClientId(value: string) {
-  const clientId = value.trim();
-
-  if (clientIdPattern.test(clientId)) {
-    return clientId;
-  }
-
-  try {
-    return normalizeOAuthClientMetadataDocumentUrl(clientId);
-  } catch {
-    throw new Error("OAuth client id must use the vrdx_app_<24 hex> format or an HTTPS client metadata document URL.");
-  }
-}
 
 export function normalizeOwnedOAuthClientId(value: string) {
   const clientId = value.trim();
@@ -215,106 +179,6 @@ export function normalizeOwnedOAuthClientId(value: string) {
   }
 
   return clientId;
-}
-
-export function normalizeOAuthClientMetadataDocumentUrl(value: string) {
-  const raw = value.trim();
-  let url: URL;
-
-  if (raw.length > clientMetadataDocumentMaxLength) {
-    throw new Error("OAuth client metadata document URL must be 2048 characters or fewer.");
-  }
-
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error("OAuth client metadata document URL must be an absolute URL.");
-  }
-
-  if (url.protocol !== "https:") {
-    throw new Error("OAuth client metadata document URL must use HTTPS.");
-  }
-
-  if (url.username || url.password) {
-    throw new Error("OAuth client metadata document URL must not contain credentials.");
-  }
-
-  if (url.hash) {
-    throw new Error("OAuth client metadata document URL must not contain a fragment.");
-  }
-
-  if (!url.pathname || url.pathname === "/") {
-    throw new Error("OAuth client metadata document URL must include a non-root path.");
-  }
-
-  const schemeSeparatorIndex = raw.indexOf("://");
-  const afterAuthority = schemeSeparatorIndex < 0 ? "" : raw.slice(schemeSeparatorIndex + 3);
-  const rawPathWithSearch = afterAuthority.includes("/") ? afterAuthority.slice(afterAuthority.indexOf("/")) : "";
-  const rawPath = rawPathWithSearch.split(/[?#]/)[0] ?? "";
-
-  if (rawPath.split("/").some((segment) => segment === "." || segment === "..")) {
-    throw new Error("OAuth client metadata document URL must not contain dot path segments.");
-  }
-
-  return url.toString();
-}
-
-export function normalizeOAuthClientType(value: string): OAuthClientType {
-  if (value === "public" || value === "confidential") {
-    return value;
-  }
-
-  throw new Error("OAuth client type must be public or confidential.");
-}
-
-export function normalizeOAuthApplicationName(value: string) {
-  const name = value.trim().replace(/\s+/g, " ");
-
-  if (!name) {
-    throw new Error("OAuth application name is required.");
-  }
-
-  if (name.length > 80) {
-    throw new Error("OAuth application name must be 80 characters or fewer.");
-  }
-
-  return name;
-}
-
-export function normalizeOAuthApplicationDescription(value: string | undefined) {
-  const description = value?.trim().replace(/\s+/g, " ");
-
-  if (!description) {
-    return undefined;
-  }
-
-  return description.slice(0, 500);
-}
-
-export function normalizeOAuthOptionalUrl(value: string | undefined, label: string) {
-  const raw = value?.trim();
-
-  if (!raw) {
-    return undefined;
-  }
-
-  return normalizeUrlString(raw, { label });
-}
-
-export function normalizeOAuthRedirectUris(values: readonly string[]) {
-  if (values.length === 0) {
-    throw new Error("At least one OAuth redirect URI is required.");
-  }
-
-  if (values.length > 10) {
-    throw new Error("OAuth applications can register at most 10 redirect URIs.");
-  }
-
-  const redirectUris = values.map((value) =>
-    normalizeUrlString(value, { label: "OAuth redirect URI", allowLoopbackHttp: true }),
-  );
-
-  return [...new Set(redirectUris)];
 }
 
 export function oauthRedirectUriMatches(registeredRedirectUri: string, requestedRedirectUri: string) {
@@ -373,54 +237,6 @@ export function normalizeOAuthRequiredScopes(scopes: readonly string[] | undefin
   return scopes?.length === 0 ? [] : normalizeOAuthScopes(scopes);
 }
 
-export function normalizeOAuthGrantTypes(
-  grantTypes: readonly string[] | undefined,
-  clientType: OAuthClientType,
-): OAuthGrantType[] {
-  const requested =
-    grantTypes === undefined || grantTypes.length === 0
-      ? clientType === "public"
-        ? ["authorization_code", "refresh_token"]
-        : ["authorization_code", "refresh_token", "client_credentials"]
-      : grantTypes;
-  const uniqueGrantTypes = [...new Set(requested)];
-
-  for (const grantType of uniqueGrantTypes) {
-    if (!oauthGrantTypes.has(grantType as OAuthGrantType)) {
-      throw new Error(`Unsupported OAuth grant type: ${grantType}`);
-    }
-  }
-
-  if (clientType === "public" && uniqueGrantTypes.includes("client_credentials")) {
-    throw new Error("Public OAuth clients cannot use client credentials.");
-  }
-
-  return uniqueGrantTypes as OAuthGrantType[];
-}
-
-export function normalizeOAuthResponseTypes(values: readonly string[] | undefined): OAuthResponseType[] {
-  const requested = values === undefined || values.length === 0 ? ["code"] : values;
-  const uniqueResponseTypes = [...new Set(requested)];
-
-  for (const responseType of uniqueResponseTypes) {
-    if (!oauthResponseTypes.has(responseType as OAuthResponseType)) {
-      throw new Error(`Unsupported OAuth response type: ${responseType}`);
-    }
-  }
-
-  return uniqueResponseTypes as OAuthResponseType[];
-}
-
-export function normalizeOAuthTokenEndpointAuthMethod(value: string | undefined): OAuthTokenEndpointAuthMethod {
-  const method = value?.trim() || "none";
-
-  if (method === "none") {
-    return method;
-  }
-
-  throw new Error("Dynamic MCP clients must use token_endpoint_auth_method=none.");
-}
-
 export function normalizeOAuthCodeChallengeMethod(value: string | undefined): OAuthCodeChallengeMethod {
   const method = value?.trim() || "S256";
 
@@ -459,34 +275,6 @@ export function normalizeOAuthRefreshTokenHash(value: string) {
   }
 
   return tokenHash;
-}
-
-export function normalizeOAuthContactValues(values: readonly string[] | undefined) {
-  const contacts =
-    values
-      ?.map((value) => value.trim())
-      .filter(Boolean)
-      .map((value) => value.slice(0, 160)) ?? [];
-
-  if (contacts.length > 5) {
-    throw new Error("Dynamic MCP clients can register at most 5 contacts.");
-  }
-
-  return [...new Set(contacts)];
-}
-
-export function normalizeOAuthSoftwareValue(value: string | undefined, label: string) {
-  const normalized = value?.trim().replace(/\s+/g, " ");
-
-  if (!normalized) {
-    return undefined;
-  }
-
-  if (normalized.length > 120) {
-    throw new Error(`${label} must be 120 characters or fewer.`);
-  }
-
-  return normalized;
 }
 
 export function normalizeDynamicMcpScopes(scopes: readonly string[] | undefined) {

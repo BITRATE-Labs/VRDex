@@ -34,6 +34,10 @@ async function openSuggestionProfile(page: Page, main: Locator, suggestion: Loca
       throw error;
     }
     if (await clubOptions.isVisible()) await clubOptions.click();
+    if (isHostedRun && !(await suggestion.isVisible())) {
+      unavailable.push(`${candidate} has no public suggestion action`);
+      continue;
+    }
     await expect(suggestion).toBeVisible();
 
     const name = (await heading.textContent())?.trim() ?? "";

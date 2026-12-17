@@ -1,3 +1,4 @@
+import { assertLocalSearchRequest, parseJsonLines } from "./lib/mcp-smoke-output";
 import {
   nonEmpty,
   envFlag,
@@ -16,12 +17,11 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { createSmokeProject, runSmokeCli, removeSmokeProject } from "./lib/mcp-smoke-project";
+import { createSmokeProject, runSmokeProcess, runSmokeCli, removeSmokeProject } from "./lib/mcp-smoke-project";
 import { stdioTransport } from "./lib/mcp-session-config";
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 import {
-  fetchMcpOAuthClientCredentialsToken,
-  hasAnyMcpOAuthClientCredentials,
+  resolveHostedOAuthToken,
   mcpOAuthClientCredentialsFromEnv,
   mcpOAuthClientCredentialsFromOptions,
 } from "./mcp-oauth-client-credentials";
@@ -130,34 +130,14 @@ function parseArgs(argv: string[]): SmokeOptions {
 }
 
 function run(command: string, args: string[], options: { cwd: string; timeoutMs: number }) {
-  return new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(command, args, {
+  return runSmokeProcess(
+    () => spawn(command, args, {
       cwd: options.cwd,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
-    });
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error(`${command} timed out after ${options.timeoutMs}ms.`));
-    }, options.timeoutMs);
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      resolve({
-        code,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
+    }),
+    command, options.timeoutMs,
+  );
 }
 
 function buildBaseClaudeArgs(configPath: string, options: SmokeOptions, outputFormat: "json" | "stream-json") {
@@ -230,30 +210,6 @@ async function writeHostedHttpConfig(configPath: string, hostedUrl: string, host
   await writeFile(configPath, `${JSON.stringify(mcpConfig)}\n`, "utf8");
 }
 
-async function hostedOAuthToken(options: SmokeOptions) {
-  if (options.hostedOAuthToken !== undefined) {
-    return options.hostedOAuthToken;
-  }
-
-  const credentials = mcpOAuthClientCredentialsFromOptions(options);
-
-  if (!hasAnyMcpOAuthClientCredentials(credentials)) {
-    return undefined;
-  }
-
-  const hostedUrl = options.hostedUrl;
-
-  assert.ok(hostedUrl, "Hosted URL is required for OAuth client-credentials token acquisition.");
-  const result = await fetchMcpOAuthClientCredentialsToken({
-    ...credentials,
-    hostedUrl,
-  });
-
-  options.hostedOAuthToken = result.accessToken;
-
-  return result.accessToken;
-}
-
 async function smokeLocalStdio(configPath: string, options: SmokeOptions, repoRoot: string) {
   const fixture = await startVrdexMcpApiFixture();
 
@@ -287,12 +243,7 @@ async function smokeLocalStdio(configPath: string, options: SmokeOptions, repoRo
       ].filter(Boolean).join("\n\n"),
     );
 
-    const searchRequest = fixture.captured.find((request) => request.pathname.endsWith("/api/v0/search"));
-
-    assert.ok(searchRequest, "Claude Code did not call the VRDex search API through the MCP server.");
-    assert.equal(searchRequest.searchParams.get("q"), "club");
-    assert.equal(searchRequest.searchParams.get("type"), "event");
-    assert.equal(searchRequest.searchParams.get("limit"), "1");
+    assertLocalSearchRequest(fixture.captured, "Claude Code");
 
     console.log(
       [
@@ -304,14 +255,6 @@ async function smokeLocalStdio(configPath: string, options: SmokeOptions, repoRo
   } finally {
     await fixture.close();
   }
-}
-
-function parseStreamEvents(stdout: string) {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as ClaudeStreamEvent);
 }
 
 function textFromToolResult(content: unknown) {
@@ -401,7 +344,7 @@ async function smokeHostedHttp(configPath: string, options: SmokeOptions, repoRo
   const hostedUrl = options.hostedUrl;
 
   assert.ok(hostedUrl, "Hosted URL is required.");
-  await writeHostedHttpConfig(configPath, hostedUrl, await hostedOAuthToken(options));
+  await writeHostedHttpConfig(configPath, hostedUrl, await resolveHostedOAuthToken(options, mcpOAuthClientCredentialsFromOptions(options)));
   const hostedSearch = options.hostedSearch;
 
   const args = buildBaseClaudeArgs(configPath, options, "stream-json");
@@ -420,7 +363,7 @@ async function smokeHostedHttp(configPath: string, options: SmokeOptions, repoRo
     0,
     redactSensitiveOutput(result.stderr, options) || `${options.claudeCommand} exited with ${result.code}.`,
   );
-  assertHostedToolUse(parseStreamEvents(result.stdout), hostedSearch);
+  assertHostedToolUse(parseJsonLines<ClaudeStreamEvent>(result.stdout), hostedSearch);
 
   const row =
     options.hostedOAuthToken === undefined

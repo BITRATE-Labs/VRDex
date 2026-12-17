@@ -1,3 +1,5 @@
+import { bytesToHex, randomHex } from "./hex";
+import { normalizeUrlString } from "./oauth-url";
 import { apiScopes, oauthApiScopes, type ApiScope } from "./auth";
 
 const oauthClientIdHexLength = 24;
@@ -87,53 +89,6 @@ export type DynamicMcpClientRegistration = {
   softwareVersion?: string;
   tokenEndpointAuthMethod: OAuthTokenEndpointAuthMethod;
 };
-
-function randomHex(byteLength: number) {
-  const bytes = new Uint8Array(byteLength);
-  crypto.getRandomValues(bytes);
-
-  return bytesToHex(bytes);
-}
-
-function bytesToHex(bytes: Uint8Array | ArrayBuffer) {
-  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-
-  return [...view].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function isLoopbackHostname(hostname: string) {
-  const normalized = hostname.toLowerCase();
-
-  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "[::1]" || normalized === "::1";
-}
-
-function normalizeUrlString(value: string, options: { label: string; allowLoopbackHttp?: boolean }) {
-  let url: URL;
-
-  try {
-    url = new URL(value.trim());
-  } catch {
-    throw new Error(`${options.label} must be an absolute URL.`);
-  }
-
-  if (url.username || url.password) {
-    throw new Error(`${options.label} must not contain credentials.`);
-  }
-
-  if (url.hash) {
-    throw new Error(`${options.label} must not contain a fragment.`);
-  }
-
-  if (url.protocol === "https:") {
-    return url.toString();
-  }
-
-  if (options.allowLoopbackHttp === true && url.protocol === "http:" && isLoopbackHostname(url.hostname)) {
-    return url.toString();
-  }
-
-  throw new Error(`${options.label} must use HTTPS${options.allowLoopbackHttp ? " or loopback HTTP" : ""}.`);
-}
 
 export function createOAuthClientId() {
   return `vrdx_app_${randomHex(12)}`;

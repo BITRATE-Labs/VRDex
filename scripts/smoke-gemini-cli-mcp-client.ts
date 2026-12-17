@@ -1,3 +1,4 @@
+import { assertLocalSearchRequest, parseJsonLines, hasNonEmptyResults } from "./lib/mcp-smoke-output";
 import {
   nonEmpty,
   envFlag,
@@ -19,8 +20,7 @@ import { stdioTransport } from "./lib/mcp-session-config";
 
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 import {
-  fetchMcpOAuthClientCredentialsToken,
-  hasAnyMcpOAuthClientCredentials,
+  resolveHostedOAuthToken,
   mcpOAuthClientCredentialsFromEnv,
   mcpOAuthClientCredentialsFromOptions,
 } from "./mcp-oauth-client-credentials";
@@ -462,14 +462,6 @@ function buildGeminiPromptArgs(options: GeminiOptions, prompt: string) {
   return args;
 }
 
-function parseJsonLines(stdout: string) {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as unknown);
-}
-
 function jsonText(events: unknown[]) {
   return events.map((event) => JSON.stringify(event)).join("\n");
 }
@@ -512,42 +504,6 @@ function assertGeminiOutput(result: RunResult, options: GeminiOptions, label: st
   }
 }
 
-function hasNonEmptyResults(value: unknown, depth = 0): boolean {
-  if (depth > 12) {
-    return false;
-  }
-
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-
-    if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
-      return false;
-    }
-
-    try {
-      return hasNonEmptyResults(JSON.parse(trimmed), depth + 1);
-    } catch {
-      return false;
-    }
-  }
-
-  if (Array.isArray(value)) {
-    return value.some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-
-    if (Array.isArray(record.results) && record.results.length > 0) {
-      return true;
-    }
-
-    return Object.values(record).some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-
-  return false;
-}
-
 export function assertGeminiHostedDataBackedOutput(events: unknown[], search: HostedSearchArgs) {
   const output = jsonText(events);
 
@@ -558,30 +514,6 @@ export function assertGeminiHostedDataBackedOutput(events: unknown[], search: Ho
   assert.match(output, /results/, "Gemini CLI output did not include structured search results.");
   assert.ok(hasNonEmptyResults(events), "Gemini CLI hosted data-backed vrdex_search returned no public results.");
   assert.match(output, /hosted-ok/, "Gemini CLI did not finish with the expected hosted-ok marker.");
-}
-
-async function hostedOAuthToken(options: GeminiOptions) {
-  if (options.hostedOAuthToken !== undefined) {
-    return options.hostedOAuthToken;
-  }
-
-  const credentials = mcpOAuthClientCredentialsFromOptions(options);
-
-  if (!hasAnyMcpOAuthClientCredentials(credentials)) {
-    return undefined;
-  }
-
-  const hostedUrl = options.hostedUrl;
-
-  assert.ok(hostedUrl, "Hosted URL is required for OAuth client-credentials token acquisition.");
-  const result = await fetchMcpOAuthClientCredentialsToken({
-    ...credentials,
-    hostedUrl,
-  });
-
-  options.hostedOAuthToken = result.accessToken;
-
-  return result.accessToken;
 }
 
 async function geminiVersion(options: GeminiOptions, cwd: string) {
@@ -627,12 +559,7 @@ async function smokeLocalStdio(projectDir: string, options: GeminiOptions, repoR
     assert.match(output, /vrdex_search/, "Gemini CLI did not emit a vrdex_search tool call in stream-json output.");
     assert.match(output, /club-night/, "Gemini CLI did not finish with the expected club-night marker.");
 
-    const searchRequest = fixture.captured.find((request) => request.pathname.endsWith("/api/v0/search"));
-
-    assert.ok(searchRequest, "Gemini CLI did not call the VRDex search API through the MCP server.");
-    assert.equal(searchRequest.searchParams.get("q"), "club");
-    assert.equal(searchRequest.searchParams.get("type"), "event");
-    assert.equal(searchRequest.searchParams.get("limit"), "1");
+    assertLocalSearchRequest(fixture.captured, "Gemini CLI");
 
     console.log(
       [
@@ -650,7 +577,7 @@ async function smokeHostedHttp(projectDir: string, options: GeminiOptions) {
   const hostedUrl = options.hostedUrl;
 
   assert.ok(hostedUrl, "Hosted URL is required.");
-  await writeGeminiSettings(projectDir, hostedHttpSettings(hostedUrl, await hostedOAuthToken(options)));
+  await writeGeminiSettings(projectDir, hostedHttpSettings(hostedUrl, await resolveHostedOAuthToken(options, mcpOAuthClientCredentialsFromOptions(options))));
   await assertGeminiMcpConnected(options, projectDir);
 
   const hostedSearch = options.hostedSearch;

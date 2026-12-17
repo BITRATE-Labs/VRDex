@@ -12,6 +12,7 @@ export const EVENT_ASSOCIATION_LIMIT = 80;
 export const EVENT_ASSOCIATION_SCAN_LIMIT = 500;
 
 export const EVENT_PREVIEW_MAX_LIMIT = EVENT_ASSOCIATION_LIMIT;
+export const sessionLabel = /^Session \d+$/;
 
 type PublicEventSourceType = "manual" | "community" | "partner" | "import" | "ai_suggested" | "contributor";
 

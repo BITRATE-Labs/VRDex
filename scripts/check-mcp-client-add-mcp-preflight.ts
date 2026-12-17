@@ -1,3 +1,4 @@
+import { applySmokeArguments, envFlag, nonEmpty } from "./lib/mcp-smoke-options";
 import { hostedDefinition, localStdioDefinition, psSingleQuote } from "./lib/mcp-session-config";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -60,20 +61,6 @@ const clients: Client[] = [
 
 const configIds: ConfigId[] = ["local-stdio", "hosted-anonymous-read", "hosted-token-fallback"];
 
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
 function parseCsvSet<T extends string>(value: string, allowed: readonly T[], label: string) {
   const parsed = new Set<T>();
 
@@ -113,56 +100,24 @@ function parseArgs(argv: string[]): Options {
     requireInstalled: envFlag("VRDEX_MCP_ADD_MCP_REQUIRE_INSTALLED"),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--client":
-        options.clients = addCsvSet(
-          options.clients,
-          takeValue(argv, index, arg),
-          clients.map((client) => client.id),
-          "client",
-        );
-        index += 1;
-        break;
-      case "--config":
-        options.configs = addCsvSet(options.configs, takeValue(argv, index, arg), configIds, "config");
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--output-dir":
-        options.outputDir = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--repo-root":
-        options.repoRoot = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--require-installed":
-        options.requireInstalled = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: { "--require-installed": () => { options.requireInstalled = true; } },
+    values: {
+      "--client": (value) => {
+        options.clients = addCsvSet(options.clients, value, clients.map((client) => client.id), "client");
+      },
+      "--config": (value) => { options.configs = addCsvSet(options.configs, value, configIds, "config"); },
+      "--hosted-url": (value) => { options.hostedUrl = value; },
+      "--output-dir": (value) => { options.outputDir = value; },
+      "--repo-root": (value) => { options.repoRoot = value; },
+    },
+  });
 
   assert.ok(nonEmpty(options.hostedUrl), "--hosted-url or VRDEX_MCP_SMOKE_URL is required.");
   assert.notEqual(options.outputDir.trim(), "", "--output-dir must not be empty.");
   assert.notEqual(options.repoRoot.trim(), "", "--repo-root must not be empty.");
 
   return options;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
 }
 
 function addMcpDefinition(options: Options, configId: ConfigId) {

@@ -227,6 +227,19 @@ it("Next joins the current interval, advances early, and Previous preserves auth
     );
   }
 });
+it("a legacy profile projection stays playable while refresh restores its artist ID", async () => {
+  const f = await projectedControlFixture();
+  const id = f.projectedSource.id;
+  assert.equal((await f.receipt(id)).sourceProfileId, f.profile.person);
+  await f.t.run(({ db }) => db.patch(id, { sourceProfileId: undefined }));
+  assert.equal((await f.promote(f.operation.commandId)).kind, "ok");
+  await f.t.mutation(worker("refreshConfiguration"), f.args);
+  const refreshed = await f.receipt(id);
+  assert.equal(refreshed.sourceProfileId, f.profile.person);
+  assert.equal(refreshed.projectionAvailable, true);
+  assert.ok(refreshed.revision > f.projectedSource.revision);
+});
+
 for (const visibility of ["link", "profile"] as const)
   it(`hidden ${visibility} before grant fails without worker refresh`, async () => {
     const f = await projectedControlFixture();

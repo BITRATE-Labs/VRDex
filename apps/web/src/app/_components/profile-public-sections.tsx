@@ -1,3 +1,4 @@
+import { ProfileRecentSets } from "./profile-recent-sets";
 import { isVerifiedVrchatLink } from "@/lib/profile-link-verification";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
@@ -71,9 +72,9 @@ function eventCards(view: ProfileView) {
         />
       ))}
     </div>
-  ) : (
+  ) : view.profile.profileType !== "person" ? (
     <p className="mt-2 text-sm font-medium text-foreground">No events</p>
-  );
+  ) : null;
 }
 
 function eventSectionHeading(view: ProfileView) {
@@ -100,7 +101,7 @@ function eventSectionHeading(view: ProfileView) {
           Hosted events
         </SectionTitle>
       )}
-      {!isPerson ? (
+      {!isPerson && view.embedded ? (
         <Link
           className={cn(
             buttonVariants({ variant: "ghost", size: "sm" }),
@@ -119,12 +120,12 @@ function eventSectionHeading(view: ProfileView) {
 function eventsSection(view: ProfileView) {
   const {
     profile,
-    events: { eventPreviews, scheduleNow, nextEventTransition },
+    events: { eventPreviews, scheduleNow, nextEventTransition, recentSets, recentEventsOnly },
     layout: { useCompactCommunity, isRichPublicCommunity },
     feature: { hasSingleCommunityEvent },
   } = view;
   const isPerson = profile.profileType === "person";
-  if (isPerson && !eventPreviews.length) return null;
+  if (!view.navigation.visitorDestinations.events.available && (isPerson || recentEventsOnly)) return null;
   return (
     <section
       className={cn(
@@ -139,6 +140,12 @@ function eventsSection(view: ProfileView) {
       ) : null}
       {eventSectionHeading(view)}
       {eventCards(view)}
+      {recentSets.length > 0 ? (
+        <>
+          {eventPreviews.length > 0 ? <h3 className="mt-6 text-lg font-semibold">Recent sets</h3> : null}
+          <ProfileRecentSets sets={recentSets} artist={profile.displayName} yearReferenceAt={view.yearReferenceAt} />
+        </>
+      ) : null}
     </section>
   );
 }

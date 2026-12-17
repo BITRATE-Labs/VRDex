@@ -336,13 +336,19 @@ export function registerProfileSmoke() {
     await page.goto("/playwright-afterglow-social");
 
     const communityCard = page.getByRole("region", { name: "Afterglow Social" });
-    const communityClaim = page
-      .getByRole("complementary", { name: "Profile ownership" })
-      .getByRole("link", { name: "Claim profile" });
+    const options = communityCard.getByRole("button", { name: "Club options" });
+    const communityClaim = communityCard.getByRole("link", { name: "Claim profile" });
 
-    await expect(communityCard.getByRole("link", { name: "Claim profile" })).toHaveCount(0);
-    await communityClaim.focus();
+    await expect(communityClaim).toBeHidden();
+    await options.press("Enter");
+    await expect(communityClaim).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(communityCard.getByRole("link", { name: "Add event" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(communityClaim).toBeFocused();
+    expect(await communityClaim.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(options).toBeFocused();
 
     await page.goto("/playwright-dj-aurora");
 

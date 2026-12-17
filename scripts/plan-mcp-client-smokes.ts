@@ -3,48 +3,8 @@ import { hostedDataArgs, inspectorHostedDataArgs, stdioTransport } from "./lib/m
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-type ManualStatus = "fail" | "not_applicable" | "pass" | "pending";
-type HostedReadinessStatus = "fail" | "pass" | "pending";
-type SmokeSurface =
-  | "hosted_http_anonymous"
-  | "hosted_http_diagnostic"
-  | "hosted_http_oauth"
-  | "local_stdio";
-
-type SmokeCheck = {
-  environment?: string;
-  id: string;
-  manualEvidence?: string;
-  manualStatus: ManualStatus;
-  notes?: string;
-  repoEvidence?: string;
-  requiredForExternalReadiness: boolean;
-  surface: SmokeSurface;
-};
-
-type ClientEntry = {
-  checks: SmokeCheck[];
-  id: string;
-  name: string;
-};
-
-type HostedReadinessCheck = {
-  id: string;
-  notes?: string;
-  requiredForExternalReadiness: boolean;
-  status: HostedReadinessStatus;
-};
-
-type SmokeMatrix = {
-  clients: ClientEntry[];
-  hostedReadiness?: {
-    checks: HostedReadinessCheck[];
-  };
-  lastReviewed: string;
-  readinessMode: string;
-  schemaVersion: 1;
-  targetEnvironment: string | null;
-};
+import { applySmokeArguments, nonEmpty } from "./lib/mcp-smoke-options";
+import type { ClientEntry, HostedReadinessCheck, SmokeCheck, SmokeMatrix } from "./lib/mcp-smoke-matrix";
 
 type Options = {
   checkId?: string;
@@ -79,20 +39,6 @@ const blockerOrder = [
   "manual-client-evidence",
 ];
 
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
 function parseArgs(argv: string[]): Options {
   const options: Options = {
     hostedQuery: nonEmpty(process.env.VRDEX_MCP_SMOKE_QUERY) ?? "club",
@@ -102,42 +48,19 @@ function parseArgs(argv: string[]): Options {
     requireHostedUrl: false,
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--check":
-        options.checkId = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--client":
-        options.clientId = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--hosted-query":
-        options.hostedQuery = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--include-passed":
-        options.includePassed = true;
-        break;
-      case "--matrix":
-        options.matrixPath = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--require-hosted-url":
-        options.requireHostedUrl = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: {
+      "--include-passed": () => { options.includePassed = true; },
+      "--require-hosted-url": () => { options.requireHostedUrl = true; },
+    },
+    values: {
+      "--check": (value) => { options.checkId = value; },
+      "--client": (value) => { options.clientId = value; },
+      "--hosted-url": (value) => { options.hostedUrl = value; },
+      "--hosted-query": (value) => { options.hostedQuery = value; },
+      "--matrix": (value) => { options.matrixPath = value; },
+    },
+  });
 
   assert.ok(nonEmpty(options.hostedQuery), "--hosted-query or VRDEX_MCP_SMOKE_QUERY must not be empty.");
 

@@ -4,7 +4,7 @@ import { eventProfileStreamChoices, resolveEventStream, type PlaybackStream } fr
 import {
   type PublicEvent,
   type PublicEventLineupEntry,
-  type PublicEventMediaLinkType,
+  sessionLabel,
   type PublicEventPreview,
   type PublicEventRecord,
   type PublicEventSlotRecord,
@@ -18,7 +18,7 @@ import { canReadProfile } from "./_profilePermissions";
 import { publicProfileOutboundLinks } from "./_profilePublic";
 import { getProfileTrustLabel } from "./_profileStates";
 import { firstSafeHttpsUrl, publicEventUrls, optionalField, safeHttpsUrl, safePublicImageUrl } from "./_publicFields";
-import { safePublicLinkUrl } from "./_vrcdnLinks";
+import { parseVrcdnStreamLinks, safePublicLinkUrl } from "./_vrcdnLinks";
 
 /** Infer on canonical order before projecting timed slots, so untimed rows remain barriers. */
 function effectivePublicSlots(record: PublicEventRecord, inferEnds = true): PublicEventSlotRecord[] {
@@ -85,7 +85,7 @@ export function publicLineup(record: PublicEventRecord, inferEnds = true): Publi
     ...effectivePublicSlots(record, inferEnds).map((row) => ({
       key: row.slot._id,
       position: row.slot.position,
-      displayLabel: /^Session \d+$/.test(row.slot.displayLabel)
+      displayLabel: sessionLabel.test(row.slot.displayLabel)
         ? (row.profile?.displayName ?? `Slot ${row.slot.position + 1}`)
         : row.slot.displayLabel,
       ...optionalField("roleLabel", row.slot.roleLabel || undefined),
@@ -138,43 +138,37 @@ export function publicProfileCardImage(profile: Doc<"profiles">, automaticAvatar
   );
 }
 
-function eventMediaPublicLinkType(
-  platform: Doc<"eventMediaOutputs">["playbackLinks"][number]["platform"],
-): PublicEventMediaLinkType {
-  return platform === "browser" ? "watch" : "vrcdn";
+function publicPlaybackLink(
+  link: Doc<"eventMediaOutputs">["playbackLinks"][number],
+  browserLabel?: string,
+): PublicEvent["mediaLinks"] {
+  const browser = link.platform === "browser";
+  // A browser href uses HTTPS. Running an explicit PC copy target through
+  // that formatter would collapse it into the standalone link before deduplication.
+  const pc = link.platform === "pc" ? parseVrcdnStreamLinks(link.url) : null;
+  const url = pc && !pc.directVideoUrl ? pc.pcUrl : safePublicLinkUrl(link.url);
+  if (!url) return [];
+  return [{
+    type: browser ? "watch" : "vrcdn",
+    label: browser && browserLabel ? browserLabel : link.label,
+    url,
+    presentation: browser ? "open" : "copy",
+  }];
 }
 
-function createOutputEventMediaLinks(output: Doc<"eventMediaOutputs">): PublicEvent["mediaLinks"] {
-  if (!new Set(["ready", "active"]).has(output.state)) {
-    return [];
-  }
-
-  return output.playbackLinks.flatMap((link) =>
-    safePublicEventMediaLink({
-      type: eventMediaPublicLinkType(link.platform),
-      label: link.platform === "browser" ? output.label : link.label,
-      url: link.url,
-      presentation: link.platform === "browser" ? "open" : "copy",
-    }),
-  );
+export function createOutputEventMediaLinks(output: Doc<"eventMediaOutputs">): PublicEvent["mediaLinks"] {
+  if (!new Set(["ready", "active"]).has(output.state)) return [];
+  return output.playbackLinks.flatMap(link => publicPlaybackLink(link, output.label));
 }
 
 function createProgramEventMediaLinks(program: Doc<"eventMediaPrograms"> | undefined): PublicEvent["mediaLinks"] {
   if (program === undefined || !new Set(["ready", "starting", "live", "hold", "fallback"]).has(program.state)) {
     return [];
   }
-
-  return program.publicLinks.flatMap((link) =>
-    safePublicEventMediaLink({
-      type: eventMediaPublicLinkType(link.platform),
-      label: link.label,
-      url: link.url,
-      presentation: link.platform === "browser" ? "open" : "copy",
-    }),
-  );
+  return program.publicLinks.flatMap(link => publicPlaybackLink(link));
 }
 
-function createPublicEventMediaLinks(
+export function createPublicEventMediaLinks(
   authoredMediaLinks: PublicEvent["mediaLinks"],
   mediaProgram: Doc<"eventMediaPrograms"> | undefined,
   mediaOutputs: Doc<"eventMediaOutputs">[],
@@ -200,7 +194,7 @@ function createPublicEventMediaLinks(
 
 export function toPublicEventPreviewFromRecord(
   record: PublicEventRecord,
-  options: { now?: number } = {},
+  options: { now?: number; includeClubCredits?: boolean } = {},
 ): PublicEventPreview {
   const { community, event, participants, slots, worlds } = record;
   const { sourceUrl, posterImageUrl, bannerImageUrl, thumbnailImageUrl } = publicEventUrls(event);
@@ -233,6 +227,14 @@ export function toPublicEventPreviewFromRecord(
         ...optionalField("endAt", slot.endAt),
         displayLabel: slot.displayLabel,
         roleLabel: slot.roleLabel,
+        ...(options.includeClubCredits && slot.performers
+          ? {
+              performers: slot.performers.map(({ label, personProfileId }) => {
+                const person = personProfileId ? record.visibleLineupPeople?.get(personProfileId) : undefined;
+                return person ? { label, personSlug: person.slug } : { label };
+              }),
+            }
+          : {}),
         ...(profile === undefined || slot.performers !== undefined
           ? {}
           : {

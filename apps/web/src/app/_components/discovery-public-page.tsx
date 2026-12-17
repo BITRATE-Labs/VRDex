@@ -10,13 +10,13 @@ import { SearchViewShell } from "./search-view-shell";
 import { DiscoveryResultFocus } from "./discovery-result-focus";
 import { EventScheduleRefresh } from "./discovery-schedule-refresh";
 import { DiscoveryScheduledEvent } from "./discovery-scheduled-event";
+import { ClearDiscoveryFilter, DiscoveryEventsHeading, DiscoveryUpcomingEvents } from "./discovery-upcoming-events";
 import { SearchResultsHistory } from "./search-results-history";
 import styles from "./discovery-public-page.module.css";
 import type { PublicEventPreview } from "./event-public-page";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
-import { EventSchedule } from "@/components/ui/event-schedule";
 import { type PublicSearchResult } from "@/lib/public-search";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import { cn } from "@/lib/cn";
@@ -26,6 +26,8 @@ import { DiscoveryCard, SearchResultCard, PosterCard } from "./discovery-cards";
 
 export type { SearchResultFilter } from "./search-view-state";
 export type { PublicSearchResult } from "@/lib/public-search";
+
+type DiscoveryEventPreview = PublicEventPreview & { discoveryProfileIds?: string[] };
 
 export type PublicDiscoveryData = {
   featured: PublicSearchResult[];
@@ -39,7 +41,7 @@ export type PublicDiscoveryData = {
     label: string;
     usageCount: number;
   }>;
-  eventSchedule?: PublicEventPreview[];
+  eventSchedule?: DiscoveryEventPreview[];
 };
 
 type DiscoveryStatus = "live" | "missing-url" | "error";
@@ -56,16 +58,7 @@ function AddEventLink() {
   );
 }
 
-function DiscoveryEventsHeading({ title }: { title: string }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <SectionTitle className={cn(styles.sectionTitle, "wrap-anywhere")}>{title}</SectionTitle>
-      <AddEventLink />
-    </div>
-  );
-}
-
-function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[]; now: number }) {
+function DiscoveryEventSchedule({ events, now }: { events: DiscoveryEventPreview[]; now: number }) {
   const rows = events.map((event) => {
     const { startAt } = event;
     const hasStart =
@@ -98,18 +91,22 @@ function DiscoveryEventSchedule({ events, now }: { events: PublicEventPreview[];
       {Number.isFinite(nextTransition) ? (
         <EventScheduleRefresh nextTransition={nextTransition} serverNow={now} />
       ) : null}
-      <DiscoveryEventsHeading title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"} />
-      <EventSchedule className={cn(styles.schedule, "mt-2 sm:mt-5")} empty="No events">
-        {rows.map(({ event, eventKey, scheduledNow, status }) => (
-          <DiscoveryScheduledEvent
-            event={event}
-            key={eventKey}
-            resultKey={`upcoming_events:${eventKey}`}
-            scheduledNow={scheduledNow}
-            status={status}
-          />
-        ))}
-      </EventSchedule>
+      <DiscoveryUpcomingEvents
+        title={rows.some((row) => row.hasStarted) ? "Events" : "Upcoming events"}
+        addEvent={<AddEventLink />}
+        rows={rows.map(({ event, eventKey, scheduledNow, status }) => ({
+          profileIds: event.discoveryProfileIds,
+          card: (
+            <DiscoveryScheduledEvent
+              event={event}
+              key={eventKey}
+              resultKey={`upcoming_events:${eventKey}`}
+              scheduledNow={scheduledNow}
+              status={status}
+            />
+          ),
+        }))}
+      />
     </section>
   );
 }
@@ -132,7 +129,7 @@ function DiscoverySection({
   return (
     <section className={cn(styles.directory, "min-w-0")}>
       {surface === "upcoming_events" ? (
-        <DiscoveryEventsHeading title={title} />
+        <DiscoveryEventsHeading title={title} addEvent={<AddEventLink />} />
       ) : (
         <SectionTitle
           className={cn(
@@ -247,7 +244,7 @@ function pairHighlights({ status, activeWorldStatus, activeWorlds }: LandingProp
 
 function landingHighlights(
   { data, now, status, activeWorldStatus, activeWorlds }: LandingProps,
-  eventSchedule: PublicEventPreview[] | undefined,
+  eventSchedule: DiscoveryEventPreview[] | undefined,
   upcomingCount: number,
   pairUpcomingAndWorld: boolean,
 ) {
@@ -407,8 +404,9 @@ export function DiscoveryLandingPage(props: LandingProps) {
             <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
               <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <h2 className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
+                <h2 id="discovery-events" tabIndex={-1} className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
                 <p className="text-sm text-muted">No events</p>
+                {data.eventSchedule ? <ClearDiscoveryFilter /> : null}
               </div>
             </div>
             <AddEventLink />

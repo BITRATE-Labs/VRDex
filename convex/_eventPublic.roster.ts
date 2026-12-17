@@ -2,6 +2,7 @@ import { eventLineupPersonIds } from "./_eventLineup";
 import { eventOutputIsAuthorized } from "./_eventOutputSetup";
 import {
   EVENT_ASSOCIATION_LIMIT,
+  sessionLabel,
   type PublicEventLineupRecord,
   type PublicEventParticipantRecord,
   type PublicEventRecord,
@@ -70,11 +71,27 @@ async function getPublicEventWorldRecords(db: DatabaseReader, event: Doc<"events
 
 type RosterLoadOptions = {
   includeMediaKit?: boolean;
+  onlyArtistId?: Id<"profiles">;
   profileCache?: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>;
   mediaKitCache?: Map<Id<"profiles">, ReturnType<typeof getPublicProfileMediaKit>>;
 };
 
-function loadRosterProfile(db: DatabaseReader, id: Id<"profiles">, options: RosterLoadOptions) {
+function loadRosterProfile(
+  db: DatabaseReader,
+  id: Id<"profiles">,
+  options: RosterLoadOptions,
+  slot?: Doc<"eventSlots">,
+) {
+  const artist = options.onlyArtistId;
+  if (artist && id !== artist) {
+    // A generic shared set takes its public label from the selected feed.
+    // Only that slot may use the feed profile, never the rest of the roster.
+    if (
+      slot?.personProfileId !== id ||
+      !sessionLabel.test(slot.displayLabel) ||
+      !slot.performers?.some((person) => person.personProfileId === artist)
+    ) return Promise.resolve(null);
+  }
   const existing = options.profileCache?.get(id);
   if (existing !== undefined) return existing;
   const pending = db.get(id);
@@ -155,7 +172,7 @@ async function getPublicEventSlotRecords(db: DatabaseReader, event: Doc<"events"
         return { slot };
       }
 
-      const profile = await loadRosterProfile(db, slot.personProfileId, options);
+      const profile = await loadRosterProfile(db, slot.personProfileId, options, slot);
 
       if (!isPublicEventPerformer(profile)) {
         return { slot };
@@ -187,7 +204,7 @@ async function getPublicEventLineupRecords(
   );
 }
 
-async function getPublicEventMediaRecord(db: DatabaseReader, event: Doc<"events">) {
+export async function getPublicEventMediaRecord(db: DatabaseReader, event: Doc<"events">) {
   if (event.eventStatus === "cancelled") {
     return { mediaOutputs: [] };
   }
@@ -256,6 +273,7 @@ export async function getPublicEventRecord(
     includeAssociationMediaKits?: boolean;
     includeUnpublished?: boolean;
     includeLineupPeople?: boolean;
+    onlyArtistId?: Id<"profiles">;
     lineupOnly?: boolean;
     playbackOnly?: boolean;
   } = {},
@@ -266,13 +284,16 @@ export async function getPublicEventRecord(
 
   const rosterOptions: RosterLoadOptions = {
     includeMediaKit: options.includeAssociationMediaKits,
+    onlyArtistId: options.onlyArtistId,
     profileCache: new Map(),
     mediaKitCache: new Map(),
   };
   const [community, worlds, participants, slots, media, lineupEntries] = await Promise.all([
     getPublishedCommunity(db, event),
     options.playbackOnly || options.lineupOnly ? Promise.resolve([]) : getPublicEventWorldRecords(db, event),
-    options.playbackOnly ? Promise.resolve([]) : getPublicEventParticipantRecords(db, event, rosterOptions),
+    options.playbackOnly || options.onlyArtistId
+      ? Promise.resolve([])
+      : getPublicEventParticipantRecords(db, event, rosterOptions),
     getPublicEventSlotRecords(db, event, rosterOptions),
     options.lineupOnly ? Promise.resolve({}) : getPublicEventMediaRecord(db, event),
     getPublicEventLineupRecords(db, event, rosterOptions),

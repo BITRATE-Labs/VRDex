@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readyNativePlayback } from "../fixtures/relay-native-playback";
 import {
   EventPlaybackOwner,
   type PlaybackAdapter,
@@ -185,14 +186,7 @@ test("mode completion cannot override newer selection, pause or close", async ()
   const pending: Array<(value: boolean) => void> = [];
   let calls = 0;
   const owner = new EventPlaybackOwner(() => ({
-    async play() {
-      return true;
-    },
-    pause() {},
-    setVolume() {},
-    setMuted() {},
-    update() {},
-    dispose() {},
+    ...readyNativePlayback(),
     setMode() {
       calls++;
       return new Promise((resolve) => pending.push(resolve));

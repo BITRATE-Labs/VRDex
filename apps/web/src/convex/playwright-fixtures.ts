@@ -42,6 +42,8 @@ import {
   emptySeriesId,
   seriesNights,
   seriesNightFixture,
+  ellisSets,
+  recentClubEventFixture,
 } from "./playwright-fixture-events";
 import { communityProfileFixture } from "./playwright-fixture-community";
 import {
@@ -82,6 +84,14 @@ export function getPlaywrightPublicProfileFixture(
 }
 
 function personProfileFixture(slug: string): PublicProfile | null {
+  if (slug === "playwright-ellis" || slug === "playwright-ellis-upcoming") {
+    return {
+      slug, displayName: "Ellis", profileType: "person", person: { roleTags: ["DJ"] },
+      trustLabel: "claimed_verified", aliases: [], tags: [], genres: [], outboundLinks: [],
+      worldCredits: [], hostedEvents: [], recentSets: ellisSets,
+      upcomingEvents: slug === "playwright-ellis" ? [] : [eventPreview],
+    };
+  }
   if (slug === "playwright-person-open-end-event") {
     return { ...toPublicFixturePersonProfile(personProfile), slug, upcomingEvents: profileScheduleEventFixtures.slice(2) };
   }
@@ -405,6 +415,9 @@ export function getPlaywrightPublicEventFixture(slug: string): PublicEvent | nul
   if (!fixturesEnabled()) {
     return null;
   }
+
+  const recent = recentClubEventFixture(slug);
+  if (recent) return recent;
 
   if (slug === "playwright-event-host-view") {
     const performer = { slug: personSlug, displayName: "DJ Aurora", trustLabel: "community_submitted" as const,

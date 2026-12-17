@@ -38,7 +38,7 @@ function groupName(raw: string, maxUnits: number) {
 }
 
 // Udon limits labels by UTF-16 units. Keep whole characters at each boundary.
-function displayText(raw: string, maxUnits: number) {
+export function displayText(raw: string, maxUnits: number) {
   let name = "";
   for (const character of raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim()) {
     if (name.length + character.length > maxUnits) break;
@@ -138,11 +138,21 @@ function channelArtwork(
   };
 }
 
-export function release(display: string, channels: Channel[], mirror: boolean) {
+function lineupReference(
+  lineup: ReturnType<typeof lineupFile>,
+  mirror: boolean,
+  options?: { observed: boolean },
+) {
+  if (!lineup) return {};
+  if (mirror || !options?.observed) return { lineup: lineup.reference };
+  return { lineup: { ...lineup.reference, observed: true as const } };
+}
+
+export function release(display: string, channels: Channel[], mirror: boolean, options?: { observed: boolean }) {
   const files = new Map<string, Buffer | Sheet>();
   const groups: Array<{ code: string; slot: number; name: string; revision: string;
     featured: FileRef; gallery: FileRef; prints: number[];
-    lineup?: { bank: number; communitySlug: string; revision: string } }> = [];
+    lineup?: { bank: number; communitySlug: string; revision: string; observed?: true } }> = [];
   for (const c of [...channels].sort((a, b) => a.slot - b.slot)) {
     const { slot, code } = c;
     if (!validDisplayChannel(c) || groups.some(g => g.code === code || g.slot === slot)) continue;
@@ -154,7 +164,7 @@ export function release(display: string, channels: Channel[], mirror: boolean) {
     if (lineup) files.set(filename("lineup", lineup.reference.bank), lineup.bytes);
     groups.push({
       code, name, slot, ...channelArtwork(files, slot, posters),
-      ...(lineup ? { lineup: lineup.reference } : {}),
+      ...lineupReference(lineup, mirror, options),
     });
   }
   const directory = Buffer.from(JSON.stringify({ version: 1, display, groups }));

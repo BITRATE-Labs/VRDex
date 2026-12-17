@@ -16,7 +16,7 @@ export function canonicalDestinationArtworkQuery(params: URLSearchParams, observ
   return observedAt !== undefined && Number.isFinite(observedAt)
     && params.getAll("profile").length === 1 && params.getAll("v").length === 1
     && params.getAll("size").length <= 1
-      && (!params.has("size") || params.get("size") === "512")
+      && (!params.has("size") || params.get("size") === "512" || params.get("size") === "banner")
       && params.getAll("surface").length <= 1
       && (!params.has("surface") || params.get("surface") === "profile_page" || params.get("surface") === "discovery")
       && [...params.keys()].every(key => key === "profile" || key === "v" || key === "size" || key === "surface")
@@ -44,10 +44,10 @@ function readArtworkCache(
   stored: { body: Uint8Array } | null,
   size: DestinationArtworkSize,
 ): Cache | undefined {
-  if (!stored || !(stored.body.byteLength <= (size === 512 ? 700 : 180) * 1024)) return undefined;
+  if (!stored || !(stored.body.byteLength <= (size === 128 ? 180 : 700) * 1024)) return undefined;
   try {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(stored.body));
-    return validArtworkCache(parsed, size === 512 ? 700_000 : 175_000) ? parsed : undefined;
+    return validArtworkCache(parsed, size === 128 ? 175_000 : 700_000) ? parsed : undefined;
   } catch {
     // A corrupt cache object is replaced by a fresh sanitized import.
     return undefined;

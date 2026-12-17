@@ -1,4 +1,4 @@
-import { eventPreview, requestBody, servePublicCatalog, writeJson } from "./fixture-http";
+import { communityProfile, servePublicCatalog, startFixtureHttpServer, writeFixtureEvent, writeJson } from "./fixture-http";
 export const publicMediaDetails = {
   profileSlug: "target", asset: { assetId: "asset" }, referenceUrl: null, credit: null,
   uploadedBy: { displayName: "Uploader A", profileSlug: "a", profileUrl: "/a" },
@@ -19,7 +19,7 @@ export const lineupRoster = {
 };
 
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 export type VrdexMcpApiFixtureRequest = {
   authorization: string | undefined;
@@ -35,10 +35,6 @@ function failAfterMutation(response: ServerResponse) {
     title: "Response failed after mutation",
     type: "about:blank",
   });
-}
-
-function writeFixtureEvent(response: ServerResponse, eventId: string, slug: string) {
-  writeJson(response, 200, { eventId, eventPath: `/events/${slug}`, slug });
 }
 
 function createFixtureEvent(body: unknown, response: ServerResponse) {
@@ -73,22 +69,7 @@ function updateFixtureEvent(body: unknown, response: ServerResponse) {
 
 function readPublicFixture(url: URL, response: ServerResponse) {
   if (url.pathname.endsWith("/api/v0/communities/basic-bit")) {
-    writeJson(response, 200, {
-      displayName: "BASIC BIT",
-      id: "profile_basic_bit",
-      profileType: "community",
-      slug: "basic-bit",
-      telemetry: {
-        schemaVersion: 1,
-        rollupVersion: "community-telemetry-v1",
-        freshness: "current",
-        observedAt: 1798761600000,
-        definitions: { currentPopulation: { unit: "people", grain: "latest_poll", gapPolicy: "omitted_when_stale" } },
-        currentPopulation: { value: 42, activeInstanceCount: 2, observedAt: 1798761600000, coverage: "observed" },
-      },
-      trustLabel: "claimed_verified",
-      updatedAt: 1798761600000,
-    });
+    writeJson(response, 200, communityProfile());
 
     return;
   }
@@ -99,29 +80,7 @@ function readPublicFixture(url: URL, response: ServerResponse) {
     return;
   }
 
-  if (url.pathname.endsWith("/api/v0/events/created-club-night")) {
-    writeJson(response, 200, {
-      ...eventPreview("created-club-night"),
-      id: "event_created",
-      watchSurfaceEnabled: false,
-      ...lineupRoster,
-    });
-
-    return;
-  }
-
-  if (url.pathname.endsWith("/api/v0/events/club-night")) {
-    writeJson(response, 200, {
-      ...eventPreview(),
-      id: "event_1",
-      watchSurfaceEnabled: false,
-      ...lineupRoster,
-    });
-
-    return;
-  }
-
-  servePublicCatalog(url, response);
+  servePublicCatalog(url, response, lineupRoster);
 }
 
 function respondToFixture(request: IncomingMessage, response: ServerResponse, url: URL, body: unknown) {
@@ -159,47 +118,17 @@ function respondToFixture(request: IncomingMessage, response: ServerResponse, ur
   return readPublicFixture(url, response);
 }
 
-async function handleFixtureRequest(
-  request: IncomingMessage,
-  response: ServerResponse,
-  captured: VrdexMcpApiFixtureRequest[],
-) {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1");
-  const body = await requestBody(request);
-
-  captured.push({
-    authorization: request.headers.authorization,
-    body,
-    method: request.method,
-    pathname: url.pathname,
-    searchParams: url.searchParams,
-  });
-
-  respondToFixture(request, response, url, body);
-}
-
 export async function startVrdexMcpApiFixture() {
   const captured: VrdexMcpApiFixtureRequest[] = [];
-  const server = createServer((request, response) => {
-    void handleFixtureRequest(request, response, captured).catch((error: unknown) => {
-      writeJson(response, 500, {
-        detail: error instanceof Error ? error.message : "Fixture request failed.",
-        status: 500,
-        title: "Fixture error",
-      });
+  const server = await startFixtureHttpServer((request, response, url, body) => {
+    captured.push({
+      authorization: request.headers.authorization,
+      body,
+      method: request.method,
+      pathname: url.pathname,
+      searchParams: url.searchParams,
     });
+    respondToFixture(request, response, url, body);
   });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-
-  const address = server.address();
-  assert(address !== null && typeof address === "object");
-
-  return {
-    captured,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
-    origin: `http://127.0.0.1:${address.port}`,
-  };
+  return { captured, ...server };
 }

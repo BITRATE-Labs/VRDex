@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawnSync } from "node:child_process";
+import { listenOnLoopback, readRequestBody, runSmokeChild, writeJson } from "./_mcp-smoke-cli";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 
 import { eventAndProfileWrites, intakeReads, mediaWrites, reviewReads, toolsRequiring } from "../fixtures/mcp-tool-scopes";
@@ -113,69 +112,7 @@ function runSmoke(args: string[]) {
 }
 
 function runSmokeAsync(args: string[]) {
-  return new Promise<{ status: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--import", "tsx", "scripts/smoke-vrdex-mcp-compat.ts", ...args],
-      {
-        cwd: process.cwd(),
-        env: smokeEnv(),
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error("MCP smoke child process timed out."));
-    }, 15_000);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr.push(chunk);
-    });
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (status) => {
-      clearTimeout(timeout);
-      resolve({
-        status,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
-}
-
-function readRequestBody(request: IncomingMessage) {
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-
-    request.on("data", (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
-    request.on("end", () => {
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    request.on("error", reject);
-  });
-}
-
-function writeJson(
-  response: ServerResponse,
-  statusCode: number,
-  body: unknown,
-  headers: Record<string, string> = {},
-) {
-  response.writeHead(statusCode, {
-    "content-type": "application/json",
-    ...headers,
-  });
-  response.end(JSON.stringify(body));
+  return runSmokeChild(["scripts/smoke-vrdex-mcp-compat.ts", ...args], smokeEnv(), 15_000, "MCP smoke");
 }
 
 type HostedFixture = {
@@ -298,11 +235,6 @@ async function serveFixtureMcp(
   writeJson(response, 200, { id: body.id, jsonrpc: "2.0", result });
 }
 
-function assertBoundAddress(address: AddressInfo | string | null): asserts address is AddressInfo {
-  assert.equal(typeof address, "object");
-  assert.notEqual(address, null);
-}
-
 async function startHostedFixture(fixture: HostedFixture) {
   const server = createServer(async (request, response) => {
     const origin = `http://${request.headers.host}`;
@@ -342,18 +274,7 @@ async function startHostedFixture(fixture: HostedFixture) {
     }
   });
 
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assertBoundAddress(address);
-
-  return {
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
-    origin: `http://127.0.0.1:${address.port}`,
-  };
+  return listenOnLoopback(server);
 }
 
 function startHostedFailureFixture() {

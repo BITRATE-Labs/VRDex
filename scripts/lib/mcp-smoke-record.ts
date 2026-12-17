@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { applySmokeArguments, requiredValue } from "./mcp-smoke-options";
+import { writeFile } from "node:fs/promises";
+import type { HostedReadinessCheck, SmokeCheck, SmokeMatrix } from "./mcp-smoke-matrix";
+import { applySmokeArguments, nonEmpty, requiredValue } from "./mcp-smoke-options";
 
 const placeholderPattern = /<[^>]+>/;
 
@@ -60,4 +62,64 @@ export function applyEvidenceArguments<Status extends string>(
   });
   assert.equal(typeof options.matrixPath, "string", "--matrix or VRDEX_MCP_CLIENT_MATRIX_PATH is required.");
   assert.equal(typeof options.lastRunAt, "string", "--last-run-at must be a string.");
+}
+
+type EvidenceRow = Pick<SmokeCheck, "environment" | "lastRunAt" | "notes" | "manualEvidence">
+  & Pick<HostedReadinessCheck, "evidence">;
+
+export function updateEvidence(
+  matrix: Pick<SmokeMatrix, "lastReviewed" | "readinessMode" | "targetEnvironment">,
+  check: EvidenceRow,
+  evidenceField: "manualEvidence" | "evidence",
+  options: EvidenceRecord<string>,
+) {
+  if (options.status === "pass" || options.status === "fail") {
+    check.environment = nonEmpty(options.environment);
+    check[evidenceField] = nonEmpty(options.evidence);
+    check.lastRunAt = nonEmpty(options.lastRunAt);
+  } else {
+    delete check.environment;
+    delete check[evidenceField];
+    delete check.lastRunAt;
+  }
+
+  const notes = nonEmpty(options.notes);
+  if (notes !== undefined) {
+    check.notes = notes;
+  }
+
+  if (options.targetEnvironment !== undefined) {
+    matrix.targetEnvironment = options.targetEnvironment === null ? null : nonEmpty(options.targetEnvironment) ?? null;
+  }
+
+  if (options.readinessMode !== undefined) {
+    const readinessMode = nonEmpty(options.readinessMode);
+
+    assert.ok(readinessMode, "--readiness-mode must not be empty.");
+    matrix.readinessMode = readinessMode;
+  }
+
+  matrix.lastReviewed = todayUtc();
+}
+
+export async function writeMatrix(
+  matrix: unknown,
+  options: { dryRun: boolean; matrixPath: string },
+  summary: string,
+) {
+  const output = `${JSON.stringify(matrix, null, 2)}\n`;
+
+  if (options.dryRun) {
+    process.stdout.write(output);
+  } else {
+    await writeFile(options.matrixPath, output, "utf8");
+  }
+
+  console.log(
+    [
+      summary,
+      `Matrix: ${options.matrixPath}`,
+      options.dryRun ? "Dry run only; no file was written." : "File updated.",
+    ].join("\n"),
+  );
 }

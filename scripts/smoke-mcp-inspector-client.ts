@@ -1,11 +1,10 @@
 import { nonEmpty, envFlag, applySmokeArguments, hostedDataFlags, hostedAuthValues, redactSensitiveOutput } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn as spawnClient } from "cross-spawn";
-import { runSmokeCli } from "./lib/mcp-smoke-project";
+import { type RunResult as InspectorResult, runSmokeProcess, runSmokeCli } from "./lib/mcp-smoke-project";
 
 import {
-  fetchMcpOAuthClientCredentialsToken,
-  hasAnyMcpOAuthClientCredentials,
+  resolveHostedOAuthToken,
   mcpOAuthClientCredentialsFromEnv,
   mcpOAuthClientCredentialsFromOptions,
 } from "./mcp-oauth-client-credentials";
@@ -23,12 +22,6 @@ type InspectorOptions = {
     query: string;
     type: "all" | "community" | "event" | "person" | "profile" | "world";
   };
-};
-
-type InspectorResult = {
-  code: number | null;
-  stderr: string;
-  stdout: string;
 };
 
 type ToolDescriptor = {
@@ -119,36 +112,16 @@ function parseArgs(argv: string[]): InspectorOptions {
 }
 
 export function runInspector(options: Pick<InspectorOptions, "inspectorCommand">, args: string[]) {
-  return new Promise<InspectorResult>((resolve, reject) => {
+  return runSmokeProcess(
     // Pass headers and search text as literal arguments, including through Windows shims.
-    const child = spawnClient(options.inspectorCommand, args, {
+    () => spawnClient(options.inspectorCommand, args, {
       cwd: process.cwd(),
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-    });
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error(`${options.inspectorCommand} timed out after 120000ms.`));
-    }, 120_000);
-    const stderr: Buffer[] = [];
-    const stdout: Buffer[] = [];
-
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      resolve({
-        code,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
+    }),
+    options.inspectorCommand, 120_000,
+  );
 }
 
 function parseInspectorJson<T>(result: InspectorResult, label: string, options: InspectorOptions) {
@@ -228,7 +201,7 @@ export function assertInspectorDataBackedSearch(
 }
 
 async function smokeHostedOAuthToolList(options: InspectorOptions) {
-  const token = await hostedOAuthToken(options);
+  const token = await resolveHostedOAuthToken(options, mcpOAuthClientCredentialsFromOptions(options));
 
   if (token === undefined) {
     return "skip";
@@ -277,30 +250,6 @@ async function smokeHostedDataSearch(options: InspectorOptions) {
   assertInspectorDataBackedSearch(structuredContent, options.search);
 
   return "pass";
-}
-
-async function hostedOAuthToken(options: InspectorOptions) {
-  if (options.hostedOAuthToken !== undefined) {
-    return options.hostedOAuthToken;
-  }
-
-  const credentials = mcpOAuthClientCredentialsFromOptions(options);
-
-  if (!hasAnyMcpOAuthClientCredentials(credentials)) {
-    return undefined;
-  }
-
-  const hostedUrl = options.hostedUrl;
-
-  assert.ok(hostedUrl, "Hosted URL is required for OAuth client-credentials token acquisition.");
-  const result = await fetchMcpOAuthClientCredentialsToken({
-    ...credentials,
-    hostedUrl,
-  });
-
-  options.hostedOAuthToken = result.accessToken;
-
-  return result.accessToken;
 }
 
 async function main() {

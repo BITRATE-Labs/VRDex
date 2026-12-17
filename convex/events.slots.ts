@@ -1,8 +1,9 @@
 import { authoredBroadcastInput, resetSlotAssignmentForPerformerChange } from "./_eventBroadcastSources";
 import { sanitizeEventDraftInput } from "./_eventInputs";
+import { deleteEventSlot, dropReplacedRecordings, setBilling, slotRecordings } from "./_eventSetBilling";
 import { eventProfileStreamChoices } from "./_eventPlayback";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { DatabaseWriter } from "./_generated/server";
+import type { DatabaseReader, DatabaseWriter } from "./_generated/server";
 import { canReadProfile } from "./_profilePermissions";
 import { getPublishedPersonBySlug } from "./events.access";
 import { optionalValue } from "./events.inputs";
@@ -14,6 +15,64 @@ type SlotPreservation = {
   previousEventStartAt?: number;
   storedSlots?: ReadonlyMap<number, Doc<"eventSlots">>;
 };
+
+type Booking = { before: Doc<"eventSlots">[]; after: SlotInput[] };
+
+async function ownerBookings(db: DatabaseReader, existing: Doc<"eventSlots">[], slots: SlotInput[]) {
+  const bookings = new Map<string, Booking>();
+  for (const slot of existing) {
+    const key = setBilling(slot);
+    const group = bookings.get(key);
+    if (group) group.before.push(slot);
+    else bookings.set(key, { before: [slot], after: [] });
+  }
+  const slugs = new Set(slots.flatMap((slot) => slot.personSlug ? [slot.personSlug] : []));
+  const ids = new Map(await Promise.all([...slugs].map(async (slug) =>
+    [slug, (await getPublishedPersonBySlug(db, slug))._id] as const)));
+  for (const slot of slots) {
+    const personProfileId = slot.personSlug ? ids.get(slot.personSlug) : undefined;
+    bookings.get(setBilling({ personProfileId, displayLabel: slot.displayLabel }))?.after.push(slot);
+  }
+  return bookings;
+}
+
+async function matchRepeatedBookings(
+  db: DatabaseReader, { before, after }: Booking, matched: Map<number, Doc<"eventSlots">>,
+) {
+  const unmatched = [];
+  for (const previous of before) {
+    const sameStart = after.filter((slot) => slot.startAt === previous.startAt);
+    if (sameStart.length === 1 && !before.some((other) => other !== previous && other.startAt === previous.startAt)) {
+      matched.set(sameStart[0].position, previous);
+    } else {
+      unmatched.push(previous);
+    }
+  }
+  if (after.every((slot) => matched.has(slot.position))) return;
+  for (const previous of unmatched) {
+    const links = await slotRecordings(db, previous);
+    if (links.some((link) => link.url || link.paused)) {
+      throw new Error("Use the lineup field to reschedule repeated sets with recordings.");
+    }
+  }
+}
+
+// Legacy slotLinks have no row keys. A single booking follows the performer,
+// while repeat bookings need a unique start time on both sides.
+export async function matchOwnerSlots(db: DatabaseReader, existing: Doc<"eventSlots">[], slots: SlotInput[]) {
+  const matched = new Map<number, Doc<"eventSlots">>();
+  if (!existing.length || !slots.length) return matched;
+  const bookings = await ownerBookings(db, existing, slots);
+  for (const group of bookings.values()) {
+    const { before, after } = group;
+    if (before.length === 1 && after.length === 1) {
+      matched.set(after[0].position, before[0]);
+    } else if (after.length) {
+      await matchRepeatedBookings(db, group, matched);
+    }
+  }
+  return matched;
+}
 
 async function slotMatcher(
   db: DatabaseWriter,
@@ -128,7 +187,7 @@ export async function replaceEventSlots(
     }),
   );
 
-  await Promise.all(existing.filter((slot) => !retainedIds.has(slot._id)).map((slot) => db.delete(slot._id)));
+  await Promise.all(existing.filter((slot) => !retainedIds.has(slot._id)).map((slot) => deleteEventSlot(db, slot)));
 
   for (const slot of slots) {
     const preservedSlot = preservedSlotFor(slot);
@@ -145,6 +204,7 @@ export async function replaceEventSlots(
       profile: profile ?? previousProfile,
     });
     if (preservedSlot !== undefined) {
+      await dropReplacedRecordings(db, preservedSlot, { ...preservedSlot, personProfileId, displayLabel: slot.displayLabel });
       await resetSlotAssignmentForPerformerChange(
         db,
         preservedSlot,

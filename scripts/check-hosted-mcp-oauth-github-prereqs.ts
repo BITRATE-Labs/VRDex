@@ -1,3 +1,4 @@
+import { applySmokeArguments, nonEmpty } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
@@ -42,24 +43,10 @@ const browserTokenSecret = "VRDEX_HOSTED_E2E_BROWSER_TOKEN";
 const clerkPublishableKeySecret = "VRDEX_HOSTED_E2E_CLERK_PUBLISHABLE_KEY";
 const clerkSecretKeySecret = "VRDEX_HOSTED_E2E_CLERK_SECRET_KEY";
 
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
 function envFlag(value: string | undefined) {
   const normalized = value?.trim().toLowerCase();
 
   return normalized === "1" || normalized === "true" || normalized === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
 }
 
 function ghCommandFromEnv(): GhCommand {
@@ -100,23 +87,10 @@ function parseArgs(argv: string[]): Options {
     requireReady: envFlag(process.env.VRDEX_HOSTED_MCP_OAUTH_PREREQS_REQUIRE_READY),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--repo":
-        options.repo = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--require-ready":
-        options.requireReady = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: { "--require-ready": () => { options.requireReady = true; } },
+    values: { "--repo": (value) => { options.repo = value; } },
+  });
 
   assert.ok(nonEmpty(options.repo), "--repo must not be empty.");
 

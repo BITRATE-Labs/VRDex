@@ -1,4 +1,11 @@
-import { eventPreview, requestBody, servePublicCatalog, writeJson } from "./fixture-http";
+import {
+  communityProfile,
+  listenOnLoopback,
+  servePublicCatalog,
+  startFixtureHttpServer,
+  writeFixtureEvent,
+  writeJson,
+} from "./fixture-http";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
@@ -15,10 +22,13 @@ type FixtureRequest = {
   searchParams: URLSearchParams;
 };
 
-async function handleFixtureRequest(request: IncomingMessage, response: ServerResponse, requests: FixtureRequest[]) {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1");
-  const body = await requestBody(request);
-
+function handleFixtureRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  body: unknown,
+  requests: FixtureRequest[],
+) {
   requests.push({
     authorization: request.headers.authorization,
     body,
@@ -29,65 +39,19 @@ async function handleFixtureRequest(request: IncomingMessage, response: ServerRe
   });
 
   if (url.pathname.endsWith("/api/v0/profiles/basic-bit")) {
-    writeJson(response, 200, {
-      displayName: "BASIC BIT",
-      id: "profile_basic_bit",
-      profileType: "community",
-      slug: "basic-bit",
-      telemetry: {
-        schemaVersion: 1,
-        rollupVersion: "community-telemetry-v1",
-        freshness: "current",
-        observedAt: 1798761600000,
-        definitions: { currentPopulation: { unit: "people", grain: "latest_poll", gapPolicy: "omitted_when_stale" } },
-        currentPopulation: { value: 42, activeInstanceCount: 2, observedAt: 1798761600000, coverage: "observed" },
-      },
-      trustLabel: "claimed_verified",
+    writeJson(response, 200, communityProfile({
       verifiedConnections: [{ assetType: "vrchat_group", assetExternalId: "grp_11111111-1111-1111-1111-111111111111", url: "https://vrchat.com/home/group/grp_11111111-1111-1111-1111-111111111111", displayName: "Exact group", verifiedAt: 1792886400000, linkRole: "primary" }],
-      updatedAt: 1798761600000,
-    });
+    }));
 
     return;
   }
 
   if (url.pathname.endsWith("/api/v0/events") && request.method === "POST") {
-    writeJson(response, 200, {
-      eventId: "event_created",
-      eventPath: "/events/created-club-night",
-      slug: "created-club-night",
-    });
-
-    return;
+    return writeFixtureEvent(response, "event_created", "created-club-night");
   }
 
   if (url.pathname.endsWith("/api/v0/events/club-night") && request.method === "PATCH") {
-    writeJson(response, 200, {
-      eventId: "event_1",
-      eventPath: "/events/club-night",
-      slug: "club-night",
-    });
-
-    return;
-  }
-
-  if (url.pathname.endsWith("/api/v0/events/created-club-night")) {
-    writeJson(response, 200, {
-      ...eventPreview("created-club-night"),
-      id: "event_created",
-      watchSurfaceEnabled: false,
-    });
-
-    return;
-  }
-
-  if (url.pathname.endsWith("/api/v0/events/club-night")) {
-    writeJson(response, 200, {
-      ...eventPreview(),
-      id: "event_1",
-      watchSurfaceEnabled: false,
-    });
-
-    return;
+    return writeFixtureEvent(response, "event_1", "club-night");
   }
 
   servePublicCatalog(url, response);
@@ -95,28 +59,10 @@ async function handleFixtureRequest(request: IncomingMessage, response: ServerRe
 
 async function startFixtureServer() {
   const requests: FixtureRequest[] = [];
-  const server = createServer((request, response) => {
-    void handleFixtureRequest(request, response, requests).catch((error: unknown) => {
-      writeJson(response, 500, {
-        detail: error instanceof Error ? error.message : "Fixture request failed.",
-        status: 500,
-        title: "Fixture error",
-      });
-    });
+  const server = await startFixtureHttpServer((request, response, url, body) => {
+    handleFixtureRequest(request, response, url, body, requests);
   });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-
-  const address = server.address();
-  assert(address !== null && typeof address === "object");
-
-  return {
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
-    origin: `http://127.0.0.1:${address.port}`,
-    requests,
-  };
+  return { ...server, requests };
 }
 
 type Requests = Awaited<ReturnType<typeof startFixtureServer>>["requests"];
@@ -215,16 +161,11 @@ test("returns structured failures for API problem responses", async () => {
     );
   });
 
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-
-  const address = server.address();
-  assert(address !== null && typeof address === "object");
+  const { port, close } = await listenOnLoopback(server);
 
   try {
     const client = createVrdexApiClient({
-      apiBaseUrl: `http://127.0.0.1:${address.port}/api/v0`,
+      apiBaseUrl: `http://127.0.0.1:${port}/api/v0`,
       outputMode: "compact",
     });
     const result = await client.getEvent("club-night");
@@ -235,10 +176,10 @@ test("returns structured failures for API problem responses", async () => {
       retryAfter: "15",
       status: 429,
       title: "Too many requests",
-      url: `http://127.0.0.1:${address.port}/api/v0/events/club-night`,
+      url: `http://127.0.0.1:${port}/api/v0/events/club-night`,
     });
   } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await close();
   }
 });
 

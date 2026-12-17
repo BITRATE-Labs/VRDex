@@ -16,7 +16,7 @@ export function EventScheduleNowLabel({
   label = "Now",
 }: {
   onArtwork?: boolean;
-  label?: "Now" | "Scheduled now";
+  label?: "Now" | "Scheduled now" | "On air";
 }) {
   return (
     <span

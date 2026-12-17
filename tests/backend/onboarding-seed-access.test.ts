@@ -15,6 +15,41 @@ import {
   MAX_CONVEX_IMPORT_ARGS_BYTES,
 } from "../../scripts/import-seed-json.mjs";
 
+type PublicationInput = Parameters<typeof getSeedImportPublicationBlockers>[0];
+
+function authorizedBatch(): PublicationInput["batch"] {
+  return {
+    publicationPolicy: "reviewed_publication_allowed",
+    reviewState: "approved",
+    publicationAuthorizations: [
+      {
+        policy: "reviewed_publication_allowed",
+        reason: "Source permitted publication.",
+        recordedAt: Date.UTC(2026, 6, 16),
+      },
+    ],
+  };
+}
+
+function pendingCandidate(): PublicationInput["candidate"] {
+  return {
+    reviewState: "accepted",
+    publicationState: "review_pending",
+    claimState: "unclaimed",
+    proposedSlug: "example-dj",
+  };
+}
+
+function privateAlias(): PublicationInput["fields"][number] {
+  return {
+    fieldKey: "aliases",
+    value: ["DJ Example"],
+    confidence: "medium",
+    reviewState: "accepted",
+    visibility: "private",
+  };
+}
+
 describe("account feature access", () => {
   it("honors expiry and lets super-admin imply seed lookup", () => {
     assert.equal(
@@ -171,20 +206,9 @@ describe("permissioned seed import", () => {
   it("blocks public publication for permissioned imports", () => {
     const blockers = getSeedImportPublicationBlockers({
       batch: { publicationPolicy: "private_only", reviewState: "approved" },
-      candidate: {
-        reviewState: "accepted",
-        publicationState: "review_pending",
-        claimState: "unclaimed",
-        proposedSlug: "example-dj",
-      },
+      candidate: pendingCandidate(),
       fields: [
-        {
-          fieldKey: "aliases",
-          value: ["DJ Example"],
-          confidence: "medium",
-          reviewState: "accepted",
-          visibility: "private",
-        },
+        privateAlias(),
       ],
     });
 
@@ -203,31 +227,10 @@ describe("permissioned seed import", () => {
     // The complement of the case above. Without this, a visibility gate that
     // fired on every candidate would look identical to one that works.
     const blockers = getSeedImportPublicationBlockers({
-      batch: {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        publicationAuthorizations: [
-          {
-            policy: "reviewed_publication_allowed",
-            reason: "Source permitted publication.",
-            recordedAt: Date.UTC(2026, 6, 16),
-          },
-        ],
-      },
-      candidate: {
-        reviewState: "accepted",
-        publicationState: "review_pending",
-        claimState: "unclaimed",
-        proposedSlug: "example-dj",
-      },
+      batch: authorizedBatch(),
+      candidate: pendingCandidate(),
       fields: [
-        {
-          fieldKey: "aliases",
-          value: ["DJ Example"],
-          confidence: "medium",
-          reviewState: "accepted",
-          visibility: "private",
-        },
+        privateAlias(),
         {
           fieldKey: "person.roleTags",
           value: ["DJ"],
@@ -248,23 +251,8 @@ describe("permissioned seed import", () => {
     // non-private field" while publishing the display-name-only profile the
     // gate exists to stop.
     const blockers = getSeedImportPublicationBlockers({
-      batch: {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        publicationAuthorizations: [
-          {
-            policy: "reviewed_publication_allowed",
-            reason: "Source permitted publication.",
-            recordedAt: Date.UTC(2026, 6, 16),
-          },
-        ],
-      },
-      candidate: {
-        reviewState: "accepted",
-        publicationState: "review_pending",
-        claimState: "unclaimed",
-        proposedSlug: "example-dj",
-      },
+      batch: authorizedBatch(),
+      candidate: pendingCandidate(),
       fields: [
         { fieldKey: "tags", value: [], confidence: "medium", reviewState: "accepted", visibility: "public" },
         {
@@ -285,23 +273,8 @@ describe("permissioned seed import", () => {
     // what it cannot publish, so a field holding only an operator console URL
     // has a non-zero length and still produces a display-name-only profile.
     const blockers = getSeedImportPublicationBlockers({
-      batch: {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        publicationAuthorizations: [
-          {
-            policy: "reviewed_publication_allowed",
-            reason: "Source permitted publication.",
-            recordedAt: Date.UTC(2026, 6, 16),
-          },
-        ],
-      },
-      candidate: {
-        reviewState: "accepted",
-        publicationState: "review_pending",
-        claimState: "unclaimed",
-        proposedSlug: "example-dj",
-      },
+      batch: authorizedBatch(),
+      candidate: pendingCandidate(),
       fields: [
         {
           fieldKey: "outboundLinks",

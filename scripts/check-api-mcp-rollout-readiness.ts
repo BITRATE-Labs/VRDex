@@ -1,39 +1,13 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 
-type ManualStatus = "fail" | "not_applicable" | "pass" | "pending";
-type HostedReadinessStatus = "fail" | "pass" | "pending";
-
-type SmokeCheck = {
-  id: string;
-  manualEvidence?: string;
-  manualStatus: ManualStatus;
-  requiredForExternalReadiness: boolean;
-  surface: "hosted_http_anonymous" | "hosted_http_diagnostic" | "hosted_http_oauth" | "local_stdio";
-};
-
-type ClientEntry = {
-  checks: SmokeCheck[];
-  id: string;
-  name: string;
-};
-
-type HostedReadinessCheck = {
-  evidence?: string;
-  id: string;
-  requiredForExternalReadiness: boolean;
-  status: HostedReadinessStatus;
-};
-
-type SmokeMatrix = {
-  clients: ClientEntry[];
-  hostedReadiness?: {
-    checks: HostedReadinessCheck[];
-  };
-  readinessMode: string;
-  schemaVersion: 1;
-  targetEnvironment: string | null;
-};
+import { readinessOptions } from "./lib/mcp-smoke-options";
+import {
+  type ClientEntry,
+  type SmokeCheck, type HostedReadinessCheck, type SmokeMatrix,
+  hostedEvidenceTargetPattern, pendingHostedEvidencePattern, sensitiveEvidencePattern,
+  hostedDataBackedEvidenceTerms, requiredHostedReadinessChecks, minimumLaunchClientsBySurface,
+} from "./lib/mcp-smoke-matrix";
 
 type OpenApiDocument = {
   info?: {
@@ -52,10 +26,6 @@ type ReadinessCheck = {
   name: string;
   required: boolean;
   status: "fail" | "pass" | "pending";
-};
-
-type Options = {
-  requireReady: boolean;
 };
 
 const requiredOpenApiPaths = [
@@ -145,52 +115,9 @@ const requiredInfrastructureFiles = [
   ".github/workflows/terraform.yml",
 ];
 
-const hostedEvidenceTargetPattern = /\b(same-branch|production-like|staging|production)\b/i;
-const pendingHostedEvidencePattern = /\b(pending|need|needs|lack|lacks|skipped|unavailable|not deployed|without data-backed)\b/i;
-const sensitiveEvidencePattern =
-  /\b(authorization\s*:\s*bearer|bearer\s+[a-z0-9._~+/-]{12,}|client_secret\s*[=:]|vrdex_(?:api|mcp)?_?token\s*[=:]|secret\s*[=:]\s*[a-z0-9._~+/-]{12,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})\b/i;
-const hostedDataBackedEvidenceTerms = ["vrdex_search", "search", "fetch"];
-const requiredHostedReadinessChecks = new Map<string, string>([
-  ["hosted-data-backed-anonymous-read", "data-backed anonymous hosted MCP public read"],
-  ["hosted-dynamic-client-registration", "hosted OAuth Dynamic Client Registration"],
-  ["hosted-client-id-metadata-document", "hosted OAuth Client ID Metadata Document"],
-]);
-
-const minimumLaunchClientsBySurface = new Map<SmokeCheck["surface"], number>([
-  ["local_stdio", 2],
-  ["hosted_http_anonymous", 2],
-  ["hosted_http_oauth", 1],
-]);
-
 function matrixPath() {
   return process.env.VRDEX_MCP_CLIENT_MATRIX_PATH?.trim()
     || "docs/developers/mcp-client-smoke-results.json";
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function parseArgs(argv: string[]): Options {
-  const options: Options = {
-    requireReady: envFlag("VRDEX_API_MCP_REQUIRE_READY"),
-  };
-
-  for (const arg of argv) {
-    switch (arg) {
-      case "--":
-        break;
-      case "--require-ready":
-        options.requireReady = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return options;
 }
 
 function check(name: string, status: ReadinessCheck["status"], details: string, required = true): ReadinessCheck {
@@ -467,7 +394,7 @@ function printSummary(checks: ReadinessCheck[]) {
 }
 
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const options = readinessOptions(process.argv.slice(2), "VRDEX_API_MCP_REQUIRE_READY");
   const checks = [
     await checkOpenApi(),
     await checkDocs(),

@@ -64,8 +64,9 @@ it("claims an unconnected primary group and retains a timestamped count", async 
   assert.equal(await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW + 60_000 }), null);
 });
 
-it("provider failure preserves the last point", async () => {
-  const { t, worker, profileId } = await fixture();
+async function shareGroupAfterFirstSample(
+  { t, worker, profileId }: Pick<Awaited<ReturnType<typeof fixture>>, "t" | "worker" | "profileId">,
+) {
   const first = (await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW }))!;
   await t.mutation(internal.groupMemberSnapshots.complete, {
     worker, linkId: first.linkId, leaseToken: first.leaseToken, memberCount: 42, observedAt: NOW, now: NOW,
@@ -84,6 +85,11 @@ it("provider failure preserves the last point", async () => {
       .withIndex("by_communityProfileId", q => q.eq("communityProfileId", profileId)).unique();
     await ctx.db.insert("communityDataVisibility", { communityProfileId: other, categories: visibility!.categories, updatedAt: NOW });
   });
+}
+
+it("provider failure preserves the last point", async () => {
+  const { t, worker, profileId } = await fixture();
+  await shareGroupAfterFirstSample({ t, worker, profileId });
   const next = (await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW + 86_400_000 }))!;
   await t.mutation(internal.groupMemberSnapshots.complete, {
     worker, linkId: next.linkId, leaseToken: next.leaseToken, observedAt: NOW + 86_400_000, now: NOW + 86_400_000,
@@ -127,24 +133,7 @@ it("private visibility is not claimed and shared groups reuse a fresh point", as
       .withIndex("by_profileId_assetType_state", q => q.eq("profileId", profileId).eq("assetType", "vrchat_group").eq("state", "active")).first();
     await ctx.db.patch(primary!._id, { nextMemberPollAt: undefined });
   });
-  const first = (await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW }))!;
-  await t.mutation(internal.groupMemberSnapshots.complete, {
-    worker, linkId: first.linkId, leaseToken: first.leaseToken, memberCount: 42, observedAt: NOW, now: NOW,
-  });
-  await t.run(async ctx => {
-    const other = await ctx.db.insert("profiles", {
-      slug: "second-club", displayName: "Second Club", sortName: "second club", aliases: [], tags: [],
-      profileType: "community", community: { categoryTags: [] }, claimState: "claimed_verified",
-      publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: NOW,
-    });
-    await ctx.db.insert("profileExternalLinks", {
-      profileId: other, assetType: "vrchat_group", assetExternalId: GROUP, linkRole: "primary", state: "active",
-      createdAt: NOW, updatedAt: NOW,
-    });
-    const visibility = await ctx.db.query("communityDataVisibility")
-      .withIndex("by_communityProfileId", q => q.eq("communityProfileId", profileId)).unique();
-    await ctx.db.insert("communityDataVisibility", { communityProfileId: other, categories: visibility!.categories, updatedAt: NOW });
-  });
+  await shareGroupAfterFirstSample({ t, worker, profileId });
   assert.equal(await t.mutation(internal.groupMemberSnapshots.claim, { worker, now: NOW + 60_000 }), null);
   const rows = await t.run(ctx => ctx.db.query("vrchatGroupMemberSnapshots")
     .withIndex("by_vrchatGroupId_observedAt", q => q.eq("vrchatGroupId", GROUP)).collect());

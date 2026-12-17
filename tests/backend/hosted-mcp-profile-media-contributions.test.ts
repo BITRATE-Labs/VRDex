@@ -223,7 +223,7 @@ describe("hosted MCP profile media contributions", () => {
     );
   });
 
-  it("refuses self-review of an MCP-submitted proposal", async () => {
+  async function pendingProposal() {
     const seeded = await seed();
     const prepared = await seeded.t.mutation(
       internal.profileMediaSubmissions.prepareMcpMediaSubmission,
@@ -231,6 +231,13 @@ describe("hosted MCP profile media contributions", () => {
     );
     assert.equal(prepared.status, "pending");
     if (prepared.status !== "pending") return;
+    return { seeded, prepared };
+  }
+
+  async function submittedProposal(contentSha256: string) {
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
     const processingToken = crypto.randomUUID();
     await seeded.t.mutation(internal.profileMediaSubmissions.claimMcpMediaSubmissionImport, {
       intentId: prepared.intentId,
@@ -243,12 +250,19 @@ describe("hosted MCP profile media contributions", () => {
         processingToken,
         mimeType: "image/webp",
         byteSize: 128,
-        contentSha256: "self-review-hash",
+        contentSha256,
         width: 800,
         height: 800,
       },
     );
     assert.equal(completed.status, "submitted");
+    return { seeded, completed };
+  }
+
+  it("refuses self-review of an MCP-submitted proposal", async () => {
+    const proposal = await submittedProposal("self-review-hash");
+    if (!proposal) return;
+    const { seeded, completed } = proposal;
 
     const actorIdentity = await seeded.t.run(async (ctx) => {
       const actor = await ctx.db.get(seeded.actorUserId);
@@ -398,13 +412,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("holds a live lease, resumes a stale lease, and remembers terminal failure", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
 
     const firstToken = crypto.randomUUID();
     const firstClaim = await seeded.t.mutation(
@@ -469,13 +479,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("expires the same receipt deterministically and isolates status by contributor", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
 
     const otherActorUserId = await seeded.t.run((ctx) => ctx.db.insert("users", {
       clerkUserId: `user_${crypto.randomUUID()}`,
@@ -643,31 +649,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("replays a completed submission without re-verifying email but refuses to resume unverified", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
-    const processingToken = crypto.randomUUID();
-    await seeded.t.mutation(internal.profileMediaSubmissions.claimMcpMediaSubmissionImport, {
-      intentId: prepared.intentId,
-      processingToken,
-    });
-    const completed = await seeded.t.mutation(
-      internal.profileMediaSubmissions.markMcpMediaSubmissionImported,
-      {
-        intentId: prepared.intentId,
-        processingToken,
-        mimeType: "image/webp",
-        byteSize: 128,
-        contentSha256: "unverified-replay-hash",
-        width: 800,
-        height: 800,
-      },
-    );
-    assert.equal(completed.status, "submitted");
+    const proposal = await submittedProposal("unverified-replay-hash");
+    if (!proposal) return;
+    const { seeded } = proposal;
 
     const replay = await seeded.t.mutation(
       internal.profileMediaSubmissions.prepareMcpMediaSubmission,

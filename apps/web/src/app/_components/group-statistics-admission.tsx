@@ -65,8 +65,11 @@ function useAdmissionReview() {
   const trigger = useRef<HTMLButtonElement>(null);
   const title = useId();
   useEffect(() => {
-    if (review && !dialog.current?.open) dialog.current?.showModal();
-    else if (!review && dialog.current?.open) {
+    if (review && !dialog.current?.open) {
+      // WebKit does not focus tapped buttons. Give the dialog a return target.
+      trigger.current?.focus({ preventScroll: true });
+      dialog.current?.showModal();
+    } else if (!review && dialog.current?.open) {
       const previousTrigger = trigger.current;
       dialog.current.close();
       // The subscribed view may replace the trigger after the mutation resolves.
