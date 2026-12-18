@@ -33,7 +33,7 @@ Required environment after the real-provider and explicit provider-approval depl
 - `VRDEX_GROUP_TELEMETRY_ENABLED=true`, injected from the account stack's SSM deployment gate
 - `VRDEX_GROUP_TELEMETRY_RELEASE_SHA`, the exact Git SHA used to build the image
 - `VRDEX_GROUP_TELEMETRY_RELEASE_VERSION`, a lowercase release label matching
-  `[a-z0-9][a-z0-9._-]{0,63}` (for example, `git-a1b2c3d4e5f6`)
+  `[a-z0-9][a-z0-9._-]{0,63}`. Use the first 12 SHA characters with the deployment prefix, such as `standalone-a1b2c3d4e5f6` on the host or `git-a1b2c3d4e5f6` on managed ECS.
 
 Optional `VRDEX_GROUP_TELEMETRY_REQUESTS_PER_MINUTE` defaults to 30. Global, account, and integration kill switches in the control plane stop claims. Scale a managed ECS service to zero for an infrastructure stop. A [standalone host](../../docs/deployment/group-telemetry-collector.md#standalone-host) needs a separate container stop. Recreate that container to pick up a changed SSM gate or account secret.
 
@@ -89,7 +89,7 @@ The worker checks its own session with `GET /auth/user` every 8-12 minutes (jitt
 
 The worker exits on any authenticated provider 401, from a session check or a real request. The local login bootstrap refreshes the alias-scoped operating-system vault session, and `pnpm ops:vrchat-session:transfer` moves that validated session into the account's AWS Secrets Manager secret without printing it.
 
-Both halves of the deployment gate are now cleared: BASIC accepted durable service-account sessions as an operating pattern on 2026-07-27, and the vault-to-AWS transfer command ships. The fleet is enabled. Passwords and TOTP seeds are never worker inputs or vault records.
+BASIC accepted durable service-account sessions on 2026-07-27. Confirm ownership from current host and ECS inventories before starting a collector. When the [standalone host](../../docs/deployment/group-telemetry-collector.md#standalone-host) owns the session, keep the managed service off. Passwords and TOTP seeds are never worker inputs or vault records.
 
 Follow the [provider 401 recovery procedure](../../docs/deployment/group-telemetry-collector.md#recovering-from-a-provider-401). Registration advances the credential generation. The operator must separately recreate the standalone container or replace the managed task to load the updated secret.
 
