@@ -91,18 +91,33 @@ it('R3F4 actual host effect does not overlap requests and aborts on cleanup',asy
  cleanup();assert.equal(signal?.aborted,true);
 });
 
+function hostPageDependencies(server: unknown, onProbe: () => void) {
+  return {
+    '@/convex/server': server,
+    '@/lib/server/event-source-status': {
+      getEventSourceStatuses: async () => {
+        onProbe();
+        return {};
+      },
+    },
+    'next/navigation': {notFound: () => { throw Error('NOT_FOUND'); }},
+    '../../../../_components/event-host-view': {EventHostView: () => null},
+    '../../../../_components/event-public-page': {EventBackendNotice: () => null},
+    '@/convex/playwright-fixtures': {getPlaywrightPublicEventFixture: () => null},
+    '../../../../playwright/public-event/client': {PublicEventFixture: () => null},
+  };
+}
+
 it('R4F3 actual host page and status route use viewer-scoped host projection before rendering or probing',async()=>{
  const event=roster();let probes=0;const calls:any[]=[];
  for(const allowed of [true,false]) {
-  const dependencies={
-   '@/convex/server':{fetchPublicEventBySlug:async()=>({kind:'live',event:null}),fetchHostEventBySlug:async(...args:any[])=>{calls.push(args);return {kind:'live',event:allowed?event:null};}},
-   '@/lib/server/event-source-status':{getEventSourceStatuses:async()=>{probes++;return {}; }},
-   'next/navigation':{notFound:()=>{throw Error('NOT_FOUND');}},
-   '../../../../_components/event-host-view':{EventHostView:()=>null},
-   '../../../../_components/event-public-page':{EventBackendNotice:()=>null},
-   '@/convex/playwright-fixtures':{getPlaywrightPublicEventFixture:()=>null},
-   '../../../../playwright/public-event/client':{PublicEventFixture:()=>null},
-  };
+  const dependencies = hostPageDependencies({
+    fetchPublicEventBySlug: async () => ({kind: 'live', event: null}),
+    fetchHostEventBySlug: async (...args: any[]) => {
+      calls.push(args);
+      return {kind: 'live', event: allowed ? event : null};
+    },
+  }, () => { probes++; });
   const route=load('app/[slug]/events/[eventSlug]/host/status/route.ts',dependencies);
   const page=load('app/[slug]/events/[eventSlug]/host/page.tsx',dependencies);
   const params=Promise.resolve({slug:'club',eventSlug:'show'});
@@ -134,12 +149,7 @@ it('R4F3 server auth and actual routes enforce owner, operations, anonymous, non
   '@/lib/server/twitch-live':{},'@/lib/server/vrcdn-live':{},
   './playwright-fixtures':{getPlaywrightPublicEventFixture:()=>null},
  },{process:{env:{NEXT_PUBLIC_CONVEX_URL:'http://127.0.0.1:3210'}},console});
- const dependencies={
-  '@/convex/server':server,'@/lib/server/event-source-status':{getEventSourceStatuses:async()=>{probes++;return {};}},
-  'next/navigation':{notFound:()=>{throw Error('NOT_FOUND');}},
-  '../../../../_components/event-host-view':{EventHostView:()=>null},'../../../../_components/event-public-page':{EventBackendNotice:()=>null},
-  '@/convex/playwright-fixtures':{getPlaywrightPublicEventFixture:()=>null},'../../../../playwright/public-event/client':{PublicEventFixture:()=>null},
- };
+ const dependencies = hostPageDependencies(server, () => { probes++; });
  const page=load('app/[slug]/events/[eventSlug]/host/page.tsx',dependencies),route=load('app/[slug]/events/[eventSlug]/host/status/route.ts',dependencies);
  for(const viewer of ['owner','reader',undefined,'nonstaff'])for(const slug of ['club','wrong-community']) {
   subject=viewer;const allowed=(viewer==='owner'||viewer==='reader')&&slug==='club';const params=Promise.resolve({slug,eventSlug:'private-show'});

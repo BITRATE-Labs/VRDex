@@ -7,6 +7,7 @@ import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { publishedWorld } from "./_eventOwnershipFixture";
 
 const modules = {
   "../../convex/profileLinkDestinations.ts": () => import("../../convex/profileLinkDestinations"),
@@ -84,16 +85,8 @@ describe("superadmin profile archival", () => {
 
     await t.run(async (ctx) => {
       await ctx.db.insert("worlds", {
-        slug: "legacy-duplicate",
-        displayName: "Legacy Duplicate World",
-        sortName: "legacy duplicate world",
-        tags: [],
-        visibilityStatus: "public",
+        ...publishedWorld("legacy-duplicate", "Legacy Duplicate World"),
         platformCompatibility: ["pc"],
-        media: [],
-        creatorAttributions: [],
-        outboundLinks: [],
-        publicationState: "published",
         creationSource: "self",
         updatedAt: NOW,
       });

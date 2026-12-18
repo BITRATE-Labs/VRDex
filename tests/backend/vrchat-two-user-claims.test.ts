@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 
 import { convexTest } from "convex-test";
+import type { FunctionReturnType } from "convex/server";
 
 import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
+import { readyProofCollector } from "./_collectorProofFixture";
+import { unclaimedPerson } from "./_profileRecords";
 
 const modules = {
   "../../convex/groupObservations.ts": () => import("../../convex/groupObservations"),
@@ -17,6 +20,16 @@ const modules = {
   "../../convex/vrclinkingCredentials.ts": () => import("../../convex/vrclinkingCredentials"),
 };
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
+
+type ClaimJourney = FunctionReturnType<typeof api.profileClaims.getClaimJourneyContext>;
+
+function assertExclusiveClaim(winner: ClaimJourney, other: ClaimJourney) {
+  assert.equal(winner?.ownership, "viewer");
+  assert.ok(winner?.lastVerifiedProof);
+  assert.equal(other?.ownership, "other");
+  assert.equal(other?.pendingProof, null);
+  assert.equal(other?.lastVerifiedProof, null);
+}
 
 // Application handlers and persistence are real; Clerk identities and collector
 // verdicts are isolated fixtures. This does not attest a live VRChat bio read.
@@ -32,18 +45,15 @@ it("isolates two claimants and grants a competing VRChat proof to exactly one us
     const userB = await ctx.db.insert("users", {
       clerkUserId: clerkB, email: "claim-b@example.test", emailVerificationTime: now,
     });
-    const profileId = await ctx.db.insert("profiles", {
-      profileType: "person", slug: "two-user-claim", displayName: "Two User Claim",
-      sortName: "two user claim", aliases: [], tags: [], claimState: "unclaimed",
-      publicationState: "published", publicSurfacingState: "public",
-      creationSource: "concierge", person: { roleTags: [] }, updatedAt: now,
-    });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: "usr_fixture-collector", accountAlias: "two-user-fixture", state: "ready",
-      capacity: 100, reservedHeadroom: 15, assignedGroupCount: 0, requestsPerMinute: 30,
-      secretRef: "secret://isolated-fixture", workerKeyHash: "a".repeat(64),
-      credentialGeneration: 1, killSwitchEnabled: false, createdAt: now, updatedAt: now,
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      unclaimedPerson("two-user-claim", "Two User Claim", now),
+    );
+    const collectorAccountId = await ctx.db.insert("collectorAccounts", readyProofCollector(now, {
+      accountAlias: "two-user-fixture",
+      vrchatUserId: "usr_fixture-collector",
+      secretRef: "secret://isolated-fixture",
+    }));
     return { userA, userB, profileId, collectorAccountId };
   });
   const asA = t.withIdentity(clerkTestIdentity(clerkA));
@@ -140,11 +150,7 @@ it("isolates two claimants and grants a competing VRChat proof to exactly one us
   });
   const finalA = await asA.query(api.profileClaims.getClaimJourneyContext, journeyArgs);
   const finalB = await asB.query(api.profileClaims.getClaimJourneyContext, journeyArgs);
-  assert.equal(finalA?.ownership, "viewer");
-  assert.ok(finalA?.lastVerifiedProof);
-  assert.equal(finalB?.ownership, "other");
-  assert.equal(finalB?.pendingProof, null);
-  assert.equal(finalB?.lastVerifiedProof, null);
+  assertExclusiveClaim(finalA, finalB);
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 
@@ -166,7 +172,11 @@ for (const sameContributor of [true, false]) {
       assert.notEqual(directoryId, removedId);
       assert.deepEqual(await ctx.db.get(removedId), removed);
       assert.equal((await ctx.db.get(directoryId))?.provenance, "directory_reference");
-      const collectorAccountId = await ctx.db.insert("collectorAccounts", {vrchatUserId: "usr_fixture", accountAlias: "directory-proof", state: "ready", capacity: 100, reservedHeadroom: 15, assignedGroupCount: 0, requestsPerMinute: 30, secretRef: "test", workerKeyHash: "a".repeat(64), credentialGeneration: 1, killSwitchEnabled: false, createdAt: now, updatedAt: now});
+      const collectorAccountId = await ctx.db.insert("collectorAccounts", readyProofCollector(now, {
+        accountAlias: "directory-proof",
+        vrchatUserId: "usr_fixture",
+        secretRef: "test",
+      }));
       return {profileId, claimant, directoryId, collectorAccountId};
     });
     const asUser = t.withIdentity(clerkTestIdentity(clerkId));

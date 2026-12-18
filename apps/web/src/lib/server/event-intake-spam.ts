@@ -1,13 +1,72 @@
 import type { EventIntakePatch } from "../../../../../packages/api-contracts/src/event-intake";
 export type EventSpamDecision = { draftId: string; draftVersion: number; decision: "disabled" | "allow" | "block"; reviewReason?: "classifier_outage" | "classifier_sample" };
 type Options = { mode?: string; apiKey?: string; fetchImplementation?: typeof fetch; threshold?: number; evaluation?: { approved: boolean; genuineCount: number; spamCount: number; falseBlocks: number; latencyMs: number; tokens: number; costUsd: number } };
+function approvedEvaluation(evaluation: Options["evaluation"]): boolean {
+  if (
+    evaluation?.approved !== true ||
+    !Number.isInteger(evaluation.genuineCount) ||
+    evaluation.genuineCount < 1 ||
+    !Number.isInteger(evaluation.spamCount) ||
+    evaluation.spamCount < 1 ||
+    evaluation.falseBlocks !== 0 ||
+    [evaluation.latencyMs, evaluation.tokens, evaluation.costUsd].some(
+      (value) => !Number.isFinite(value) || value < 0,
+    )
+  )
+    return false;
+  return true;
+}
+
+function classifierOutput(raw: string) {
+  if (raw.length > 12_000) throw new Error("invalid_response");
+  const result = JSON.parse(raw);
+  if (result.status !== "completed" || !Array.isArray(result.output))
+    throw new Error("invalid_response");
+  const parts = result.output.flatMap(
+    (item: { content?: { type: string; text?: string }[] }) => item.content ?? [],
+  );
+  if (parts.some((part: { type: string }) => part.type === "refusal")) throw new Error("refusal");
+  const data = JSON.parse(
+    parts
+      .filter((part: { type: string }) => part.type === "output_text")
+      .map((part: { text: string }) => part.text)
+      .join(""),
+  );
+  if (
+    !data ||
+    Object.keys(data).sort().join(",") !== "reason,score" ||
+    !["genuine", "uncertain", "spam", "malicious_link"].includes(data.reason) ||
+    !Number.isFinite(data.score) ||
+    data.score < 0 ||
+    data.score > 1
+  )
+    throw new Error("invalid_response");
+  return { data, result };
+}
+
+function publicationDecision(
+  mode: string,
+  reason: string,
+  threshold: number | null,
+  score: number,
+): Pick<EventSpamDecision, "decision" | "reviewReason"> {
+  const suspect = reason === "spam" || reason === "malicious_link";
+  return {
+    decision:
+      mode === "block_high_confidence" && threshold !== null && suspect && score >= threshold
+        ? "block"
+        : "allow",
+    ...(suspect || reason === "uncertain" ? { reviewReason: "classifier_sample" as const } : {}),
+  };
+}
+
 function approvedThreshold(options: Options): number | null {
   const threshold = options.threshold ?? Number(process.env.VRDEX_EVENT_SPAM_BLOCK_THRESHOLD);
   let evaluation = options.evaluation;
   if (!evaluation) {
     try { evaluation = JSON.parse(process.env.VRDEX_EVENT_SPAM_EVALUATION ?? "null") ?? undefined; } catch { return null; }
   }
-  if (evaluation?.approved !== true || !Number.isInteger(evaluation.genuineCount) || evaluation.genuineCount < 1 || !Number.isInteger(evaluation.spamCount) || evaluation.spamCount < 1 || evaluation.falseBlocks !== 0 || [evaluation.latencyMs,evaluation.tokens,evaluation.costUsd].some(value => !Number.isFinite(value) || value < 0) || !Number.isFinite(threshold) || threshold <= 0 || threshold > 1) return null;
+  if (!approvedEvaluation(evaluation) || !Number.isFinite(threshold) || threshold <= 0 || threshold > 1) return null;
   return threshold;
 }
 export async function classifyEventIntakeForPublication(draft: { _id: string; version: number; fields: EventIntakePatch }, options: Options = {}): Promise<EventSpamDecision> {
@@ -29,17 +88,9 @@ export async function classifyEventIntakeForPublication(draft: { _id: string; ve
     });
     if (!response.ok) throw new Error("provider");
     const raw = await response.text();
-    if (raw.length > 12_000) throw new Error("invalid_response");
-    const result = JSON.parse(raw);
-    if (result.status !== "completed" || !Array.isArray(result.output)) throw new Error("invalid_response");
-    const parts = result.output.flatMap((item: { content?: { type: string; text?: string }[] }) => item.content ?? []);
-    if (parts.some((part: { type: string }) => part.type === "refusal")) throw new Error("refusal");
-    const data = JSON.parse(parts.filter((part: { type: string }) => part.type === "output_text").map((part: { text: string }) => part.text).join(""));
-    if (!data || Object.keys(data).sort().join(",") !== "reason,score" || !["genuine", "uncertain", "spam", "malicious_link"].includes(data.reason) || !Number.isFinite(data.score) || data.score < 0 || data.score > 1) throw new Error("invalid_response");
+    const { result, data } = classifierOutput(raw);
     reason = data.reason; tokens = Number(result.usage?.total_tokens ?? 0);
-    const suspect = reason === "spam" || reason === "malicious_link";
-    const threshold = approvedThreshold(options);
-    return { ...bound, decision: mode === "block_high_confidence" && threshold !== null && suspect && data.score >= threshold ? "block" : "allow", ...(suspect || reason === "uncertain" ? { reviewReason: "classifier_sample" as const } : {}) };
+    return { ...bound, ...publicationDecision(mode, reason, approvedThreshold(options), data.score) };
   } catch { return { ...bound, decision: "allow", reviewReason: "classifier_outage" }; }
   finally { console.info("event-intake-classifier", { ...bound, reason, durationMs: Date.now() - started, tokens, costUsd: null }); }
 }

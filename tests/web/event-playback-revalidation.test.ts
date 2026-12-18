@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readyNativePlayback } from "../fixtures/relay-native-playback";
 import { EventPlaybackOwner, type PlaybackRequest } from "../../apps/web/src/lib/event-playback-owner";
 import { retainPlaybackAuthorization } from "../../apps/web/src/lib/event-playback-revalidation";
 const request = (id: string): PlaybackRequest => ({ kind: "vrcdn", eventId: id, eventSlug: id, href: id, title: id, sourceId: "a", src: "a", transport: "video", startAt: Date.now() - 1000 });
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 function fixture() {
   let disposed = 0;
-  const owner = new EventPlaybackOwner(() => ({ async play() { return true; }, pause() {}, setVolume() {}, setMuted() {}, update() {}, dispose() { disposed++; } }));
+  const owner = new EventPlaybackOwner(() => ({ ...readyNativePlayback(), dispose() { disposed++; } }));
   return { owner, disposed: () => disposed };
 }
 test("active authorization continues without route consumers and revocation disposes media", async () => {

@@ -13,10 +13,7 @@ import { useClubProviderRead } from "./club-provider-read";
 import { metricTime } from "./club-chart";
 
 type Submission = FunctionArgs<typeof api.clubOperations.enqueue>;
-type CreatePayload = Extract<
-  Submission["payloads"][number],
-  { kind: "create_instance" }
->;
+type CreatePayload = Extract<Submission["payloads"][number], { kind: "create_instance" }>;
 type EventOption = {
   id: Id<"events">;
   title: string;
@@ -24,8 +21,31 @@ type EventOption = {
   status: string;
   vrchatWorldId: string | null;
 };
-const worldIdPattern =
-  /^wrld_[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
+const worldIdPattern = /^wrld_[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
+
+type CreationRequest = {
+  key: string;
+  payload: CreatePayload;
+  schedule: Submission["schedule"];
+};
+
+function creationTime(
+  when: "now" | "fixed" | "event_relative",
+  fixedAt: string,
+  offsetMinutes: string,
+  selected: EventOption | undefined,
+) {
+  const previewOffset = Number(offsetMinutes);
+  return when === "fixed"
+    ? new Date(fixedAt).getTime()
+    : when === "event_relative" &&
+        selected &&
+        offsetMinutes.trim() &&
+        Number.isInteger(previewOffset) &&
+        Math.abs(previewOffset) <= 525600
+      ? selected.startAt + previewOffset * 60_000
+      : null;
+}
 
 export function InstanceCreateForm({
   events,
@@ -61,47 +81,57 @@ export function InstanceCreateForm({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const retry = useRef<{
-    key: string;
-    payload: CreatePayload;
-    schedule: Submission["schedule"];
-  } | null>(null);
+  const retry = useRef<CreationRequest | null>(null);
   const selected = events.find((event) => event.id === eventId);
-  const previewOffset = Number(offsetMinutes);
-  const scheduledAt =
-    when === "fixed"
-      ? new Date(fixedAt).getTime()
-      : when === "event_relative" &&
-          selected &&
-          offsetMinutes.trim() &&
-          Number.isInteger(previewOffset) &&
-          Math.abs(previewOffset) <= 525600
-        ? selected.startAt + previewOffset * 60_000
-        : null;
+  const scheduledAt = creationTime(when, fixedAt, offsetMinutes, selected);
+  function validateCreation() {
+    if (!worldIdPattern.test(worldId.trim())) throw new Error("Enter a valid VRChat world ID.");
+    if (restricted && (!rolesReady || roleIds.length === 0)) throw new Error("Select at least one group role.");
+    if (when === "event_relative" && !selected) throw new Error("Select an event.");
+    const offset = Number(offsetMinutes);
+    if (when === "event_relative" && (!Number.isInteger(offset) || Math.abs(offset) > 525600))
+      throw new Error("Choose an offset within one year.");
+    if (when !== "now" && (scheduledAt === null || !Number.isFinite(scheduledAt)))
+      throw new Error("Choose a future time.");
+    return offset;
+  }
+  function creationRequest(key: string, offset: number): CreationRequest {
+    return {
+      key,
+      payload: {
+        kind: "create_instance",
+        worldId: worldId.trim(),
+        access,
+        region,
+        ageGated,
+        queueEnabled,
+        ...(restricted ? { roleIds } : {}),
+      },
+      schedule:
+        when === "event_relative"
+          ? {
+              kind: "event_relative",
+              eventId: selected!.id,
+              offsetMs: offset * 60_000,
+            }
+          : when === "now"
+            ? {
+                kind: "immediate",
+                ...(selected ? { eventId: selected.id } : {}),
+              }
+            : {
+                kind: "fixed",
+                dueAt: new Date(fixedAt).getTime(),
+                ...(selected ? { eventId: selected.id } : {}),
+              },
+    };
+  }
   async function submit() {
     setError("");
     setMessage("");
     try {
-      if (!worldIdPattern.test(worldId.trim()))
-        throw new Error("Enter a valid VRChat world ID.");
-      if (restricted && (!rolesReady || roleIds.length === 0))
-        throw new Error("Select at least one group role.");
-      if (when === "event_relative" && !selected)
-        throw new Error("Select an event.");
-      const offset = Number(offsetMinutes);
-      if (
-        when === "event_relative" &&
-        (!Number.isInteger(offset) || Math.abs(offset) > 525600)
-      )
-        throw new Error("Choose an offset within one year.");
-      if (
-        when !== "now" &&
-        (scheduledAt === null ||
-          !Number.isFinite(scheduledAt))
-      )
-        throw new Error("Choose a future time.");
-      if (when !== "now" && scheduledAt! <= (await getServerNow()))
-        throw new Error("Choose a future time.");
+      const offset = validateCreation();
+      if (when !== "now" && scheduledAt! <= (await getServerNow())) throw new Error("Choose a future time.");
       const key = JSON.stringify([
         worldId,
         access,
@@ -115,48 +145,92 @@ export function InstanceCreateForm({
         fixedAt,
         offsetMinutes,
       ]);
-      if (retry.current?.key !== key)
-        retry.current = {
-          key,
-          payload: {
-            kind: "create_instance",
-            worldId: worldId.trim(),
-            access,
-            region,
-            ageGated,
-            queueEnabled,
-            ...(restricted ? { roleIds } : {}),
-          },
-          schedule:
-            when === "event_relative"
-              ? {
-                  kind: "event_relative",
-                  eventId: selected!.id,
-                  offsetMs: offset * 60_000,
-                }
-              : when === "now"
-                ? {
-                    kind: "immediate",
-                    ...(selected ? { eventId: selected.id } : {}),
-                  }
-                : {
-                    kind: "fixed",
-                    dueAt: new Date(fixedAt).getTime(),
-                    ...(selected ? { eventId: selected.id } : {}),
-                  },
-        };
+      if (retry.current?.key !== key) retry.current = creationRequest(key, offset);
       setPending(true);
-      await onSubmit(retry.current.payload, retry.current.schedule,
-        when === "event_relative" ? scheduledAt! : undefined);
+      await onSubmit(
+        retry.current.payload,
+        retry.current.schedule,
+        when === "event_relative" ? scheduledAt! : undefined,
+      );
       retry.current = null;
       setMessage(when === "now" ? "Creation queued." : "Creation scheduled.");
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Unable to create instance.",
-      );
+      setError(cause instanceof Error ? cause.message : "Unable to create instance.");
     } finally {
       setPending(false);
     }
+  }
+  function scheduleFields() {
+    return (
+      <>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field>
+            Linked event
+            <Select
+              value={eventId}
+              onChange={(event) => {
+                const nextEventId = event.target.value;
+                setEventId(nextEventId);
+                if (!worldOverridden)
+                  setWorldId(events.find((item) => item.id === nextEventId)?.vrchatWorldId ?? "");
+              }}
+            >
+              <option value="">Standalone instance</option>
+              {events
+                .filter((event) => event.status !== "cancelled")
+                .map((event) => (
+                  <option key={event.id} value={event.id}>
+                    {event.title}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+          <Field>
+            Create
+            <Select value={when} onChange={(event) => setWhen(event.target.value as typeof when)}>
+              <option value="now">Now</option>
+              <option value="fixed">At a specific time</option>
+              <option value="event_relative">Relative to event start</option>
+            </Select>
+          </Field>
+        </div>
+        {when === "fixed" ? (
+          <Field>
+            Creation time
+            <Input
+              type="datetime-local"
+              required
+              value={fixedAt}
+              onChange={(event) => setFixedAt(event.target.value)}
+            />
+          </Field>
+        ) : null}
+        {when === "event_relative" ? (
+          <Field>
+            Minutes from event start
+            <Input
+              type="number"
+              min={-525600}
+              max={525600}
+              step={1}
+              value={offsetMinutes}
+              onChange={(event) => setOffsetMinutes(event.target.value)}
+            />
+            <span className="text-xs text-muted">Negative values create the instance before the event.</span>
+          </Field>
+        ) : null}
+        {selected ? (
+          <p className="text-sm text-muted">
+            {selected.title} · {metricTime(selected.startAt)}
+          </p>
+        ) : null}
+        {scheduledAt !== null && Number.isFinite(scheduledAt) ? (
+          <p className="text-sm" data-testid="instance-scheduled-time">
+            Scheduled for <time dateTime={new Date(scheduledAt).toISOString()}>{metricTime(scheduledAt)}</time>
+          </p>
+        ) : null}
+      </>
+    );
   }
   return (
     <form
@@ -196,12 +270,7 @@ export function InstanceCreateForm({
         </Field>
         <Field>
           Region
-          <Select
-            value={region}
-            onChange={(event) =>
-              setRegion(event.target.value as CreatePayload["region"])
-            }
-          >
+          <Select value={region} onChange={(event) => setRegion(event.target.value as CreatePayload["region"])}>
             <option value="us">US West</option>
             <option value="use">US East</option>
             <option value="eu">Europe</option>
@@ -210,16 +279,10 @@ export function InstanceCreateForm({
         </Field>
       </div>
       <div className="flex flex-wrap gap-3">
-        <CheckboxField
-          checked={ageGated}
-          onChange={(event) => setAgeGated(event.target.checked)}
-        >
+        <CheckboxField checked={ageGated} onChange={(event) => setAgeGated(event.target.checked)}>
           18+
         </CheckboxField>
-        <CheckboxField
-          checked={queueEnabled}
-          onChange={(event) => setQueueEnabled(event.target.checked)}
-        >
+        <CheckboxField checked={queueEnabled} onChange={(event) => setQueueEnabled(event.target.checked)}>
           Enable queue
         </CheckboxField>
         {access === "members" ? (
@@ -236,18 +299,14 @@ export function InstanceCreateForm({
       </div>
       {restricted ? (
         <fieldset className="grid gap-2">
-          <legend className="mb-2 text-sm font-medium">
-            Allowed group roles
-          </legend>
+          <legend className="mb-2 text-sm font-medium">Allowed group roles</legend>
           {roles.map((role) => (
             <CheckboxField
               key={role.id}
               checked={roleIds.includes(role.id)}
               onChange={(event) =>
                 setRoleIds((current) =>
-                  event.target.checked
-                    ? [...current, role.id]
-                    : current.filter((id) => id !== role.id),
+                  event.target.checked ? [...current, role.id] : current.filter((id) => id !== role.id),
                 )
               }
             >
@@ -261,82 +320,7 @@ export function InstanceCreateForm({
           ) : null}
         </fieldset>
       ) : null}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field>
-          Linked event
-          <Select
-            value={eventId}
-            onChange={(event) => {
-              const nextEventId = event.target.value;
-              setEventId(nextEventId);
-              if (!worldOverridden)
-                setWorldId(
-                  events.find((item) => item.id === nextEventId)?.vrchatWorldId ?? "",
-                );
-            }}
-          >
-            <option value="">Standalone instance</option>
-            {events
-              .filter((event) => event.status !== "cancelled")
-              .map((event) => (
-                <option key={event.id} value={event.id}>
-                  {event.title}
-                </option>
-              ))}
-          </Select>
-        </Field>
-        <Field>
-          Create
-          <Select
-            value={when}
-            onChange={(event) => setWhen(event.target.value as typeof when)}
-          >
-            <option value="now">Now</option>
-            <option value="fixed">At a specific time</option>
-            <option value="event_relative">Relative to event start</option>
-          </Select>
-        </Field>
-      </div>
-      {when === "fixed" ? (
-        <Field>
-          Creation time
-          <Input
-            type="datetime-local"
-            required
-            value={fixedAt}
-            onChange={(event) => setFixedAt(event.target.value)}
-          />
-        </Field>
-      ) : null}
-      {when === "event_relative" ? (
-        <Field>
-          Minutes from event start
-          <Input
-            type="number"
-            min={-525600}
-            max={525600}
-            step={1}
-            value={offsetMinutes}
-            onChange={(event) => setOffsetMinutes(event.target.value)}
-          />
-          <span className="text-xs text-muted">
-            Negative values create the instance before the event.
-          </span>
-        </Field>
-      ) : null}
-      {selected ? (
-        <p className="text-sm text-muted">
-          {selected.title} · {metricTime(selected.startAt)}
-        </p>
-      ) : null}
-      {scheduledAt !== null && Number.isFinite(scheduledAt) ? (
-        <p className="text-sm" data-testid="instance-scheduled-time">
-          Scheduled for{" "}
-          <time dateTime={new Date(scheduledAt).toISOString()}>
-            {metricTime(scheduledAt)}
-          </time>
-        </p>
-      ) : null}
+      {scheduleFields()}
       {error ? (
         <Notice variant="error" role="alert">
           {error}
@@ -344,21 +328,13 @@ export function InstanceCreateForm({
       ) : null}
       {message ? <Notice role="status">{message}</Notice> : null}
       <Button type="submit" variant="primary" disabled={pending}>
-        {pending
-          ? "Submitting…"
-          : when === "now"
-            ? "Create instance"
-            : "Schedule instance"}
+        {pending ? "Submitting…" : when === "now" ? "Create instance" : "Schedule instance"}
       </Button>
     </form>
   );
 }
 
-function LiveInstanceManagement({
-  communityProfileId,
-}: {
-  communityProfileId: Id<"profiles">;
-}) {
+function LiveInstanceManagement({ communityProfileId }: { communityProfileId: Id<"profiles"> }) {
   const [offset, setOffset] = useState(0);
   const instances = useClubProviderRead(communityProfileId, {
     kind: "instances",
@@ -368,11 +344,7 @@ function LiveInstanceManagement({
   return (
     <section className="grid gap-3" aria-label="Live instances">
       <div className="flex justify-end">
-        <Button
-          size="sm"
-          disabled={instances.loading}
-          onClick={instances.refresh}
-        >
+        <Button size="sm" disabled={instances.loading} onClick={instances.refresh}>
           Refresh instances
         </Button>
       </div>
@@ -381,52 +353,32 @@ function LiveInstanceManagement({
           {instances.error}
         </Notice>
       ) : null}
-      {instances.loading ? (
-        <Notice role="status">Loading instances…</Notice>
-      ) : null}
+      {instances.loading ? <Notice role="status">Loading instances…</Notice> : null}
       {instances.data && !instances.fresh && !instances.loading && !instances.error ? (
         <Notice>Refresh to continue.</Notice>
       ) : null}
-      {instances.fresh && instances.data?.items.map((instance) => (
-        <div
-          key={JSON.stringify([
-            instance.id,
-            instance.worldId,
-            instance.instanceId,
-          ])}
-          className="min-w-0 border-t border-border pt-3"
-        >
-          <p className="text-sm font-medium">
-            {instance.name ?? "VRChat instance"}
-          </p>
-          <p className="mt-1 break-all text-xs text-muted">
-            {instance.worldId}
-          </p>
-          <p className="mt-1 break-all text-xs text-muted">
-            {instance.instanceId}
-          </p>
-          {instance.worldId && instance.instanceId ? (
-            <CloseInstanceAction
-              worldId={instance.worldId}
-              instanceId={instance.instanceId}
-            />
-          ) : null}
-        </div>
-      ))}
+      {instances.fresh &&
+        instances.data?.items.map((instance) => (
+          <div
+            key={JSON.stringify([instance.id, instance.worldId, instance.instanceId])}
+            className="min-w-0 border-t border-border pt-3"
+          >
+            <p className="text-sm font-medium">{instance.name ?? "VRChat instance"}</p>
+            <p className="mt-1 break-all text-xs text-muted">{instance.worldId}</p>
+            <p className="mt-1 break-all text-xs text-muted">{instance.instanceId}</p>
+            {instance.worldId && instance.instanceId ? (
+              <CloseInstanceAction worldId={instance.worldId} instanceId={instance.instanceId} />
+            ) : null}
+          </div>
+        ))}
       <div className="flex flex-wrap gap-3">
         {offset > 0 ? (
-          <Button
-            disabled={instances.loading}
-            onClick={() => setOffset(Math.max(0, offset - 100))}
-          >
+          <Button disabled={instances.loading} onClick={() => setOffset(Math.max(0, offset - 100))}>
             Previous instances
           </Button>
         ) : null}
         {instances.fresh && instances.data?.nextOffset != null ? (
-          <Button
-            disabled={instances.loading}
-            onClick={() => setOffset(instances.data!.nextOffset!)}
-          >
+          <Button disabled={instances.loading} onClick={() => setOffset(instances.data!.nextOffset!)}>
             Next instances
           </Button>
         ) : null}
@@ -447,11 +399,7 @@ function InstanceOperations() {
     { communityProfileId },
     { initialNumItems: 50 },
   );
-  const jobs = usePaginatedQuery(
-    api.clubOperations.list,
-    { communityProfileId },
-    { initialNumItems: 25 },
-  );
+  const jobs = usePaginatedQuery(api.clubOperations.list, { communityProfileId }, { initialNumItems: 25 });
   const enqueue = useMutation(api.clubOperations.enqueue),
     cancel = useMutation(api.clubOperations.cancel);
   const [showCreate, setShowCreate] = useState(false),
@@ -463,15 +411,28 @@ function InstanceOperations() {
     communityProfileId,
     enabled && loadRoles ? { kind: "instance_roles", n: 100, offset: 0 } : null,
   );
+  function roleControls() {
+    return (
+      <>
+        {roles.error || (loadRoles && roles.data && !roles.fresh) ? (
+          <Notice variant={roles.error ? "error" : "warning"}>
+            {roles.error ?? "Refresh group roles to continue."}
+            <Button onClick={roles.refresh}>Refresh roles</Button>
+          </Notice>
+        ) : null}
+        {events.status === "CanLoadMore" ? (
+          <Button onClick={() => events.loadMore(50)}>Load more events</Button>
+        ) : null}
+      </>
+    );
+  }
   if (context === undefined) return <Notice>Loading instance controls…</Notice>;
   if (!enabled) return <Notice>Instance management is disabled.</Notice>;
   return (
     <Card padding="lg" className="grid gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Instance management</SectionTitle>
-        <Button onClick={() => setShowCreate(!showCreate)}>
-          {showCreate ? "Hide form" : "New instance"}
-        </Button>
+        <Button onClick={() => setShowCreate(!showCreate)}>{showCreate ? "Hide form" : "New instance"}</Button>
       </div>
       <LiveInstanceManagement communityProfileId={communityProfileId} />
       {showCreate ? (
@@ -488,8 +449,7 @@ function InstanceOperations() {
             }
             onSubmit={async (payload, schedule, reviewedDueAt) => {
               const key = JSON.stringify([payload, schedule]);
-              if (retry.current?.key !== key)
-                retry.current = { key, requestId: crypto.randomUUID() };
+              if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
               await enqueue({
                 communityProfileId,
                 requestId: retry.current.requestId,
@@ -500,17 +460,7 @@ function InstanceOperations() {
               retry.current = null;
             }}
           />
-          {roles.error || (loadRoles && roles.data && !roles.fresh) ? (
-            <Notice variant={roles.error ? "error" : "warning"}>
-              {roles.error ?? "Refresh group roles to continue."}
-              <Button onClick={roles.refresh}>Refresh roles</Button>
-            </Notice>
-          ) : null}
-          {events.status === "CanLoadMore" ? (
-            <Button onClick={() => events.loadMore(50)}>
-              Load more events
-            </Button>
-          ) : null}
+          {roleControls()}
         </>
       ) : null}
       {error ? (
@@ -520,11 +470,7 @@ function InstanceOperations() {
       ) : null}
       <div className="grid gap-3">
         {jobs.results
-          .filter(
-            (job) =>
-              job.payload.kind === "create_instance" ||
-              job.payload.kind === "close_instance",
-          )
+          .filter((job) => job.payload.kind === "create_instance" || job.payload.kind === "close_instance")
           .map((job) => (
             <div
               key={job.id}
@@ -532,9 +478,7 @@ function InstanceOperations() {
             >
               <div>
                 <p className="text-sm font-medium">
-                  {job.payload.kind === "create_instance"
-                    ? "Create instance"
-                    : "Close instance"}
+                  {job.payload.kind === "create_instance" ? "Create instance" : "Close instance"}
                 </p>
                 <p className="text-xs text-muted">
                   {metricTime(job.dueAt)} ·{" "}
@@ -547,11 +491,8 @@ function InstanceOperations() {
               </div>
               {["pending", "claimed"].includes(job.state) &&
               (workspace.actor.kind === "owner" ||
-                workspace.actor.permissions.includes(
-                  "manage_scheduled_actions",
-                ) ||
-                job.actor.tokenIdentifier ===
-                  workspace.actor.subject?.tokenIdentifier) ? (
+                workspace.actor.permissions.includes("manage_scheduled_actions") ||
+                job.actor.tokenIdentifier === workspace.actor.subject?.tokenIdentifier) ? (
                 <Button
                   size="sm"
                   onClick={async () => {
@@ -576,22 +517,14 @@ function InstanceOperations() {
 }
 export function ClubInstanceActions() {
   const { actor } = useClubWorkspace();
-  return actor.kind === "owner" ||
-    actor.permissions.includes("manage_instances") ? (
+  return actor.kind === "owner" || actor.permissions.includes("manage_instances") ? (
     <InstanceOperations />
   ) : null;
 }
-export function CloseInstanceAction({
-  worldId,
-  instanceId,
-}: {
-  worldId: string;
-  instanceId: string;
-}) {
+export function CloseInstanceAction({ worldId, instanceId }: { worldId: string; instanceId: string }) {
   const workspace = useClubWorkspace();
   const permitted =
-    workspace.actor.kind === "owner" ||
-    workspace.actor.permissions.includes("manage_instances");
+    workspace.actor.kind === "owner" || workspace.actor.permissions.includes("manage_instances");
   const context = useQuery(
     api.clubProviderReads.context,
     permitted ? { communityProfileId: workspace.community._id } : "skip",
@@ -601,8 +534,7 @@ export function CloseInstanceAction({
     [pending, setPending] = useState(false),
     [message, setMessage] = useState("");
   const retry = useRef<Submission | null>(null);
-  if (!permitted || !context?.enabledFeatures.includes("instances"))
-    return null;
+  if (!permitted || !context?.enabledFeatures.includes("instances")) return null;
   return (
     <div className="mt-5 grid justify-items-start gap-3">
       {message ? <Notice role="status">{message}</Notice> : null}

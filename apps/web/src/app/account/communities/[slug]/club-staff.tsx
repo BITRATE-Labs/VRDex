@@ -9,11 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, SectionHeading, SectionTitle } from "@/components/ui/card";
 import { CheckboxField, Field, Input, Textarea } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
-import {
-  ClubAccessNotice,
-  useClubWorkspace,
-  type WorkspaceData,
-} from "./club-workspace";
+import { ClubAccessNotice, useClubWorkspace, type WorkspaceData } from "./club-workspace";
 import {
   availablePermissions,
   categoryLabels,
@@ -41,12 +37,8 @@ export type StaffActions = {
   save: (input: RoleInput) => Promise<unknown>;
   delete: (roleId: Id<"communityRoles">, expectedUpdatedAt: number) => Promise<unknown>;
   invite: (roleIds: Id<"communityRoles">[]) => Promise<{ token: string }>;
-  revokeInvite: (
-    invitationId: Id<"communityStaffInvitations">,
-  ) => Promise<unknown>;
-  revokeAssignment: (
-    assignmentId: Id<"communityAuthorities">,
-  ) => Promise<unknown>;
+  revokeInvite: (invitationId: Id<"communityStaffInvitations">) => Promise<unknown>;
+  revokeAssignment: (assignmentId: Id<"communityAuthorities">) => Promise<unknown>;
 };
 
 function RoleEditor({
@@ -65,11 +57,9 @@ function RoleEditor({
   const [label, setLabel] = useState(role?.label ?? "");
   const [description, setDescription] = useState(role?.description ?? "");
   const [permissions, setPermissions] = useState<ClubPermission[]>(
-    (role?.permissions ?? []).filter(permission => permission !== "edit_community_profile"),
+    (role?.permissions ?? []).filter((permission) => permission !== "edit_community_profile"),
   );
-  const [assignable, setAssignable] = useState<Id<"communityRoles">[]>(
-    role?.assignableRoleIds ?? [],
-  );
+  const [assignable, setAssignable] = useState<Id<"communityRoles">[]>(role?.assignableRoleIds ?? []);
   return (
     <form
       className="mt-5 grid gap-5 border-t border-border pt-5"
@@ -106,34 +96,32 @@ function RoleEditor({
       <fieldset>
         <legend className="mb-3 text-sm font-medium">Permissions</legend>
         <div className="grid gap-2 sm:grid-cols-2">
-          {Object.entries(permissionLabels).filter(([key]) => key !== "edit_community_profile").map(([key, text]) => (
-            <CheckboxField
-              key={key}
-              checked={permissions.includes(key as ClubPermission)}
-              onChange={(event) =>
-                setPermissions((previous) =>
-                  event.target.checked
-                    ? [...previous, key as ClubPermission]
-                    : previous.filter((item) => item !== key),
-                )
-              }
-            >
-              <span>
-                {text}
-                {!availablePermissions.includes(key) ? (
-                  <span className="block text-xs text-muted">
-                    Not yet available
-                  </span>
-                ) : null}
-              </span>
-            </CheckboxField>
-          ))}
+          {Object.entries(permissionLabels)
+            .filter(([key]) => key !== "edit_community_profile")
+            .map(([key, text]) => (
+              <CheckboxField
+                key={key}
+                checked={permissions.includes(key as ClubPermission)}
+                onChange={(event) =>
+                  setPermissions((previous) =>
+                    event.target.checked
+                      ? [...previous, key as ClubPermission]
+                      : previous.filter((item) => item !== key),
+                  )
+                }
+              >
+                <span>
+                  {text}
+                  {!availablePermissions.includes(key) ? (
+                    <span className="block text-xs text-muted">Not yet available</span>
+                  ) : null}
+                </span>
+              </CheckboxField>
+            ))}
         </div>
       </fieldset>
       <fieldset>
-        <legend className="mb-3 text-sm font-medium">
-          Roles this role can assign
-        </legend>
+        <legend className="mb-3 text-sm font-medium">Roles this role can assign</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {roles
             .filter((item) => item._id !== role?._id)
@@ -143,9 +131,7 @@ function RoleEditor({
                 checked={assignable.includes(item._id)}
                 onChange={(event) =>
                   setAssignable((previous) =>
-                    event.target.checked
-                      ? [...previous, item._id]
-                      : previous.filter((id) => id !== item._id),
+                    event.target.checked ? [...previous, item._id] : previous.filter((id) => id !== item._id),
                   )
                 }
               >
@@ -155,11 +141,7 @@ function RoleEditor({
         </div>
       </fieldset>
       <div className="flex gap-2">
-        <Button
-          disabled={busy || !label.trim()}
-          type="submit"
-          variant="primary"
-        >
+        <Button disabled={busy || !label.trim()} type="submit" variant="primary">
           Save role
         </Button>
         <Button disabled={busy} type="button" onClick={onCancel}>
@@ -185,9 +167,7 @@ export function ClubStaffView({
   const assignable = new Set(
     owner
       ? data.roles.map((role) => role._id)
-      : data.roles
-          .filter((role) => ownRoleIds.has(role._id))
-          .flatMap((role) => role.assignableRoleIds),
+      : data.roles.filter((role) => ownRoleIds.has(role._id)).flatMap((role) => role.assignableRoleIds),
   );
   const [editing, setEditing] = useState<Role | "new" | null>(null);
   const [selected, setSelected] = useState<Id<"communityRoles">[]>([]);
@@ -209,9 +189,7 @@ export function ClubStaffView({
       return true;
     } catch (error) {
       setFailed(true);
-      setMessage(
-        error instanceof Error ? error.message : "Unable to save changes.",
-      );
+      setMessage(error instanceof Error ? error.message : "Unable to save changes.");
       return false;
     } finally {
       setBusy(false);
@@ -229,29 +207,19 @@ export function ClubStaffView({
   }, [owner, data.roles.length, actions]);
 
   if (!allowed) return <ClubAccessNotice />;
-  const groups = new Map<string, typeof data.assignments>();
-  for (const assignment of data.assignments)
-    groups.set(assignment.subjectTokenIdentifier, [
-      ...(groups.get(assignment.subjectTokenIdentifier) ?? []),
-      assignment,
-    ]);
-  return (
-    <div className="grid gap-6">
-      <h1 className="text-3xl font-semibold tracking-tight">Staff and roles</h1>
-      {message ? (
-        <Notice
-          variant={failed ? "error" : "success"}
-          role={failed ? "alert" : "status"}
-        >
-          {message}
-        </Notice>
-      ) : null}
+  function staffAssignments() {
+    const groups = new Map<string, typeof data.assignments>();
+    for (const assignment of data.assignments)
+      groups.set(assignment.subjectTokenIdentifier, [
+        ...(groups.get(assignment.subjectTokenIdentifier) ?? []),
+        assignment,
+      ]);
+    return (
       <Card padding="lg">
         <SectionTitle>Club staff</SectionTitle>
         {data.hasMoreAssignments ? (
           <Notice className="mt-4" variant="warning">
-            Showing the first 500 assignments. Additional staff are not shown
-            here.
+            Showing the first 500 assignments. Additional staff are not shown here.
           </Notice>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-between gap-3 border-b border-border py-3 text-sm">
@@ -273,19 +241,13 @@ export function ClubStaffView({
               <div className="grid gap-2">
                 {assignments.map((assignment) => {
                   const canRevoke =
-                    (owner ||
-                      (assignment.roleId &&
-                        assignable.has(assignment.roleId))) &&
+                    (owner || (assignment.roleId && assignable.has(assignment.roleId))) &&
                     identity !== data.actor.subject?.tokenIdentifier;
                   return (
-                    <div
-                      key={assignment._id}
-                      className="flex items-center justify-between gap-3 text-sm"
-                    >
+                    <div key={assignment._id} className="flex items-center justify-between gap-3 text-sm">
                       <span>
                         {assignment.roleId
-                          ? (roleNames.get(assignment.roleId) ??
-                            "Unavailable role")
+                          ? (roleNames.get(assignment.roleId) ?? "Unavailable role")
                           : "Unavailable role"}
                       </span>
                       {canRevoke ? (
@@ -294,10 +256,7 @@ export function ClubStaffView({
                           variant="dangerGhost"
                           disabled={busy}
                           onClick={() =>
-                            void perform(
-                              () => actions.revokeAssignment(assignment._id),
-                              "Assignment revoked.",
-                            )
+                            void perform(() => actions.revokeAssignment(assignment._id), "Assignment revoked.")
                           }
                         >
                           Revoke
@@ -311,7 +270,10 @@ export function ClubStaffView({
           ))
         )}
       </Card>
-
+    );
+  }
+  function staffInvitations() {
+    return (
       <Card padding="lg">
         <SectionTitle>Invite club staff</SectionTitle>
         <form
@@ -353,11 +315,7 @@ export function ClubStaffView({
             className="justify-self-start"
             type="submit"
             variant="primary"
-            disabled={
-              busy ||
-              !selected.length ||
-              selected.some((id) => !assignable.has(id))
-            }
+            disabled={busy || !selected.length || selected.some((id) => !assignable.has(id))}
           >
             Create invite link
           </Button>
@@ -366,11 +324,7 @@ export function ClubStaffView({
           <div className="mt-5 grid gap-3">
             <Field>
               Invite link
-              <Input
-                readOnly
-                value={inviteLink}
-                onFocus={(event) => event.target.select()}
-              />
+              <Input readOnly value={inviteLink} onFocus={(event) => event.target.select()} />
             </Field>
             <Button
               className="justify-self-start"
@@ -387,9 +341,7 @@ export function ClubStaffView({
             >
               Copy link
             </Button>
-            <p className="text-xs text-muted">
-              This link works once and expires in 7 days.
-            </p>
+            <p className="text-xs text-muted">This link works once and expires in 7 days.</p>
           </div>
         ) : null}
         <h3 className="mt-7 text-sm font-semibold">Invitations</h3>
@@ -402,8 +354,7 @@ export function ClubStaffView({
             {invitations.results.map((invitation) => {
               const canRevoke =
                 owner ||
-                invitation.createdBySubject.tokenIdentifier ===
-                  data.actor.subject?.tokenIdentifier ||
+                invitation.createdBySubject.tokenIdentifier === data.actor.subject?.tokenIdentifier ||
                 invitation.roleIds.every((id) => assignable.has(id));
               return (
                 <div
@@ -412,13 +363,10 @@ export function ClubStaffView({
                 >
                   <div>
                     <span>
-                      {invitation.roleIds
-                        .map((id) => roleNames.get(id) ?? "Unavailable role")
-                        .join(", ")}
+                      {invitation.roleIds.map((id) => roleNames.get(id) ?? "Unavailable role").join(", ")}
                     </span>
                     <p className="mt-1 text-xs text-muted">
-                      {invitation.state} ·{" "}
-                      {new Date(invitation.expiresAt).toLocaleDateString()}
+                      {invitation.state} · {new Date(invitation.expiresAt).toLocaleDateString()}
                     </p>
                   </div>
                   {invitation.state === "pending" && canRevoke ? (
@@ -426,10 +374,7 @@ export function ClubStaffView({
                       size="sm"
                       disabled={busy}
                       onClick={() =>
-                        void perform(
-                          () => actions.revokeInvite(invitation._id),
-                          "Invitation revoked.",
-                        )
+                        void perform(() => actions.revokeInvite(invitation._id), "Invitation revoked.")
                       }
                     >
                       Revoke invitation
@@ -446,7 +391,28 @@ export function ClubStaffView({
           </div>
         )}
       </Card>
+    );
+  }
 
+  function roleEditor(role?: Role) {
+    return (
+      <RoleEditor
+        key={role?._id ?? "new"}
+        role={role}
+        roles={data.roles}
+        busy={busy}
+        onCancel={() => setEditing(null)}
+        onSave={(value) =>
+          void perform(() => actions.save(value), "Role saved.").then((saved) => {
+            if (saved) setEditing(null);
+          })
+        }
+      />
+    );
+  }
+
+  function staffRoles() {
+    return (
       <Card padding="lg">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionTitle>VRDex roles</SectionTitle>
@@ -457,32 +423,15 @@ export function ClubStaffView({
           ) : null}
         </div>
         <p className="mt-3 text-sm text-muted">
-          VRDex roles control this dashboard. VRChat group roles are managed
-          separately.
+          VRDex roles control this dashboard. VRChat group roles are managed separately.
         </p>
-        {editing === "new" ? (
-          <RoleEditor
-            key="new"
-            roles={data.roles}
-            busy={busy}
-            onCancel={() => setEditing(null)}
-            onSave={(value) =>
-              void perform(() => actions.save(value), "Role saved.").then(
-                (saved) => {
-                  if (saved) setEditing(null);
-                },
-              )
-            }
-          />
-        ) : null}
+        {editing === "new" ? roleEditor() : null}
         {data.roles.map((role) => (
           <div key={role._id} className="mt-5 border-t border-border pt-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="font-semibold">{role.label}</h3>
-                {role.description ? (
-                  <p className="mt-1 text-sm text-muted">{role.description}</p>
-                ) : null}
+                {role.description ? <p className="mt-1 text-sm text-muted">{role.description}</p> : null}
                 {role.presetKey ? (
                   <p className="mt-1 text-xs text-muted">
                     Started from the{" "}
@@ -497,51 +446,28 @@ export function ClubStaffView({
               </div>
               {owner ? (
                 <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setEditing(role)}
-                  >
+                  <Button size="sm" disabled={busy} onClick={() => setEditing(role)}>
                     Edit role
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="dangerGhost"
-                    disabled={busy}
-                    onClick={() => setDeleting(role)}
-                  >
+                  <Button size="sm" variant="dangerGhost" disabled={busy} onClick={() => setDeleting(role)}>
                     Delete role
                   </Button>
                 </div>
               ) : null}
             </div>
             {editing !== "new" && editing?._id === role._id ? (
-              <RoleEditor
-                key={role._id}
-                role={editing}
-                roles={data.roles}
-                busy={busy}
-                onCancel={() => setEditing(null)}
-                onSave={(value) =>
-                  void perform(() => actions.save(value), "Role saved.").then(
-                    (saved) => {
-                      if (saved) setEditing(null);
-                    },
-                  )
-                }
-              />
+              roleEditor(editing)
             ) : (
               <p className="mt-3 text-xs leading-6 text-muted">
-                {role.permissions
-                  .map((permission) => permissionLabels[permission])
-                  .join(" · ") || "No permissions"}
+                {role.permissions.map((permission) => permissionLabels[permission]).join(" · ") ||
+                  "No permissions"}
               </p>
             )}
             {deleting?._id === role._id ? (
               <div className="mt-4 rounded-panel border border-danger/35 p-4">
                 <p className="text-sm">
-                  Deleting this role removes it from everyone who holds it.
-                  Categories visible only to this role become owner only.
+                  Deleting this role removes it from everyone who holds it. Categories visible only to this role
+                  become owner only.
                 </p>
                 <div className="mt-3 flex gap-2">
                   <Button
@@ -554,8 +480,7 @@ export function ClubStaffView({
                         if (Array.isArray(result))
                           changed = result.filter(
                             (item): item is keyof typeof categoryLabels =>
-                              typeof item === "string" &&
-                              item in categoryLabels,
+                              typeof item === "string" && item in categoryLabels,
                           );
                       }, "Role deleted.");
                       if (deleted) {
@@ -579,6 +504,19 @@ export function ClubStaffView({
           </div>
         ))}
       </Card>
+    );
+  }
+  return (
+    <div className="grid gap-6">
+      <h1 className="text-3xl font-semibold tracking-tight">Staff and roles</h1>
+      {message ? (
+        <Notice variant={failed ? "error" : "success"} role={failed ? "alert" : "status"}>
+          {message}
+        </Notice>
+      ) : null}
+      {staffAssignments()}
+      {staffInvitations()}
+      {staffRoles()}
       {owner ? (
         <Card padding="lg">
           <SectionHeading>Recent actions</SectionHeading>
@@ -589,13 +527,9 @@ export function ClubStaffView({
                 className="flex flex-wrap justify-between gap-3 border-b border-border py-3 text-sm"
               >
                 <span>
-                  {entry.actorSubject.displayName ?? "Staff member"} ·{" "}
-                  {entry.action.replaceAll("_", " ")}
+                  {entry.actorSubject.displayName ?? "Staff member"} · {entry.action.replaceAll("_", " ")}
                 </span>
-                <time
-                  className="text-xs text-muted"
-                  dateTime={new Date(entry.createdAt).toISOString()}
-                >
+                <time className="text-xs text-muted" dateTime={new Date(entry.createdAt).toISOString()}>
                   {new Date(entry.createdAt).toLocaleString()}
                 </time>
               </div>
@@ -612,7 +546,8 @@ export function ClubStaff() {
   const invitations = usePaginatedQuery(
     api.clubStaff.listStaffInvitations,
     data.actor.kind === "owner" || data.actor.permissions.includes("manage_staff")
-      ? { communitySlug: data.community.slug } : "skip",
+      ? { communitySlug: data.community.slug }
+      : "skip",
     { initialNumItems: 50 },
   );
   const seed = useMutation(api.clubStaff.seedPresetRoles);
@@ -631,10 +566,8 @@ export function ClubStaff() {
         save: (input) => save({ communitySlug, ...input }),
         delete: (roleId, expectedUpdatedAt) => remove({ communitySlug, roleId, expectedUpdatedAt }),
         invite: (roleIds) => invite({ communitySlug, roleIds }),
-        revokeInvite: (invitationId) =>
-          revokeInvite({ communitySlug, invitationId }),
-        revokeAssignment: (assignmentId) =>
-          revokeAssignment({ communitySlug, assignmentId }),
+        revokeInvite: (invitationId) => revokeInvite({ communitySlug, invitationId }),
+        revokeAssignment: (assignmentId) => revokeAssignment({ communitySlug, assignmentId }),
       }}
     />
   );

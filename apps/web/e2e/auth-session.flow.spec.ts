@@ -9,7 +9,9 @@ import {
   signInClerkTestAccount,
   type ClerkTestAccount,
 } from "./clerk-auth";
+import { skipUnavailableTestAuth } from "./hosted-auth-fixture";
 import { gotoFlowPage } from "./flow-navigation";
+import { disposableTarget, accountDataSettled } from "./disposable-account-cleanup";
 
 /**
  * The staging auth-session contract (#226).
@@ -60,11 +62,7 @@ test("a Clerk session resolves to a verified Convex identity and clears on sign-
   request,
 }, testInfo) => {
   test.setTimeout(90_000);
-  test.skip(clerkTestAuth.available === false, clerkTestAuth.available === false ? clerkTestAuth.reason : "");
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true",
-    "Hosted auth E2E helpers are not enabled for this target.",
-  );
+  skipUnavailableTestAuth(clerkTestAuth);
 
   const e2eToken = e2eBrowserToken();
   let account: ClerkTestAccount | undefined;
@@ -73,7 +71,7 @@ test("a Clerk session resolves to a verified Convex identity and clears on sign-
 
   try {
     account = await createClerkTestAccount(sessionRunSuffix(testInfo), {
-      onEmailReserved: email => {
+      onEmailReserved: (email) => {
         reservedEmail = email;
         testInfo.annotations.push({ type: "disposable-account", description: email });
       },
@@ -84,18 +82,24 @@ test("a Clerk session resolves to a verified Convex identity and clears on sign-
     // from the `email_verified` claim inside it. A template missing either fails
     // here rather than three screens into a claim.
     await signInClerkTestAccount(page, account, {
-      onAuthenticated: () => { authenticated = true; },
+      onAuthenticated: () => {
+        authenticated = true;
+      },
     });
 
     // Survives a reload, so the Convex token is re-minted from the Clerk session
     // rather than held in page memory.
     await page.reload();
-    await expect(page.getByRole("heading", { name: account.email })).toBeVisible(hostedExpectOptions);
+    await expect(page.getByRole("heading", { name: account.email })).toBeVisible(
+      hostedExpectOptions,
+    );
 
     // ...and is shared with a sibling tab in the same context.
     const siblingPage = await context.newPage();
     await gotoFlowPage(siblingPage, "/account");
-    await expect(siblingPage.getByRole("heading", { name: account.email })).toBeVisible(hostedExpectOptions);
+    await expect(siblingPage.getByRole("heading", { name: account.email })).toBeVisible(
+      hostedExpectOptions,
+    );
 
     // Driven through the account UI rather than `clerk.signOut`. Calling Clerk
     // directly would keep passing if `SignOutControl` stopped invoking it, or if
@@ -120,19 +124,37 @@ test("a Clerk session resolves to a verified Convex identity and clears on sign-
     await gotoFlowPage(page, "/account");
     await expect(page).toHaveURL(/\/sign-in\?returnTo=/, hostedExpectOptions);
   } finally {
-    const browserStopped = await context.close().then(() => true, () => false);
-    expect.soft(browserStopped, "Browser close failed; attempt data cleanup and preserve the identity").toBe(true);
-    const target = account ?? (reservedEmail ? { email: reservedEmail } : undefined);
+    const browserStopped = await context.close().then(
+      () => true,
+      () => false,
+    );
+    expect
+      .soft(browserStopped, "Browser close failed; attempt data cleanup and preserve the identity")
+      .toBe(true);
+    const target = disposableTarget(account, reservedEmail);
     if (target) {
-      const { lastCleanup, cleaned, drained } = await drainClerkTestAccountData(request, e2eToken, target);
-      const rowSettled = browserStopped && (authenticated ? cleaned && drained : drained);
-      expect.soft(rowSettled, `Disposable account did not settle for ${target.email} (browser stopped: ${browserStopped}, HTTP ${lastCleanup?.status() ?? "unavailable"}); preserve the Clerk identity`).toBe(true);
+      const drain = await drainClerkTestAccountData(request, e2eToken, target);
+      const { lastCleanup } = drain;
+      const rowSettled = accountDataSettled(browserStopped, authenticated, drain);
+      expect
+        .soft(
+          rowSettled,
+          `Disposable account did not settle for ${target.email} (browser stopped: ${browserStopped}, HTTP ${lastCleanup?.status() ?? "unavailable"}); preserve the Clerk identity`,
+        )
+        .toBe(true);
       if (rowSettled && account) {
         const deleted = await deleteClerkTestAccount(account);
-        expect.soft(deleted?.ok || deleted?.status === 404, "Clerk disposable account must be deleted").toBe(true);
+        expect
+          .soft(deleted?.ok || deleted?.status === 404, "Clerk disposable account must be deleted")
+          .toBe(true);
       } else if (rowSettled) {
         const recovery = await deleteClerkTestAccountByEmail(target.email);
-        expect.soft(recovery.checked && recovery.failed === 0, "Recover disposable Clerk account by reserved email").toBe(true);
+        expect
+          .soft(
+            recovery.checked && recovery.failed === 0,
+            "Recover disposable Clerk account by reserved email",
+          )
+          .toBe(true);
       }
     }
   }

@@ -454,26 +454,69 @@ test("focusedEventSampleDeparturePinsOneTrustedGenerationUntilBlur", async () =>
   c.dispose(); assert.ok(h.requests.every(r => r.closed));
 });
 
+function refreshReturningEvent(
+  h: ReturnType<typeof harness>,
+  c: ReturnType<typeof createDiscoveryController>,
+  reason: "rejection" | "reappearance",
+) {
+  const rejected = reason === "rejection";
+  h.state.events = () => ({ items: [event("public")], cursor: null, complete: true });
+  h.state.signals = ids => rejected ? [] : ids.map(signal);
+  h.state.holdProfiles = rejected;
+  if (rejected) c.setFavorites(["pending"]);
+  c.refresh();
+}
+
 test("focusedCandidatePinStillClearsOnRejectionRevocationErrorExpiryAndDisposal", async () => {
   for (const reason of ["rejection", "revocation", "error", "expiry", "dispose", "context", "reappearance"] as const) {
-    const h = harness(); h.state.events = () => ({ items: [event("public")], cursor: null, complete: true });
-    const c = createDiscoveryController({ transport: h.transport, concurrency: 3 }); c.setContext(context); await settle();
+    const h = harness();
+    h.state.events = () => ({ items: [event("public")], cursor: null, complete: true });
+    const c = createDiscoveryController({ transport: h.transport, concurrency: 3 });
+    c.setContext(context);
+    await settle();
+
     const original = h.requests.find(r => r.method === "signals")!;
-    c.setFocusedEvent("public"); h.state.events = () => ({ items: [], cursor: null, complete: true }); c.refresh(); await settle();
+    c.setFocusedEvent("public");
+    h.state.events = () => ({ items: [], cursor: null, complete: true });
+    c.refresh();
+    await settle();
     assert.equal(original.closed, false);
-    if (reason === "revocation") { original.send({ items: [] }); assert.equal(c.getSnapshot().kind, "loading"); }
-    else if (reason === "error") { original.fail(); assert.equal(c.getSnapshot().kind, "error"); }
-    else if (reason === "expiry") { const snapshot = c.getSnapshotAt(now + 2 * 86400000); if (snapshot.kind === "available") assert.deepEqual(snapshot.eligibleEventIds, []); }
-    else if (reason === "context") c.setContext({ ...context, timeZone: "Asia/Kathmandu" });
-    else if (reason === "dispose") c.dispose();
-    else {
-      h.state.events = () => ({ items: [event("public")], cursor: null, complete: true });
-      h.state.signals = ids => reason === "rejection" ? [] : ids.map(signal);
-      h.state.holdProfiles = reason === "rejection"; if (reason === "rejection") c.setFavorites(["pending"]);
-      c.refresh(); await settle();
-      const snapshot = c.getSnapshot(); if (snapshot.kind === "available") assert.deepEqual(snapshot.eligibleEventIds, reason === "rejection" ? [] : ["public"]);
+
+    switch (reason) {
+      case "revocation":
+        original.send({ items: [] });
+        assert.equal(c.getSnapshot().kind, "loading");
+        break;
+      case "error":
+        original.fail();
+        assert.equal(c.getSnapshot().kind, "error");
+        break;
+      case "expiry": {
+        const snapshot = c.getSnapshotAt(now + 2 * 86400000);
+        if (snapshot.kind === "available") assert.deepEqual(snapshot.eligibleEventIds, []);
+        break;
+      }
+      case "context":
+        c.setContext({ ...context, timeZone: "Asia/Kathmandu" });
+        break;
+      case "dispose":
+        c.dispose();
+        break;
+      case "rejection":
+      case "reappearance": {
+        refreshReturningEvent(h, c, reason);
+        await settle();
+        const snapshot = c.getSnapshot();
+        if (snapshot.kind === "available") {
+          assert.deepEqual(snapshot.eligibleEventIds, reason === "rejection" ? [] : ["public"]);
+        }
+        break;
+      }
     }
-    assert.equal(original.closed, true, reason); c.dispose(); assert.ok(h.requests.every(r => r.closed));
+
+    assert.equal(original.closed, true, reason);
+    c.dispose();
+    assert.ok(h.requests.every(r => r.closed));
   }
 });
 

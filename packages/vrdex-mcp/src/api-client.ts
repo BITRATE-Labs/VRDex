@@ -117,6 +117,32 @@ function problemMessage(payload: unknown, fallbackTitle: string) {
   return { title: fallbackTitle, detail: undefined };
 }
 
+function posterOrigin(origin: string | undefined) {
+  if (!origin) throw new Error("Configure the poster upload origin.");
+  const url = new URL(origin);
+  if (url.protocol !== "https:" || url.username || url.password || url.origin !== origin) {
+    throw new Error("Invalid poster upload origin.");
+  }
+  return url;
+}
+
+function posterType(bytes: Buffer) {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  return null;
+}
+
+function decodePoster(raw: unknown) {
+  const input = EventPosterBytesSchema.parse(raw);
+  const bytes = Buffer.from(input.base64, "base64");
+  if (!bytes.length || bytes.length > EVENT_POSTER_MAX_BYTES || bytes.toString("base64") !== input.base64) {
+    throw new Error("Invalid poster base64.");
+  }
+  if (posterType(bytes) !== input.contentType) throw new Error("Poster type mismatch.");
+  return { bytes, input };
+}
+
 export function createVrdexApiClient(options: ApiClientOptions) {
   const fetcher = options.fetch ?? fetch;
   const userAgent = options.userAgent ?? "vrdex-mcp/0.0.0";
@@ -198,21 +224,20 @@ export function createVrdexApiClient(options: ApiClientOptions) {
   return {
     eventIntake,
     async uploadEventPosterBytes(raw: unknown) {
-      if (!options.posterUploadOrigin) throw new Error("Configure the poster upload origin.");
-      const allowed = new URL(options.posterUploadOrigin);
-      if (allowed.protocol !== "https:" || allowed.username || allowed.password || allowed.origin !== options.posterUploadOrigin) throw new Error("Invalid poster upload origin.");
-      const input = EventPosterBytesSchema.parse(raw);
-      const bytes = Buffer.from(input.base64, "base64");
-      if (!bytes.length || bytes.length > EVENT_POSTER_MAX_BYTES || bytes.toString("base64") !== input.base64) throw new Error("Invalid poster base64.");
-      const detected = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? "image/png"
-        : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? "image/jpeg"
-          : bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP" ? "image/webp" : null;
-      if (detected !== input.contentType) throw new Error("Poster type mismatch.");
-      const begun = await eventIntake("poster_upload_begin", { draftId: input.draftId, contentType: input.contentType, byteLength: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+      const allowed = posterOrigin(options.posterUploadOrigin);
+      const { bytes, input } = decodePoster(raw);
+      const begun = await eventIntake("poster_upload_begin", {
+        draftId: input.draftId,
+        contentType: input.contentType,
+        byteLength: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
       if (!begun.ok) return begun;
       const target = EventPosterUploadSchema.parse(begun.data);
       const url = new URL(target.transfer.url);
-      if (url.protocol !== "https:" || url.username || url.password || url.origin !== allowed.origin) throw new Error("Unexpected poster upload origin.");
+      if (url.protocol !== "https:" || url.username || url.password || url.origin !== allowed.origin) {
+        throw new Error("Unexpected poster upload origin.");
+      }
       const form = new FormData();
       for (const [key, value] of Object.entries(target.transfer.fields)) form.append(key, value);
       form.append(target.transfer.fileField, new Blob([new Uint8Array(bytes)], { type: input.contentType }), "poster");

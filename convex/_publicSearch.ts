@@ -48,15 +48,21 @@ function boundedLimit(value: number | undefined, fallback: number, max: number):
 }
 
 function matchesKeywordTerms(document: Doc<"searchDocuments">, query: string): boolean {
-  const keywordWords = (value: string) => value.normalize("NFKD")
-    .replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const keywordWords = (value: string) =>
+    value
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
   const terms = keywordWords(query);
   if (terms.length < 2) return true;
   const words = keywordWords(document.searchText);
   // Convex retrieves OR matches. A multiword query should not return a record
   // that only matches one generic word, e.g. Lost Melody for Lost K20.
-  return terms.every((term, index) => words.some((word) =>
-    index === terms.length - 1 ? word.startsWith(term) : word === term));
+  return terms.every((term, index) =>
+    words.some((word) => (index === terms.length - 1 ? word.startsWith(term) : word === term)),
+  );
 }
 
 function toLiveEventSearchResult(
@@ -64,15 +70,44 @@ function toLiveEventSearchResult(
   event: Doc<"events">,
   searchText: string | undefined,
 ): PublicSearchResult {
-  return toPublicSearchResult({
-    ...document,
-    startsAt: event.scheduleKind === "date_only" ? undefined : event.startAt,
-    endAt: event.scheduleKind === "date_only" ? undefined : event.endAt,
-    scheduleKind: event.scheduleKind,
-    eventDate: readEventSchedule(event).eventDate,
-    sortAt: eventSortAt(event),
-    featuredRank: eventSortEndAt(event) >= Date.now() ? 42 : 8,
-  }, searchText);
+  return toPublicSearchResult(
+    {
+      ...document,
+      startsAt: event.scheduleKind === "date_only" ? undefined : event.startAt,
+      endAt: event.scheduleKind === "date_only" ? undefined : event.endAt,
+      scheduleKind: event.scheduleKind,
+      eventDate: readEventSchedule(event).eventDate,
+      sortAt: eventSortAt(event),
+      featuredRank: eventSortEndAt(event) >= Date.now() ? 42 : 8,
+    },
+    searchText,
+  );
+}
+
+async function eventResult(
+  ctx: QueryCtx,
+  document: Doc<"searchDocuments">,
+  event: Doc<"events"> | null,
+  searchText: string | undefined,
+): Promise<PublicSearchResult | null> {
+  const community = event?.communityProfileId === undefined ? null : await ctx.db.get(event.communityProfileId);
+
+  if (
+    event === null ||
+    event.slug === undefined ||
+    community === null ||
+    community.profileType !== "community" ||
+    !canReadProfile("public", community)
+  ) {
+    return null;
+  }
+
+  return {
+    ...toLiveEventSearchResult(document, event, searchText),
+    slug: event.slug,
+    routePath: eventPathForSlugs(community.slug, event.slug),
+    subtitle: community.displayName,
+  };
 }
 
 export async function projectPublicSearchResult(
@@ -83,26 +118,7 @@ export async function projectPublicSearchResult(
 ): Promise<PublicSearchResult | null> {
   if (document.entityType === "event" && document.eventId !== undefined) {
     const event = loadedEvent === undefined ? await ctx.db.get(document.eventId) : loadedEvent;
-    const community = event?.communityProfileId === undefined
-      ? null
-      : await ctx.db.get(event.communityProfileId);
-
-    if (
-      event === null ||
-      event.slug === undefined ||
-      community === null ||
-      community.profileType !== "community" ||
-      !canReadProfile("public", community)
-    ) {
-      return null;
-    }
-
-    return {
-      ...toLiveEventSearchResult(document, event, searchText),
-      slug: event.slug,
-      routePath: eventPathForSlugs(community.slug, event.slug),
-      subtitle: community.displayName,
-    };
+    return eventResult(ctx, document, event, searchText);
   }
 
   if (document.entityType !== "profile" || document.profileId === undefined) {
@@ -117,14 +133,18 @@ export async function projectPublicSearchResult(
 
   const mediaKit = await getPublicProfileMediaKit(ctx.db, profile, { surface: "discovery" });
   // Hydrate images from current visibility, never a stale search index URL.
-  const result = toPublicSearchResult({
-    ...document,
-    imageUrl: firstSafePublicImageUrl(
-      visibleProfileField(profile, "avatarImageUrl", profile.avatarImageUrl, "discovery"),
-      mediaKit.automaticAvatarImageUrl,
-      visibleProfileField(profile, "bannerImageUrl", profile.bannerImageUrl, "discovery"),
-    ),
-  }, searchText, mediaKit);
+  const result = toPublicSearchResult(
+    {
+      ...document,
+      imageUrl: firstSafePublicImageUrl(
+        visibleProfileField(profile, "avatarImageUrl", profile.avatarImageUrl, "discovery"),
+        mediaKit.automaticAvatarImageUrl,
+        visibleProfileField(profile, "bannerImageUrl", profile.bannerImageUrl, "discovery"),
+      ),
+    },
+    searchText,
+    mediaKit,
+  );
   const usesLogo = publicSearchLookupUsesLogo(result);
   const person = toProfileLookupResult(profile, {
     avatarImageUrl: publicSearchLookupAvatarUrl(result),
@@ -136,23 +156,25 @@ export async function projectPublicSearchResult(
   return {
     ...result,
     trustLabel: getProfileTrustLabel(profile.claimState, profile.creationSource),
-    ...(person === null ? {} : { person: { ...person, outboundLinks: await projectProfileLinkDestinations(ctx.db, person.outboundLinks, profile._id) } }),
+    ...(person === null
+      ? {}
+      : {
+          person: {
+            ...person,
+            outboundLinks: await projectProfileLinkDestinations(ctx.db, person.outboundLinks, profile._id),
+          },
+        }),
     ...(profile.claimState === "unclaimed" ? { claimEligible: true } : {}),
   };
 }
 
-export async function isPublicEventSearchDocument(
-  ctx: QueryCtx,
-  document: Doc<"searchDocuments">,
-): Promise<boolean> {
+export async function isPublicEventSearchDocument(ctx: QueryCtx, document: Doc<"searchDocuments">): Promise<boolean> {
   if (document.entityType !== "event" || document.eventId === undefined) {
     return false;
   }
 
   const event = await ctx.db.get(document.eventId);
-  const community = event?.communityProfileId === undefined
-    ? null
-    : await ctx.db.get(event.communityProfileId);
+  const community = event?.communityProfileId === undefined ? null : await ctx.db.get(event.communityProfileId);
 
   return (
     event !== null &&
@@ -178,61 +200,74 @@ export async function searchPublicDocuments(
     return [];
   }
 
-  const nameQuery = args.entityType === undefined || args.entityType === "profile"
-    ? profileNameSearchQuery(searchText, "literal") : undefined;
+  const nameQuery =
+    args.entityType === undefined || args.entityType === "profile"
+      ? profileNameSearchQuery(searchText, "literal")
+      : undefined;
   const nameCandidateLimit = Math.floor(PUBLIC_SEARCH_DOCUMENT_SCAN_LIMIT / 3);
-  const candidateLimit = nameQuery === undefined
-    ? PUBLIC_SEARCH_DOCUMENT_SCAN_LIMIT : PUBLIC_SEARCH_DOCUMENT_SCAN_LIMIT - nameCandidateLimit * 2;
+  const candidateLimit =
+    nameQuery === undefined
+      ? PUBLIC_SEARCH_DOCUMENT_SCAN_LIMIT
+      : PUBLIC_SEARCH_DOCUMENT_SCAN_LIMIT - nameCandidateLimit * 2;
   const keywordDocuments = await ctx.db
     .query("searchDocuments")
     .withSearchIndex("search_text", (search) => {
       const publicDocuments = search.search("searchText", searchText).eq("publicState", "public");
-      const matchingEntity = args.entityType === undefined
-        ? publicDocuments
-        : publicDocuments.eq("entityType", args.entityType);
+      const matchingEntity =
+        args.entityType === undefined ? publicDocuments : publicDocuments.eq("entityType", args.entityType);
 
-      return args.profileType === undefined
-        ? matchingEntity
-        : matchingEntity.eq("profileType", args.profileType);
+      return args.profileType === undefined ? matchingEntity : matchingEntity.eq("profileType", args.profileType);
     })
     // A fixed ceiling keeps the query simple and bounded while allowing public
     // results to refill after stale or newly hidden records are projected out.
     .take(candidateLimit);
 
-  const readNameCandidates = (query: string) => ctx.db
-    .query("searchDocuments")
-    .withSearchIndex("search_names", (search) => {
-      const profiles = search.search("nameSearchText", query)
-        .eq("publicState", "public").eq("entityType", "profile");
-      return args.profileType === undefined ? profiles : profiles.eq("profileType", args.profileType);
-    })
-    .take(nameCandidateLimit);
+  const readNameCandidates = (query: string) =>
+    ctx.db
+      .query("searchDocuments")
+      .withSearchIndex("search_names", (search) => {
+        const profiles = search.search("nameSearchText", query).eq("publicState", "public").eq("entityType", "profile");
+        return args.profileType === undefined ? profiles : profiles.eq("profileType", args.profileType);
+      })
+      .take(nameCandidateLimit);
   // Separate namespaces prevent i/l lookalikes from exhausting literal recall.
-  const nameDocuments = nameQuery === undefined ? [] : (await Promise.all([
-    readNameCandidates(nameQuery),
-    readNameCandidates(profileNameSearchQuery(searchText, "styled")!),
-  ])).flat();
-  const documents = [...new Map([
-    ...keywordDocuments.filter((document) => matchesKeywordTerms(document, searchText)),
-    ...nameDocuments.filter((document) =>
-      profileNameMatchRank(document.searchNames ?? [], searchText) > 0),
-  ].map((document) => [`${document.entityType}:${document.slug}`, document])).values()];
+  const nameDocuments =
+    nameQuery === undefined
+      ? []
+      : (
+          await Promise.all([
+            readNameCandidates(nameQuery),
+            readNameCandidates(profileNameSearchQuery(searchText, "styled")!),
+          ])
+        ).flat();
+  const documents = [
+    ...new Map(
+      [
+        ...keywordDocuments.filter((document) => matchesKeywordTerms(document, searchText)),
+        ...nameDocuments.filter((document) => profileNameMatchRank(document.searchNames ?? [], searchText) > 0),
+      ].map((document) => [`${document.entityType}:${document.slug}`, document]),
+    ).values(),
+  ];
 
   const documentsByResult = new Map<PublicSearchResult, Doc<"searchDocuments">>();
   const liveEventsByDocument = new Map<Doc<"searchDocuments">, Doc<"events"> | null>();
   // Only events need their live schedule before ranking. Keep community/profile
   // hydration lazy and reuse the event records when filling the limit.
   const rankedDocuments = sortSearchResults(
-    (await Promise.all(documents.map(async document => {
-      let result: PublicSearchResult | null;
-      if (document.entityType === "event" && document.eventId !== undefined) {
-        const event = await ctx.db.get(document.eventId);
-        liveEventsByDocument.set(document, event);
-        result = event === null ? null : toLiveEventSearchResult(document, event, searchText);
-      } else result = toPublicSearchResult(document, searchText);
-      if (result !== null) documentsByResult.set(result, document);
-      return result;
-    }))).filter((result): result is PublicSearchResult => result !== null),
+    (
+      await Promise.all(
+        documents.map(async (document) => {
+          let result: PublicSearchResult | null;
+          if (document.entityType === "event" && document.eventId !== undefined) {
+            const event = await ctx.db.get(document.eventId);
+            liveEventsByDocument.set(document, event);
+            result = event === null ? null : toLiveEventSearchResult(document, event, searchText);
+          } else result = toPublicSearchResult(document, searchText);
+          if (result !== null) documentsByResult.set(result, document);
+          return result;
+        }),
+      )
+    ).filter((result): result is PublicSearchResult => result !== null),
   );
   const projected: PublicSearchResult[] = [];
   let offset = 0;
@@ -248,9 +283,7 @@ export async function searchPublicDocuments(
       }),
     );
 
-    projected.push(
-      ...batchResults.filter((result): result is PublicSearchResult => result !== null),
-    );
+    projected.push(...batchResults.filter((result): result is PublicSearchResult => result !== null));
   }
 
   return projected;

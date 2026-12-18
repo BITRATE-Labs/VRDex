@@ -24,17 +24,13 @@ export type HandoffPreview =
     };
 
 export function defaultHandoffSelectionKey(fields: HandoffField[]): string {
-  return JSON.stringify(
-    fields.filter((field) => field.selectedByDefault).map((field) => field.id),
-  );
+  return JSON.stringify(fields.filter((field) => field.selectedByDefault).map((field) => field.id));
 }
 
 type UnknownRecord = Record<string, unknown>;
 
 function record(value: unknown): UnknownRecord | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as UnknownRecord)
-    : null;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as UnknownRecord) : null;
 }
 
 function stringValue(...values: unknown[]): string | undefined {
@@ -86,9 +82,9 @@ function normalizeField(value: unknown): HandoffField | null {
 
     return label && url ? [{ label, url }] : [];
   });
-  const rawValue = stringValue(field.value, field.displayValue, field.handle) ?? (
-    links.length > 0 ? `${links.length} prepared links` : undefined
-  );
+  const rawValue =
+    stringValue(field.value, field.displayValue, field.handle) ??
+    (links.length > 0 ? `${links.length} prepared links` : undefined);
 
   if (!id || !label || !rawValue) {
     return null;
@@ -101,11 +97,12 @@ function normalizeField(value: unknown): HandoffField | null {
     id,
     label,
     value: rawValue,
-    kind: explicitKind === "link_list" && links.length > 0
-      ? "link_list"
-      : explicitKind === "link" || url
-        ? "link"
-        : "text",
+    kind:
+      explicitKind === "link_list" && links.length > 0
+        ? "link_list"
+        : explicitKind === "link" || url
+          ? "link"
+          : "text",
     ...(url ? { url } : {}),
     ...(links.length > 0 ? { links } : {}),
     selectedByDefault: field.selectedByDefault !== false,
@@ -113,10 +110,14 @@ function normalizeField(value: unknown): HandoffField | null {
 }
 
 function collectFields(source: UnknownRecord, identity: UnknownRecord): HandoffField[] {
-  const rawFields = [identity.fields, identity.safeFields, source.fields, source.safeFields]
-    .find((candidate): candidate is unknown[] => Array.isArray(candidate)) ?? [];
-  const rawLinks = [identity.links, identity.safeLinks, source.links, source.safeLinks]
-    .find((candidate): candidate is unknown[] => Array.isArray(candidate)) ?? [];
+  const rawFields =
+    [identity.fields, identity.safeFields, source.fields, source.safeFields].find(
+      (candidate): candidate is unknown[] => Array.isArray(candidate),
+    ) ?? [];
+  const rawLinks =
+    [identity.links, identity.safeLinks, source.links, source.safeLinks].find(
+      (candidate): candidate is unknown[] => Array.isArray(candidate),
+    ) ?? [];
 
   return [...rawFields, ...rawLinks]
     .map(normalizeField)
@@ -152,7 +153,12 @@ export function normalizeHandoffPreview(value: unknown, now = Date.now()): Hando
     return { state: "invalid" };
   }
 
-  const identity = record(source.preparedIdentity) ?? record(source.identity) ?? record(source.profile) ?? source;
+  return readyPreview(source, now);
+}
+
+function readyPreview(source: UnknownRecord, now: number): HandoffPreview {
+  const identity =
+    record(source.preparedIdentity) ?? record(source.identity) ?? record(source.profile) ?? source;
   const invitation = record(source.invitation) ?? source;
   const displayName = stringValue(identity.displayName, identity.name, source.displayName);
   const expiresAt = numberValue(invitation.expiresAt, source.expiresAt);
@@ -166,9 +172,8 @@ export function normalizeHandoffPreview(value: unknown, now = Date.now()): Hando
   }
 
   const profileTypeValue = stringValue(identity.profileType, identity.type);
-  const profileType = profileTypeValue === "person" || profileTypeValue === "community"
-    ? profileTypeValue
-    : undefined;
+  const profileType =
+    profileTypeValue === "person" || profileTypeValue === "community" ? profileTypeValue : undefined;
   const sourceName = stringValue(identity.sourceName, source.sourceName, invitation.sourceName);
 
   return {

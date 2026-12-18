@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
+import { unclaimedCommunityDj } from "./_profileRecords";
 
 process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
 process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
@@ -30,20 +31,7 @@ async function seed() {
     });
     await ctx.db.insert("oauthAccessTokens",{tokenId:"oauth-token-id",clientId:"mcp-client",subjectType:"user",userId:actorUserId,resource:"https://example.test/mcp",scopes:["mcp:read","mcp:write","assets:contribute"],status:"active",issuedAt:Date.now(),expiresAt:Date.now()+86400000});
     await ctx.db.insert("oauthAccessTokens",{tokenId:"other-client-token",clientId:"other-mcp-client",subjectType:"user",userId:actorUserId,resource:"https://example.test/mcp",scopes:["mcp:read","mcp:write","assets:contribute"],status:"active",issuedAt:Date.now(),expiresAt:Date.now()+86400000});
-    const profileId = await ctx.db.insert("profiles", {
-      profileType: "person",
-      slug: "community-dj",
-      displayName: "Community DJ",
-      sortName: "community dj",
-      aliases: [],
-      tags: [],
-      claimState: "unclaimed",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "community",
-      person: { roleTags: ["DJ"] },
-      updatedAt: NOW,
-    });
+    const profileId = await ctx.db.insert("profiles", unclaimedCommunityDj("community-dj", "Community DJ", NOW));
     const moderatorClerkId = `user_${crypto.randomUUID()}`;
     const moderatorUserId = await ctx.db.insert("users", {
       clerkUserId: moderatorClerkId,
@@ -223,7 +211,7 @@ describe("hosted MCP profile media contributions", () => {
     );
   });
 
-  it("refuses self-review of an MCP-submitted proposal", async () => {
+  async function pendingProposal() {
     const seeded = await seed();
     const prepared = await seeded.t.mutation(
       internal.profileMediaSubmissions.prepareMcpMediaSubmission,
@@ -231,6 +219,13 @@ describe("hosted MCP profile media contributions", () => {
     );
     assert.equal(prepared.status, "pending");
     if (prepared.status !== "pending") return;
+    return { seeded, prepared };
+  }
+
+  async function submittedProposal(contentSha256: string) {
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
     const processingToken = crypto.randomUUID();
     await seeded.t.mutation(internal.profileMediaSubmissions.claimMcpMediaSubmissionImport, {
       intentId: prepared.intentId,
@@ -243,12 +238,19 @@ describe("hosted MCP profile media contributions", () => {
         processingToken,
         mimeType: "image/webp",
         byteSize: 128,
-        contentSha256: "self-review-hash",
+        contentSha256,
         width: 800,
         height: 800,
       },
     );
     assert.equal(completed.status, "submitted");
+    return { seeded, completed };
+  }
+
+  it("refuses self-review of an MCP-submitted proposal", async () => {
+    const proposal = await submittedProposal("self-review-hash");
+    if (!proposal) return;
+    const { seeded, completed } = proposal;
 
     const actorIdentity = await seeded.t.run(async (ctx) => {
       const actor = await ctx.db.get(seeded.actorUserId);
@@ -398,13 +400,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("holds a live lease, resumes a stale lease, and remembers terminal failure", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
 
     const firstToken = crypto.randomUUID();
     const firstClaim = await seeded.t.mutation(
@@ -469,13 +467,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("expires the same receipt deterministically and isolates status by contributor", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
+    const pending = await pendingProposal();
+    if (!pending) return;
+    const { seeded, prepared } = pending;
 
     const otherActorUserId = await seeded.t.run((ctx) => ctx.db.insert("users", {
       clerkUserId: `user_${crypto.randomUUID()}`,
@@ -643,31 +637,9 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("replays a completed submission without re-verifying email but refuses to resume unverified", async () => {
-    const seeded = await seed();
-    const prepared = await seeded.t.mutation(
-      internal.profileMediaSubmissions.prepareMcpMediaSubmission,
-      input(seeded.actorUserId),
-    );
-    assert.equal(prepared.status, "pending");
-    if (prepared.status !== "pending") return;
-    const processingToken = crypto.randomUUID();
-    await seeded.t.mutation(internal.profileMediaSubmissions.claimMcpMediaSubmissionImport, {
-      intentId: prepared.intentId,
-      processingToken,
-    });
-    const completed = await seeded.t.mutation(
-      internal.profileMediaSubmissions.markMcpMediaSubmissionImported,
-      {
-        intentId: prepared.intentId,
-        processingToken,
-        mimeType: "image/webp",
-        byteSize: 128,
-        contentSha256: "unverified-replay-hash",
-        width: 800,
-        height: 800,
-      },
-    );
-    assert.equal(completed.status, "submitted");
+    const proposal = await submittedProposal("unverified-replay-hash");
+    if (!proposal) return;
+    const { seeded } = proposal;
 
     const replay = await seeded.t.mutation(
       internal.profileMediaSubmissions.prepareMcpMediaSubmission,
@@ -706,13 +678,14 @@ describe("hosted MCP profile media contributions", () => {
   });
 
   it("persists deterministic open, daily, profile, and cooldown limit refusals", async () => {
-    for (const scenario of [
-      "user_open",
-      "profile_open",
-      "user_daily",
-      "profile_daily",
-      "cooldown",
-    ] as const) {
+    const scenarios = [
+      { scenario: "user_open", count: 3, useOtherActor: false, status: "submitted", expected: "MCP_MEDIA_OPEN_USER_LIMIT" },
+      { scenario: "profile_open", count: 2, useOtherActor: true, status: "submitted", expected: "MCP_MEDIA_OPEN_PROFILE_LIMIT" },
+      { scenario: "user_daily", count: 6, useOtherActor: false, status: "rejected", expected: "MCP_MEDIA_USER_DAILY_LIMIT" },
+      { scenario: "profile_daily", count: 20, useOtherActor: true, status: "rejected", expected: "MCP_MEDIA_PROFILE_DAILY_LIMIT" },
+      { scenario: "cooldown", count: 1, useOtherActor: false, status: "rejected", expected: "MCP_MEDIA_COOLDOWN" },
+    ] as const;
+    for (const { scenario, count, useOtherActor, status, expected } of scenarios) {
       const seeded = await seed();
       await seeded.t.run(async (ctx) => {
         const now = Date.now();
@@ -721,19 +694,8 @@ describe("hosted MCP profile media contributions", () => {
           email: "other@example.test",
           emailVerificationTime: now,
         });
-        const count = scenario === "user_open"
-          ? 3
-          : scenario === "profile_open"
-            ? 2
-            : scenario === "user_daily"
-              ? 6
-              : scenario === "profile_daily"
-                ? 20
-                : 1;
         for (let index = 0; index < count; index += 1) {
-          const useOtherActor = scenario === "profile_open" || scenario === "profile_daily";
           const submitterUserId = useOtherActor ? otherUserId : seeded.actorUserId;
-          const status = scenario.endsWith("open") ? "submitted" as const : "rejected" as const;
           const createdAt = scenario === "cooldown"
             ? now - 1_000
             : now - 60_000 - index;
@@ -762,13 +724,6 @@ describe("hosted MCP profile media contributions", () => {
         internal.profileMediaSubmissions.prepareMcpMediaSubmission,
         input(seeded.actorUserId),
       );
-      const expected = {
-        user_open: "MCP_MEDIA_OPEN_USER_LIMIT",
-        profile_open: "MCP_MEDIA_OPEN_PROFILE_LIMIT",
-        user_daily: "MCP_MEDIA_USER_DAILY_LIMIT",
-        profile_daily: "MCP_MEDIA_PROFILE_DAILY_LIMIT",
-        cooldown: "MCP_MEDIA_COOLDOWN",
-      }[scenario];
       assert.deepEqual(result, { status: "failed", errorCode: expected }, scenario);
       const refusals = await seeded.t.run((ctx) =>
         ctx.db.query("mcpProfileMediaSubmissionRefusalReceipts").collect(),

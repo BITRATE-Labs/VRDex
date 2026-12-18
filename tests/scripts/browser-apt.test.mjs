@@ -6,33 +6,42 @@ import { parse } from 'yaml';
 
 const helper = '.github/scripts/install-browser-deps.sh';
 
+const functional = new Set(['playwright-data-flow', 'hosted-data-flow', 'production-smoke', 'hosted-mcp-smoke']);
+
+function assertDeploymentFallback(file, native) {
+  if (['vercel-preview-deploy.yml', 'staging-deploy.yml'].includes(file)) {
+    assert.ok(native.run.includes(`if [[ -f ${helper} ]]; then`), file);
+    assert.match(native.run, /configure-ubuntu-mirror\.mjs --browser\n/, file);
+    assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
+  }
+}
+
+function checkBrowserInstallSteps(id, job, file, profiles) {
+  for (const [index, step] of (job.steps ?? []).entries()) {
+    if (!step.run?.includes('playwright install ')) continue;
+    const probe = functional.has(id) && step.run.endsWith(' chromium');
+    const native = job.steps[probe ? index + 1 : index - 1];
+    const setup = native.run?.split('\n').find(line => line.trim().startsWith(`bash ${helper} `));
+    const profile = setup?.trim().split(' ').at(-1);
+    assert.equal(profile === 'functional', probe, id);
+    profiles.push(profile);
+    assert.equal(setup?.trim(), `bash ${helper} ${profile}`);
+    assertDeploymentFallback(file, native);
+    assert.equal(native.if, step.if, file);
+    assert.equal(native['timeout-minutes'], profile === 'firefox' ? 9 : 6);
+    assert.equal(step['timeout-minutes'], 4);
+    assert.equal(step['working-directory'], 'apps/web');
+    const target = probe ? '--only-shell chromium' : profile === 'firefox' ? 'firefox' : 'chromium';
+    assert.equal(step.run, `pnpm exec playwright install ${target}`);
+  }
+}
+
 test('only functional checks can launch Chromium before preparing system packages', async () => {
   const profiles = [];
-  const functional = new Set(['playwright-data-flow', 'hosted-data-flow', 'production-smoke', 'hosted-mcp-smoke']);
   for (const file of ['baseline-checks.yml', 'deployed-health.yml', 'staging-deploy.yml', 'vercel-preview-deploy.yml']) {
     const workflow = parse(await readFile(`.github/workflows/${file}`, 'utf8'), { uniqueKeys: true });
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      for (const [index, step] of (job.steps ?? []).entries()) {
-        if (!step.run?.includes('playwright install ')) continue;
-        const probe = functional.has(id) && step.run.endsWith(' chromium');
-        const native = job.steps[probe ? index + 1 : index - 1];
-        const setup = native.run?.split('\n').find(line => line.trim().startsWith(`bash ${helper} `));
-        const profile = setup?.trim().split(' ').at(-1);
-        assert.equal(profile === 'functional', probe, id);
-        profiles.push(profile);
-        assert.equal(setup?.trim(), `bash ${helper} ${profile}`);
-        if (['vercel-preview-deploy.yml', 'staging-deploy.yml'].includes(file)) {
-          assert.ok(native.run.includes(`if [[ -f ${helper} ]]; then`), file);
-          assert.match(native.run, /configure-ubuntu-mirror\.mjs --browser\n/, file);
-          assert.ok(native.run.includes('pnpm --dir apps/web exec playwright install-deps chromium'), file);
-        }
-        assert.equal(native.if, step.if, file);
-        assert.equal(native['timeout-minutes'], profile === 'firefox' ? 9 : 6);
-        assert.equal(step['timeout-minutes'], 4);
-        assert.equal(step['working-directory'], 'apps/web');
-        const target = probe ? '--only-shell chromium' : profile === 'firefox' ? 'firefox' : 'chromium';
-        assert.equal(step.run, `pnpm exec playwright install ${target}`);
-      }
+      checkBrowserInstallSteps(id, job, file, profiles);
     }
   }
   assert.deepEqual(profiles.sort(), ['broadcast', ...Array(7).fill('chromium'), 'firefox', ...Array(4).fill('functional')]);

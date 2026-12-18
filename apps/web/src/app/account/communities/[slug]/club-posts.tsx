@@ -6,13 +6,7 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
-import {
-  Field,
-  Input,
-  Textarea,
-  Select,
-  CheckboxField,
-} from "@/components/ui/field";
+import { Field, Input, Textarea, Select, CheckboxField } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
 import { useClubWorkspace, ClubAccessNotice } from "./club-workspace";
 import { useClubProviderRead, type ProviderItem } from "./club-provider-read";
@@ -20,15 +14,26 @@ import { metricTime } from "./club-chart";
 type Content = FunctionArgs<typeof api.clubPosts.save>["content"];
 type Draft = FunctionReturnType<typeof api.clubPosts.save>;
 type Schedule = FunctionArgs<typeof api.clubPosts.queue>["schedule"];
-type EventOption = FunctionReturnType<
-  typeof api.clubProviderReads.listEvents
->["page"][number];
+type EventOption = FunctionReturnType<typeof api.clubProviderReads.listEvents>["page"][number];
 const blank: Content = {
   title: "",
   text: "",
   visibility: "group",
   sendNotification: false,
 };
+
+function postPreview(content: Content) {
+  return (
+    <article className="border-t border-border pt-5" aria-label="Post preview">
+      <h3 className="text-xl font-semibold">{content.title || "Untitled post"}</h3>
+      <p className="mt-3 whitespace-pre-wrap break-words">{content.text}</p>
+      <p className="mt-4 text-xs text-muted">
+        {content.visibility === "group" ? "Group" : "Public"} ·{" "}
+        {content.sendNotification ? "Notifications on" : "Notifications off"}
+      </p>
+    </article>
+  );
+}
 
 export function PostEditor({
   initial = blank,
@@ -49,7 +54,9 @@ export function PostEditor({
 }) {
   const [content, setContent] = useState(initial),
     [preview, setPreview] = useState(false),
-    [reviewed, setReviewed] = useState<{ content: Content; schedule: Schedule; reviewedDueAt?: number } | null>(null),
+    [reviewed, setReviewed] = useState<{ content: Content; schedule: Schedule; reviewedDueAt?: number } | null>(
+      null,
+    ),
     [error, setError] = useState<string | null>(null);
   const [timing, setTiming] = useState("now"),
     [date, setDate] = useState(""),
@@ -66,15 +73,10 @@ export function PostEditor({
   const schedule = async (): Promise<{ schedule: Schedule; reviewedDueAt?: number }> => {
     if (timing === "event") {
       const event = events.find((e) => e.id === eventId);
-      if (
-        !event ||
-        event.status === "cancelled" ||
-        !Number.isFinite(Number(offset))
-      )
+      if (!event || event.status === "cancelled" || !Number.isFinite(Number(offset)))
         throw new Error("Choose an event and a valid offset.");
       const reviewedDueAt = event.startAt + Number(offset) * 60000;
-      if (reviewedDueAt <= (await getServerNow()))
-        throw new Error("Choose a future date and time.");
+      if (reviewedDueAt <= (await getServerNow())) throw new Error("Choose a future date and time.");
       return {
         schedule: {
           kind: "event_relative",
@@ -90,12 +92,53 @@ export function PostEditor({
       throw new Error("Choose a future date and time.");
     return { schedule: { kind: "fixed", dueAt } };
   };
+  function postConfirmation() {
+    if (!reviewed) return null;
+    return (
+      <div role="dialog" aria-label="Confirm post" className="border-t border-border pt-4">
+        <p className="font-medium">
+          {reviewed.content.providerPostId ? "Queue changes to this post?" : "Queue this post?"}
+        </p>
+        <p className="mt-2 text-sm text-muted">
+          {reviewed.content.sendNotification ? "Group members will be notified." : "No group notification."}
+        </p>
+        <article className="mt-3 border-y border-border py-3">
+          <h3 className="font-semibold">{reviewed.content.title}</h3>
+          <p className="mt-2 whitespace-pre-wrap break-words text-sm">{reviewed.content.text}</p>
+          <p className="mt-2 text-xs text-muted">
+            {reviewed.content.visibility === "group" ? "Group" : "Public"}
+          </p>
+        </article>
+        <div className="mt-3 flex gap-3">
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() =>
+              action(async () => {
+                if (
+                  JSON.stringify(content) !== JSON.stringify(reviewed.content) ||
+                  JSON.stringify(await schedule()) !==
+                    JSON.stringify({ schedule: reviewed.schedule, reviewedDueAt: reviewed.reviewedDueAt })
+                )
+                  throw new Error("Refresh to continue.");
+                await onQueue(reviewed.content, reviewed.schedule, reviewed.reviewedDueAt);
+                setReviewed(null);
+              })
+            }
+          >
+            Confirm
+          </Button>
+          <Button disabled={busy} onClick={() => setReviewed(null)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <Card padding="lg">
       <div className="flex justify-between gap-3">
-        <SectionTitle>
-          {content.providerPostId ? "Edit post" : "New post"}
-        </SectionTitle>
+        <SectionTitle>{content.providerPostId ? "Edit post" : "New post"}</SectionTitle>
         <Button size="sm" onClick={onClose} disabled={busy}>
           Close
         </Button>
@@ -146,28 +189,17 @@ export function PostEditor({
         {timing === "fixed" ? (
           <Field>
             Publication time
-            <Input
-              type="datetime-local"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
+            <Input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
         ) : null}
         {timing === "event" ? (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               Event
-              <Select
-                value={eventId}
-                onChange={(e) => setEventId(e.target.value)}
-              >
+              <Select value={eventId} onChange={(e) => setEventId(e.target.value)}>
                 <option value="">Choose event</option>
                 {events.map((e) => (
-                  <option
-                    key={e.id}
-                    value={e.id}
-                    disabled={e.status === "cancelled"}
-                  >
+                  <option key={e.id} value={e.id} disabled={e.status === "cancelled"}>
                     {e.title} · {metricTime(e.startAt)}
                   </option>
                 ))}
@@ -175,26 +207,18 @@ export function PostEditor({
             </Field>
             <Field>
               Minutes after event start
-              <Input
-                type="number"
-                value={offset}
-                onChange={(e) => setOffset(e.target.value)}
-              />
+              <Input type="number" value={offset} onChange={(e) => setOffset(e.target.value)} />
             </Field>
           </div>
         ) : null}
         <CheckboxField
           checked={content.sendNotification}
-          onChange={(e) =>
-            setContent({ ...content, sendNotification: e.target.checked })
-          }
+          onChange={(e) => setContent({ ...content, sendNotification: e.target.checked })}
         >
           Notify group members
         </CheckboxField>
         <div className="flex flex-wrap gap-3">
-          <Button onClick={() => setPreview(!preview)}>
-            {preview ? "Hide preview" : "Preview"}
-          </Button>
+          <Button onClick={() => setPreview(!preview)}>{preview ? "Hide preview" : "Preview"}</Button>
           <Button disabled={busy} onClick={() => action(() => onSave(content))}>
             Save draft
           </Button>
@@ -210,82 +234,11 @@ export function PostEditor({
               }
             }}
           >
-            {timing === "now"
-              ? content.providerPostId
-                ? "Queue changes"
-                : "Publish now"
-              : "Schedule post"}
+            {timing === "now" ? (content.providerPostId ? "Queue changes" : "Publish now") : "Schedule post"}
           </Button>
         </div>
-        {preview ? (
-          <article
-            className="border-t border-border pt-5"
-            aria-label="Post preview"
-          >
-            <h3 className="text-xl font-semibold">
-              {content.title || "Untitled post"}
-            </h3>
-            <p className="mt-3 whitespace-pre-wrap break-words">
-              {content.text}
-            </p>
-            <p className="mt-4 text-xs text-muted">
-              {content.visibility === "group" ? "Group" : "Public"} ·{" "}
-              {content.sendNotification
-                ? "Notifications on"
-                : "Notifications off"}
-            </p>
-          </article>
-        ) : null}
-        {reviewed ? (
-          <div
-            role="dialog"
-            aria-label="Confirm post"
-            className="border-t border-border pt-4"
-          >
-            <p className="font-medium">
-              {reviewed.content.providerPostId
-                ? "Queue changes to this post?"
-                : "Queue this post?"}
-            </p>
-            <p className="mt-2 text-sm text-muted">
-              {reviewed.content.sendNotification
-                ? "Group members will be notified."
-                : "No group notification."}
-            </p>
-            <article className="mt-3 border-y border-border py-3">
-              <h3 className="font-semibold">{reviewed.content.title}</h3>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                {reviewed.content.text}
-              </p>
-              <p className="mt-2 text-xs text-muted">
-                {reviewed.content.visibility === "group" ? "Group" : "Public"}
-              </p>
-            </article>
-            <div className="mt-3 flex gap-3">
-              <Button
-                variant="primary"
-                disabled={busy}
-                onClick={() =>
-                  action(async () => {
-                    if (
-                      JSON.stringify(content) !== JSON.stringify(reviewed.content) ||
-                      JSON.stringify(await schedule()) !==
-                        JSON.stringify({ schedule: reviewed.schedule, reviewedDueAt: reviewed.reviewedDueAt })
-                    )
-                      throw new Error("Refresh to continue.");
-                    await onQueue(reviewed.content, reviewed.schedule, reviewed.reviewedDueAt);
-                    setReviewed(null);
-                  })
-                }
-              >
-                Confirm
-              </Button>
-              <Button disabled={busy} onClick={() => setReviewed(null)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : null}
+        {preview ? postPreview(content) : null}
+        {postConfirmation()}
         {error ? (
           <Notice variant="error" role="alert">
             {error}
@@ -295,15 +248,12 @@ export function PostEditor({
     </Card>
   );
 }
+
 function PostsContent() {
   const workspace = useClubWorkspace(),
     communityProfileId = workspace.community._id;
   const client = useConvex();
-  const drafts = usePaginatedQuery(
-    api.clubPosts.list,
-    { communityProfileId },
-    { initialNumItems: 20 },
-  );
+  const drafts = usePaginatedQuery(api.clubPosts.list, { communityProfileId }, { initialNumItems: 20 });
   const eventOptions = usePaginatedQuery(
     api.clubProviderReads.listEvents,
     { communityProfileId },
@@ -316,9 +266,9 @@ function PostsContent() {
       content: Content;
       queueAttempt?: { content: Content; schedule: Schedule; draft: Draft };
     } | null>(null),
-    [deleting, setDeleting] = useState<
-      (ProviderItem & { requestId: string; postPageOffset: number }) | null
-    >(null),
+    [deleting, setDeleting] = useState<(ProviderItem & { requestId: string; postPageOffset: number }) | null>(
+      null,
+    ),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState<string | null>(null),
     [error, setError] = useState<string | null>(null);
@@ -356,94 +306,15 @@ function PostsContent() {
       content,
     });
   };
-  return (
-    <div className="grid gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-semibold">Posts</h1>
-        <Button
-          variant="primary"
-          onClick={() =>
-            setEditing({ key: crypto.randomUUID(), content: blank })
-          }
-        >
-          New post
-        </Button>
-      </div>
-      {notice ? <Notice role="status">{notice}</Notice> : null}
-      {error ? (
-        <Notice role="alert" variant="error">
-          {error}
-        </Notice>
-      ) : null}
-      {editing ? (
-        <PostEditor
-          key={editing.key}
-          initial={editing.content}
-          events={eventOptions.results}
-          busy={busy}
-          getServerNow={() =>
-            client.query(api.clubOperations.getScheduleClock, {
-              freshnessNonce: crypto.randomUUID(),
-            })
-          }
-          onClose={() => setEditing(null)}
-          onSave={async (c) => {
-            setBusy(true);
-            try {
-              const draft = await persist(c);
-              setEditing({ ...editing, draft, content: c, queueAttempt: undefined });
-              setNotice("Draft saved.");
-            } finally {
-              setBusy(false);
-            }
-          }}
-          onQueue={async (c, schedule, reviewedDueAt) => {
-            setBusy(true);
-            try {
-              const previous = editing.queueAttempt;
-              const unchanged =
-                previous &&
-                JSON.stringify([previous.content, previous.schedule]) ===
-                  JSON.stringify([c, schedule]);
-              const draft = unchanged ? previous.draft : await persist(c);
-              setEditing({
-                ...editing,
-                draft,
-                content: c,
-                queueAttempt: { content: c, schedule, draft },
-              });
-              await queue({
-                communityProfileId,
-                draftId: draft.id,
-                expectedRevision: draft.revision,
-                schedule,
-                reviewedDueAt,
-              });
-              setEditing(null);
-              setNotice("Post queued.");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-      ) : null}
-      {editing && eventOptions.status === "CanLoadMore" ? (
-        <Button onClick={() => eventOptions.loadMore(50)}>
-          Load more events
-        </Button>
-      ) : null}
+  function draftPosts() {
+    return (
       <Card padding="lg">
         <SectionTitle>My drafts</SectionTitle>
         <div className="mt-3 divide-y divide-border">
           {drafts.results.map((d) => (
-            <div
-              key={d.id}
-              className="flex flex-wrap items-center justify-between gap-3 py-4"
-            >
+            <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div>
-                <p className="font-medium">
-                  {d.content.title || "Untitled post"}
-                </p>
+                <p className="font-medium">{d.content.title || "Untitled post"}</p>
                 <p className="mt-1 text-xs text-muted">
                   {d.operationState ?? "Draft"} · {metricTime(d.updatedAt)}
                 </p>
@@ -500,6 +371,10 @@ function PostsContent() {
           <Button onClick={() => drafts.loadMore(20)}>Load more drafts</Button>
         ) : null}
       </Card>
+    );
+  }
+  function publishedPosts() {
+    return (
       <Card padding="lg">
         <div className="flex items-center justify-between">
           <SectionTitle>Published posts</SectionTitle>
@@ -516,12 +391,8 @@ function PostsContent() {
         <div className="divide-y divide-border">
           {read.data?.items.map((p) => (
             <article className="py-5" key={p.id}>
-              <h3 className="text-lg font-semibold">
-                {p.title ?? "Untitled post"}
-              </h3>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                {p.text}
-              </p>
+              <h3 className="text-lg font-semibold">{p.title ?? "Untitled post"}</h3>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm">{p.text}</p>
               <div className="mt-4 flex gap-2">
                 <Button
                   size="sm"
@@ -532,8 +403,7 @@ function PostsContent() {
                       content: {
                         title: p.title ?? "",
                         text: p.text ?? "",
-                        visibility:
-                          p.visibility === "public" ? "public" : "group",
+                        visibility: p.visibility === "public" ? "public" : "group",
                         sendNotification: false,
                         providerPostId: p.id,
                         providerPostUpdatedAt: p.updatedAt,
@@ -569,10 +439,7 @@ function PostsContent() {
           </Notice>
         ) : null}
         <div className="mt-4 flex gap-3">
-          <Button
-            disabled={offset === 0 || read.loading}
-            onClick={() => setOffset(Math.max(0, offset - 20))}
-          >
+          <Button disabled={offset === 0 || read.loading} onClick={() => setOffset(Math.max(0, offset - 20))}>
             Previous
           </Button>
           <Button
@@ -583,11 +450,81 @@ function PostsContent() {
           </Button>
         </div>
       </Card>
+    );
+  }
+  return (
+    <div className="grid gap-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-semibold">Posts</h1>
+        <Button variant="primary" onClick={() => setEditing({ key: crypto.randomUUID(), content: blank })}>
+          New post
+        </Button>
+      </div>
+      {notice ? <Notice role="status">{notice}</Notice> : null}
+      {error ? (
+        <Notice role="alert" variant="error">
+          {error}
+        </Notice>
+      ) : null}
+      {editing ? (
+        <PostEditor
+          key={editing.key}
+          initial={editing.content}
+          events={eventOptions.results}
+          busy={busy}
+          getServerNow={() =>
+            client.query(api.clubOperations.getScheduleClock, {
+              freshnessNonce: crypto.randomUUID(),
+            })
+          }
+          onClose={() => setEditing(null)}
+          onSave={async (c) => {
+            setBusy(true);
+            try {
+              const draft = await persist(c);
+              setEditing({ ...editing, draft, content: c, queueAttempt: undefined });
+              setNotice("Draft saved.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onQueue={async (c, schedule, reviewedDueAt) => {
+            setBusy(true);
+            try {
+              const previous = editing.queueAttempt;
+              const unchanged =
+                previous &&
+                JSON.stringify([previous.content, previous.schedule]) === JSON.stringify([c, schedule]);
+              const draft = unchanged ? previous.draft : await persist(c);
+              setEditing({
+                ...editing,
+                draft,
+                content: c,
+                queueAttempt: { content: c, schedule, draft },
+              });
+              await queue({
+                communityProfileId,
+                draftId: draft.id,
+                expectedRevision: draft.revision,
+                schedule,
+                reviewedDueAt,
+              });
+              setEditing(null);
+              setNotice("Post queued.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : null}
+      {editing && eventOptions.status === "CanLoadMore" ? (
+        <Button onClick={() => eventOptions.loadMore(50)}>Load more events</Button>
+      ) : null}
+      {draftPosts()}
+      {publishedPosts()}
       {deleting ? (
         <Card padding="lg" role="dialog" aria-label="Delete post">
-          <SectionTitle>
-            Delete “{deleting.title ?? "Untitled post"}”?
-          </SectionTitle>
+          <SectionTitle>Delete “{deleting.title ?? "Untitled post"}”?</SectionTitle>
           <div className="mt-4 flex gap-3">
             <Button
               variant="primary"
@@ -597,7 +534,14 @@ function PostsContent() {
                   await enqueue({
                     communityProfileId,
                     requestId: deleting.requestId,
-                    payloads: [{ kind: "delete_post", postId: deleting.id, expectedUpdatedAt: deleting.updatedAt, postPageOffset: deleting.postPageOffset }],
+                    payloads: [
+                      {
+                        kind: "delete_post",
+                        postId: deleting.id,
+                        expectedUpdatedAt: deleting.updatedAt,
+                        postPageOffset: deleting.postPageOffset,
+                      },
+                    ],
                     schedule: { kind: "immediate" },
                   });
                   setDeleting(null);
@@ -618,16 +562,13 @@ function PostsContent() {
 }
 export function ClubPosts() {
   const workspace = useClubWorkspace();
-  const allowed =
-    workspace.actor.kind === "owner" ||
-    workspace.actor.permissions.includes("publish_posts");
+  const allowed = workspace.actor.kind === "owner" || workspace.actor.permissions.includes("publish_posts");
   const context = useQuery(
     api.clubProviderReads.context,
     allowed ? { communityProfileId: workspace.community._id } : "skip",
   );
   if (!allowed) return <ClubAccessNotice />;
   if (!context) return <Notice>Loading posts…</Notice>;
-  if (!context.enabledFeatures.includes("posts"))
-    return <Notice>Posts are disabled.</Notice>;
+  if (!context.enabledFeatures.includes("posts")) return <Notice>Posts are disabled.</Notice>;
   return <PostsContent />;
 }

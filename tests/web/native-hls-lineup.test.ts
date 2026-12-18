@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createNativeObservedSource } from "../../apps/web/src/lib/native-hls-observed-source";
 import type { ReadyPlayback } from "../../apps/web/src/lib/native-hls-adapter";
-const grant: ReadyPlayback = { kind: "ready", grant: { id: "grant", streamKey: "vrcdn/DJ/1", context: { kind: "event", eventId: "event", selectedSourceId: "slot" }, contextRevision: 1, issuedAt: 1, expiresAt: 9999999999999, renditions: ["video", "audio"] }, videoPlaylist: "https://media/video.m3u8", audioPlaylist: "https://media/audio.m3u8", metadata: { displayName: "DJ", artworkAssetId: null, artworkRevision: null } };
-class Media extends EventTarget {
-  src = ""; paused = true; muted = false; volume = 1; hidden = false; currentTime = 0; readyState = 3; ended = false; error = null;
-  canPlayType() { return "probably"; }
-  async play() { this.paused = false; this.dispatchEvent(new Event("playing")); }
-  pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
-  removeAttribute() { this.src = ""; }
-  load() {} remove() {}
+import { PlaybackMedia, readyGrant } from "./_playbackFixture";
+
+const grant = readyGrant({
+  context: { kind: "event", eventId: "event", selectedSourceId: "slot" },
+});
+
+class Media extends PlaybackMedia {
+  currentTime = 0;
+  readyState = 3;
+  ended = false;
+  error = null;
 }
 test("native observed media measures progress without Web Audio or invented levels", async () => {
   const before = globalThis.document;
@@ -193,7 +196,18 @@ test("current recovery during unresolved native promotion preserves the healthy 
   assert.equal(session.state.current, "a"); assert.equal(sources[0].released, false); assert.equal(sources[0].muted, false); assert.equal(sources[1].muted, true); assert.deepEqual(currentMetadata, ["a"]);
 }));
 
-async function reviewFixture(run: (f: { adapter: ReturnType<typeof createNativeLineupAdapter>; client: RelayPlaybackClient; nodes: Media[]; released: string[]; request: Extract<PlaybackRequest, { kind: "performer_sequence" }>; states: Array<Parameters<import("../../apps/web/src/lib/event-playback-owner").AdapterNotify>[0]>; admissions: Map<string, ReadyPlayback>; step(at: number, duration?: number): Promise<void> }) => Promise<void>, sameStream = false) {
+type LineupReview = {
+  adapter: ReturnType<typeof createNativeLineupAdapter>;
+  client: RelayPlaybackClient & Required<Pick<RelayPlaybackClient, "rebind">>;
+  nodes: Media[];
+  released: string[];
+  request: Extract<PlaybackRequest, { kind: "performer_sequence" }>;
+  states: Array<Parameters<import("../../apps/web/src/lib/event-playback-owner").AdapterNotify>[0]>;
+  admissions: Map<string, ReadyPlayback>;
+  step(at: number, duration?: number): Promise<void>;
+};
+
+async function reviewFixture(run: (f: LineupReview) => Promise<void>, sameStream = false) {
   const before = globalThis.document;
   let wall = 0, clock = 0, tick = () => {};
   const nodes: Media[] = [], released: string[] = [];
@@ -201,7 +215,7 @@ async function reviewFixture(run: (f: { adapter: ReturnType<typeof createNativeL
   const admissions = new Map<string, ReadyPlayback>();
   const sequence = ["a", "b", "c"].map((key, index) => ({ key, performerId: key, label: key, startAt: index * 3600_000, endAt: (index + 1) * 3600_000, stream: stream(sameStream ? "Shared" : `Source${key}`) }));
   const request: Extract<PlaybackRequest, { kind: "performer_sequence" }> = { kind: "performer_sequence", eventId: "event", eventSlug: "event", title: "Event", href: "/events/event", startAt: 0, endAt: 90_000, event: { title: "Event", startAt: 0, endAt: 90_000, slots: sequence } };
-  const client: RelayPlaybackClient = {
+  const client: LineupReview["client"] = {
     async open(context, streamId, _mode, proof) {
       if (context.kind !== "event") throw Error("event required");
       if (wall >= 90_000 && (!proof || released.includes(proof))) return { kind: "unavailable", reason: "unavailable" };
@@ -284,39 +298,79 @@ for (const action of ["pause", "close", "supersede"] as const) test(`manual cont
   else { assert.equal(adapter.media, undefined); assert.equal(states.filter(patch => "metadata" in patch).at(-1)?.metadata, undefined); }
 }));
 
-for (const action of ["pause", "mode", "hidden", "hidden-cancel", "supersede", "close"] as const) test(`actual adapter pending same-source rebind remains coherent after ${action} and refresh`, () => reviewFixture(async ({adapter,client,states,admissions,step,request}) => {
-  const original = client.rebind!.bind(client);
-  let finish!: () => void;
-  const pending = new Promise<void>(resolve => {finish=resolve;});
-  let calls = 0;
-  mock.method(client,"rebind",async (...args) => {if (++calls === 1) await pending;return original(...args);});
-  adapter.manual!("b");
-  if (action === "pause") adapter.pause();
-  if (action === "mode") await adapter.setMode!("video");
-  if (action === "hidden" || action === "hidden-cancel") Object.defineProperty(document,"visibilityState",{configurable:true,value:"hidden"});
-  if (action === "supersede") {adapter.manual!("c");adapter.pause();}
-  if (action === "close") adapter.dispose();
-  finish();await flush();await flush();await adapter.refresh!();
-  const current = () => states.filter(p => p.lineup).at(-1)?.lineup?.current;
-  const metadata = () => states.filter(p => "metadata" in p).at(-1)?.metadata?.displayName;
-  if (action === "close") {assert.equal(adapter.media,undefined);return;}
-  if (action === "hidden" || action === "hidden-cancel") {
-    assert.equal(current(),"a");assert.equal(metadata(),"a");assert.equal(adapter.media?.title,"a - VRDex");
-    Object.defineProperty(document,"visibilityState",{configurable:true,value:"visible"});
-    if (action === "hidden-cancel") {adapter.manual!("a");await flush();await flush();}
-    await step(0);
+const pendingRebindCases = [
+  { action: "pause", expected: "b" },
+  { action: "mode", expected: "b" },
+  { action: "hidden", expected: "b" },
+  { action: "hidden-cancel", expected: "a" },
+  { action: "supersede", expected: "c" },
+  { action: "close", expected: null },
+] as const;
+
+for (const { action, expected } of pendingRebindCases) {
+  test(`actual adapter pending same-source rebind remains coherent after ${action} and refresh`, () => reviewFixture(async review => {
+    const { adapter, client, states, step } = review;
+    const original = client.rebind.bind(client);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    let calls = 0;
+    mock.method(client, "rebind", async (...args: Parameters<typeof original>) => {
+      if (++calls === 1) await pending;
+      return original(...args);
+    });
+
+    adapter.manual!("b");
+    const hidden = action === "hidden" || action === "hidden-cancel";
+    if (action === "pause") adapter.pause();
+    if (action === "mode") await adapter.setMode!("video");
+    if (hidden) Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    if (action === "supersede") {
+      adapter.manual!("c");
+      adapter.pause();
+    }
+    if (action === "close") adapter.dispose();
+    finish();
+    await flush();
+    await flush();
     await adapter.refresh!();
-  }
-  const expected = action === "supersede" ? "c" : action === "hidden-cancel" ? "a" : "b";
-  assert.equal(current(),expected);
-  assert.equal(metadata(),expected);
+
+    const current = () => states.filter(p => p.lineup).at(-1)?.lineup?.current;
+    const metadata = () => states.filter(p => "metadata" in p).at(-1)?.metadata?.displayName;
+    if (action === "close") {
+      assert.equal(adapter.media, undefined);
+      return;
+    }
+    if (hidden) {
+      assert.equal(current(), "a");
+      assert.equal(metadata(), "a");
+      assert.equal(adapter.media?.title, "a - VRDex");
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      if (action === "hidden-cancel") {
+        adapter.manual!("a");
+        await flush();
+        await flush();
+      }
+      await step(0);
+      await adapter.refresh!();
+    }
+
+    assert.equal(current(), expected);
+    assert.equal(metadata(), expected);
+    assertPlaybackIdentity(review, expected);
+    if (action === "pause" || action === "supersede") assert.equal(adapter.media?.paused, true);
+  }, true));
+}
+
+function assertPlaybackIdentity({ adapter, states, request, admissions }: LineupReview, expected: string) {
   const latest = Object.assign({}, ...states);
-  assert.match(playbackArtwork({status:"playing",mode:"audio",volume:1,muted:false,...latest,request})!, new RegExp(`/profiles/${expected}/assets/art-${expected}/file`));
-  assert.equal(adapter.media?.title,`${expected} - VRDex`);
+  assert.match(
+    playbackArtwork({ status: "playing", mode: "audio", volume: 1, muted: false, ...latest, request })!,
+    new RegExp(`/profiles/${expected}/assets/art-${expected}/file`),
+  );
+  assert.equal(adapter.media?.title, `${expected} - VRDex`);
   const context = admissions.get("grant-a")?.grant.context;
-  assert.equal(context?.kind === "event" && context.selectedSourceId,expected);
-  if (action === "pause" || action === "supersede") assert.equal(adapter.media?.paused,true);
-},true));
+  assert.equal(context?.kind === "event" && context.selectedSourceId, expected);
+}
 
 import { playbackArtwork } from "../../apps/web/src/lib/playback-metadata";
 

@@ -39,19 +39,15 @@ export type PackagerOptions = {
   scratchRoot?: string;
   continuity?: PackagerContinuity;
   /** Honour signal and fence durable publication against the owning lease. */
-  onSnapshot(
-    snapshot: RenditionSnapshot,
-    signal: AbortSignal,
-  ): void | Promise<void>;
+  onSnapshot(snapshot: RenditionSnapshot, signal: AbortSignal): void | Promise<void>;
   onFailure(failure: PackagerFailure): void;
 };
 // VRCDN may repeat the first video DTS; repair only packet 1, leaving later resets visible.
-export const STARTUP_VIDEO_TIMESTAMPS = "setts=dts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),DTS+1,DTS)':pts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),max(PTS,DTS+1),PTS)'";
+export const STARTUP_VIDEO_TIMESTAMPS =
+  "setts=dts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),DTS+1,DTS)':pts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),max(PTS,DTS+1),PTS)'";
 const modes = ["video", "audio"] as const;
 const probeSchema = z.object({
-  streams: z.array(
-    z.object({ codec_name: z.string(), codec_type: z.string() }),
-  ),
+  streams: z.array(z.object({ codec_name: z.string(), codec_type: z.string() })),
 });
 class PackagingError extends Error {
   constructor(readonly failure: PackagerFailure) {
@@ -61,11 +57,24 @@ class PackagingError extends Error {
 const failWith = (kind: PackagerFailure["kind"], message: string) =>
   new PackagingError({ kind, message });
 export const isStoragePressure = (error: unknown) =>
-  error instanceof Error && "code" in error &&
+  error instanceof Error &&
+  "code" in error &&
   (error.code === "ENOSPC" || error.code === "EDQUOT" || error.code === "EFBIG");
 const DEFAULT_SCRATCH_PRESSURE_BYTES = 256 * 1024 * 1024;
 const MIN_FREE_SCRATCH_BYTES = 256 * 1024 * 1024;
 
+function missingPath(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+async function allocatedBytes(path: string) {
+  try {
+    const file = await stat(path);
+    return Math.max(file.size, file.blocks * 512);
+  } catch (error) {
+    if (!missingPath(error)) throw error;
+    return 0;
+  }
+}
 /** Include unfinished segments and .tmp files; any unreadable entry fails closed. */
 async function scratchBytes(
   directory: string,
@@ -78,32 +87,27 @@ async function scratchBytes(
   try {
     entries = await readdir(directory, { withFileTypes: true });
   } catch (error) {
-    if (depth > 0 && error instanceof Error && "code" in error && error.code === "ENOENT")
-      return 0;
+    if (depth > 0 && missingPath(error)) return 0;
     throw error;
   }
   for (const entry of entries) {
     if (--budget.remaining < 0) throw Error("Scratch traversal too large");
     const path = join(directory, entry.name);
     if (entry.isDirectory()) bytes += await scratchBytes(path, budget, depth + 1);
-    else if (entry.isFile()) {
-      try {
-        const file = await stat(path);
-        bytes += Math.max(file.size, file.blocks * 512);
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-          throw error;
-      }
-    } else throw Error("Unexpected scratch entry");
+    else if (entry.isFile()) bytes += await allocatedBytes(path);
+    else throw Error("Unexpected scratch entry");
   }
   return bytes;
 }
 type PressureSubscriber = { limitBytes: number; fail(message: string): void };
-const scratchMonitors = new Map<string, {
-  subscribers: Set<PressureSubscriber>;
-  timer?: ReturnType<typeof setTimeout>;
-  scanning: boolean;
-}>();
+const scratchMonitors = new Map<
+  string,
+  {
+    subscribers: Set<PressureSubscriber>;
+    timer?: ReturnType<typeof setTimeout>;
+    scanning: boolean;
+  }
+>();
 /** One sequential shared-root scan per worker process, irrespective of active attempts. */
 function watchScratch(root: string, subscriber: PressureSubscriber): () => void {
   let monitor = scratchMonitors.get(root);
@@ -127,9 +131,7 @@ function watchScratch(root: string, subscriber: PressureSubscriber): () => void 
           if (freeBytes <= MIN_FREE_SCRATCH_BYTES)
             reason = "Scratch filesystem free space low";
         }
-        if (reason)
-          for (const item of [...current.subscribers])
-            item.fail(reason);
+        if (reason) for (const item of [...current.subscribers]) item.fail(reason);
       } catch {
         for (const item of [...current.subscribers])
           item.fail("Cannot measure scratch pressure");
@@ -137,8 +139,7 @@ function watchScratch(root: string, subscriber: PressureSubscriber): () => void 
         current.scanning = false;
         if (current.subscribers.size > 0)
           current.timer = setTimeout(() => void check(), 100);
-        else if (scratchMonitors.get(root) === current)
-          scratchMonitors.delete(root);
+        else if (scratchMonitors.get(root) === current) scratchMonitors.delete(root);
       }
     };
     queueMicrotask(() => void check());
@@ -183,8 +184,7 @@ function readPlaylist(
   let duration: number | undefined, date: number | undefined;
   const segments: Segment[] = [];
   for (const line of text.trim().split(/\r?\n/)) {
-    if (line.startsWith("#EXTINF:"))
-      duration = Number(line.slice(8).split(",")[0]);
+    if (line.startsWith("#EXTINF:")) duration = Number(line.slice(8).split(",")[0]);
     else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
       date = Date.parse(line.slice(25));
     else if (line && !line.startsWith("#")) {
@@ -215,6 +215,104 @@ function readPlaylist(
   return segments;
 }
 
+function packagerInputs(options: PackagerOptions) {
+  const source = parseSourceDescriptor(options.source);
+  if (!Number.isSafeInteger(options.epoch) || options.epoch <= 0)
+    throw Error("Invalid source epoch");
+  const continuity = options.continuity ?? {
+    video: { nextSequence: 0, discontinuitySequence: 0 },
+    audio: { nextSequence: 0, discontinuitySequence: 0 },
+  };
+  if (!PackagerContinuitySchema.safeParse(continuity).success)
+    throw Error("Invalid packager continuity");
+  const scratchLimitBytes = options.scratchLimitBytes ?? DEFAULT_SCRATCH_PRESSURE_BYTES;
+  if (!Number.isSafeInteger(scratchLimitBytes) || scratchLimitBytes <= 0)
+    throw Error("Invalid scratch pressure threshold");
+  if (options.signal.aborted) throw options.signal.reason ?? Error("Aborted");
+  return { source, continuity, scratchLimitBytes };
+}
+function packagerArguments(url: string, directory: string, continuity: PackagerContinuity) {
+  const args = [
+    "-hide_banner",
+    "-nostdin",
+    "-copyts",
+    "-start_at_zero",
+    "-analyzeduration",
+    "1000000",
+    "-probesize",
+    "1000000",
+    "-protocol_whitelist",
+    "http,tcp",
+    "-f",
+    "mp4",
+    "-enable_drefs",
+    "0",
+    "-i",
+    url,
+  ];
+  for (const rendition of modes) {
+    args.push(
+      ...(rendition === "video"
+        ? ["-map", "0:v:0", "-map", "0:a:0"]
+        : ["-map", "0:a:0", "-vn"]),
+      "-c",
+      "copy",
+      ...(rendition === "video" ? ["-bsf:v", STARTUP_VIDEO_TIMESTAMPS] : []),
+      "-avoid_negative_ts",
+      "make_zero",
+      "-f",
+      "hls",
+      "-hls_time",
+      String(RELAY_POLICY.targetSegmentDurationSeconds),
+      "-hls_list_size",
+      String(RELAY_POLICY.rollingWindowSegments),
+      "-hls_flags",
+      "temp_file+program_date_time",
+      "-start_number",
+      String(continuity[rendition].nextSequence),
+      "-hls_segment_filename",
+      join(directory, `${rendition}-%d.ts`),
+      join(directory, `${rendition}.m3u8`),
+    );
+  }
+  return args;
+}
+function inspectSegment(
+  ffprobePath: string,
+  path: string,
+  signal: AbortSignal,
+): Promise<z.infer<typeof probeSchema>> {
+  return new Promise((resolve, reject) => {
+    let result: z.infer<typeof probeSchema> | PackagingError = failWith(
+      "packaging",
+      "Cannot inspect completed media",
+    );
+    const inspector = execFile(
+      ffprobePath,
+      ["-v", "error", "-show_entries", "stream=codec_name,codec_type", "-of", "json", path],
+      {
+        timeout: 5000,
+        killSignal: "SIGKILL",
+        maxBuffer: 65536,
+        signal,
+      },
+      (error, stdout) => {
+        if (error) return;
+        try {
+          result = probeSchema.parse(JSON.parse(stdout));
+        } catch {
+          result = failWith("packaging", "Invalid media inspection result");
+        }
+      },
+    );
+    // Abort callbacks can fire before OS process close. Reap before scan/stop resolves.
+    inspector.once("close", () => {
+      if (result instanceof PackagingError) reject(result);
+      else resolve(result);
+    });
+  });
+}
+
 /** One attempt, one guarded upstream and one copy-only FFmpeg input. Recovery belongs to the registry. */
 export function createPackager({
   createRelay = () => createSourceRelay({ inputFormat: "vrcdn_fmp4" }),
@@ -228,25 +326,14 @@ export function createPackager({
   return async function start(
     options: PackagerOptions,
   ): Promise<{ stop(): Promise<void> }> {
-    const source = parseSourceDescriptor(options.source);
-    if (!Number.isSafeInteger(options.epoch) || options.epoch <= 0)
-      throw Error("Invalid source epoch");
-    const continuity = options.continuity ?? {
-      video: { nextSequence: 0, discontinuitySequence: 0 },
-      audio: { nextSequence: 0, discontinuitySequence: 0 },
-    };
-    if (!PackagerContinuitySchema.safeParse(continuity).success)
-      throw Error("Invalid packager continuity");
-    const scratchLimitBytes = options.scratchLimitBytes ?? DEFAULT_SCRATCH_PRESSURE_BYTES;
-    if (!Number.isSafeInteger(scratchLimitBytes) || scratchLimitBytes <= 0)
-      throw Error("Invalid scratch pressure threshold");
-    if (options.signal.aborted) throw options.signal.reason ?? Error("Aborted");
+    const { source, continuity, scratchLimitBytes } = packagerInputs(options);
     let directory: string;
     try {
       await mkdir(options.directory, { recursive: true });
       directory = await mkdtemp(join(options.directory, `attempt-${options.epoch}-`));
     } catch (error) {
-      if (isStoragePressure(error)) throw failWith("pressure", "Scratch filesystem exhausted");
+      if (isStoragePressure(error))
+        throw failWith("pressure", "Scratch filesystem exhausted");
       throw error;
     }
     const prefix = basename(directory);
@@ -302,133 +389,105 @@ export function createPackager({
       }
       // Deliver failure on either teardown outcome. Handling this detached chain
       // must not convert stopPromise into successful physical cleanup.
-      void cleanup.then(
-        () => options.onFailure(failure),
-        () => options.onFailure(failure),
-      ).catch(() => { /* A consumer callback cannot kill the shared worker. */ });
+      void cleanup
+        .then(
+          () => options.onFailure(failure),
+          () => options.onFailure(failure),
+        )
+        .catch(() => {
+          /* A consumer callback cannot kill the shared worker. */
+        });
     };
     options.signal.addEventListener("abort", onAbort, { once: true });
     unwatchScratch = watchScratch(options.scratchRoot ?? directory, {
       limitBytes: scratchLimitBytes,
       fail: (message) => fail({ kind: "pressure", message }),
     });
-    const probe = (path: string): Promise<z.infer<typeof probeSchema>> =>
-      new Promise((resolve, reject) => {
-        let result: z.infer<typeof probeSchema> | PackagingError = failWith(
-          "packaging",
-          "Cannot inspect completed media",
-        );
-        const inspector = execFile(
-          ffprobePath,
-          [
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_name,codec_type",
-            "-of",
-            "json",
-            path,
-          ],
-          {
-            timeout: 5000,
-            killSignal: "SIGKILL",
-            maxBuffer: 65536,
-            signal: abort.signal,
-          },
-          (error, stdout) => {
-            if (error) return;
-            try {
-              result = probeSchema.parse(JSON.parse(stdout));
-            } catch {
-              result = failWith("packaging", "Invalid media inspection result");
-            }
-          },
-        );
-        // Abort callbacks can fire before OS process close. Reap before scan/stop resolves.
-        inspector.once("close", () => {
-          if (result instanceof PackagingError) reject(result);
-          else resolve(result);
-        });
+    async function completedRendition(
+      rendition: PlaybackMode,
+    ): Promise<RenditionSnapshot | undefined> {
+      let text: string;
+      try {
+        text = await readFile(join(directory, `${rendition}.m3u8`), "utf8");
+      } catch (error) {
+        if (missingPath(error)) return;
+        throw error;
+      }
+      const segments = readPlaylist(
+        text,
+        rendition,
+        prefix,
+        continuity[rendition],
+        options.continuity !== undefined,
+      );
+      const first = segments[0];
+      if (!first) return;
+      for (const segment of segments)
+        if (!(await stat(join(options.directory, segment.objectKey))).isFile())
+          throw failWith("packaging", "Completed segment is missing");
+      targetDuration[rendition] = Math.max(
+        targetDuration[rendition],
+        ...segments.map((s) => Math.ceil(s.durationSeconds)),
+      );
+      return RenditionSnapshotSchema.parse({
+        streamKey: source.streamKey,
+        epoch: options.epoch,
+        rendition,
+        targetDurationSeconds: targetDuration[rendition],
+        sequence: first.sequence,
+        discontinuitySequence:
+          continuity[rendition].discontinuitySequence +
+          (options.continuity && first.sequence > continuity[rendition].nextSequence
+            ? 1
+            : 0),
+        generatedAt: Date.now(),
+        segments,
       });
+    }
+    async function inspectCodecs(snapshots: RenditionSnapshot[]) {
+      for (const snapshot of snapshots) {
+        const first = snapshot.segments[0];
+        if (!first) return false;
+        const { streams } = await inspectSegment(
+          ffprobePath,
+          join(options.directory, first.objectKey),
+          abort.signal,
+        );
+        const audio = streams.filter((s) => s.codec_type === "audio"),
+          video = streams.filter((s) => s.codec_type === "video");
+        if (
+          audio.length !== 1 ||
+          audio[0]?.codec_name !== "aac" ||
+          (snapshot.rendition === "video"
+            ? video.length !== 1 || video[0]?.codec_name !== "h264"
+            : video.length !== 0)
+        )
+          throw failWith("unsupported", "Source requires H.264 video and AAC audio");
+      }
+      return true;
+    }
+    async function removeSupersededSegments(snapshot: RenditionSnapshot) {
+      // Published objects are immutable. Delete only older completed files from this attempt.
+      for (const name of await readdir(directory)) {
+        const match = new RegExp(`^${snapshot.rendition}-(\\d+)\\.ts$`).exec(name);
+        if (match && Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
+      }
+    }
     const scan = async () => {
       const snapshots: RenditionSnapshot[] = [];
       for (const rendition of modes) {
-        let text: string;
-        try {
-          text = await readFile(join(directory, `${rendition}.m3u8`), "utf8");
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            "code" in error &&
-            error.code === "ENOENT"
-          )
-            return;
-          throw error;
-        }
-        const segments = readPlaylist(
-          text,
-          rendition,
-          prefix,
-          continuity[rendition],
-          options.continuity !== undefined,
-        );
-        const first = segments[0];
-        if (!first) return;
-        for (const segment of segments)
-          if (
-            !(await stat(join(options.directory, segment.objectKey))).isFile()
-          )
-            throw failWith("packaging", "Completed segment is missing");
-        targetDuration[rendition] = Math.max(
-          targetDuration[rendition],
-          ...segments.map((s) => Math.ceil(s.durationSeconds)),
-        );
-        snapshots.push(
-          RenditionSnapshotSchema.parse({
-            streamKey: source.streamKey,
-            epoch: options.epoch,
-            rendition,
-            targetDurationSeconds: targetDuration[rendition],
-            sequence: first.sequence,
-            discontinuitySequence:
-              continuity[rendition].discontinuitySequence +
-              (options.continuity &&
-              first.sequence > continuity[rendition].nextSequence
-                ? 1
-                : 0),
-            generatedAt: Date.now(),
-            segments,
-          }),
-        );
+        const snapshot = await completedRendition(rendition);
+        if (!snapshot) return;
+        snapshots.push(snapshot);
       }
       if (!codecsChecked) {
-        for (const snapshot of snapshots) {
-          const first = snapshot.segments[0];
-          if (!first) return;
-          const { streams } = await probe(
-            join(options.directory, first.objectKey),
-          );
-          const audio = streams.filter((s) => s.codec_type === "audio"),
-            video = streams.filter((s) => s.codec_type === "video");
-          if (
-            audio.length !== 1 ||
-            audio[0]?.codec_name !== "aac" ||
-            (snapshot.rendition === "video"
-              ? video.length !== 1 || video[0]?.codec_name !== "h264"
-              : video.length !== 0)
-          )
-            throw failWith(
-              "unsupported",
-              "Source requires H.264 video and AAC audio",
-            );
-        }
+        if (!(await inspectCodecs(snapshots))) return;
         codecsChecked = true;
       }
       for (const snapshot of snapshots) {
         if (stopped) return;
         const last = snapshot.segments.at(-1);
-        if (!last || last.sequence <= lastSequence[snapshot.rendition])
-          continue;
+        if (!last || last.sequence <= lastSequence[snapshot.rendition]) continue;
         // External upload work may stall. Cancellation fences this attempt and
         // detaches its callback; the publisher must honour this signal and lease.
         let cancel: (() => void) | undefined;
@@ -451,14 +510,7 @@ export function createPackager({
         }
         if (stopped) return;
         lastSequence[snapshot.rendition] = last.sequence;
-        // Published objects are immutable. Delete only older completed files from this attempt.
-        for (const name of await readdir(directory)) {
-          const match = new RegExp(`^${snapshot.rendition}-(\\d+)\\.ts$`).exec(
-            name,
-          );
-          if (match && Number(match[1]) < snapshot.sequence)
-            await rm(join(directory, name));
-        }
+        await removeSupersededSegments(snapshot);
       }
     };
     const tick = () => {
@@ -469,8 +521,8 @@ export function createPackager({
             isStoragePressure(error)
               ? { kind: "pressure", message: "Scratch filesystem exhausted" }
               : error instanceof PackagingError
-              ? error.failure
-              : { kind: "packaging", message: "Media publication failed" },
+                ? error.failure
+                : { kind: "packaging", message: "Media publication failed" },
           );
       });
       void scanTask.then(() => {
@@ -500,49 +552,7 @@ export function createPackager({
         await stop();
         return { stop };
       }
-      const args = [
-        "-hide_banner",
-        "-nostdin",
-        "-copyts",
-        "-start_at_zero",
-        "-analyzeduration",
-        "1000000",
-        "-probesize",
-        "1000000",
-        "-protocol_whitelist",
-        "http,tcp",
-        "-f",
-        "mp4",
-        "-enable_drefs",
-        "0",
-        "-i",
-        url,
-      ];
-      for (const rendition of modes) {
-        args.push(
-          ...(rendition === "video"
-            ? ["-map", "0:v:0", "-map", "0:a:0"]
-            : ["-map", "0:a:0", "-vn"]),
-          "-c",
-          "copy",
-          ...(rendition === "video" ? ["-bsf:v", STARTUP_VIDEO_TIMESTAMPS] : []),
-          "-avoid_negative_ts",
-          "make_zero",
-          "-f",
-          "hls",
-          "-hls_time",
-          String(RELAY_POLICY.targetSegmentDurationSeconds),
-          "-hls_list_size",
-          String(RELAY_POLICY.rollingWindowSegments),
-          "-hls_flags",
-          "temp_file+program_date_time",
-          "-start_number",
-          String(continuity[rendition].nextSequence),
-          "-hls_segment_filename",
-          join(directory, `${rendition}-%d.ts`),
-          join(directory, `${rendition}.m3u8`),
-        );
-      }
+      const args = packagerArguments(url, directory, continuity);
       child = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
       exited = new Promise((resolve) => {
         child?.once("close", () => resolve());
@@ -558,12 +568,8 @@ export function createPackager({
             kind: "timestamp",
             message: "Source timestamps are not monotonic",
           });
-        const video = /Stream #0:\d+[^\n]*Video: ([a-zA-Z0-9_]+)/.exec(
-          diagnostics,
-        )?.[1];
-        const audio = /Stream #0:\d+[^\n]*Audio: ([a-zA-Z0-9_]+)/.exec(
-          diagnostics,
-        )?.[1];
+        const video = /Stream #0:\d+[^\n]*Video: ([a-zA-Z0-9_]+)/.exec(diagnostics)?.[1];
+        const audio = /Stream #0:\d+[^\n]*Audio: ([a-zA-Z0-9_]+)/.exec(diagnostics)?.[1];
         if (
           (video && video !== "h264") ||
           (audio && audio !== "aac") ||
@@ -578,14 +584,15 @@ export function createPackager({
         fail({ kind: "packaging", message: "Cannot start media packager" }),
       );
       child.once("close", () => {
-        if (!stopped)
-          fail({ kind: "source", message: "Source acquisition ended" });
+        if (!stopped) fail({ kind: "source", message: "Source acquisition ended" });
       });
       tick();
     } catch (error) {
-      fail(isStoragePressure(error)
-        ? { kind: "pressure", message: "Scratch filesystem exhausted" }
-        : { kind: "source", message: "Cannot acquire source" });
+      fail(
+        isStoragePressure(error)
+          ? { kind: "pressure", message: "Scratch filesystem exhausted" }
+          : { kind: "source", message: "Cannot acquire source" },
+      );
     }
     return { stop };
   };

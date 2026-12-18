@@ -104,6 +104,71 @@ export async function readTimeline(db: DatabaseReader, link: Link) {
   return { version, sampleRate, frames, entries };
 }
 
+type Program = Doc<"eventMediaPrograms">;
+type Output = Doc<"eventMediaOutputs">;
+type Session = Doc<"eventMediaSessions">;
+
+function matchesEventPage(
+  event: Doc<"events">,
+  program: Program,
+  mediaOutputs: Output[],
+  playbackLinks: ReturnType<typeof createOutputEventMediaLinks>,
+) {
+  // An authored Watch link can point at a different broadcast. Keep the
+  // program observation available to clients that play its explicit links.
+  const links = createPublicEventMediaLinks((event.mediaLinks ?? []).flatMap(safePublicEventMediaLink), program, mediaOutputs);
+  const watch = preferredWatchLink(links);
+  if (!watch) return false;
+  const stream = parseVrcdnStreamLinks(watch.url);
+  return playbackLinks.some(link => link.url === watch.url ||
+    (stream && !stream.directVideoUrl && parseVrcdnStreamLinks(link.url)?.streamId === stream.streamId));
+}
+
+async function liveDestination(db: DatabaseReader, event: Doc<"events">, target: "event_page" | "program") {
+  const { mediaProgram: program, mediaOutputs } = await getPublicEventMediaRecord(db, event);
+  if (program?.state !== "live" || !program.activeSessionId || !program.currentSourceId) return;
+  const output = mediaOutputs.find(item => item._id === program.currentOutputId);
+  if (output?.state !== "active" || !eventOutputIsAuthorized(event, output)) return;
+  const playbackLinks = createOutputEventMediaLinks(output);
+  if (playbackLinks.length === 0) return;
+  if (target === "event_page" && !matchesEventPage(event, program, mediaOutputs, playbackLinks)) return;
+  return { program, output, playbackLinks, sessionId: program.activeSessionId, sourceId: program.currentSourceId };
+}
+
+function encodedSlot(session: Session | null, event: Doc<"events">, program: Program, output: Output) {
+  if (!session || session.eventId !== event._id || session.programId !== program._id ||
+      session.connectionTest || session.controlProtocolVersion !== 2 || session.status !== "live" ||
+      session.stopRequestedAt !== undefined || session.outputId !== output._id ||
+      session.currentSourceId !== program.currentSourceId || !session.observedSlotKey ||
+      session.observedSourceRevision === undefined || !(Number(session.observedOutputMs) > 0) ||
+      session.programObservedAt === undefined) return;
+  return {
+    session,
+    slotKey: session.observedSlotKey,
+    revision: session.observedSourceRevision,
+    programObservedAt: session.programObservedAt,
+  };
+}
+
+function publishingOutput(session: Session, output: Output) {
+  const health = session.outputHealth?.filter((item) => item.outputId === output._id);
+  return health?.length === 1 && health[0]?.publishing &&
+    health[0].status === "publishing" && health[0].outputMs > 0;
+}
+
+function observationWindow(
+  session: Session, programObservedAt: number, startAt: number, endAt: number | undefined, now: number,
+) {
+  const { outputHealthObservedAt, leaseExpiresAt } = session;
+  if (outputHealthObservedAt === undefined || leaseExpiresAt === undefined ||
+      programObservedAt > now || outputHealthObservedAt > now) return;
+  const observedAt = Math.min(programObservedAt, outputHealthObservedAt);
+  const expiresAt = Math.min(observedAt + 15_000, leaseExpiresAt, session.runtimeDeadlineAt ?? Infinity,
+    timedEventRuntimeEndAt({ startAt, endAt }));
+  if (!Number.isSafeInteger(observedAt) || !Number.isSafeInteger(expiresAt) || expiresAt <= now) return;
+  return { observedAt, expiresAt };
+}
+
 /** A clock, a pending take and a healthy DJ input are all insufficient.
  * Require independent recent evidence for the encoded set and its public destination. */
 export async function observedPublicSet(
@@ -113,46 +178,20 @@ export async function observedPublicSet(
   if (!event.watchSurfaceEnabled || event.watchMode === "performer_sequence" ||
       event.scheduleKind === "date_only" || event.startAt === undefined ||
       !isInScheduledWatchWindow({ ...event, startAt: event.startAt, now })) return;
-  const { mediaProgram: program, mediaOutputs } = await getPublicEventMediaRecord(db, event);
-  if (program?.state !== "live" || !program.activeSessionId || !program.currentSourceId) return;
-  const output = mediaOutputs.find(item => item._id === program.currentOutputId);
-  if (output?.state !== "active" || !eventOutputIsAuthorized(event, output)) return;
-  const playbackLinks = createOutputEventMediaLinks(output);
-  if (playbackLinks.length === 0) return;
-  if (target === "event_page") {
-    // An authored Watch link can point at a different broadcast. Keep the
-    // program observation available to clients that play its explicit links.
-    const links = createPublicEventMediaLinks((event.mediaLinks ?? []).flatMap(safePublicEventMediaLink), program, mediaOutputs);
-    const watch = preferredWatchLink(links);
-    if (!watch) return;
-    const stream = parseVrcdnStreamLinks(watch.url);
-    if (!playbackLinks.some(link => link.url === watch.url ||
-      (stream && !stream.directVideoUrl && parseVrcdnStreamLinks(link.url)?.streamId === stream.streamId))) return;
-  }
-  const session = await db.get(program.activeSessionId);
-  if (!session || session.eventId !== event._id || session.programId !== program._id ||
-      session.connectionTest || session.controlProtocolVersion !== 2 || session.status !== "live" ||
-      session.stopRequestedAt !== undefined || session.outputId !== output._id ||
-      session.currentSourceId !== program.currentSourceId || !session.observedSlotKey ||
-      session.observedSourceRevision === undefined || !(Number(session.observedOutputMs) > 0) ||
-      session.programObservedAt === undefined) return;
-  const observed = rows.find(row => row.slot._id === session.observedSlotKey);
+  const destination = await liveDestination(db, event, target);
+  if (!destination) return;
+  const { program, output, playbackLinks, sessionId, sourceId } = destination;
+  const evidence = encodedSlot(await db.get(sessionId), event, program, output);
+  if (!evidence) return;
+  const { session, slotKey, revision, programObservedAt } = evidence;
+  const observed = rows.find((row) => row.slot._id === slotKey);
   // A new credit must not inherit an earlier observation while a replacement is being prepared.
-  if (!observed || observed.slot.updatedAt > session.programObservedAt) return;
-
-  const health = session.outputHealth?.filter(item => item.outputId === output._id);
-  if (health?.length !== 1 || !health[0]?.publishing || health[0].status !== "publishing" || !(health[0].outputMs > 0)) return;
-  const { programObservedAt, outputHealthObservedAt, leaseExpiresAt } = session;
-  if (outputHealthObservedAt === undefined || leaseExpiresAt === undefined ||
-      programObservedAt > now || outputHealthObservedAt > now) return;
-  const observedAt = Math.min(programObservedAt, outputHealthObservedAt);
-  const expiresAt = Math.min(observedAt + 15_000, leaseExpiresAt, session.runtimeDeadlineAt ?? Infinity,
-    timedEventRuntimeEndAt({ startAt: event.startAt, endAt: event.endAt }));
-  if (!Number.isSafeInteger(observedAt) || !Number.isSafeInteger(expiresAt) || expiresAt <= now) return;
+  if (!observed || observed.slot.updatedAt > programObservedAt) return;
+  if (!publishingOutput(session, output)) return;
+  const window = observationWindow(session, programObservedAt, event.startAt, event.endAt, now);
+  if (!window) return;
   if (!(await availableSource(db, session, {
-    kind: "source", mode: "automatic", source: {
-      sourceId: program.currentSourceId, revision: session.observedSourceRevision, slotKey: session.observedSlotKey,
-    },
+    kind: "source", mode: "automatic", source: { sourceId, revision, slotKey },
   }, "public_credit"))) return;
-  return { setId: session.observedSlotKey, observedAt, expiresAt, playbackLinks };
+  return { setId: slotKey, ...window, playbackLinks };
 }

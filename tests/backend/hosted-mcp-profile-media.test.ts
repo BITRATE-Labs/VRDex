@@ -6,7 +6,8 @@ import { convexTest } from "convex-test";
 
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
+import { seedOwnedGallery } from "./_profileGalleryFixture";
 
 process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
 
@@ -14,7 +15,6 @@ const modules = {
   "../../convex/_generated/api.js": () => import("../../convex/_generated/api"),
   "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
 };
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const KEY_HASH = "a".repeat(64);
 const FINGERPRINT = "b".repeat(64);
 
@@ -27,61 +27,19 @@ async function seedOwnedMedia() {
       email: "mcp-media-owner@example.test",
       emailVerificationTime: now,
     });
-    const profileId = await ctx.db.insert("profiles", {
-      profileType: "person",
-      slug: "mcp-media-owner",
-      displayName: "MCP Media Owner",
-      sortName: "mcp media owner",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      person: { roleTags: [] },
-      updatedAt: now,
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
-    const assetIds: Id<"profileAssets">[] = [];
-    for (let index = 0; index < 2; index += 1) {
-      const assetId = await ctx.db.insert("profileAssets", {
-        profileId,
+    const { profileId, assetIds } = await seedOwnedGallery(
+      ctx.db, userId, now,
+      { slug: "mcp-media-owner", displayName: "MCP Media Owner", sortName: "mcp media owner" },
+      2,
+      (index) => ({
         storageKey: `profile-assets/private/${index}.webp`,
         sourceStorageKey: `profile-assets/private/${index}-source.png`,
         sourceUrl: `https://images.example.test/${index}.png`,
         contentSha256: `content-${index}`,
         mimeType: "image/webp",
-        byteSize: 128,
-        label: `Asset ${index + 1}`,
         altText: `Synthetic asset ${index + 1}.`,
-        visibility: "public",
-        source: "owner_authored",
-        uploadedBy: {
-          tokenIdentifier: `api:${userId}`,
-          issuer: "vrdex:api",
-          subject: String(userId),
-        },
-        uploadedAt: now,
-        state: "active",
-        updatedAt: now,
-      });
-      assetIds.push(assetId);
-      await ctx.db.insert("profileAssetPlacements", {
-        profileId,
-        assetId,
-        placement: "gallery",
-        position: index,
-        state: "active",
-        updatedAt: now,
-      });
-    }
+      }),
+    );
 
     return { userId, profileId, assetIds };
   });
@@ -95,6 +53,42 @@ function attribution(userId: Id<"users">) {
     oauthTokenId: "oauth-token-id",
     requestId: crypto.randomUUID(),
   };
+}
+
+async function seedGalleryImport() {
+  const seeded = await seedOwnedMedia();
+  const inventory = await seeded.t.query(internal.profileAssets.getOwnedMediaForMcpActor, {
+    ownerUserId: seeded.userId,
+    slug: "mcp-media-owner",
+  });
+  assert.ok(inventory);
+  const input = {
+    ...attribution(seeded.userId),
+    idempotencyKeyHash: KEY_HASH,
+    requestFingerprint: FINGERPRINT,
+    slug: "mcp-media-owner",
+    expectedMediaVersion: inventory.mediaVersion,
+    sourceUrl: "https://images.example.test/new.png",
+    label: "Imported image",
+    placements: ["gallery" as const],
+  };
+  const created = await seeded.t.mutation(
+    internal.profileAssets.createImportIntentForMcpOwner,
+    input,
+  );
+  assert.equal(created.status, "pending");
+  return { seeded, input, created };
+}
+
+async function claimGalleryImport() {
+  const { seeded, input, created } = await seedGalleryImport();
+  const processingToken = crypto.randomUUID();
+  const claim = await seeded.t.mutation(
+    internal.profileAssets.claimMcpImportIntentForStorage,
+    { intentId: created.intentId, processingToken },
+  );
+  assert.equal(claim.status, "claimed");
+  return { seeded, input, created, processingToken, claim };
 }
 
 describe("hosted MCP profile media", () => {
@@ -234,28 +228,7 @@ describe("hosted MCP profile media", () => {
   });
 
   it("reuses an import intent without returning its one-time upload token", async () => {
-    const seeded = await seedOwnedMedia();
-    const inventory = await seeded.t.query(internal.profileAssets.getOwnedMediaForMcpActor, {
-      ownerUserId: seeded.userId,
-      slug: "mcp-media-owner",
-    });
-    assert.ok(inventory);
-    const input = {
-      ...attribution(seeded.userId),
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
-      slug: "mcp-media-owner",
-      expectedMediaVersion: inventory.mediaVersion,
-      sourceUrl: "https://images.example.test/new.png",
-      label: "Imported image",
-      placements: ["gallery" as const],
-    };
-
-    const created = await seeded.t.mutation(
-      internal.profileAssets.createImportIntentForMcpOwner,
-      input,
-    );
-    assert.equal(created.status, "pending");
+    const { seeded, input, created } = await seedGalleryImport();
     assert.equal("uploadToken" in created, false);
     const replayed = await seeded.t.mutation(
       internal.profileAssets.createImportIntentForMcpOwner,
@@ -281,33 +254,7 @@ describe("hosted MCP profile media", () => {
   });
 
   it("keeps credentials hidden through claim and completes a replayable import", async () => {
-    const seeded = await seedOwnedMedia();
-    const inventory = await seeded.t.query(internal.profileAssets.getOwnedMediaForMcpActor, {
-      ownerUserId: seeded.userId,
-      slug: "mcp-media-owner",
-    });
-    assert.ok(inventory);
-    const input = {
-      ...attribution(seeded.userId),
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
-      slug: "mcp-media-owner",
-      expectedMediaVersion: inventory.mediaVersion,
-      sourceUrl: "https://images.example.test/new.png",
-      label: "Imported image",
-      placements: ["gallery" as const],
-    };
-    const created = await seeded.t.mutation(
-      internal.profileAssets.createImportIntentForMcpOwner,
-      input,
-    );
-    assert.equal(created.status, "pending");
-    const processingToken = crypto.randomUUID();
-    const claim = await seeded.t.mutation(
-      internal.profileAssets.claimMcpImportIntentForStorage,
-      { intentId: created.intentId, processingToken },
-    );
-    assert.equal(claim.status, "claimed");
+    const { seeded, input, created, processingToken, claim } = await claimGalleryImport();
     assert.equal("uploadToken" in claim, false);
 
     const completed = await seeded.t.mutation(
@@ -344,33 +291,7 @@ describe("hosted MCP profile media", () => {
   });
 
   it("rechecks claimed ownership immediately before import finalization", async () => {
-    const seeded = await seedOwnedMedia();
-    const inventory = await seeded.t.query(internal.profileAssets.getOwnedMediaForMcpActor, {
-      ownerUserId: seeded.userId,
-      slug: "mcp-media-owner",
-    });
-    assert.ok(inventory);
-    const input = {
-      ...attribution(seeded.userId),
-      idempotencyKeyHash: KEY_HASH,
-      requestFingerprint: FINGERPRINT,
-      slug: "mcp-media-owner",
-      expectedMediaVersion: inventory.mediaVersion,
-      sourceUrl: "https://images.example.test/new.png",
-      label: "Imported image",
-      placements: ["gallery" as const],
-    };
-    const created = await seeded.t.mutation(
-      internal.profileAssets.createImportIntentForMcpOwner,
-      input,
-    );
-    assert.equal(created.status, "pending");
-    const processingToken = crypto.randomUUID();
-    const claim = await seeded.t.mutation(
-      internal.profileAssets.claimMcpImportIntentForStorage,
-      { intentId: created.intentId, processingToken },
-    );
-    assert.equal(claim.status, "claimed");
+    const { seeded, input, created, processingToken } = await claimGalleryImport();
 
     await seeded.t.run(async (ctx) => {
       await ctx.db.patch(seeded.profileId, {

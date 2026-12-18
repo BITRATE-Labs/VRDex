@@ -44,6 +44,14 @@ test("reject private metadata and invalid intervals instead of passing through a
   }
 });
 
+test("normalized Mixcloud links must still fit the listening page limit", () => {
+  const path = "https://mixcloud.com/mix/".padEnd(1023, "a");
+  const page = listeningPage(path);
+  assert.equal(page, path + "/");
+  assert.equal(listeningPage(page!), page);
+  assert.equal(listeningPage(path + "b"), null);
+});
+
 test("recording links keep public listening paths and drop share tracking", () => {
   assert.equal(listeningPage("https://youtu.be/01234_56789?si=x"), "https://www.youtube.com/watch?v=01234_56789");
   assert.equal(listeningPage("https://www.mixcloud.com/mix/show/"), "https://mixcloud.com/mix/show/");

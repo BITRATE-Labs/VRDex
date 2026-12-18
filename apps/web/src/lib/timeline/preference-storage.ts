@@ -19,15 +19,21 @@ function isId(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function acceptedPlan(plan: readonly unknown[]): PlanReference[] {
+  const references: PlanReference[] = [];
+  for (const entry of plan) {
+    if (!isRecord(entry) || !isId(entry.eventId)) continue;
+    if (entry.kind === "event") references.push({ kind: "event", eventId: entry.eventId });
+    else if (entry.kind === "set" && isId(entry.slotId))
+      references.push({ kind: "set", eventId: entry.eventId, slotId: entry.slotId });
+  }
+  return references;
+}
+
 // Null distinguishes an invalid envelope from an accepted empty replacement.
 function acceptedPreferences(value: unknown): TimelinePreferences | null {
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.plan) || !Array.isArray(value.favoriteProfileIds)) return null;
-  const references: PlanReference[] = [];
-  for (const entry of value.plan) {
-    if (!isRecord(entry) || !isId(entry.eventId)) continue;
-    if (entry.kind === "event") references.push({ kind: "event", eventId: entry.eventId });
-    else if (entry.kind === "set" && isId(entry.slotId)) references.push({ kind: "set", eventId: entry.eventId, slotId: entry.slotId });
-  }
+  const references = acceptedPlan(value.plan);
   // Whole-event inclusion wins regardless of the serialized record order or cap.
   const wholeEvents = new Set(references.filter((reference) => reference.kind === "event").map((reference) => reference.eventId));
   let state = emptyPreferences();

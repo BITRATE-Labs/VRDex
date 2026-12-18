@@ -1,26 +1,13 @@
-import { v } from "convex/values";
+import { supportRequestContext, optionalText, optionalValue } from "./supportRequests.context";
+import { v, type ObjectType } from "convex/values";
 
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation } from "./_generated/server";
-import { activeBrowserSessionSubjectOrNull } from "./_browserSessionAuthority";
-import { getRequestedProfile, resolveRequestedProfile } from "./_profileSlugs";
-import { optionalEnv } from "./_supportEnv";
-import {
-  requireRawArgumentsWithinBounds,
-  requireSupportBacklogHeadroom,
-  SUPPORT_DIGEST_BATCH_SIZE,
-  supportInputError,
-} from "./_supportIntake";
+import { getRequestedProfile } from "./_profileSlugs";
+import { requireRawArgumentsWithinBounds, SUPPORT_DIGEST_BATCH_SIZE, supportInputError } from "./_supportIntake";
 import { normalizeProfileInlineText } from "./_profileSubmissions";
 
-const profileType = v.union(v.literal("person"), v.literal("community"));
-
-const supportRequestTopic = v.union(
-  v.literal("ownership_dispute"),
-  v.literal("transfer"),
-  v.literal("recovery"),
-  v.literal("feedback"),
-);
+import { supportRequestFields } from "./schema.fields";
 
 export type SupportRequestTopic = Doc<"supportRequests">["topic"];
 
@@ -31,26 +18,12 @@ export type SupportRequestTopic = Doc<"supportRequests">["topic"];
  * anonymous one with no contact is a row nobody can act on. Feedback is the
  * opposite case: demanding an address there just suppresses the feedback.
  */
-const TOPICS_REQUIRING_CONTACT: ReadonlySet<string> = new Set([
-  "ownership_dispute",
-  "transfer",
-  "recovery",
-]);
+const TOPICS_REQUIRING_CONTACT: ReadonlySet<string> = new Set(["ownership_dispute", "transfer", "recovery"]);
 
 export const MESSAGE_MAX_LENGTH = 4_000;
 const MESSAGE_MIN_LENGTH = 10;
 export const CONTACT_MAX_LENGTH = 160;
 const DISPLAY_NAME_MAX_LENGTH = 120;
-
-function optionalValue<T>(key: string, value: T | undefined): Record<string, T> {
-  return value === undefined ? {} : { [key]: value };
-}
-
-function optionalText(value: string | undefined, maxLength: number): string | undefined {
-  const normalized = normalizeProfileInlineText(value ?? "");
-
-  return normalized ? normalized.slice(0, maxLength) : undefined;
-}
 
 /**
  * Trim the message without flattening it.
@@ -102,6 +75,67 @@ function requireNormalizedMessageWithinBounds(normalized: string): void {
   }
 }
 
+function validatedSupportMessage(args: ObjectType<typeof supportRequestFields>) {
+  // First, before the session lookup, the backlog queries, and the
+  // normalization passes. These bound the work an unauthenticated caller can
+  // cause, and checking after all of that bounded nothing: a caller could
+  // spend whole-string rewrites and index reads per request without ever
+  // inserting a row or spending any row-counted allowance.
+  //
+  // Every field, not just the message. Covering one of five left the same hole
+  // open through `requesterContact`.
+  requireRawArgumentsWithinBounds(
+    [args.profileSlug, args.displayName, args.requesterContact],
+    "That is longer than we can store.",
+  );
+  requireRawMessageWithinBounds(args.message);
+
+  // Everything decidable without the database comes first. These used to run
+  // after the session lookup and the backlog reads, so a caller repeating one
+  // whitespace-only message made this do hundreds of index reads per attempt
+  // and insert nothing, which spends no row-counted allowance either.
+  const message = normalizeMessage(args.message);
+
+  if (message.length < MESSAGE_MIN_LENGTH) {
+    throw supportInputError("Tell us a little more about what you need.");
+  }
+
+  // Refused rather than sliced. Truncating reported success and then dropped
+  // whatever came last, which on a safety report or a dispute is the evidence
+  // links people put at the end.
+  requireNormalizedMessageWithinBounds(message);
+
+  // Measured before truncation, and `>` rather than `>=`. Checking the sliced
+  // value could only ever see the limit exactly, which rejected an address of
+  // precisely the length the form's own `maxLength` invites. Same reason as
+  // the message above, and worse here: a sliced address still satisfies the
+  // required-contact check below, so the request looks answered for while the
+  // reply target is a mangled string nobody reads.
+  if (normalizeProfileInlineText(args.requesterContact ?? "").length > CONTACT_MAX_LENGTH) {
+    throw supportInputError("That contact is too long. Give us a shorter address or handle.");
+  }
+
+  const contact = optionalText(args.requesterContact, CONTACT_MAX_LENGTH);
+
+  // Checked against the topic rather than the session. A signed-in requester
+  // still gets asked, because the account that holds the session is often not
+  // the address the answer should go to -- recovery is exactly the case where
+  // it cannot be.
+  if (contact === undefined && TOPICS_REQUIRING_CONTACT.has(args.topic)) {
+    throw supportInputError("Add a contact so we can reply.");
+  }
+
+  // The requester's own text, measured untruncated. A name is an identifier
+  // here, so slicing it produced a request that succeeded while naming
+  // something subtly different from the listing the person meant.
+  if (normalizeProfileInlineText(args.displayName ?? "").length > DISPLAY_NAME_MAX_LENGTH) {
+    throw supportInputError(
+      `That name is longer than we can store. Keep it under ${DISPLAY_NAME_MAX_LENGTH} characters.`,
+    );
+  }
+  return { contact, message };
+}
+
 /**
  * Contact, dispute, transfer, and recovery intake behind `/support`.
  *
@@ -116,103 +150,27 @@ function requireNormalizedMessageWithinBounds(normalized: string): void {
  * operator click away from that.
  */
 export const submitSupportRequest = mutation({
-  args: {
-    topic: supportRequestTopic,
-    profileSlug: v.optional(v.string()),
-    profileType: v.optional(profileType),
-    displayName: v.optional(v.string()),
-    requesterContact: v.optional(v.string()),
-    message: v.string(),
-  },
+  args: supportRequestFields,
   handler: async (ctx, args) => {
     const now = Date.now();
 
-    // First, before the session lookup, the backlog queries, and the
-    // normalization passes. These bound the work an unauthenticated caller can
-    // cause, and checking after all of that bounded nothing: a caller could
-    // spend whole-string rewrites and index reads per request without ever
-    // inserting a row or spending any row-counted allowance.
-    //
-    // Every field, not just the message. Covering one of five left the same hole
-    // open through `requesterContact`.
-    requireRawArgumentsWithinBounds(
-      [args.profileSlug, args.displayName, args.requesterContact],
-      "That is longer than we can store.",
-    );
-    requireRawMessageWithinBounds(args.message);
+    const { contact, message } = validatedSupportMessage(args);
 
-    // Everything decidable without the database comes first. These used to run
-    // after the session lookup and the backlog reads, so a caller repeating one
-    // whitespace-only message made this do hundreds of index reads per attempt
-    // and insert nothing, which spends no row-counted allowance either.
-    const message = normalizeMessage(args.message);
-
-    if (message.length < MESSAGE_MIN_LENGTH) {
-      throw supportInputError("Tell us a little more about what you need.");
-    }
-
-    // Refused rather than sliced. Truncating reported success and then dropped
-    // whatever came last, which on a safety report or a dispute is the evidence
-    // links people put at the end.
-    requireNormalizedMessageWithinBounds(message);
-
-    // Measured before truncation, and `>` rather than `>=`. Checking the sliced
-    // value could only ever see the limit exactly, which rejected an address of
-    // precisely the length the form's own `maxLength` invites. Same reason as
-    // the message above, and worse here: a sliced address still satisfies the
-    // required-contact check below, so the request looks answered for while the
-    // reply target is a mangled string nobody reads.
-    if (normalizeProfileInlineText(args.requesterContact ?? "").length > CONTACT_MAX_LENGTH) {
-      throw supportInputError("That contact is too long. Give us a shorter address or handle.");
-    }
-
-    const contact = optionalText(args.requesterContact, CONTACT_MAX_LENGTH);
-
-    // Checked against the topic rather than the session. A signed-in requester
-    // still gets asked, because the account that holds the session is often not
-    // the address the answer should go to -- recovery is exactly the case where
-    // it cannot be.
-    if (contact === undefined && TOPICS_REQUIRING_CONTACT.has(args.topic)) {
-      throw supportInputError("Add a contact so we can reply.");
-    }
-
-    // The requester's own text, measured untruncated. A name is an identifier
-    // here, so slicing it produced a request that succeeded while naming
-    // something subtly different from the listing the person meant.
-    if (normalizeProfileInlineText(args.displayName ?? "").length > DISPLAY_NAME_MAX_LENGTH) {
-      throw supportInputError(
-        `That name is longer than we can store. Keep it under ${DISPLAY_NAME_MAX_LENGTH} characters.`,
-      );
-    }
-
-    const requested = resolveRequestedProfile(args.profileSlug, optionalEnv("SITE_URL"));
-    const profileSlug = requested?.slug;
-
-    // Only now the database: identity, then capacity, then the profile read.
-    const requester = (await activeBrowserSessionSubjectOrNull(ctx))?.subject;
-
-    await requireSupportBacklogHeadroom(ctx.db, requester, args.topic);
+    const { requested, profileSlug, requester } = await supportRequestContext(ctx, args.profileSlug, args.topic);
 
     // Resolved only to borrow the display name when the requester left it blank.
     // A slug with no profile behind it is still recorded: someone disputing a
     // listing may be reading it off a URL that has since changed, and dropping
     // it would discard the only identifier they had.
     const profile = await getRequestedProfile(ctx.db, requested);
-    const displayName = optionalText(
-      args.displayName ?? profile?.displayName,
-      DISPLAY_NAME_MAX_LENGTH,
-    );
+    const displayName = optionalText(args.displayName ?? profile?.displayName, DISPLAY_NAME_MAX_LENGTH);
 
     // A dispute, transfer, or recovery resolves against one listing, so one
     // arriving as `Profile: not given` costs a round trip before the operator
     // can start. Either identifier will do: someone reading a name off a
     // profile they cannot find the link for is the case the name field is for.
     // Feedback is about VRDex rather than about a record and asks for neither.
-    if (
-      profileSlug === undefined &&
-      displayName === undefined &&
-      TOPICS_REQUIRING_CONTACT.has(args.topic)
-    ) {
+    if (profileSlug === undefined && displayName === undefined && TOPICS_REQUIRING_CONTACT.has(args.topic)) {
       throw supportInputError("Tell us which profile this is about, by link or by name.");
     }
 
@@ -223,10 +181,7 @@ export const submitSupportRequest = mutation({
       // route of the link that was pasted, then the selector. The selector is
       // last because it silently defaults to `person`, and a pre-claim request
       // for a community that does not exist yet has no record to correct it.
-      ...optionalValue(
-        "profileType",
-        profile?.profileType ?? requested?.profileType ?? args.profileType,
-      ),
+      ...optionalValue("profileType", profile?.profileType ?? requested?.profileType ?? args.profileType),
       ...optionalValue("displayName", displayName),
       ...optionalValue("requesterContact", contact),
       message,
@@ -256,10 +211,7 @@ export const submitSupportRequest = mutation({
 export const pendingDigestRequests = internalQuery({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const limit = Math.max(
-      1,
-      Math.min(args.limit ?? SUPPORT_DIGEST_BATCH_SIZE, SUPPORT_DIGEST_BATCH_SIZE),
-    );
+    const limit = Math.max(1, Math.min(args.limit ?? SUPPORT_DIGEST_BATCH_SIZE, SUPPORT_DIGEST_BATCH_SIZE));
 
     const supportRows = await ctx.db
       .query("supportRequests")
@@ -276,9 +228,7 @@ export const pendingDigestRequests = internalQuery({
     // which is right: it has already been dealt with.
     const suppressionRows = await ctx.db
       .query("profileSuppressionRequests")
-      .withIndex("by_state_notifiedAt_createdAt", (query) =>
-        query.eq("state", "submitted").eq("notifiedAt", undefined),
-      )
+      .withIndex("by_state_notifiedAt_createdAt", (query) => query.eq("state", "submitted").eq("notifiedAt", undefined))
       .order("asc")
       .take(limit);
 

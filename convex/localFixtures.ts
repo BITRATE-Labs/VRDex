@@ -7,7 +7,7 @@ import { readEventSchedule, eventSortAt, eventSortEndAt } from "./_eventSchedule
 // write search documents, one audit row per created profile. Gated to
 // loopback deployments so it can never run against a hosted backend.
 import type { Doc, Id } from "./_generated/dataModel";
-import {syncClubEventOperations} from "./_clubOperationEvents";
+import { syncClubEventOperations } from "./_clubOperationEvents";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { findSlugOwner } from "./_globalSlugs";
 import { requireLocalDeployment } from "./_localDeployment";
@@ -208,6 +208,61 @@ async function ensureWorld(
   return world;
 }
 
+async function saveFixtureEvent(
+  ctx: MutationCtx,
+  fixture: ReturnType<typeof localEventFixtures>[number],
+  community: Doc<"profiles">,
+  now: number,
+  counters: Counters,
+) {
+  const existing = await ctx.db
+    .query("events")
+    .withIndex("by_slug", (q) => q.eq("slug", fixture.slug))
+    .unique();
+
+  const fields = {
+    slug: fixture.slug,
+    title: fixture.title,
+    sortTitle: sortName(fixture.title),
+    ...readEventSchedule(fixture),
+    doorsOpenAt: fixture.doorsOpenAt,
+    endAt: fixture.endAt,
+    timezone: fixture.timezone,
+    communityProfileId: community._id,
+    communityName: community.displayName,
+    summary: fixture.summary,
+    // Owner-only field (editor payload); never in the public projection.
+    notes: LOCAL_FIXTURE_MARKER,
+    watchSurfaceEnabled: fixture.watchSurfaceEnabled,
+    mediaLinks: fixture.mediaLinks,
+    sourceType: "manual" as const,
+    sourceLabel: fixture.sourceLabel,
+    sourceUrl: fixture.sourceUrl,
+    eventStatus: "scheduled" as const,
+    publicationState: "published" as const,
+    publishedAt: now,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  let eventId: Id<"events">;
+
+  if (existing === null) {
+    eventId = await ctx.db.insert("events", fields);
+    counters.created += 1;
+  } else {
+    if (existing.notes !== LOCAL_FIXTURE_MARKER) {
+      throw new Error(`Local fixture slug ${fixture.slug} is owned by a non-fixture event.`);
+    }
+
+    eventId = existing._id;
+    await ctx.db.patch(eventId, fields);
+    await syncClubEventOperations(ctx, eventId);
+    counters.updated += 1;
+  }
+  return eventId;
+}
+
 async function ensureEvents(
   ctx: MutationCtx,
   profilesBySlug: Map<string, Doc<"profiles">>,
@@ -224,51 +279,7 @@ async function ensureEvents(
       throw new Error(`Local fixture event ${fixture.slug} references missing community.`);
     }
 
-    const existing = await ctx.db
-      .query("events")
-      .withIndex("by_slug", (q) => q.eq("slug", fixture.slug))
-      .unique();
-
-    const fields = {
-      slug: fixture.slug,
-      title: fixture.title,
-      sortTitle: sortName(fixture.title),
-      ...readEventSchedule(fixture),
-      doorsOpenAt: fixture.doorsOpenAt,
-      endAt: fixture.endAt,
-      timezone: fixture.timezone,
-      communityProfileId: community._id,
-      communityName: community.displayName,
-      summary: fixture.summary,
-      // Owner-only field (editor payload); never in the public projection.
-      notes: LOCAL_FIXTURE_MARKER,
-      watchSurfaceEnabled: fixture.watchSurfaceEnabled,
-      mediaLinks: fixture.mediaLinks,
-      sourceType: "manual" as const,
-      sourceLabel: fixture.sourceLabel,
-      sourceUrl: fixture.sourceUrl,
-      eventStatus: "scheduled" as const,
-      publicationState: "published" as const,
-      publishedAt: now,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    };
-
-    let eventId: Id<"events">;
-
-    if (existing === null) {
-      eventId = await ctx.db.insert("events", fields);
-      counters.created += 1;
-    } else {
-      if (existing.notes !== LOCAL_FIXTURE_MARKER) {
-        throw new Error(`Local fixture slug ${fixture.slug} is owned by a non-fixture event.`);
-      }
-
-      eventId = existing._id;
-      await ctx.db.patch(eventId, fields);
-      await syncClubEventOperations(ctx,eventId);
-      counters.updated += 1;
-    }
+    const eventId = await saveFixtureEvent(ctx, fixture, community, now, counters);
 
     const joinFields = {
       eventId,
@@ -321,12 +332,7 @@ async function ensureEvents(
       throw new Error("Local fixture event could not be loaded.");
     }
 
-    await reindexEventSearchDocument(
-      ctx.db,
-      event,
-      { community, world, roleLabels: ["Performer"] },
-      now,
-    );
+    await reindexEventSearchDocument(ctx.db, event, { community, world, roleLabels: ["Performer"] }, now);
     count += 1;
   }
 

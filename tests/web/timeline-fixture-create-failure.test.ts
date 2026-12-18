@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { it } from "node:test";
 import { withTimelineFixtureLease } from "../../apps/web/e2e/home-timeline-lease";
+import { runTimelineFixture } from "./_timelineFixtureProbe";
 
 it("an ambiguous create keeps the lease blocked when cleanup precedes its late commit", async () => {
   let records = 0;
@@ -33,81 +28,36 @@ it("an ambiguous create keeps the lease blocked when cleanup precedes its late c
       records = 8;
     }
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const backend = `http://127.0.0.1:${address.port}`;
-  const leasePath = join(
-    tmpdir(),
-    `vrdex-home-timeline-${createHash("sha256").update(backend).digest("hex")}.lock`,
-  );
-  const directory = await mkdtemp(join(tmpdir(), "timeline-create-failure-"));
-  try {
-    await writeFile(
-      join(directory, "playwright.config.mjs"),
-      `export default ${JSON.stringify({
-        testDir: directory,
-        timeout: 5000,
-        workers: 1,
-        retries: 0,
-        reporter: "list",
-        outputDir: join(directory, "results"),
-        use: { baseURL: backend },
-      })};`,
-    );
-    await writeFile(
-      join(directory, "create.spec.ts"),
-      `
-      import { test } from ${JSON.stringify(resolve("apps/web/e2e/home-timeline-fixture.ts"))};
+  await runTimelineFixture(
+    {
+      server,
+      prefix: "timeline-create-failure-",
+      specFile: "create.spec.ts",
+      spec: `
       test('ambiguous create', async ({ timelineFixture }) => {
         throw new Error('body must not run after failed create');
       });
     `,
-    );
-    const child = spawn(
-      process.execPath,
-      [
-        resolve("apps/web/node_modules/@playwright/test/cli.js"),
-        "test",
-        "--config",
-        join(directory, "playwright.config.mjs"),
-      ],
-      {
-        env: { ...process.env, PLAYWRIGHT_CONVEX_URL: backend, VRDEX_HOME_FIXTURE_MANIFEST_DIR: join(directory, "manifests") },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += String(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      output += String(chunk);
-    });
-    assert.deepEqual(await once(child, "exit"), [1, null], output);
-    assert.match(createRun ?? "", /^playwright-timeline-/);
-    assert.match(output, /apiRequestContext.post/);
-    assert.match(output, /Timeline fixture cleanup also failed/);
-    assert.equal(cleanupObserved, 0);
-    assert.equal(records, 8);
-    await assert.rejects(
-      withTimelineFixtureLease(
-        backend,
-        async () => {
-          assert.fail("next fixture entered alongside the late commit");
-        },
-        { timeoutMs: 100 },
-      ),
-      /Timeline fixture cleanup failed/,
-    );
-  } finally {
-    server.close();
-    await Promise.all([
-      rm(directory, { recursive: true, force: true }),
-      rm(leasePath, { force: true }),
-    ]);
-  }
+    },
+    async ({ backend, output, status }) => {
+      assert.deepEqual(status, [1, null], output);
+      assert.match(createRun ?? "", /^playwright-timeline-/);
+      assert.match(output, /apiRequestContext.post/);
+      assert.match(output, /Timeline fixture cleanup also failed/);
+      assert.equal(cleanupObserved, 0);
+      assert.equal(records, 8);
+      await assert.rejects(
+        withTimelineFixtureLease(
+          backend,
+          async () => {
+            assert.fail("next fixture entered alongside the late commit");
+          },
+          { timeoutMs: 100 },
+        ),
+        /Timeline fixture cleanup failed/,
+      );
+    },
+  );
 });
 
 for (const committed of [false, true]) {
@@ -118,7 +68,14 @@ for (const committed of [false, true]) {
       for await (const _chunk of request) void _chunk;
       if (request.method === "POST") {
         response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ eventIds: [], profileIds: [], slotIds: [], lineupEntryIds: [] }));
+        response.end(
+          JSON.stringify({
+            eventIds: [],
+            profileIds: [],
+            slotIds: [],
+            lineupEntryIds: [],
+          }),
+        );
       } else {
         assert.equal(request.method, "DELETE");
         if (++deletes === 1) {
@@ -127,36 +84,45 @@ for (const committed of [false, true]) {
           return;
         }
         response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ events: records, profiles: records ? 2 : 0, slots: records }));
+        response.end(
+          JSON.stringify({
+            events: records,
+            profiles: records ? 2 : 0,
+            slots: records,
+          }),
+        );
         records = 0;
       }
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    const backend = `http://127.0.0.1:${address.port}`;
-    const leasePath = join(tmpdir(), `vrdex-home-timeline-${createHash("sha256").update(backend).digest("hex")}.lock`);
-    const directory = await mkdtemp(join(tmpdir(), "timeline-cleanup-reset-"));
-    try {
-      await writeFile(join(directory, "playwright.config.mjs"), `export default ${JSON.stringify({ testDir: directory, timeout: 5000, workers: 1, retries: 0, reporter: "list", outputDir: join(directory, "results"), use: { baseURL: backend } })};`);
-      await writeFile(join(directory, "cleanup.spec.ts"), `
-        import { test } from ${JSON.stringify(resolve("apps/web/e2e/home-timeline-fixture.ts"))};
+    await runTimelineFixture(
+      {
+        server,
+        prefix: "timeline-cleanup-reset-",
+        specFile: "cleanup.spec.ts",
+        spec: `
         test('cleanup reset', async ({ timelineFixture }) => { void timelineFixture; });
-      `);
-      const child = spawn(process.execPath, [resolve("apps/web/node_modules/@playwright/test/cli.js"), "test", "--config", join(directory, "playwright.config.mjs")], {
-        env: { ...process.env, PLAYWRIGHT_CONVEX_URL: backend, VRDEX_HOME_FIXTURE_MANIFEST_DIR: join(directory, "manifests") }, stdio: ["ignore", "pipe", "pipe"],
-      });
-      let output = "";
-      child.stdout.on("data", chunk => { output += String(chunk); });
-      child.stderr.on("data", chunk => { output += String(chunk); });
-      assert.deepEqual(await once(child, "exit"), [committed ? 1 : 0, null], output);
-      assert.equal(deletes, 2);
-      if (committed) await assert.rejects(withTimelineFixtureLease(backend, async () => assert.fail("uncertain cleanup released its lease"), { timeoutMs: 100 }), /Timeline fixture cleanup failed/);
-      else assert.equal(await withTimelineFixtureLease(backend, async () => true, { timeoutMs: 100 }), true);
-    } finally {
-      server.close();
-      await Promise.all([rm(directory, { recursive: true, force: true }), rm(leasePath, { force: true })]);
-    }
+      `,
+      },
+      async ({ backend, output, status }) => {
+        assert.deepEqual(status, [committed ? 1 : 0, null], output);
+        assert.equal(deletes, 2);
+        if (committed)
+          await assert.rejects(
+            withTimelineFixtureLease(
+              backend,
+              async () => assert.fail("uncertain cleanup released its lease"),
+              { timeoutMs: 100 },
+            ),
+            /Timeline fixture cleanup failed/,
+          );
+        else
+          assert.equal(
+            await withTimelineFixtureLease(backend, async () => true, {
+              timeoutMs: 100,
+            }),
+            true,
+          );
+      },
+    );
   });
 }

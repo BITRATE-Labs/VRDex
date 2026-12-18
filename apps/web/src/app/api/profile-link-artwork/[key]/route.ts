@@ -5,6 +5,11 @@ import { cachedProfileLinkDestinationArtwork, canonicalDestinationArtworkQuery }
 
 export const runtime = "nodejs";
 
+function destinationSize(value: string | null) {
+  if (value === "banner") return "banner";
+  return value === "512" ? 512 : 128;
+}
+
 export async function GET(request: Request, context: { params: Promise<{ key: string }> }): Promise<Response> {
   const { key } = await context.params;
   if (key.length > 256) return new Response(null, { status: 404 });
@@ -16,8 +21,7 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
     if (!profileId || profileId.length > 100) return new Response(null, { status: 404 });
     const surface = params.get("surface");
     if (surface !== null && surface !== "profile_page" && surface !== "discovery") return new Response(null, {status:404});
-    const requestedSize = params.get("size");
-    const size = requestedSize === "banner" ? "banner" : requestedSize === "512" ? 512 : 128;
+    const size = destinationSize(params.get("size"));
     const source = await fetchQuery(api.profileLinkDestinations.lookupArtworkSource, {
       key, profileId, ...(surface ? { surface } : {}),
       ...(size === 512 ? { profileImage: true } : {}),

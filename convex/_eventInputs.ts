@@ -1,11 +1,14 @@
+import {
+  requireBoundedText,
+  optionalBoundedText,
+  requireValidTimestamp,
+  optionalHttpsUrl,
+  optionalObjectField,
+} from "./_eventInputs.fields";
 import { SharedLineupPerformersSchema } from "../packages/api-contracts/src/event-intake";
 import { normalizeBroadcastInput, type BroadcastInputRef } from "./_eventBroadcastSources";
 import { normalizeProfileInlineText, sanitizeProfileTextList } from "./_profileSubmissions";
-import {
-  sanitizeEventSlotInputs,
-  type EventSlotInput,
-  type SanitizedEventSlotInput,
-} from "./_eventSlots";
+import { sanitizeEventSlotInputs, type EventSlotInput, type SanitizedEventSlotInput } from "./_eventSlots";
 import { parseVrcdnStreamLinks } from "./_vrcdnLinks";
 import { normalizeEventSchedule } from "./_eventSchedule";
 
@@ -34,45 +37,63 @@ export type EventLineupInput = Array<{
   endAt?: number;
 }>;
 
+function registerLineupPosition(entry: EventLineupInput[number], keys: Set<string>, positions: Set<number>) {
+  const clientKey = requireBoundedText(entry.clientKey, "Lineup row key", 1, 120);
+  if (keys.has(clientKey) || positions.has(entry.position))
+    throw new Error("Lineup keys and positions must be unique.");
+  if (!Number.isInteger(entry.position) || entry.position < 0 || entry.position >= EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Lineup position must be an integer from 0 to 79.");
+  }
+  keys.add(clientKey);
+  positions.add(entry.position);
+  return clientKey;
+}
+function lineupSetTimes(entry: EventLineupInput[number]) {
+  const startAt = entry.startAt === undefined ? undefined : requireValidTimestamp(entry.startAt, "Set start time");
+  const endAt = entry.endAt === undefined ? undefined : requireValidTimestamp(entry.endAt, "Set end time");
+  if (endAt !== undefined && (startAt === undefined || endAt <= startAt))
+    throw new Error("Set end time requires an earlier start time.");
+  return { startAt, endAt };
+}
+
 export function sanitizeEventLineupInput(input: EventLineupInput): EventLineupInput {
   if (input.length > EVENT_PARTICIPANT_MAX_COUNT) throw new Error("Lineup can include at most 80 entries.");
   const keys = new Set<string>();
   const positions = new Set<number>();
-  return input.map(entry => {
-    const clientKey = requireBoundedText(entry.clientKey, "Lineup row key", 1, 120);
-    if (keys.has(clientKey) || positions.has(entry.position)) throw new Error("Lineup keys and positions must be unique.");
-    if (!Number.isInteger(entry.position) || entry.position < 0 || entry.position >= EVENT_PARTICIPANT_MAX_COUNT) {
-      throw new Error("Lineup position must be an integer from 0 to 79.");
-    }
-    keys.add(clientKey);
-    positions.add(entry.position);
-    const startAt = entry.startAt === undefined ? undefined : requireValidTimestamp(entry.startAt, "Set start time");
-    const endAt = entry.endAt === undefined ? undefined : requireValidTimestamp(entry.endAt, "Set end time");
-    if (endAt !== undefined && (startAt === undefined || endAt <= startAt)) throw new Error("Set end time requires an earlier start time.");
-    if (entry.feedPersonSlug !== undefined && entry.performers === undefined) throw new Error("feedPersonSlug requires a performers array.");
-    if (entry.personSlug && entry.performers !== undefined) throw new Error("Use feedPersonSlug to select the feed for a shared set.");
-    return {
-      ...(entry.selectedStreamId === undefined ? {} : { selectedStreamId: entry.selectedStreamId }),
-      clientKey, position: entry.position,
-      ...(entry.broadcastInput === undefined ? {} : { broadcastInput: entry.broadcastInput === null ? null : normalizeBroadcastInput(entry.broadcastInput) }),
-      performerLabel: requireBoundedText(entry.performerLabel, "Performer name", 1, 120),
-      ...(entry.performers === undefined ? {} : { performers: SharedLineupPerformersSchema.parse(entry.performers) }),
-      ...optionalObjectField("feedPersonSlug", entry.feedPersonSlug === null ? null : optionalBoundedText(entry.feedPersonSlug, "Feed person slug", 64)),
-      ...optionalObjectField("personSlug", optionalBoundedText(entry.personSlug, "Person slug", 64)),
-      ...optionalObjectField("roleLabel", optionalBoundedText(entry.roleLabel, "Role", EVENT_PARTICIPANT_ROLE_MAX_LENGTH)),
-      ...optionalObjectField("startAt", startAt), ...optionalObjectField("endAt", endAt),
-    };
-  }).sort((a, b) => a.position - b.position);
+  return input
+    .map((entry) => {
+      const clientKey = registerLineupPosition(entry, keys, positions);
+      const { startAt, endAt } = lineupSetTimes(entry);
+      if (entry.feedPersonSlug !== undefined && entry.performers === undefined)
+        throw new Error("feedPersonSlug requires a performers array.");
+      if (entry.personSlug && entry.performers !== undefined)
+        throw new Error("Use feedPersonSlug to select the feed for a shared set.");
+      return {
+        ...(entry.selectedStreamId === undefined ? {} : { selectedStreamId: entry.selectedStreamId }),
+        clientKey,
+        position: entry.position,
+        ...(entry.broadcastInput === undefined
+          ? {}
+          : { broadcastInput: entry.broadcastInput === null ? null : normalizeBroadcastInput(entry.broadcastInput) }),
+        performerLabel: requireBoundedText(entry.performerLabel, "Performer name", 1, 120),
+        ...(entry.performers === undefined ? {} : { performers: SharedLineupPerformersSchema.parse(entry.performers) }),
+        ...optionalObjectField(
+          "feedPersonSlug",
+          entry.feedPersonSlug === null ? null : optionalBoundedText(entry.feedPersonSlug, "Feed person slug", 64),
+        ),
+        ...optionalObjectField("personSlug", optionalBoundedText(entry.personSlug, "Person slug", 64)),
+        ...optionalObjectField(
+          "roleLabel",
+          optionalBoundedText(entry.roleLabel, "Role", EVENT_PARTICIPANT_ROLE_MAX_LENGTH),
+        ),
+        ...optionalObjectField("startAt", startAt),
+        ...optionalObjectField("endAt", endAt),
+      };
+    })
+    .sort((a, b) => a.position - b.position);
 }
 
-type EventMediaLinkType =
-  | "event_page"
-  | "watch"
-  | "stream"
-  | "vrcdn"
-  | "discord"
-  | "ticket"
-  | "other";
+type EventMediaLinkType = "event_page" | "watch" | "stream" | "vrcdn" | "discord" | "ticket" | "other";
 
 type EventMediaLinkPresentation = "open" | "copy";
 
@@ -176,7 +197,7 @@ export function preserveOmittedEventDraftFields(
     ...preserved,
     ...input,
     title: input.title ?? preserved.title,
-    startAt: input.scheduleKind === "date_only" ? input.startAt : input.startAt ?? preserved.startAt,
+    startAt: input.scheduleKind === "date_only" ? input.startAt : (input.startAt ?? preserved.startAt),
     ...(input.scheduleKind === "date_only" ? { doorsOpenAt: input.doorsOpenAt, endAt: input.endAt } : {}),
   };
 }
@@ -214,47 +235,6 @@ const eventMediaLinkTypes = new Set<EventMediaLinkType>([
   "other",
 ]);
 
-function requireBoundedText(
-  input: string,
-  fieldName: string,
-  minLength: number,
-  maxLength: number,
-): string {
-  const value = normalizeProfileInlineText(input);
-
-  if (value.length < minLength) {
-    throw new Error(`${fieldName} must be at least ${minLength} characters.`);
-  }
-
-  if (value.length > maxLength) {
-    throw new Error(`${fieldName} must be ${maxLength} characters or fewer.`);
-  }
-
-  return value;
-}
-
-function optionalBoundedText(
-  input: string | undefined,
-  fieldName: string,
-  maxLength: number,
-): string | undefined {
-  if (input === undefined) {
-    return undefined;
-  }
-
-  const value = normalizeProfileInlineText(input);
-
-  if (value.length === 0) {
-    return undefined;
-  }
-
-  if (value.length > maxLength) {
-    throw new Error(`${fieldName} must be ${maxLength} characters or fewer.`);
-  }
-
-  return value;
-}
-
 export function createEventSortTitle(title: string): string {
   const asciiSortTitle = normalizeProfileInlineText(
     title
@@ -265,14 +245,6 @@ export function createEventSortTitle(title: string): string {
   );
 
   return asciiSortTitle || normalizeProfileInlineText(title).toLowerCase();
-}
-
-function requireValidTimestamp(input: number, fieldName: string): number {
-  if (!Number.isFinite(input)) {
-    throw new Error(`${fieldName} must be a valid timestamp.`);
-  }
-
-  return input;
 }
 
 function optionalIanaTimezone(input: string | undefined): string | undefined {
@@ -289,30 +261,6 @@ function optionalIanaTimezone(input: string | undefined): string | undefined {
   }
 
   return value;
-}
-
-function optionalHttpsUrl(input: string | undefined, fieldName: string): string | undefined {
-  const value = optionalBoundedText(input, fieldName, 2_048);
-
-  if (value === undefined) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(value);
-
-    if (url.protocol !== "https:") {
-      throw new Error(`${fieldName} must use https.`);
-    }
-
-    return url.href;
-  } catch (error) {
-    if (error instanceof Error && error.message === `${fieldName} must use https.`) {
-      throw error;
-    }
-
-    throw new Error(`${fieldName} must be a valid URL.`);
-  }
 }
 
 function optionalEventMediaUrl(input: string | undefined, fieldName: string): string | undefined {
@@ -397,16 +345,11 @@ function sanitizeParticipantLinks(
       throw new Error(`Participant links can include at most ${EVENT_PARTICIPANT_MAX_COUNT} entries.`);
     }
 
-    const roleLabel = optionalBoundedText(
-      link.roleLabel,
-      "Participant role",
-      EVENT_PARTICIPANT_ROLE_MAX_LENGTH,
-    ) ?? "Performer";
-    const sourceLabel = optionalBoundedText(
-      link.sourceLabel,
-      "Participant source label",
-      EVENT_SOURCE_LABEL_MAX_LENGTH,
-    ) ?? fallbackSourceLabel;
+    const roleLabel =
+      optionalBoundedText(link.roleLabel, "Participant role", EVENT_PARTICIPANT_ROLE_MAX_LENGTH) ?? "Performer";
+    const sourceLabel =
+      optionalBoundedText(link.sourceLabel, "Participant source label", EVENT_SOURCE_LABEL_MAX_LENGTH) ??
+      fallbackSourceLabel;
     const sourceUrl = optionalHttpsUrl(link.sourceUrl, "Participant source URL");
     const notes = optionalBoundedText(link.notes, "Participant notes", EVENT_NOTES_MAX_LENGTH);
 
@@ -436,27 +379,31 @@ function assertDerivedParticipantLimit(
   }
 
   if (seenSlugs.size > EVENT_PARTICIPANT_MAX_COUNT) {
-    throw new Error(`Participant links can include at most ${EVENT_PARTICIPANT_MAX_COUNT} unique profiles including linked slot performers.`);
+    throw new Error(
+      `Participant links can include at most ${EVENT_PARTICIPANT_MAX_COUNT} unique profiles including linked slot performers.`,
+    );
   }
 }
 
-export type SanitizedEventOwnerDraftInput = Omit<SanitizedEventDraftInput, "startAt"> & Pick<EventOwnerDraftInput, "startAt" | "scheduleKind" | "eventDate" | "venueLabel" | "lineup" | "sharedLineup">;
-export function sanitizeEventDraftInput(input: EventDraftInput): SanitizedEventDraftInput;
-export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput;
-export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput {
-  const title = requireBoundedText(
-    input.title,
-    "Event title",
-    EVENT_TITLE_MIN_LENGTH,
-    EVENT_TITLE_MAX_LENGTH,
-  );
+function draftStart(input: EventOwnerDraftInput) {
   const dateOnly = input.scheduleKind === "date_only";
   if (dateOnly) {
     normalizeEventSchedule({ kind: "date_only", date: input.eventDate ?? "" });
-    if (input.startAt !== undefined || input.endAt !== undefined || input.doorsOpenAt !== undefined || input.slotLinks?.length) throw new Error("Time TBA cannot include event times.");
+    if (
+      input.startAt !== undefined ||
+      input.endAt !== undefined ||
+      input.doorsOpenAt !== undefined ||
+      input.slotLinks?.length
+    )
+      throw new Error("Time TBA cannot include event times.");
   }
   const startAt = dateOnly ? undefined : requireValidTimestamp(input.startAt!, "Event start time");
-  const doorsOpenAt = input.doorsOpenAt === undefined ? undefined : requireValidTimestamp(input.doorsOpenAt, "Doors-open time");
+  return { dateOnly, startAt };
+}
+function draftTimes(input: EventOwnerDraftInput) {
+  const { dateOnly, startAt } = draftStart(input);
+  const doorsOpenAt =
+    input.doorsOpenAt === undefined ? undefined : requireValidTimestamp(input.doorsOpenAt, "Doors-open time");
   const endAt = input.endAt === undefined ? undefined : requireValidTimestamp(input.endAt, "Event end time");
 
   if (doorsOpenAt !== undefined && startAt !== undefined && doorsOpenAt > startAt) {
@@ -466,15 +413,24 @@ export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedE
   if (endAt !== undefined && startAt !== undefined && endAt <= startAt) {
     throw new Error("Event end time must be after the start time.");
   }
+  return { dateOnly, startAt, doorsOpenAt, endAt };
+}
 
-  const sourceLabel = optionalBoundedText(
-    input.sourceLabel,
-    "Event source label",
-    EVENT_SOURCE_LABEL_MAX_LENGTH,
-  ) ?? "Community-submitted event";
+export type SanitizedEventOwnerDraftInput = Omit<SanitizedEventDraftInput, "startAt"> &
+  Pick<EventOwnerDraftInput, "startAt" | "scheduleKind" | "eventDate" | "venueLabel" | "lineup" | "sharedLineup">;
+export function sanitizeEventDraftInput(input: EventDraftInput): SanitizedEventDraftInput;
+export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput;
+export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedEventOwnerDraftInput {
+  const title = requireBoundedText(input.title, "Event title", EVENT_TITLE_MIN_LENGTH, EVENT_TITLE_MAX_LENGTH);
+  const { dateOnly, startAt, doorsOpenAt, endAt } = draftTimes(input);
+
+  const sourceLabel =
+    optionalBoundedText(input.sourceLabel, "Event source label", EVENT_SOURCE_LABEL_MAX_LENGTH) ??
+    "Community-submitted event";
   const timezone = optionalIanaTimezone(input.timezone);
   const participantLinks = sanitizeParticipantLinks(input.participantLinks, sourceLabel);
-  const slotLinks = startAt === undefined ? [] : sanitizeEventSlotInputs(input.slotLinks, sourceLabel, { startAt, endAt });
+  const slotLinks =
+    startAt === undefined ? [] : sanitizeEventSlotInputs(input.slotLinks, sourceLabel, { startAt, endAt });
   assertDerivedParticipantLimit(participantLinks, slotLinks);
 
   if (slotLinks.length > 0 && timezone === undefined) {
@@ -487,7 +443,12 @@ export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedE
     startAt,
     ...(dateOnly ? { scheduleKind: "date_only" as const, eventDate: input.eventDate } : {}),
     ...optionalObjectField("venueLabel", optionalBoundedText(input.venueLabel, "Venue", 160)),
-    ...(input.lineup === undefined ? {} : { lineup: sanitizeEventLineupInput(input.lineup), ...(input.sharedLineup ? { sharedLineup: true as const } : {}) }),
+    ...(input.lineup === undefined
+      ? {}
+      : {
+          lineup: sanitizeEventLineupInput(input.lineup),
+          ...(input.sharedLineup ? { sharedLineup: true as const } : {}),
+        }),
     ...optionalObjectField("doorsOpenAt", doorsOpenAt),
     ...(endAt ? { endAt } : {}),
     ...optionalObjectField("timezone", timezone),
@@ -506,10 +467,6 @@ export function sanitizeEventDraftInput(input: EventOwnerDraftInput): SanitizedE
     slotLinks,
     ...optionalObjectField("worldSlug", optionalBoundedText(input.worldSlug, "World slug", 64)),
   };
-}
-
-function optionalObjectField<T>(key: string, value: T | undefined): Record<string, T> {
-  return value === undefined ? {} : { [key]: value };
 }
 
 function sanitizeWatchMode(value: EventDraftInput["watchMode"]): SanitizedEventDraftInput["watchMode"] {

@@ -37,3 +37,23 @@ The adapter artifact is not committed. Deployment verifies the release SHA-256
 before moving it into an organization-owned model store. The repository's root
 `LICENSE` (MIT) covers this repository code only; a published adapter carries its
 own license and provenance metadata, preserving the base model's upstream terms.
+
+## 2026-12-17 runtime refactor
+
+VRDex commit `9ccf67b71d961611b22af43d85ad96935c53026e` is the baseline for
+this change. The July table records the original import. The runtime now keeps
+the same entry points and owns its implementation in smaller modules.
+
+- `graph.ts` routes requests. Modules in `graph/` handle deterministic
+  preflight, ambiguity, endpoint requests, plan execution, validation and
+  responses. Plan steps return their tool promises directly to preserve the
+  order of failures and parallel tool traces.
+- `deterministic.ts` exposes the deterministic tools. Modules in
+  `deterministic/` handle calendar queries, clock text, boundaries, holidays,
+  candidate construction and Chrono fallback.
+- `plan-ir.ts` still parses and normalizes the VRDex plan schema. The package
+  keeps its explicit singular kind, clock validation and provider restrictions.
+
+The [offline executor comparison](temporal-inference-deployment.md#2026-12-17-offline-executor-comparison)
+uses Discord Time fixtures to compare the VRDex runtime before and after this
+change. No training data or model artifacts were added to VRDex.

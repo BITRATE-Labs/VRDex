@@ -27,6 +27,35 @@ function formData(entries: Array<[string, string]>, present: string[] = []): For
   return data;
 }
 
+function submitStreamLinks(
+  featured: ReturnType<typeof partitionLinks>["featured"],
+  rows: ReturnType<typeof partitionLinks>["rows"],
+  providers: Array<"vrcdn" | "twitch">,
+) {
+  const entries: Array<[string, string]> = [["displayName", "Snek"]];
+  for (const provider of providers) {
+    const link = featured[provider];
+    entries.push(
+      [`${provider}Url`, link?.url ?? ""],
+      [`${provider}OriginalUrl`, link?.url ?? ""],
+      [`${provider}OriginalIndex`, String(link?.originalIndex)],
+    );
+  }
+  for (const link of rows) {
+    entries.push(
+      ["linkType", link.type],
+      ["linkUrl", link.url],
+      ["linkOriginalUrl", link.url],
+      ["linkOriginalType", link.type],
+      ["linkOriginalIndex", String(link.originalIndex)],
+      ["linkLabel", ""],
+      ["linkHandle", ""],
+      ["linkPresentation", ""],
+    );
+  }
+  return profileFieldsPayload(formData(entries, ["outboundLinks"]), "person");
+}
+
 describe("custom link labels", () => {
   it("retains legacy VRCDN stream metadata when the editor submits its username", () => {
     for (const originalUrl of [
@@ -265,28 +294,7 @@ describe("profile fields payload", () => {
 
     assert.equal(featured.twitch?.originalIndex, 1);
 
-    const payload = profileFieldsPayload(
-      formData(
-        [
-          ["displayName", "Snek"],
-          ["twitchUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalIndex", String(featured.twitch?.originalIndex)],
-          ...rows.flatMap((link) => [
-            ["linkType", link.type],
-            ["linkUrl", link.url],
-            ["linkOriginalUrl", link.url],
-            ["linkOriginalType", link.type],
-            ["linkOriginalIndex", String(link.originalIndex)],
-            ["linkLabel", ""],
-            ["linkHandle", ""],
-            ["linkPresentation", ""],
-          ] as Array<[string, string]>),
-        ],
-        ["outboundLinks"],
-      ),
-      "person",
-    );
+    const payload = submitStreamLinks(featured, rows, ["twitch"]);
 
     assert.deepEqual(
       payload.outboundLinks?.map((link) => link.url),
@@ -305,31 +313,7 @@ describe("profile fields payload", () => {
     ] as const;
     const { featured, rows } = partitionLinks([...stored], true);
 
-    const payload = profileFieldsPayload(
-      formData(
-        [
-          ["displayName", "Snek"],
-          ["vrcdnUrl", featured.vrcdn?.url ?? ""],
-          ["vrcdnOriginalUrl", featured.vrcdn?.url ?? ""],
-          ["vrcdnOriginalIndex", String(featured.vrcdn?.originalIndex)],
-          ["twitchUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalIndex", String(featured.twitch?.originalIndex)],
-          ...rows.flatMap((link) => [
-            ["linkType", link.type],
-            ["linkUrl", link.url],
-            ["linkOriginalUrl", link.url],
-            ["linkOriginalType", link.type],
-            ["linkOriginalIndex", String(link.originalIndex)],
-            ["linkLabel", ""],
-            ["linkHandle", ""],
-            ["linkPresentation", ""],
-          ] as Array<[string, string]>),
-        ],
-        ["outboundLinks"],
-      ),
-      "person",
-    );
+    const payload = submitStreamLinks(featured, rows, ["vrcdn", "twitch"]);
 
     assert.deepEqual(
       payload.outboundLinks?.map((link) => link.url),
@@ -352,31 +336,11 @@ describe("profile fields payload", () => {
 
     assert.equal(featured.twitch?.originalIndex, 1);
 
-    const payload = profileFieldsPayload(
-      formData(
-        [
-          ["displayName", "Snek"],
-          ["twitchUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalUrl", featured.twitch?.url ?? ""],
-          ["twitchOriginalIndex", String(featured.twitch?.originalIndex)],
-          // The SoundCloud row is gone. Bandcamp is untouched and still reports
-          // that it was stored third.
-          ...rows
-            .filter((link) => link.type !== "soundcloud")
-            .flatMap((link) => [
-              ["linkType", link.type],
-              ["linkUrl", link.url],
-              ["linkOriginalUrl", link.url],
-              ["linkOriginalType", link.type],
-              ["linkOriginalIndex", String(link.originalIndex)],
-              ["linkLabel", ""],
-              ["linkHandle", ""],
-              ["linkPresentation", ""],
-            ] as Array<[string, string]>),
-        ],
-        ["outboundLinks"],
-      ),
-      "person",
+    // Bandcamp keeps its original third position after SoundCloud is removed.
+    const payload = submitStreamLinks(
+      featured,
+      rows.filter((link) => link.type !== "soundcloud"),
+      ["twitch"],
     );
 
     assert.deepEqual(payload.outboundLinks?.map((link) => link.url), [

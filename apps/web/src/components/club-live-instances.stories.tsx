@@ -1,25 +1,15 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import {
-  ConvexProvider,
-  ConvexReactClient,
-  type Watch,
-  type WatchQueryOptions,
-  type MutationOptions,
-} from "convex/react";
+import { ConvexProvider, type Watch, type WatchQueryOptions } from "convex/react";
 import {
   getFunctionName,
-  type ArgsAndOptions,
   type FunctionReference,
-  type FunctionArgs,
+  type ArgsAndOptions,
   type FunctionReturnType,
 } from "convex/server";
+import { ClubStoryClient, clubWorkspaceFixture } from "./club-story-fixture";
 import { ClubInstances } from "@/app/account/communities/[slug]/club-instances";
-import {
-  ClubWorkspaceView,
-  type WorkspaceData,
-} from "@/app/account/communities/[slug]/club-workspace";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import { ClubWorkspaceView } from "@/app/account/communities/[slug]/club-workspace";
 
 type Mode =
   | "owner"
@@ -30,8 +20,7 @@ type Mode =
   | "stale"
   | "enqueue-error-once";
 // Storybook-only transport. Unexpected calls fail instead of contacting a provider.
-class InstanceFixtureClient extends ConvexReactClient {
-  private cache = new Map<string, unknown>();
+class InstanceFixtureClient extends ClubStoryClient {
   private reads = new Map<string, { offset: number }>();
   private requestCount = 0;
   private enqueueCount = 0;
@@ -39,11 +28,31 @@ class InstanceFixtureClient extends ConvexReactClient {
     private mode: Mode,
     private record: (value: unknown) => void,
   ) {
-    super("https://fixture.invalid");
+    super();
   }
-  private result(name: string, args: Record<string, unknown>) {
-    const key = JSON.stringify([name, args]);
-    if (this.cache.has(key)) return this.cache.get(key);
+  private instanceRead(requestId: string) {
+    const read = this.reads.get(requestId);
+    if (!read) throw new Error("Missing live instance request");
+    return {
+      state: "succeeded",
+      fresh: this.mode !== "stale" || this.requestCount > 1,
+      remainingFreshMs: this.mode === "stale" && this.requestCount === 1 ? 0 : 60_000,
+      errorCode: null,
+      result: {
+        items: [
+          {
+            id: `instance-${read.offset}`,
+            name: read.offset === 0 ? "The Observatory" : "Midnight Atrium",
+            worldId: "wrld_33333333-3333-3333-3333-333333333333",
+            instanceId: `${123 + read.offset}~group(grp_44444444-4444-4444-4444-444444444444)~region(use)`,
+          },
+        ],
+        nextOffset: read.offset === 0 ? 100 : null,
+        observedAt: Date.now(),
+      },
+    };
+  }
+  protected readFixture(name: string, args: Record<string, unknown>) {
     let result: unknown;
     if (this.mode === "denied") throw new Error(`Denied staff queried ${name}`);
     if (name === "clubProviderReads:context")
@@ -61,28 +70,8 @@ class InstanceFixtureClient extends ConvexReactClient {
     )
       result = { page: [], isDone: true, continueCursor: "" };
     else if (name === "clubProviderReads:get") {
-      const read = this.reads.get(String(args.requestId));
-      if (!read) throw new Error("Missing live instance request");
-      result = {
-        state: "succeeded",
-        fresh: this.mode !== "stale" || this.requestCount > 1,
-        remainingFreshMs: this.mode === "stale" && this.requestCount === 1 ? 0 : 60_000,
-        errorCode: null,
-        result: {
-          items: [
-            {
-              id: `instance-${read.offset}`,
-              name: read.offset === 0 ? "The Observatory" : "Midnight Atrium",
-              worldId: "wrld_33333333-3333-3333-3333-333333333333",
-              instanceId: `${123 + read.offset}~group(grp_44444444-4444-4444-4444-444444444444)~region(use)`,
-            },
-          ],
-          nextOffset: read.offset === 0 ? 100 : null,
-          observedAt: Date.now(),
-        },
-      };
+      result = this.instanceRead(String(args.requestId));
     } else throw new Error(`Unmocked instance query: ${name}`);
-    this.cache.set(key, result);
     return result;
   }
   override watchQuery<Query extends FunctionReference<"query">>(
@@ -92,38 +81,33 @@ class InstanceFixtureClient extends ConvexReactClient {
     return {
       onUpdate: () => () => {},
       localQueryResult: () =>
-        this.result(
-          getFunctionName(query),
-          args[0] ?? {},
-        ) as FunctionReturnType<Query>,
+        this.result(getFunctionName(query), args[0] ?? {}) as FunctionReturnType<Query>,
       journal: () => undefined,
     };
   }
-  override async mutation<Mutation extends FunctionReference<"mutation">>(
-    mutation: Mutation,
-    ...args: ArgsAndOptions<Mutation, MutationOptions<FunctionArgs<Mutation>>>
-  ): Promise<FunctionReturnType<Mutation>> {
+  protected async runFixtureMutation(
+    mutation: FunctionReference<"mutation">,
+    value: Record<string, unknown>,
+  ) {
     const name = getFunctionName(mutation);
     if (this.mode === "denied" || this.mode === "disabled")
       throw new Error(`Unavailable management called ${name}`);
-    const value = args[0] as Record<string, unknown>;
     if (name === "clubProviderReads:request") {
       const params = value.params as { kind: string; offset: number };
-      if (params.kind !== "instances")
-        throw new Error(`Unexpected read ${params.kind}`);
+      if (params.kind !== "instances") throw new Error(`Unexpected read ${params.kind}`);
       this.requestCount++;
       if (this.mode === "read-error" && this.requestCount === 1)
         throw new Error("Unable to load data. Try refreshing.");
       const id = `read-${this.requestCount}`;
       this.reads.set(id, params);
-      return id as FunctionReturnType<Mutation>;
+      return id;
     }
     if (name === "clubOperations:enqueue") {
       this.record(value);
       this.enqueueCount++;
       if (this.mode === "enqueue-error-once" && this.enqueueCount === 1)
         throw new Error("Ambiguous enqueue failure");
-      return ["operation-one"] as FunctionReturnType<Mutation>;
+      return ["operation-one"];
     }
     throw new Error(`Unmocked instance mutation: ${name}`);
   }
@@ -136,34 +120,18 @@ function Workspace({ mode }: { mode: Mode }) {
         setSubmissions((previous) => [...previous, value]),
       ),
   );
-  const data: WorkspaceData = {
-    community: {
-      _id: "club-one" as Id<"profiles">,
-      slug: "afterhours",
-      displayName: "Afterhours",
-    },
+  const data = clubWorkspaceFixture("club-one", {
     actor: {
       kind: mode === "owner" ? "owner" : "staff",
       roleIds: [],
       permissions: mode === "denied" ? [] : ["manage_instances"],
     },
-    roles: [],
-    assignments: [],
-    hasMoreAssignments: false,
-    actionLog: [],
-    visibility: null,
-    integration: null,
-    connectionState: "active",
-    eventConnectorsEnabled: false,
     readableCategories: mode === "owner" ? ["instance_history"] : [],
-  };
+  });
   return (
     <ConvexProvider client={client}>
       <div className="mx-auto max-w-6xl p-5">
-        <ClubWorkspaceView
-          data={data}
-          pathname="/account/communities/afterhours/instances"
-        >
+        <ClubWorkspaceView data={data} pathname="/account/communities/afterhours/instances">
           <ClubInstances />
           <output hidden data-testid="submitted-close">
             {JSON.stringify(submissions.at(-1) ?? null)}

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
 
 import { captureRouteScreenshot, prepareVisualPage } from "./public-routes";
@@ -227,6 +227,20 @@ test("owner profile switch stays locked during replacement @fixture", async ({ p
   await expect(page.getByLabel("Profile to edit", { exact: true })).toHaveValue("demo-profile");
 });
 
+async function removeMediaProfileAndExpectFallback(page: Page) {
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("vrdex:toggle-media-profile", {
+      detail: { profileId: "demo-profile", present: false },
+    }));
+  });
+
+  // The panel owns its own profile list. Its link confirms which profile replaced the removed one.
+  await expect(page.getByRole("link", { name: "View profile" })).toHaveAttribute(
+    "href",
+    "/playwright-night-shift",
+  );
+}
+
 test("removed profile replacement cannot report success on the fallback profile @fixture", async ({ page }) => {
   await page.goto("/account/media-kit");
   await page.evaluate(() => {
@@ -240,18 +254,7 @@ test("removed profile replacement cannot report success on the fallback profile 
     mimeType: "image/png",
     buffer: await smallSyntheticPng(),
   });
-  await page.evaluate(() => {
-    window.dispatchEvent(new CustomEvent("vrdex:toggle-media-profile", {
-      detail: { profileId: "demo-profile", present: false },
-    }));
-  });
-
-  // Observed from the panel, not the workspace switcher: these tests remove a
-  // profile from the panel's own list, and the panel is what falls back.
-  await expect(page.getByRole("link", { name: "View profile" })).toHaveAttribute(
-    "href",
-    "/playwright-night-shift",
-  );
+  await removeMediaProfileAndExpectFallback(page);
   await expect.poll(() => page.evaluate(
     () => (window as typeof window & { mediaReplacementSettled?: boolean }).mediaReplacementSettled,
   )).toBe(true);
@@ -595,18 +598,7 @@ test("removed profile cannot inherit a staged upload @fixture", async ({ page })
   const uploadForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Publish" }) });
   await uploadForm.getByLabel("Title", { exact: true }).focus();
 
-  await page.evaluate(() => {
-    window.dispatchEvent(new CustomEvent("vrdex:toggle-media-profile", {
-      detail: { profileId: "demo-profile", present: false },
-    }));
-  });
-
-  // Observed from the panel, not the workspace switcher: these tests remove a
-  // profile from the panel's own list, and the panel is what falls back.
-  await expect(page.getByRole("link", { name: "View profile" })).toHaveAttribute(
-    "href",
-    "/playwright-night-shift",
-  );
+  await removeMediaProfileAndExpectFallback(page);
   await expect(page.getByLabel("Profile to edit", { exact: true })).toBeFocused();
   await expect(page.getByText("No profiles", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Publish" })).toHaveCount(0);
@@ -671,14 +663,18 @@ test("removed profile cannot inherit an upload still being prepared @fixture", a
   await expect(page.getByText("preparing-transfer.png", { exact: true })).toHaveCount(0);
 });
 
-test("owner profile switch stays locked during upload @fixture", async ({ page }) => {
-  await page.goto("/account/media-kit");
+async function startSlowImageUpload(page: Page) {
   await page.getByLabel("Add image").setInputFiles({
     name: "slow.png",
     mimeType: "image/png",
     buffer: await smallSyntheticPng(),
   });
   await page.getByRole("button", { name: "Publish" }).click();
+}
+
+test("owner profile switch stays locked during upload @fixture", async ({ page }) => {
+  await page.goto("/account/media-kit");
+  await startSlowImageUpload(page);
 
   await expect(page.getByLabel("Profile to edit", { exact: true })).toBeDisabled();
   await expect(page.getByRole("alert")).toHaveText(
@@ -696,23 +692,8 @@ test("removed profile upload cannot overwrite a new staged upload @fixture", asy
       (window as typeof window & { mediaUploadSettled?: boolean }).mediaUploadSettled = true;
     }, { once: true });
   });
-  await page.getByLabel("Add image").setInputFiles({
-    name: "slow.png",
-    mimeType: "image/png",
-    buffer: await smallSyntheticPng(),
-  });
-  await page.getByRole("button", { name: "Publish" }).click();
-  await page.evaluate(() => {
-    window.dispatchEvent(new CustomEvent("vrdex:toggle-media-profile", {
-      detail: { profileId: "demo-profile", present: false },
-    }));
-  });
-  // Observed from the panel, not the workspace switcher: these tests remove a
-  // profile from the panel's own list, and the panel is what falls back.
-  await expect(page.getByRole("link", { name: "View profile" })).toHaveAttribute(
-    "href",
-    "/playwright-night-shift",
-  );
+  await startSlowImageUpload(page);
+  await removeMediaProfileAndExpectFallback(page);
   await page.getByLabel("Primary logo").setInputFiles({
     name: "replacement.png",
     mimeType: "image/png",

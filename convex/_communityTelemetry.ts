@@ -11,9 +11,22 @@ export const CURRENT_FRESHNESS_MS = 6 * 60_000;
 
 /** Target authority is separate from account proof and destination jobs. */
 export function assertAutomaticOperationAllowed(input: { collectionMode: "automatic" | "managed"; operation: string }) {
-  if (input.collectionMode === "automatic" && ![
-    "budget", "admission_inspection", "admission_cleanup", "admission_required", "ingest", "heartbeat", "membership", "failure", "defer", "release",
-  ].includes(input.operation)) throw new Error("Automatic operation denied.");
+  if (
+    input.collectionMode === "automatic" &&
+    ![
+      "budget",
+      "admission_inspection",
+      "admission_cleanup",
+      "admission_required",
+      "ingest",
+      "heartbeat",
+      "membership",
+      "failure",
+      "defer",
+      "release",
+    ].includes(input.operation)
+  )
+    throw new Error("Automatic operation denied.");
 }
 
 export const collectionScopeValidator = v.union(
@@ -23,10 +36,22 @@ export const collectionScopeValidator = v.union(
 
 export const groupObservationDecisionValidator = v.union(
   v.object({ kind: v.literal("enabled"), at: v.number() }),
-  v.object({ kind: v.literal("admission_blocked"), reason: v.literal("analytics_disabled"), actor: v.union(v.literal("migration"), v.literal("verified_operator"), v.literal("moderation")), at: v.number() }),
   v.object({
-    kind: v.literal("stopped"), reason: v.string(),
-    actor: v.union(v.literal("migration"), v.literal("verified_operator"), v.literal("moderation"), v.literal("provider"), v.literal("system")),
+    kind: v.literal("admission_blocked"),
+    reason: v.literal("analytics_disabled"),
+    actor: v.union(v.literal("migration"), v.literal("verified_operator"), v.literal("moderation")),
+    at: v.number(),
+  }),
+  v.object({
+    kind: v.literal("stopped"),
+    reason: v.string(),
+    actor: v.union(
+      v.literal("migration"),
+      v.literal("verified_operator"),
+      v.literal("moderation"),
+      v.literal("provider"),
+      v.literal("system"),
+    ),
     at: v.number(),
   }),
 );
@@ -42,11 +67,7 @@ export const collectorAccountStateValidator = v.union(
   v.literal("retired"),
 );
 
-export const collectorLeaseStateValidator = v.union(
-  v.literal("active"),
-  v.literal("released"),
-  v.literal("expired"),
-);
+export const collectorLeaseStateValidator = v.union(v.literal("active"), v.literal("released"), v.literal("expired"));
 
 export const telemetryIntegrationStateValidator = v.union(
   v.literal("connecting"),
@@ -67,17 +88,9 @@ export const vrchatGroupJoinPolicyValidator = v.union(
   v.literal("unknown"),
 );
 
-export const vrchatGroupVisibilityValidator = v.union(
-  v.literal("public"),
-  v.literal("private"),
-  v.literal("unknown"),
-);
+export const vrchatGroupVisibilityValidator = v.union(v.literal("public"), v.literal("private"), v.literal("unknown"));
 
-export const telemetrySourceValidator = v.union(
-  v.literal("first_party"),
-  v.literal("vrcpop"),
-  v.literal("vrcx"),
-);
+export const telemetrySourceValidator = v.union(v.literal("first_party"), v.literal("vrcpop"), v.literal("vrcx"));
 
 export const coverageStateValidator = v.union(
   v.literal("observed"),
@@ -87,10 +100,7 @@ export const coverageStateValidator = v.union(
   v.literal("degraded"),
 );
 
-export const instanceSessionStateValidator = v.union(
-  v.literal("open"),
-  v.literal("closed"),
-);
+export const instanceSessionStateValidator = v.union(v.literal("open"), v.literal("closed"));
 
 export const eventInstanceAssociationStateValidator = v.union(
   v.literal("suggested"),
@@ -98,10 +108,7 @@ export const eventInstanceAssociationStateValidator = v.union(
   v.literal("rejected"),
 );
 
-export const eventInstanceAssociationSourceValidator = v.union(
-  v.literal("manual"),
-  v.literal("time_world_overlap"),
-);
+export const eventInstanceAssociationSourceValidator = v.union(v.literal("manual"), v.literal("time_world_overlap"));
 
 export const publicTelemetrySettingsValidator = v.object({
   currentPopulation: v.boolean(),
@@ -161,18 +168,14 @@ export function redactProviderText(value: unknown): string {
     .slice(0, 500);
 }
 
-export function computePopulationMetrics(
-  points: PopulationPoint[],
-  rangeStart: number,
-  rangeEnd: number,
-  maxGapMs = MAX_OBSERVED_GAP_MS,
-) {
-  const sorted = [...points]
-    .sort((left, right) => left.observedAt - right.observedAt);
+function populationTotals(points: PopulationPoint[], rangeStart: number, rangeEnd: number) {
+  const sorted = [...points].sort((left, right) => left.observedAt - right.observedAt);
   const totalsByTime = new Map<number, number>();
   const worlds = new Map<string, number>();
-  const breaks = new Set(sorted.filter(p => p.breakBefore).map(p => p.observedAt));
-  const invalid = new Set(sorted.filter(p => p.coverageState !== "observed" && p.coverageState !== "estimated").map(p => p.observedAt));
+  const breaks = new Set(sorted.filter((p) => p.breakBefore).map((p) => p.observedAt));
+  const invalid = new Set(
+    sorted.filter((p) => p.coverageState !== "observed" && p.coverageState !== "estimated").map((p) => p.observedAt),
+  );
 
   for (const point of sorted) {
     if (point.coverageState !== "observed" && point.coverageState !== "estimated") {
@@ -184,6 +187,15 @@ export function computePopulationMetrics(
   }
 
   const totals = [...totalsByTime.entries()].sort((left, right) => left[0] - right[0]);
+  return { totals, breaks, invalid, worlds };
+}
+export function computePopulationMetrics(
+  points: PopulationPoint[],
+  rangeStart: number,
+  rangeEnd: number,
+  maxGapMs = MAX_OBSERVED_GAP_MS,
+) {
+  const { totals, breaks, invalid, worlds } = populationTotals(points, rangeStart, rangeEnd);
   let playerMinutes = 0;
   let measuredMs = 0;
 
@@ -196,10 +208,19 @@ export function computePopulationMetrics(
     }
     const interval = integratePopulationPair({
       from: { at: previous[0], value: previous[1], eligible: true },
-      to: { at: current[0], value: current[1], eligible: true, breakBefore: breaks.has(current[0]) || [...invalid].some(at => at > previous[0] && at <= current[0]) },
-      startAt: rangeStart, endAt: rangeEnd,
+      to: {
+        at: current[0],
+        value: current[1],
+        eligible: true,
+        breakBefore: breaks.has(current[0]) || [...invalid].some((at) => at > previous[0] && at <= current[0]),
+      },
+      startAt: rangeStart,
+      endAt: rangeEnd,
     });
-    if (interval) { playerMinutes += interval.area / 60_000; measuredMs += interval.duration; }
+    if (interval) {
+      playerMinutes += interval.area / 60_000;
+      measuredMs += interval.duration;
+    }
   }
 
   const inRange = totals.filter(([at]) => at >= rangeStart && at < rangeEnd);

@@ -5,6 +5,7 @@ import schemaModule from "../../convex/schema";
 import { getPublicEventBySlug } from "../../convex/_eventPublic";
 import { PublicEventSchema } from "../../packages/api-contracts/src/schemas";
 import { eventSortAt, eventSortEndAt } from "../../convex/_eventSchedule";
+import type { DatabaseWriter } from "../../convex/_generated/server";
 
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const modules = { "../../convex/_generated/api.ts": () => import("../../convex/_generated/api") };
@@ -285,17 +286,24 @@ it("keeps one timed feed while crediting both DJs on a shared set", async () => 
   await assert.rejects(replace({ ...row, personSlug: "aurora", performers: billing }), /use feedPersonSlug/i);
   await assert.rejects(replace({ ...row, performers: [billing[0], billing[0]] }), /once/i);
   const { getEventForEditor } = await import("../../convex/_eventPublic");
-  await t.run(async ({ db }) => {
-    const credit = (await db.query("eventParticipants").collect()).find(row => row.personProfileId === cohostId)!;
+
+  async function hideCohostAndCheckRetainedCredit(db: DatabaseWriter) {
+    const credit = (await db.query("eventParticipants").collect()).find((row) => row.personProfileId === cohostId)!;
     await db.patch(credit._id, { confirmationState: "unconfirmed", confirmedAt: undefined });
     const editor = await getEventForEditor(db, (await db.get(eventId))!);
     assert.ok(!editor?.retainedLineupAssociations.participantIds.includes(credit._id));
-    assert.ok(editor?.lineup[0]?.performers?.every(person => !!person.previousCreditKey));
+    const editorPerformers = editor?.lineup[0]?.performers;
+    assert.ok(editorPerformers?.every((person) => !!person.previousCreditKey));
     await db.patch(cohostId, { publicationState: "draft_private" });
     const hidden = await getEventForEditor(db, (await db.get(eventId))!);
     const previousCreditKey = hidden?.lineup[0]?.performers?.[0]?.previousCreditKey;
-    assert.equal(previousCreditKey, editor?.lineup[0]?.performers?.[0]?.previousCreditKey);
+    assert.equal(previousCreditKey, editorPerformers?.[0]?.previousCreditKey);
     assert.ok(previousCreditKey);
+    return previousCreditKey;
+  }
+
+  await t.run(async ({ db }) => {
+    const previousCreditKey = await hideCohostAndCheckRetainedCredit(db);
     await replaceEventLineup(db, (await db.get(eventId))!, [{
       ...row, performers: [{ label: "Kite", previousCreditKey }, { label: "Kite" }, billing[0]],
     }], now + 1000, { preserveSlotAssociationIds: [slotId] });

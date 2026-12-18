@@ -202,6 +202,14 @@ function safeOAuthError(payload: Record<string, unknown>, fallbackText: string) 
   return fallbackText.slice(0, 300);
 }
 
+function assertBearerToken(payload: Record<string, unknown>): asserts payload is Record<string, unknown> & {
+  token_type: "Bearer";
+  access_token: string;
+} {
+  assert.equal(payload.token_type, "Bearer", "OAuth token endpoint must return token_type Bearer.");
+  assert.equal(typeof payload.access_token, "string", "OAuth token endpoint must return access_token.");
+}
+
 export async function fetchMcpOAuthClientCredentialsToken(options: FetchTokenOptions): Promise<McpOAuthTokenResult> {
   const clientId = nonEmpty(options.clientId);
   const clientSecret = nonEmpty(options.clientSecret);
@@ -231,8 +239,7 @@ export async function fetchMcpOAuthClientCredentialsToken(options: FetchTokenOpt
     throw new Error(`OAuth client credentials token request failed with HTTP ${response.status}: ${safeOAuthError(payload, text)}`);
   }
 
-  assert.equal(payload.token_type, "Bearer", "OAuth token endpoint must return token_type Bearer.");
-  assert.equal(typeof payload.access_token, "string", "OAuth token endpoint must return access_token.");
+  assertBearerToken(payload);
 
   const grantedScope = typeof payload.scope === "string" ? payload.scope : undefined;
 
@@ -246,4 +253,29 @@ export async function fetchMcpOAuthClientCredentialsToken(options: FetchTokenOpt
     expiresIn: typeof payload.expires_in === "number" ? payload.expires_in : undefined,
     scope: grantedScope,
   };
+}
+
+export async function resolveHostedOAuthToken(
+  options: { hostedOAuthToken?: string; hostedUrl?: string },
+  credentials: McpOAuthClientCredentials,
+) {
+  if (options.hostedOAuthToken !== undefined) {
+    return options.hostedOAuthToken;
+  }
+
+  if (!hasAnyMcpOAuthClientCredentials(credentials)) {
+    return undefined;
+  }
+
+  const hostedUrl = options.hostedUrl;
+
+  assert.ok(hostedUrl, "Hosted URL is required for OAuth client-credentials token acquisition.");
+  const result = await fetchMcpOAuthClientCredentialsToken({
+    ...credentials,
+    hostedUrl,
+  });
+
+  options.hostedOAuthToken = result.accessToken;
+
+  return result.accessToken;
 }

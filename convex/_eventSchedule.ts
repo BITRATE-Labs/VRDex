@@ -15,17 +15,27 @@ export type StoredEventSchedule = {
 };
 
 export function normalizeEventSchedule(input: EventSchedule): {
-  startAt?: number; eventDate: string; scheduleKind: "timed" | "date_only"; sortAt: number;
+  startAt?: number;
+  eventDate: string;
+  scheduleKind: "timed" | "date_only";
+  sortAt: number;
 } {
   const dateValue = Date.parse(`${input.date}T00:00:00.000Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !Number.isFinite(dateValue) ||
-      new Date(dateValue).toISOString().slice(0, 10) !== input.date) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(input.date) ||
+    !Number.isFinite(dateValue) ||
+    new Date(dateValue).toISOString().slice(0, 10) !== input.date
+  ) {
     throw new Error("Event date must be a valid calendar date.");
   }
   if (input.kind === "date_only") {
     return { scheduleKind: "date_only", eventDate: input.date, sortAt: dateValue };
   }
-  if (!Number.isSafeInteger(input.startAt) || input.startAt < 0 || !Number.isFinite(new Date(input.startAt).getTime())) {
+  if (
+    !Number.isSafeInteger(input.startAt) ||
+    input.startAt < 0 ||
+    !Number.isFinite(new Date(input.startAt).getTime())
+  ) {
     throw new Error("Event start time must be a valid timestamp.");
   }
   if (input.timeZone !== undefined && eventDateForInstant(input.startAt, input.timeZone) !== input.date) {
@@ -35,15 +45,25 @@ export function normalizeEventSchedule(input: EventSchedule): {
 }
 
 export function eventDateForInstant(startAt: number, timeZone = "UTC"): string {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(startAt);
-  const value = (type: string) => parts.find(part => part.type === type)!.value;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(startAt);
+  const value = (type: string) => parts.find((part) => part.type === type)!.value;
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
 // An instant's local clock relative to the event date, in the event intake shape.
 export function eventLocalTime(instant: number, date: string, timeZone: string): EventIntakeLocalTime {
   const localDate = eventDateForInstant(instant, timeZone);
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant);
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(instant);
   const value: EventIntakeLocalTime = { time, dayOffset: (Date.parse(localDate) - Date.parse(date)) / 86_400_000 };
   const choices = resolveEventLocalTime(date, value, timeZone);
   if (choices.length > 1) value.occurrence = choices[0] === instant ? "earlier" : "later";
@@ -55,7 +75,9 @@ export function eventLocalTime(instant: number, date: string, timeZone: string):
 export function eventLocalTimeLenient(instant: number, date: string, timeZone: string): EventIntakeLocalTime {
   const dayOffset = (Date.parse(eventDateForInstant(instant, timeZone)) - Date.parse(date)) / 86_400_000;
   const value: EventIntakeLocalTime = {
-    time: new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant),
+    time: new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(
+      instant,
+    ),
     ...(dayOffset ? { dayOffset } : {}),
   };
   let choices: number[] = [];
@@ -69,10 +91,15 @@ export function eventLocalTimeLenient(instant: number, date: string, timeZone: s
 }
 
 export function readEventSchedule(event: StoredEventSchedule) {
-  if (event.scheduleKind === "date_only") return normalizeEventSchedule({ kind: "date_only", date: event.eventDate ?? "" });
+  if (event.scheduleKind === "date_only")
+    return normalizeEventSchedule({ kind: "date_only", date: event.eventDate ?? "" });
   if (event.startAt === undefined) throw new Error("Timed event requires a start time.");
-  return normalizeEventSchedule({ kind: "timed", startAt: event.startAt,
-    date: event.eventDate ?? eventDateForInstant(event.startAt, event.timezone), timeZone: event.timezone });
+  return normalizeEventSchedule({
+    kind: "timed",
+    startAt: event.startAt,
+    date: event.eventDate ?? eventDateForInstant(event.startAt, event.timezone),
+    timeZone: event.timezone,
+  });
 }
 
 // These numeric values are for indexing and ordering only, never public start instants.
@@ -82,7 +109,8 @@ export function eventSortAt(event: StoredEventSchedule): number {
 
 export function eventSortEndAt(event: StoredEventSchedule): number {
   // Keep the authored date upcoming until that date has ended everywhere (UTC-12).
-  return event.scheduleKind === "date_only" ? eventSortAt(event) + DATE_ONLY_END_GRACE_MS - 1
+  return event.scheduleKind === "date_only"
+    ? eventSortAt(event) + DATE_ONLY_END_GRACE_MS - 1
     : timedEventRuntimeEndAt({ startAt: event.startAt ?? eventSortAt(event), endAt: event.endAt });
 }
 
@@ -98,4 +126,18 @@ export function dateOnlyEventsEnabled(): boolean {
 
 export function requireDateOnlyEventsEnabled(): void {
   if (!dateOnlyEventsEnabled()) throw new Error("Date-only event publication is not enabled.");
+}
+
+export function compareCurrentFirstEvents(
+  first: StoredEventSchedule,
+  second: StoredEventSchedule,
+  now: number,
+): number {
+  const firstIsCurrent = first.scheduleKind !== "date_only" && eventSortAt(first) <= now;
+  const secondIsCurrent = second.scheduleKind !== "date_only" && eventSortAt(second) <= now;
+
+  if (firstIsCurrent !== secondIsCurrent) return firstIsCurrent ? -1 : 1;
+  return firstIsCurrent
+    ? eventSortEndAt(first) - eventSortEndAt(second) || eventSortAt(first) - eventSortAt(second)
+    : eventSortAt(first) - eventSortAt(second);
 }

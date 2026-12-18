@@ -1,25 +1,11 @@
 "use client";
 
 import { X } from "lucide-react";
-import { detectProfileLinkType } from "@/lib/profile-link-detection";
-import { labelForEditedDestination } from "@/lib/profile-link-label";
-import { profileLinkHasCustomLabel, profileLinkPresentation } from "../../../../../convex/_profileLinkPresentation";
-import { parseProfileLinkDestination } from "../../../../../convex/_profileLinkDestination";
-import { ProfileDestinationArtwork } from "./profile-destination-artwork";
-import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
 import { useId, useRef, useState, type ReactNode } from "react";
-
 import { Button } from "@/components/ui/button";
-import { CheckboxField, Field, FieldText, Input, Select, Textarea } from "@/components/ui/field";
-import {
-  PROFILE_LINK_MAX_COUNT,
-  PROFILE_LINK_TYPE_LABELS,
-  profileLinkDestinationKey,
-} from "../../../../../convex/_profileLinks";
+import { CheckboxField, Field, FieldText, Input, Textarea } from "@/components/ui/field";
 import {
   FIELD_PRESENT_INPUT,
-  isStreamingRole,
-  partitionLinks,
   PERSON_ROLE_OPTIONS,
   PRESET_ROLES,
   type ProfileFieldsDefaults,
@@ -27,6 +13,7 @@ import {
   listFieldValue,
   type PositionedProfileLink,
 } from "./profile-fields-model";
+import { useProfileLinks, ProfileLinkFields } from "./profile-link-fields";
 
 /**
  * The fields a person or community profile carries, shared by the submit form
@@ -66,13 +53,7 @@ function FieldGroup({ children, field }: { children: ReactNode; field: string })
  * unchanged link from a newly pasted one, because the metadata describes the old
  * destination and would be wrong on a new one.
  */
-function LinkMetadata({
-  link,
-  name,
-}: {
-  link?: PositionedProfileLink;
-  name: string;
-}) {
+function LinkMetadata({ link, name }: { link?: PositionedProfileLink; name: string }) {
   if (link === undefined) {
     return null;
   }
@@ -101,7 +82,6 @@ function ListOriginal({ name, values }: { name: string; values: string[] }) {
   return <input name={`${name}Original`} type="hidden" value={JSON.stringify(values)} />;
 }
 
-
 function TimezoneField({ defaultValue }: { defaultValue: string }) {
   const listId = useId();
   const [value, setValue] = useState(defaultValue);
@@ -110,17 +90,31 @@ function TimezoneField({ defaultValue }: { defaultValue: string }) {
     <div className="grid gap-2">
       <Field>
         Timezone
-        <Input name="timezone" list={listId} maxLength={80} value={value}
+        <Input
+          name="timezone"
+          list={listId}
+          maxLength={80}
+          value={value}
           onChange={(event) => setValue(event.target.value)}
           onFocus={() => {
             const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-            const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+            const zones =
+              typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
             setOptions([...new Set([local, "UTC", defaultValue, ...zones].filter(Boolean))]);
-          }} />
+          }}
+        />
       </Field>
-      <datalist id={listId}>{options.map((zone) => <option key={zone} value={zone} />)}</datalist>
-      <Button className="justify-self-start" type="button" variant="secondary"
-        onClick={() => setValue(Intl.DateTimeFormat().resolvedOptions().timeZone)}>
+      <datalist id={listId}>
+        {options.map((zone) => (
+          <option key={zone} value={zone} />
+        ))}
+      </datalist>
+      <Button
+        className="justify-self-start"
+        type="button"
+        variant="secondary"
+        onClick={() => setValue(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+      >
         Use local
       </Button>
     </div>
@@ -137,85 +131,27 @@ function AliasFields({ defaults }: { defaults: string[] }) {
       {rows.map((row) => (
         <div className="flex gap-2" key={row.id}>
           <Input aria-label="Alias" name="alias" defaultValue={row.value} />
-          <Button aria-label="Remove alias" type="button" variant="ghost" className="size-11 shrink-0 p-0"
-            onClick={() => setRows((current) => current.filter(({ id }) => id !== row.id))}>
+          <Button
+            aria-label="Remove alias"
+            type="button"
+            variant="ghost"
+            className="size-11 shrink-0 p-0"
+            onClick={() => setRows((current) => current.filter(({ id }) => id !== row.id))}
+          >
             <X aria-hidden="true" className="size-4" />
           </Button>
         </div>
       ))}
-      <Button className="justify-self-start" type="button" variant="secondary"
-        onClick={() => { const id = nextId.current++; setRows((current) => [...current, { id, value: "" }]); }}>
+      <Button
+        className="justify-self-start"
+        type="button"
+        variant="secondary"
+        onClick={() => {
+          const id = nextId.current++;
+          setRows((current) => [...current, { id, value: "" }]);
+        }}
+      >
         Add alias
-      </Button>
-    </div>
-  );
-}
-
-function LinkRow({ link, onRemove, onUrlChange }: { link?: PositionedProfileLink; onRemove: () => void; onUrlChange: (url: string) => void }) {
-  const [url, setUrl] = useState(link?.url ?? "");
-  const unchanged = link !== undefined && profileLinkDestinationKey({ type: link.type, url }) === profileLinkDestinationKey(link);
-  const type = unchanged ? link.type : detectProfileLinkType(url);
-  const [labelEdited, setLabelEdited] = useState(false);
-  const [labelMode, setLabelMode] = useState<"automatic" | "custom">(() => link && profileLinkHasCustomLabel(link) ? "custom" : "automatic");
-  const [customLabel, setCustomLabel] = useState(() => link && profileLinkHasCustomLabel(link) ? link.label ?? "" : "");
-  const target = parseProfileLinkDestination({ type, url });
-  const display = profileLinkPresentation({ ...link, type, url, label: customLabel, labelMode });
-  const automaticDisplay = profileLinkPresentation({ ...link, type, url, labelMode: "automatic" });
-  const editableLabel = Boolean(target) || ["website", "other", "generic_store", "commissions", "woocommerce"].includes(type);
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-      <div className="grid gap-2">
-        <Field>
-          <FieldText>{PROFILE_LINK_TYPE_LABELS[type]}</FieldText>
-          <input name="linkLabelEdited" type="hidden" value={String(labelEdited)} />
-          <input name="linkLabelMode" type="hidden" value={editableLabel ? labelMode : unchanged ? link?.labelMode ?? "" : ""} />
-          <input name="linkType" type="hidden" value={type} />
-          <input name="linkOriginalUrl" type="hidden" value={link?.url ?? ""} />
-          <input name="linkOriginalType" type="hidden" value={link?.type ?? ""} />
-          <input name="linkOriginalIndex" type="hidden" value={link?.originalIndex ?? -1} />
-          <input name="linkHandle" type="hidden" value={link?.handle ?? ""} />
-          <input name="linkPresentation" type="hidden" value={link?.presentation ?? ""} />
-          <input name="linkSource" type="hidden" value={link?.source ?? ""} />
-          <Input name="linkUrl" type="url" value={url} maxLength={2048} placeholder="https://"
-            onChange={(event) => {
-              const next = event.target.value;
-              const nextLabel = labelForEditedDestination(link, next, customLabel, labelEdited);
-              const nextCustom = labelEdited ? labelMode === "custom" : Boolean(nextLabel && link && profileLinkHasCustomLabel(link));
-              setCustomLabel(nextCustom ? nextLabel : "");
-              setLabelMode(nextCustom ? "custom" : "automatic");
-              setUrl(next);
-              onUrlChange(next);
-            }} />
-        </Field>
-        {target ? (
-          <div className="flex min-w-0 items-center gap-3 py-1">
-            <ProfileDestinationArtwork kind={target.kind} src={display.artworkUrl} />
-            <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
-              <span className="block font-medium">{display.label}</span>
-              <span className="block text-xs text-muted">{display.platform}</span>
-            </span>
-          </div>
-        ) : null}
-        {target && link?.destination?.targetKey === target.key && link.destination.status === "invalid" ? (
-          <span className="text-sm text-danger" role="status">{target.kind === "discord_guild" ? "Invalid invite" : "Invalid link"}</span>
-        ) : null}
-        {editableLabel ? (
-          <div className="flex items-end gap-2">
-            <Field className="grow">
-              <FieldText>Label</FieldText>
-              <Input className="min-w-0" maxLength={120} name="linkLabel" placeholder={target ? automaticDisplay.label : undefined}
-                value={customLabel} onChange={(event) => {
-                  setCustomLabel(event.target.value); setLabelEdited(true);
-                  setLabelMode(event.target.value.trim() ? "custom" : "automatic");
-                }} />
-            </Field>
-              {target && labelMode === "custom" ? <Button type="button" variant="secondary" className="mb-0.5 shrink-0"
-                onClick={() => { setCustomLabel(""); setLabelMode("automatic"); setLabelEdited(true); }}>Reset label</Button> : null}
-          </div>
-        ) : <input name="linkLabel" type="hidden" value={unchanged ? link?.label ?? "" : ""} />}
-      </div>
-      <Button aria-label="Remove link" className="mt-6 size-11 shrink-0 p-0" type="button" variant="ghost" onClick={onRemove}>
-        <X aria-hidden="true" className="size-4" />
       </Button>
     </div>
   );
@@ -238,7 +174,9 @@ function PersonRoleFields({
   featured: Partial<Record<string, PositionedProfileLink>>;
   selectedRoles: string[];
   streamValues: { vrcdn: string; twitch: string };
-  setStreamValues: (update: (values: { vrcdn: string; twitch: string }) => { vrcdn: string; twitch: string }) => void;
+  setStreamValues: (
+    update: (values: { vrcdn: string; twitch: string }) => { vrcdn: string; twitch: string },
+  ) => void;
   /** Off on the submit form: creating a profile for someone else does not
    *  extend to declaring their pronouns. Correcting an existing one does. */
   showPronouns: boolean;
@@ -309,9 +247,7 @@ function PersonRoleFields({
               placeholder="Username or URL"
               type="text"
               value={streamValues.vrcdn}
-              onChange={(event) =>
-                setStreamValues((values) => ({ ...values, vrcdn: event.target.value }))
-              }
+              onChange={(event) => setStreamValues((values) => ({ ...values, vrcdn: event.target.value }))}
             />
           </Field>
 
@@ -325,9 +261,7 @@ function PersonRoleFields({
               placeholder="https://twitch.tv/name"
               type="url"
               value={streamValues.twitch}
-              onChange={(event) =>
-                setStreamValues((values) => ({ ...values, twitch: event.target.value }))
-              }
+              onChange={(event) => setStreamValues((values) => ({ ...values, twitch: event.target.value }))}
             />
           </Field>
         </div>
@@ -336,12 +270,7 @@ function PersonRoleFields({
   );
 }
 
-export function ProfileFields({
-  defaults = {},
-  editableFields,
-  profileType,
-  showNarrativeFields = false,
-}: {
+type FieldProps = {
   defaults?: ProfileFieldsDefaults;
   /**
    * The fields this writer may change, from `profiles:editableProfile`. Absent
@@ -360,71 +289,9 @@ export function ProfileFields({
    * is ordinary directory work.
    */
   showNarrativeFields?: boolean;
-}) {
-  const canEdit = (field: string) => editableFields === undefined || editableFields.includes(field);
-  // The stream inputs live inside the roles group and write into the link list,
-  // so they only exist when both are editable. The partition has to agree with
-  // that: a link promoted out of the rows and into a field that never renders is
-  // a link deleted on the next save.
-  const showStreamInputs =
-    profileType === "person" && canEdit("person") && canEdit("outboundLinks");
-  const { featured, rows } = partitionLinks(defaults.links ?? [], showStreamInputs);
-  // Role selection lives here rather than in the roles group, because the link
-  // cap below depends on it: the stream fields serialize into the same array the
-  // rows do, and counting only rows let a person fill both and add 20 more, then
-  // have the whole save rejected for exceeding the cap.
-  const [selectedRoles, setSelectedRoles] = useState<string[]>(() =>
-    (defaults.roleTags ?? []).filter((role) => PRESET_ROLES.has(role)),
-  );
-  // Revealed by a streaming role, and kept open whenever the profile already
-  // holds one of these links. Otherwise a DJ whose role tags never made it into
-  // the record would open the editor to a hidden field and save away the stream
-  // link it was holding -- exactly the shape of the 405 seeded profiles, where
-  // the links are present and the roles are not visible.
-  const showStreamFields =
-    showStreamInputs &&
-    (isStreamingRole(selectedRoles) ||
-      featured.vrcdn !== undefined ||
-      featured.twitch !== undefined);
-  // Stream fields and rows feed one array, so the cap is shared. Existing
-  // stream links are already counted; the reserve is for the empty ones, which
-  // can still gain a link.
-  //
-  // Reserved rather than measured, because the inputs are uncontrolled and what
-  // is typed in them is not React state. It can go negative when a hydrated
-  // profile already holds more rows than the cap allows -- both consumers read
-  // it as "no room", which is the honest answer.
-  // Controlled, unlike the rows, because the link cap has to count them: the
-  // stream fields and the rows serialize into one array, and reserving a slot
-  // per rendered field made one free slot usable by Stream and by nothing else.
-  const [streamValues, setStreamValues] = useState(() => ({
-    vrcdn: featured.vrcdn ? parseVrcdnStreamLinks(featured.vrcdn.url)?.streamId ?? featured.vrcdn.url : "",
-    twitch: featured.twitch?.url ?? "",
-  }));
-  // Stable ids rather than indices: the row inputs are uncontrolled, so keying
-  // by index would shift the surviving rows' DOM values when one is removed.
-  const linkRowSeq = useRef(rows.length);
-  const [linkRows, setLinkRows] = useState<Array<{ id: number; link?: PositionedProfileLink; url: string }>>(() =>
-    rows.map((link, index) => ({ id: index, link, url: link.url })),
-  );
-  const [primaryGroupUrl, setPrimaryGroupUrl] = useState(defaults.primaryGroupUrl ?? "");
-  const [primaryGroupChanged, setPrimaryGroupChanged] = useState(false);
-  const groupUrls = [...new Set(linkRows.map(row => row.url).filter(url => parseProfileLinkDestination(url)?.kind === "vrchat_group"))];
-  const filledStreamFields = showStreamFields
-    ? (streamValues.vrcdn.trim() === "" ? 0 : 1) + (streamValues.twitch.trim() === "" ? 0 : 1)
-    : 0;
-  const atLinkCap = linkRows.length + filledStreamFields >= PROFILE_LINK_MAX_COUNT;
-
-  function addLinkRow() {
-    linkRowSeq.current += 1;
-    setLinkRows((current) => [...current, { id: linkRowSeq.current, url: "" }]);
-  }
-
-  function removeLinkRow(rowId: number) {
-    if (linkRows.find(row => row.id === rowId)?.url === primaryGroupUrl) setPrimaryGroupUrl("");
-    setLinkRows((current) => current.filter((row) => row.id !== rowId));
-  }
-
+};
+type EditableGroup = { defaults: ProfileFieldsDefaults; canEdit: (field: string) => boolean };
+function ProfileNames({ defaults, canEdit }: EditableGroup) {
   return (
     <>
       <Field>
@@ -453,7 +320,17 @@ export function ProfileFields({
           </FieldGroup>
         ) : null}
       </div>
+    </>
+  );
+}
 
+function NarrativeFields({
+  defaults,
+  canEdit,
+  showNarrativeFields,
+}: EditableGroup & { showNarrativeFields: boolean }) {
+  return (
+    <>
       {showNarrativeFields && canEdit("headline") ? (
         <FieldGroup field="headline">
           <Field>
@@ -490,7 +367,36 @@ export function ProfileFields({
           ) : null}
         </div>
       ) : null}
+    </>
+  );
+}
 
+export function ProfileFields({
+  defaults = {},
+  editableFields,
+  profileType,
+  showNarrativeFields = false,
+}: FieldProps) {
+  const canEdit = (field: string) => editableFields === undefined || editableFields.includes(field);
+  // The stream inputs live inside the roles group and write into the link list,
+  // so they only exist when both are editable. The partition has to agree with
+  // that: a link promoted out of the rows and into a field that never renders is
+  // a link deleted on the next save.
+  const showStreamInputs = profileType === "person" && canEdit("person") && canEdit("outboundLinks");
+  const links = useProfileLinks(defaults, showStreamInputs);
+  const {
+    featured,
+    atLinkCap,
+    selectedRoles,
+    setSelectedRoles,
+    showStreamFields,
+    streamValues,
+    setStreamValues,
+  } = links;
+  return (
+    <>
+      <ProfileNames defaults={defaults} canEdit={canEdit} />
+      <NarrativeFields defaults={defaults} canEdit={canEdit} showNarrativeFields={showNarrativeFields} />
       {profileType === "person"
         ? canEdit("person") && (
             <FieldGroup field="person">
@@ -516,7 +422,11 @@ export function ProfileFields({
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
                   Community subtype
-                  <Input defaultValue={defaults.subtype ?? ""} name="subtype" placeholder="Club, collective, venue" />
+                  <Input
+                    defaultValue={defaults.subtype ?? ""}
+                    name="subtype"
+                    placeholder="Club, collective, venue"
+                  />
                 </Field>
 
                 <Field>
@@ -534,33 +444,7 @@ export function ProfileFields({
 
       {canEdit("outboundLinks") ? (
         <FieldGroup field="outboundLinks">
-          <div className="grid gap-3">
-            <span className="text-sm font-medium">Links</span>
-            {profileType === "community" ? (
-              <Field>
-                Primary group
-                <Select name={primaryGroupChanged ? "primaryGroupUrl" : undefined} value={groupUrls.includes(primaryGroupUrl) ? primaryGroupUrl : !primaryGroupChanged && !defaults.primaryGroupSelectionDisabled && !defaults.primaryGroupUrl && groupUrls.length === 1 ? groupUrls[0] : ""} onChange={event => { setPrimaryGroupChanged(true); setPrimaryGroupUrl(event.target.value); }}>
-                  <option value="">None</option>
-                  {groupUrls.map(url => <option key={url} value={url}>{url}</option>)}
-                </Select>
-              </Field>
-            ) : null}
-
-            {linkRows.map((row) => (
-              <LinkRow key={row.id} link={row.link} onRemove={() => removeLinkRow(row.id)} onUrlChange={url => {
-                if (row.url === primaryGroupUrl) setPrimaryGroupUrl("");
-                setLinkRows(current => current.map(candidate => candidate.id === row.id ? { ...candidate, url } : candidate));
-              }} />
-            ))}
-
-            {!atLinkCap ? (
-              <div>
-                <Button size="sm" type="button" variant="secondary" onClick={addLinkRow}>
-                  Add link
-                </Button>
-              </div>
-            ) : null}
-          </div>
+          <ProfileLinkFields links={links} profileType={profileType} defaults={defaults} />
         </FieldGroup>
       ) : null}
     </>

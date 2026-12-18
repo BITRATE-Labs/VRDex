@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { activateSectionLink, expectReturnToRow } from "./section-navigation";
 
 const path = "/playwright-afterglow-social/events/";
 const listedSlug = "playwright-afterglow-harbor-sessions";
@@ -123,7 +124,10 @@ test("keyboard Back from an event venue restores the exact World link @flow @fix
   await expect(reference).toBeFocused();
 });
 
-test("Back from a linked performer restores the Event lineup row @flow @fixture", async ({ page, isMobile }) => {
+test("Back from a linked performer restores the Event lineup row @flow @fixture", async ({
+  page,
+  isMobile,
+}) => {
   await page.setViewportSize({ width: 390, height: 750 });
   await page.clock.setFixedTime(watchTime);
   const performerPage = page.getByRole("heading", { name: "DJ Aurora", exact: true, level: 1 });
@@ -138,109 +142,121 @@ test("Back from a linked performer restores the Event lineup row @flow @fixture"
     const event = page.getByRole("heading", { name: title, exact: true, level: 1 });
     const lineupUrl = (url: URL) => url.pathname === path + slug && url.hash === "#event-lineup";
     await page.goto(path + slug, { waitUntil: "networkidle" });
-    if (keyboard) await shortcut.press("Enter");
-    else if (isMobile) await shortcut.tap();
-    else await shortcut.click();
+    await activateSectionLink(shortcut, keyboard, isMobile);
     await expect(page).toHaveURL(lineupUrl);
     if (keyboard) await expect(heading).toBeFocused();
 
-    await performer.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    await performer.evaluate((link) =>
+      link.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
     const departureTop = await row.evaluate((element) => element.getBoundingClientRect().top);
-    if (keyboard) await performer.press("Enter");
-    else if (isMobile) await performer.tap();
-    else await performer.click();
+    await activateSectionLink(performer, keyboard, isMobile);
     await expect(performerPage).toBeVisible();
 
-    for (let visit = 0; visit < 2; visit++) {
-      await page.goBack();
-      await expect(page).toHaveURL(lineupUrl);
-      await expect(event).toBeVisible();
-      await expect(performer).toBeInViewport({ ratio: 1 });
-      await expect.poll(() => row.evaluate((element, top) =>
-        Math.abs(element.getBoundingClientRect().top - top), departureTop)).toBeLessThan(3);
-      if (keyboard && visit === 0) await expect(performer).toBeFocused();
-      if (visit === 0) {
-        await page.goForward();
-        await expect(performerPage).toBeVisible();
-      }
-    }
+    await expectReturnToRow(page, {
+      url: lineupUrl,
+      source: event,
+      destination: performerPage,
+      link: performer,
+      row,
+      departureTop,
+      keyboard,
+    });
   }
 });
 
-test("published lineups are directly reachable from the event hero @flow @fixture", async ({ page }) => {
+async function followWatchShortcut(
+  page: Page,
+  width: number,
+  headerBottom: number,
+  links: { main: Locator; watch: Locator; shortcut: Locator; heading: Locator },
+) {
+  const { main, watch, shortcut, heading } = links;
+  await expect(watch).toHaveAttribute("href", "#event-watch");
+  await expect(watch).toBeFocused();
+  await expect(watch).toBeInViewport({ ratio: 1 });
+  if (width === 320) {
+    const target = await watch.boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(44);
+    expect(target?.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#event-watch$/);
+  await expect(main.getByRole("region", { name: "Watch", exact: true })).toBeFocused();
+  const play = main.getByRole("button", { name: /^Play / });
+  const playControl = play.locator("[data-watch-play-control]");
+  await expect(playControl).toBeInViewport({ ratio: 1 });
+  expect((await playControl.boundingBox())?.y).toBeGreaterThanOrEqual(headerBottom);
+  await page.keyboard.press("Tab");
+  await expect(play).toBeFocused();
+  await expect(main.locator("video, iframe")).toHaveCount(0);
+
+  await shortcut.focus();
+  await page.keyboard.press("Enter");
+  await expect(heading).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(watch).toBeFocused();
+  await page.keyboard.press("Tab");
+}
+async function expectPublishedLineup(page: Page, width: number, slug: string) {
+  await page.goto(path + slug);
+  const main = page.getByRole("main");
+  const shortcut = main.getByRole("link", { name: "Lineup", exact: true });
+  const heading = main.getByRole("heading", { name: "Lineup", exact: true });
+  const lineup = heading.locator("xpath=ancestor::section[1]");
+  const firstPerformer = lineup.getByRole("link", { name: "DJ Aurora", exact: true });
+  const watch = lineup.getByRole("link", { name: "Watch", exact: true });
+
+  if (slug === guestWatchSlug) await expect(watch).toBeVisible();
+  else await expect(watch).toHaveCount(0);
+
+  await expect(shortcut).toHaveAttribute("href", "#event-lineup");
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#event-lineup$/);
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+
+  const [headingBox, headerBox] = await Promise.all([
+    heading.boundingBox(),
+    page.getByRole("banner").boundingBox(),
+  ]);
+  if (!headingBox || !headerBox) throw new Error("Missing event header or lineup");
+  expect(headingBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+
+  await page.keyboard.press("Tab");
+  if (slug === guestWatchSlug)
+    await followWatchShortcut(page, width, headerBox.y + headerBox.height, {
+      main,
+      watch,
+      shortcut,
+      heading,
+    });
+  await expect(firstPerformer).toBeFocused();
+  await expect(firstPerformer).toHaveAttribute("href", "/playwright-dj-aurora");
+  await expect(firstPerformer).toHaveAccessibleDescription(/^House .+ - .+$/);
+  await expect(lineup.getByText("DJ Lumen", { exact: true })).toBeVisible();
+  await expect(lineup.getByRole("link", { name: "DJ Lumen" })).toHaveCount(0);
+  if (width === 320) {
+    const row = await firstPerformer.boundingBox();
+    if (!row) throw new Error("Missing lineup profile link");
+    expect(row.width).toBeGreaterThanOrEqual(44);
+    expect(row.height).toBeGreaterThanOrEqual(44);
+    await firstPerformer.click({ position: { x: 14, y: row.height / 2 } });
+    await expect(page).toHaveURL(/\/playwright-dj-aurora$/);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+test("published lineups are directly reachable from the event hero @flow @fixture", async ({
+  page,
+}) => {
   await page.clock.setFixedTime(watchTime);
 
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: width === 320 ? 740 : 900 });
     for (const slug of [listedSlug, guestWatchSlug]) {
-      await page.goto(path + slug);
-      const main = page.getByRole("main");
-      const shortcut = main.getByRole("link", { name: "Lineup", exact: true });
-      const heading = main.getByRole("heading", { name: "Lineup", exact: true });
-      const lineup = heading.locator("xpath=ancestor::section[1]");
-      const firstPerformer = lineup.getByRole("link", { name: "DJ Aurora", exact: true });
-      const watch = lineup.getByRole("link", { name: "Watch", exact: true });
-
-      if (slug === guestWatchSlug) await expect(watch).toBeVisible();
-      else await expect(watch).toHaveCount(0);
-
-      await expect(shortcut).toHaveAttribute("href", "#event-lineup");
-      await expect(shortcut).toBeInViewport({ ratio: 1 });
-      await shortcut.focus();
-      await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(/#event-lineup$/);
-      await expect(heading).toBeFocused();
-      await expect(heading).toBeInViewport({ ratio: 1 });
-
-      const [headingBox, headerBox] = await Promise.all([
-        heading.boundingBox(),
-        page.getByRole("banner").boundingBox(),
-      ]);
-      if (!headingBox || !headerBox) throw new Error("Missing event header or lineup");
-      expect(headingBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
-
-      await page.keyboard.press("Tab");
-      if (slug === guestWatchSlug) {
-        await expect(watch).toHaveAttribute("href", "#event-watch");
-        await expect(watch).toBeFocused();
-        await expect(watch).toBeInViewport({ ratio: 1 });
-        if (width === 320) {
-          const target = await watch.boundingBox();
-          expect(target?.width).toBeGreaterThanOrEqual(44);
-          expect(target?.height).toBeGreaterThanOrEqual(44);
-        }
-        await page.keyboard.press("Enter");
-        await expect(page).toHaveURL(/#event-watch$/);
-        await expect(main.getByRole("region", { name: "Watch", exact: true })).toBeFocused();
-        const play = main.getByRole("button", { name: /^Play / });
-        const playControl = play.locator("[data-watch-play-control]");
-        await expect(playControl).toBeInViewport({ ratio: 1 });
-        expect((await playControl.boundingBox())?.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
-        await page.keyboard.press("Tab");
-        await expect(play).toBeFocused();
-        await expect(main.locator("video, iframe")).toHaveCount(0);
-
-        await shortcut.focus();
-        await page.keyboard.press("Enter");
-        await expect(heading).toBeFocused();
-        await page.keyboard.press("Tab");
-        await expect(watch).toBeFocused();
-        await page.keyboard.press("Tab");
-      }
-      await expect(firstPerformer).toBeFocused();
-      await expect(firstPerformer).toHaveAttribute("href", "/playwright-dj-aurora");
-      await expect(firstPerformer).toHaveAccessibleDescription(/^House .+ - .+$/);
-      await expect(lineup.getByText("DJ Lumen", { exact: true })).toBeVisible();
-      await expect(lineup.getByRole("link", { name: "DJ Lumen" })).toHaveCount(0);
-      if (width === 320) {
-        const row = await firstPerformer.boundingBox();
-        if (!row) throw new Error("Missing lineup profile link");
-        expect(row.width).toBeGreaterThanOrEqual(44);
-        expect(row.height).toBeGreaterThanOrEqual(44);
-        await firstPerformer.click({ position: { x: 14, y: row.height / 2 } });
-        await expect(page).toHaveURL(/\/playwright-dj-aurora$/);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await expectPublishedLineup(page, width, slug);
     }
   }
 });
@@ -331,94 +347,128 @@ test.describe("public event across the viewer's midnight", () => {
   });
 });
 
+async function expectScheduleTimes(main: Locator, time: Locator, slug: string, timezoneId: string) {
+  const expectedZone = timezoneId === "UTC" ? "UTC" : "PST";
+  await expect(time).toHaveText(
+    slug === sparseSlug
+      ? "Jul 4, 2026 · Time TBA"
+      : timezoneId === "UTC"
+        ? "Jan 1, 2025, 12:00 PM UTC"
+        : "Jan 1, 2025, 4:00 AM PST",
+  );
+  if (slug !== sparseSlug) {
+    const schedule = main.locator("section").first();
+    const doors = schedule.locator('time[datetime="2025-01-01T11:30:00.000Z"]');
+    const end = schedule.locator('time[datetime="2025-01-01T15:00:00.000Z"]');
+    await expect(doors).toHaveAttribute("title", new RegExp(expectedZone));
+    await expect(doors.locator('[aria-hidden="true"]')).toHaveText(
+      timezoneId === "UTC" ? "11:30 AM" : "3:30 AM",
+    );
+    await expect(end.locator('[aria-hidden="true"]')).toHaveText(
+      timezoneId === "UTC" ? "3:00 PM" : "7:00 AM",
+    );
+    await expect(end.locator(".sr-only")).toContainText(expectedZone);
+  }
+}
+async function expectResponsiveActions(page: Page, actions: Locator, time: Locator) {
+  for (const width of [320, 360, 412, 640, 768]) {
+    await page.setViewportSize({ width, height: 720 });
+    const actionLayout = await actions.evaluate((nav) => {
+      const container = nav.getBoundingClientRect();
+      const buttons = [...nav.querySelectorAll("a, button")].map((button) =>
+        button.getBoundingClientRect(),
+      );
+      return {
+        contained: buttons.every(
+          (button) => button.left >= container.left && button.right <= container.right,
+        ),
+        ordered: buttons.slice(1).every((button, index) => {
+          const previous = buttons[index];
+          return Math.abs(button.top - previous.top) <= 1
+            ? button.left >= previous.right
+            : button.top >= previous.bottom;
+        }),
+        mobileTargets:
+          window.innerWidth >= 640 ||
+          buttons.every((button) => button.height >= 44 && button.width >= 44),
+      };
+    });
+    expect(actionLayout).toEqual({ contained: true, ordered: true, mobileTargets: true });
+    const [timeBox, actionsBox] = await Promise.all([time.boundingBox(), actions.boundingBox()]);
+    if (!timeBox || !actionsBox) throw new Error("Missing event hero layout");
+    if (width < 640) {
+      expect(timeBox.y + timeBox.height).toBeLessThan(actionsBox.y);
+    } else {
+      expect(actionsBox.y + actionsBox.height).toBeLessThan(timeBox.y);
+    }
+    const lines = await renderedTextLines(time);
+    expect(lines).not.toContain("UTC");
+    expect(lines).not.toContain("PST");
+    expect(lines).not.toContain("TBA");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+  }
+}
+async function expectMobilePlayback(main: Locator, actions: Locator, slug: string) {
+  if (slug === sparseSlug) {
+    await expect(main.getByRole("button", { name: /^Play / })).toHaveCount(0);
+  } else {
+    const play = main.getByRole("button", { name: /^Play / });
+    await expect(play.getByText("Play", { exact: true })).toBeVisible();
+    await expect(play.locator("[data-watch-play-poster]")).toHaveCSS(
+      "background-image",
+      /url\(.*fixture-afterglow-event-banner/,
+    );
+    if (slug === watchSlug) {
+      await actions.getByRole("link", { name: "Host view" }).hover();
+      await expect(actions.getByRole("tooltip", { name: "Host view" })).toBeHidden();
+    }
+    const control = await play.locator("[data-watch-play-control]").boundingBox();
+    expect(control && control.y + control.height).toBeLessThanOrEqual(620);
+    const host = main.getByRole("link", { name: "Afterglow Social Host", exact: true });
+    await expect(host).toBeVisible();
+    await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
+    await host.scrollIntoViewIfNeeded();
+    await expect(host).toBeInViewport({ ratio: 1 });
+  }
+  await expect(main.locator("video, iframe")).toHaveCount(0);
+}
 for (const timezoneId of ["UTC", "America/Los_Angeles"]) {
   test.describe(`public event in ${timezoneId}`, () => {
     test.use({ timezoneId });
     test("schedule and actions fit narrow phone widths @flow @fixture", async ({ page }) => {
       await page.route("https://*.vrcdn.live/**", (route) => route.abort());
       await page.clock.setFixedTime(watchTime);
-      const expectedZone = timezoneId === "UTC" ? "UTC" : "PST";
       for (const slug of [watchSlug, guestWatchSlug, sparseSlug]) {
         const result = await page.goto(path + slug);
         expect(result?.status()).toBe(200);
         const main = page.getByRole("main");
         const time = main.locator("section").first().locator("time").first();
-        await expect(time).toHaveText(slug === sparseSlug ? "Jul 4, 2026 · Time TBA" : timezoneId === "UTC" ? "Jan 1, 2025, 12:00 PM UTC" : "Jan 1, 2025, 4:00 AM PST");
-        if (slug !== sparseSlug) {
-          const schedule = main.locator("section").first();
-          const doors = schedule.locator('time[datetime="2025-01-01T11:30:00.000Z"]');
-          const end = schedule.locator('time[datetime="2025-01-01T15:00:00.000Z"]');
-          await expect(doors).toHaveAttribute("title", new RegExp(expectedZone));
-          await expect(doors.locator('[aria-hidden="true"]')).toHaveText(timezoneId === "UTC" ? "11:30 AM" : "3:30 AM");
-          await expect(end.locator('[aria-hidden="true"]')).toHaveText(timezoneId === "UTC" ? "3:00 PM" : "7:00 AM");
-          await expect(end.locator(".sr-only")).toContainText(expectedZone);
-        }
+        await expectScheduleTimes(main, time, slug, timezoneId);
         const actions = main.getByRole("navigation", { name: "Event actions" });
-        await expect(actions.getByRole("link", { name: "Host view" })).toHaveCount(slug === watchSlug ? 1 : 0);
-        await expect(actions.getByRole("link", { name: "Add to calendar" })).toHaveAttribute("href", path + slug + "/calendar.ics");
+        await expect(actions.getByRole("link", { name: "Host view" })).toHaveCount(
+          slug === watchSlug ? 1 : 0,
+        );
+        await expect(actions.getByRole("link", { name: "Add to calendar" })).toHaveAttribute(
+          "href",
+          path + slug + "/calendar.ics",
+        );
         await expect(actions.getByRole("button", { name: "Report event" })).toBeVisible();
 
         await expect(actions.getByText("Calendar", { exact: true })).toBeVisible();
         await expect(actions.getByText("Report", { exact: true })).toBeVisible();
 
-        for (const width of [320, 360, 412, 640, 768]) {
-          await page.setViewportSize({ width, height: 720 });
-          const actionLayout = await actions.evaluate((nav) => {
-            const container = nav.getBoundingClientRect();
-            const buttons = [...nav.querySelectorAll("a, button")].map((button) => button.getBoundingClientRect());
-            return {
-              contained: buttons.every((button) => button.left >= container.left && button.right <= container.right),
-              ordered: buttons.slice(1).every((button, index) => {
-                const previous = buttons[index];
-                return Math.abs(button.top - previous.top) <= 1
-                  ? button.left >= previous.right
-                  : button.top >= previous.bottom;
-              }),
-              mobileTargets: window.innerWidth >= 640 || buttons.every((button) => button.height >= 44 && button.width >= 44),
-            };
-          });
-          expect(actionLayout).toEqual({ contained: true, ordered: true, mobileTargets: true });
-          const [timeBox, actionsBox] = await Promise.all([time.boundingBox(), actions.boundingBox()]);
-          if (!timeBox || !actionsBox) throw new Error("Missing event hero layout");
-          if (width < 640) {
-            expect(timeBox.y + timeBox.height).toBeLessThan(actionsBox.y);
-          } else {
-            expect(actionsBox.y + actionsBox.height).toBeLessThan(timeBox.y);
-          }
-          const lines = await renderedTextLines(time);
-          expect(lines).not.toContain("UTC");
-          expect(lines).not.toContain("PST");
-          expect(lines).not.toContain("TBA");
-          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        }
+        await expectResponsiveActions(page, actions, time);
 
         await page.setViewportSize({ width: 320, height: 740 });
         const calendar = actions.getByRole("link", { name: "Add to calendar" });
         await calendar.focus();
-        await expect(actions.getByRole("tooltip", { name: "Add to calendar" })).toBeInViewport({ ratio: 1 });
+        await expect(actions.getByRole("tooltip", { name: "Add to calendar" })).toBeInViewport({
+          ratio: 1,
+        });
 
-        if (slug === sparseSlug) {
-          await expect(main.getByRole("button", { name: /^Play / })).toHaveCount(0);
-        } else {
-          const play = main.getByRole("button", { name: /^Play / });
-          await expect(play.getByText("Play", { exact: true })).toBeVisible();
-          await expect(play.locator("[data-watch-play-poster]")).toHaveCSS(
-            "background-image",
-            /url\(.*fixture-afterglow-event-banner/,
-          );
-          if (slug === watchSlug) {
-            await actions.getByRole("link", { name: "Host view" }).hover();
-            await expect(actions.getByRole("tooltip", { name: "Host view" })).toBeHidden();
-          }
-          const control = await play.locator("[data-watch-play-control]").boundingBox();
-          expect(control && control.y + control.height).toBeLessThanOrEqual(620);
-          const host = main.getByRole("link", { name: "Afterglow Social Host", exact: true });
-          await expect(host).toBeVisible();
-          await expect(host).toHaveAttribute("href", "/playwright-afterglow-social");
-          await host.scrollIntoViewIfNeeded();
-          await expect(host).toBeInViewport({ ratio: 1 });
-        }
-        await expect(main.locator("video, iframe")).toHaveCount(0);
+        await expectMobilePlayback(main, actions, slug);
       }
     });
   });

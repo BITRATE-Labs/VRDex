@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { queuedRelaySource } from "./_mediaRelaySources";
 import { OwnershipLeaseSchema } from "../../packages/media-relay/src";
 const schema =
   (
@@ -47,15 +48,7 @@ async function fixture() {
   await t.run(ctx => ctx.db.insert("mediaRelayOperations", {key:"global", enabled:true, drainingWorkers:[], updatedAt:Date.now()}));
   await t.run(async (ctx) => {
     for (const streamId of ["Alpha", "Bravo", "Charlie"])
-      await ctx.db.insert("mediaRelaySources", {
-        streamKey: `vrcdn/${streamId}/1`,
-        streamId,
-        inputFormat: "vrcdn_fmp4",
-        packagingVersion: 1,
-        state: "queued",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      await ctx.db.insert("mediaRelaySources", queuedRelaySource(streamId));
   });
   const call = (name: string, args: Record<string, unknown>) =>
     t.mutation(ref(name), { credential: "relay-test-credential", ...args });
@@ -156,14 +149,13 @@ it("capacity and drain protect existing jobs; a failed source does not revoke it
       epoch: first.epoch,
     }),
   );
-  const renewed = OwnershipLeaseSchema.parse(
-    await h.call("renewSource", {
-      workerId: "one",
-      workerEpoch: 1,
-      streamKey: second.streamKey,
-      epoch: second.epoch,
-    }),
-  );
+  const siblingLease = {
+    workerId: "one",
+    workerEpoch: 1,
+    streamKey: second.streamKey,
+    epoch: second.epoch,
+  };
+  const renewed = OwnershipLeaseSchema.parse(await h.call("renewSource", siblingLease));
   assert.equal(renewed.epoch, second.epoch);
   process.env.MEDIA_RELAY_WORKERS = JSON.stringify([
     {
@@ -176,22 +168,10 @@ it("capacity and drain protect existing jobs; a failed source does not revoke it
   ]);
   await assert.rejects(h.claim("one", "Charlie"));
   assert.equal(
-    OwnershipLeaseSchema.parse(
-      await h.call("renewSource", {
-        workerId: "one",
-        workerEpoch: 1,
-        streamKey: second.streamKey,
-        epoch: second.epoch,
-      }),
-    ).epoch,
+    OwnershipLeaseSchema.parse(await h.call("renewSource", siblingLease)).epoch,
     second.epoch,
   );
-  await h.call("releaseSource", {
-    workerId: "one",
-    workerEpoch: 1,
-    streamKey: second.streamKey,
-    epoch: second.epoch,
-  });
+  await h.call("releaseSource", siblingLease);
 });
 it("worker restart rejects old registration and ownership; release permits strictly newer session epoch", async () => {
   const h = await fixture();

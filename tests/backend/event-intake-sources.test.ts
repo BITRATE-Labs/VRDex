@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 const schema = (schemaModule as unknown as {default?:typeof schemaModule}).default??schemaModule;
 const ref=(name:string)=>makeFunctionReference<"mutation">(`eventIntakeSources:${name}`);
 async function fixture(){
@@ -43,7 +44,14 @@ it("binds source reads and extraction quotas to the actor and draft", async () =
 });
 it("saves one pending poster and checks actor, draft, readiness and expiry before extraction quota", async () => {
  const {t,actorUserId,other,draftId}=await fixture();
- const make=async(actorUserId:typeof other,draftId:typeof draftId)=>t.mutation(ref("beginPosterUpload"),{actorUserId,draftId,contentType:"image/png",byteLength:128,sha256:"a".repeat(64)});
+ const make = async (actorUserId: Id<"users">, draftId: Id<"eventIntakeDrafts">) =>
+   t.mutation(ref("beginPosterUpload"), {
+     actorUserId,
+     draftId,
+     contentType: "image/png",
+     byteLength: 128,
+     sha256: "a".repeat(64),
+   });
  const source=await make(actorUserId,draftId);
  const foreignDraft=await t.run(ctx=>ctx.db.insert("eventIntakeDrafts",{actorUserId,version:1,fields:{title:"Other"},provenance:[],createdAt:Date.now(),updatedAt:Date.now(),expiresAt:Date.now()+86400000}));
  const foreign=await make(actorUserId,foreignDraft);
@@ -105,6 +113,15 @@ it("keeps held evidence and retries deletion with token checks, without public a
  assert.equal(expired?.state,"expired");assert.equal(expired?.storageKey,undefined);assert.equal(expired?.reservedBytes,0);assert.equal(expired?.sha256,"a".repeat(64));
 });
 
+function assertArtworkReindex(searchDoc: Doc<"searchDocuments"> | null, posterImageUrl: string | undefined) {
+  assert.equal(searchDoc?.imageUrl, posterImageUrl);
+  for (const term of ["worldneedle", "worldtagneedle", "roleneedle"])
+    assert.ok(searchDoc?.searchText.toLowerCase().includes(term), `artwork reindex must retain ${term}`);
+  assert.match(searchDoc!.searchText, /worldneedle/i);
+  assert.match(searchDoc!.searchText, /worldtagneedle/i);
+  assert.match(searchDoc!.searchText, /roleneedle/i);
+}
+
 it("publishes private evidence without artwork and attaches only a separately validated selected derivative",async()=>{
  process.env.EVENT_DATE_ONLY_ENABLED="true";
  for(const explicit of [false,true]) {
@@ -129,11 +146,7 @@ it("publishes private evidence without artwork and attaches only a separately va
    const publicEvent=await t.query(makeFunctionReference<"query">("events:getPublicBySlug"),{slug:event!.slug!});
    assert.equal(publicEvent?.posterImageUrl,event?.posterImageUrl);
    const searchDoc=await t.run(ctx=>ctx.db.query("searchDocuments").first());
-   assert.equal(searchDoc?.imageUrl,event?.posterImageUrl);
-   for (const term of ["worldneedle", "worldtagneedle", "roleneedle"]) assert.ok(searchDoc?.searchText.toLowerCase().includes(term), `artwork reindex must retain ${term}`);
-   assert.match(searchDoc!.searchText, /worldneedle/i);
-   assert.match(searchDoc!.searchText, /worldtagneedle/i);
-   assert.match(searchDoc!.searchText, /roleneedle/i);
+   assertArtworkReindex(searchDoc, event?.posterImageUrl);
    assert.equal((await t.query(makeFunctionReference<"query">("eventIntakeSources:publicArtwork"),{artworkAssetId:artwork.artworkAssetId})).storageKey,artwork.storageKey);
    assert.equal(await t.query(makeFunctionReference<"query">("eventIntakeSources:publicArtwork"),{artworkAssetId:"not-a-convex-id"}),null);
    await t.run(ctx=>ctx.db.patch(published.eventId,{posterImageUrl:undefined}));

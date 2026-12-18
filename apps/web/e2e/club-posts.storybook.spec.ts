@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import path from "node:path";
+import { captureClubStoryByDevice } from "./helpers/club-storybook";
+
 test("post confirmation rejects content changed after review @storybook-visual", async ({ page, isMobile }) => {
   await page.goto("/iframe.html?id=clubs-posts--composer&viewMode=story");
   await page.getByRole("button", { name: "Publish now" }).click();
@@ -22,12 +23,7 @@ test("post confirmation rejects content changed after review @storybook-visual",
   await expect(page.getByRole("alert")).toHaveText("Refresh to continue.");
   await expect(page.getByRole("status")).toHaveCount(0);
   await page.getByRole("button", { name: "Publish now" }).click();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(process.cwd(), "../../.cache/artifacts", `post-review-confirmation-${isMobile ? "mobile" : "desktop"}.png`),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "post-review-confirmation");
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Post queued: immediate.");
 });
@@ -115,16 +111,7 @@ test("posts workspace saves drafts and queues confirmed writes @storybook-visual
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(
-        process.cwd(),
-        "../../.cache/artifacts",
-        `posts-workspace-${isMobile ? "mobile" : "desktop"}.png`,
-      ),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "posts-workspace");
   expect(errors).toEqual([]);
 });
 test("post preview and explicit scheduled confirmation @storybook-visual", async ({
@@ -162,16 +149,7 @@ test("post preview and explicit scheduled confirmation @storybook-visual", async
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(
-        process.cwd(),
-        "../../.cache/artifacts",
-        `posts-${isMobile ? "mobile" : "desktop"}.png`,
-      ),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "posts");
   expect(errors).toEqual([]);
 });
 

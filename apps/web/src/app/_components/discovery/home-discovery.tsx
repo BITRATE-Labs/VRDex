@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
-import { clearHomeRailPosition, isHomeRailNavigation, readHomeRailPosition, saveHomeRailPosition } from "../home-rail-history";
+import {
+  clearHomeRailPosition,
+  isHomeRailNavigation,
+  readHomeRailPosition,
+  saveHomeRailPosition,
+} from "../home-rail-history";
 import {
   Children,
   useEffect,
@@ -20,14 +25,8 @@ import { useHomeBrowse } from "../home-browse-provider";
 import { useTimelinePreferences } from "../timeline/use-timeline-preferences";
 import { useHomeDiscovery } from "./use-home-discovery";
 import { useFavoriteLineup } from "./use-favorite-lineup";
-import {
-  DiscoveryEventCard,
-  type DiscoveryEventCardProps,
-} from "./discovery-event-card";
-import {
-  DiscoveryClubCard,
-  type DiscoveryClubCardProps,
-} from "./discovery-club-card";
+import { DiscoveryEventCard, type DiscoveryEventCardProps } from "./discovery-event-card";
+import { DiscoveryClubCard, type DiscoveryClubCardProps } from "./discovery-club-card";
 import styles from "./discovery.module.css";
 
 type Available = Extract<DiscoverySnapshot, { kind: "available" }>;
@@ -55,26 +54,21 @@ function retainFocused<T extends { id: string }>(
   eligible: readonly string[],
 ): T[] {
   if (!focused || !eligible.includes(focused.item.id)) return items;
-  const current =
-    items.find((item) => item.id === focused.item.id) ?? focused.item;
+  const current = items.find((item) => item.id === focused.item.id) ?? focused.item;
   const result = items.filter((item) => item.id !== current.id);
   result.splice(Math.min(focused.index, result.length), 0, current);
   return result.slice(0, 2);
 }
 
-function CardRail({
-  children,
-  title,
-  placeholder = false,
-  standalone = false,
-  restoreRailPosition = false,
-}: {
+type CardRailProps = {
   children: ReactNode;
   title: "Events" | "Clubs";
   placeholder?: boolean;
   standalone?: boolean;
   restoreRailPosition?: boolean;
-}) {
+};
+
+function useCardRail({ children, title, standalone = false, restoreRailPosition = false }: CardRailProps) {
   const ref = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const restoredRailPosition = useRef(false);
@@ -92,19 +86,13 @@ function CardRail({
     const left = scrollLeft > edgeTolerance;
     const right = scrollWidth - clientWidth - scrollLeft > edgeTolerance;
     if (!left && !right && controlsRef.current?.contains(document.activeElement)) {
-      const wasAtEnd =
-        rail.hasAttribute("data-scroll-left") &&
-        !rail.hasAttribute("data-scroll-right");
+      const wasAtEnd = rail.hasAttribute("data-scroll-left") && !rail.hasAttribute("data-scroll-right");
       const card = wasAtEnd ? rail.lastElementChild : rail.firstElementChild;
       card?.querySelector<HTMLAnchorElement>("a[href]")?.focus({
         preventScroll: true,
       });
     }
-    setEdges((previous) =>
-      previous?.left === left && previous.right === right
-        ? previous
-        : { left, right },
-    );
+    setEdges((previous) => (previous?.left === left && previous.right === right ? previous : { left, right }));
   }
 
   useEffect(() => {
@@ -127,9 +115,10 @@ function CardRail({
     if (!card) return;
 
     restoredRailPosition.current = true;
-    const left = index === saved.index && rail.clientWidth === saved.width
-      ? saved.left
-      : card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
+    const left =
+      index === saved.index && rail.clientWidth === saved.width
+        ? saved.left
+        : card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
     rail.scrollTo({ left, behavior: "instant" });
     if (group === "clubs" && document.activeElement === document.body) {
       card.querySelector<HTMLAnchorElement>("a[href]")?.focus({ preventScroll: true });
@@ -161,98 +150,144 @@ function CardRail({
   }
 
   function settleClubRail(rail: HTMLDivElement) {
-    if (
-      title !== "Clubs" ||
-      getComputedStyle(rail).scrollSnapType !== "x mandatory"
-    ) return;
+    if (title !== "Clubs" || getComputedStyle(rail).scrollSnapType !== "x mandatory") return;
     const end = rail.scrollWidth - rail.clientWidth;
     const stop = rail.scrollLeft > end / 2 ? end : 0;
     if (Math.abs(rail.scrollLeft - stop) > 1) rail.scrollTo({ left: stop });
   }
+  function onScroll(event: React.UIEvent<HTMLDivElement>) {
+    const rail = event.currentTarget;
+    if (userPanFrom.current !== null && Math.abs(userPanFrom.current - rail.scrollLeft) > 4) {
+      userPanFrom.current = null;
+      clearHomeRailPosition(group);
+    }
+    updateEdges(rail);
+  }
+  function onScrollEnd(event: React.UIEvent<HTMLDivElement>) {
+    userPanFrom.current = null;
+    settleClubRail(event.currentTarget);
+  }
+  return {
+    ref,
+    controlsRef,
+    count,
+    edges,
+    group,
+    headingId,
+    railId,
+    onScroll,
+    onScrollEnd,
+    beginUserPan,
+    move,
+    settleClubRail,
+  };
+}
 
+function railPosition(standalone: boolean, count: number, atStart: boolean) {
+  return (
+    standalone &&
+    count === 2 && (
+      <span className={styles.position} aria-hidden="true">
+        {atStart ? 1 : 2} / {count}
+      </span>
+    )
+  );
+}
+
+function RailHeading({
+  title,
+  standalone,
+  placeholder,
+  rail,
+}: {
+  title: CardRailProps["title"];
+  standalone: boolean;
+  placeholder: boolean;
+  rail: ReturnType<typeof useCardRail>;
+}) {
+  const { ref, controlsRef, count, edges, group, headingId, railId, move } = rail;
+  const canScroll = count > 1 && (edges?.left || edges?.right);
+  return (
+    <div className={styles.railHeading} data-reserve-controls={placeholder && canScroll ? "" : undefined}>
+      <h3
+        id={headingId}
+        className={styles.groupHeading}
+        tabIndex={!placeholder && title === "Clubs" ? -1 : undefined}
+      >
+        {title}
+      </h3>
+      {/* Tab from the arrows can move straight into the visible card. */}
+      {standalone && <BrowseLink />}
+      {!placeholder && canScroll && (
+        <div
+          className={styles.railControls}
+          ref={controlsRef}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab" || event.shiftKey || edges.right) return;
+            const link = ref.current?.lastElementChild?.querySelector<HTMLAnchorElement>("a[href]");
+            if (!link) return;
+            event.preventDefault();
+            link.focus({ preventScroll: true });
+          }}
+        >
+          {railPosition(standalone, count, edges.right)}
+          <button
+            type="button"
+            aria-label={`Previous ${group}`}
+            aria-controls={railId}
+            aria-disabled={!edges.left}
+            tabIndex={edges.left ? 0 : -1}
+            onClick={() => move(-1)}
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Next ${group}`}
+            aria-controls={railId}
+            aria-disabled={!edges.right}
+            tabIndex={edges.right ? 0 : -1}
+            onClick={() => move(1)}
+          >
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CardRail({
+  children,
+  title,
+  placeholder = false,
+  standalone = false,
+  restoreRailPosition = false,
+}: CardRailProps) {
+  const railState = useCardRail({ children, title, standalone, restoreRailPosition });
+  const { ref, count, edges, group, railId, onScroll, onScrollEnd, beginUserPan, settleClubRail } = railState;
   return (
     <>
-      <div
-        className={styles.railHeading}
-        data-reserve-controls={placeholder && count > 1 && (edges?.left || edges?.right) ? "" : undefined}
-      >
-        <h3
-          id={headingId}
-          className={styles.groupHeading}
-          tabIndex={!placeholder && title === "Clubs" ? -1 : undefined}
-        >
-          {title}
-        </h3>
-        {/* Tab from the arrows can move straight into the visible card. */}
-        {standalone && <BrowseLink />}
-        {!placeholder && count > 1 && (edges?.left || edges?.right) && (
-          <div
-            className={styles.railControls}
-            ref={controlsRef}
-            onKeyDown={(event) => {
-              if (event.key !== "Tab" || event.shiftKey || edges.right) return;
-              const link = ref.current?.lastElementChild
-                ?.querySelector<HTMLAnchorElement>("a[href]");
-              if (!link) return;
-              event.preventDefault();
-              link.focus({ preventScroll: true });
-            }}
-          >
-            {standalone && count === 2 && (
-              <span className={styles.position} aria-hidden="true">
-                {edges.right ? 1 : 2} / {count}
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label={`Previous ${group}`}
-              aria-controls={railId}
-              aria-disabled={!edges.left}
-              tabIndex={edges.left ? 0 : -1}
-              onClick={() => move(-1)}
-            >
-              <ChevronLeft size={18} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={`Next ${group}`}
-              aria-controls={railId}
-              aria-disabled={!edges.right}
-              tabIndex={edges.right ? 0 : -1}
-              onClick={() => move(1)}
-            >
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+      <RailHeading title={title} standalone={standalone} placeholder={placeholder} rail={railState} />
       <div
         id={railId}
-        className={
-          title === "Clubs" ? `${styles.cards} ${styles.clubRail}` : styles.cards
-        }
+        className={title === "Clubs" ? `${styles.cards} ${styles.clubRail}` : styles.cards}
         data-scroll-left={edges?.left ? "" : undefined}
         data-scroll-right={(edges?.right ?? count > 1) ? "" : undefined}
         ref={ref}
         data-home-rail={restoreRailPosition ? group : undefined}
-        onClick={restoreRailPosition ? (event) => {
-          // Event titles and artwork can open Quick View instead of following the link.
-          if (isHomeRailNavigation(event) && event.target instanceof Element) {
-            saveHomeRailPosition(event.target);
-          }
-        } : undefined}
-        onScroll={(event) => {
-          const rail = event.currentTarget;
-          if (userPanFrom.current !== null && Math.abs(userPanFrom.current - rail.scrollLeft) > 4) {
-            userPanFrom.current = null;
-            clearHomeRailPosition(group);
-          }
-          updateEdges(rail);
-        }}
-        onScrollEnd={(event) => {
-          userPanFrom.current = null;
-          settleClubRail(event.currentTarget);
-        }}
+        onClick={
+          restoreRailPosition
+            ? (event) => {
+                // Event titles and artwork can open Quick View instead of following the link.
+                if (isHomeRailNavigation(event) && event.target instanceof Element) {
+                  saveHomeRailPosition(event.target);
+                }
+              }
+            : undefined
+        }
+        onScroll={onScroll}
+        onScrollEnd={onScrollEnd}
         onTouchMove={(event) => beginUserPan(event.currentTarget)}
         onWheel={(event) => {
           if (event.deltaX !== 0 || (event.shiftKey && event.deltaY !== 0)) beginUserPan(event.currentTarget);
@@ -278,12 +313,7 @@ function CardRail({
 
 type EventCardsProps = Pick<
   HomeDiscoveryViewProps,
-  | "preferences"
-  | "timeZone"
-  | "hour12"
-  | "onSelect"
-  | "onSave"
-  | "favoriteLineup"
+  "preferences" | "timeZone" | "hour12" | "onSelect" | "onSave" | "favoriteLineup"
 > & {
   events: Available["events"];
   standalone?: boolean;
@@ -314,8 +344,7 @@ function EventCards({
             event={event}
             matchingPeople={
               favoriteLineup?.kind === "available"
-                ? favoriteLineup.items.find((item) => item.eventId === event.id)
-                    ?.performers
+                ? favoriteLineup.items.find((item) => item.eventId === event.id)?.performers
                 : undefined
             }
           />
@@ -333,12 +362,7 @@ function LiveEventCards(props: EventCardsProps) {
     <>
       <EventCards {...props} favoriteLineup={snapshot} />
       {snapshot.kind === "error" && (
-        <button
-          className={styles.lineup}
-          type="button"
-          onClick={retry}
-          aria-label="Retry favorite lineup"
-        >
+        <button className={styles.lineup} type="button" onClick={retry} aria-label="Retry favorite lineup">
           Retry
         </button>
       )}
@@ -365,11 +389,7 @@ function visibleGroups(snapshot: Available, focused: FocusedCard | null) {
     snapshot.coverage.clubs.length > 0 &&
     snapshot.coverage.clubs.every((stream) => stream.complete);
   const emptyGroup =
-    noEvents && clubs.length > 0
-      ? "events"
-      : noClubs && events.length > 0
-        ? "clubs"
-        : undefined;
+    noEvents && clubs.length > 0 ? "events" : noClubs && events.length > 0 ? "clubs" : undefined;
   return { events, clubs, noEvents, noClubs, emptyGroup };
 }
 
@@ -414,8 +434,10 @@ function AvailableDiscovery({
       className={styles.groups}
       data-empty-group={emptyGroup}
       data-single-event-with-clubs={
-        (events.length === 1 && clubs.length === 2 &&
-          clubs.every((club) => club.profileType === "community")) || undefined
+        (events.length === 1 &&
+          clubs.length === 2 &&
+          clubs.every((club) => club.profileType === "community")) ||
+        undefined
       }
     >
       {/* Keep each populated rail in its React slot across live updates. */}
@@ -432,17 +454,16 @@ function AvailableDiscovery({
             }}
             onBlur={onBlur}
           />
-          {events.length === 0 &&
-            (noEvents ? (
-              <p className={styles.status}>No events</p>
-            ) : (
-              <BrowseLink />
-            ))}
+          {events.length === 0 && (noEvents ? <p className={styles.status}>No events</p> : <BrowseLink />)}
         </div>
       )}
       {emptyGroup !== "clubs" && (
         <div role="group" aria-labelledby="discovery-clubs-heading">
-          <CardRail title="Clubs" standalone={emptyGroup === "events"} restoreRailPosition={props.restoreRailPosition}>
+          <CardRail
+            title="Clubs"
+            standalone={emptyGroup === "events"}
+            restoreRailPosition={props.restoreRailPosition}
+          >
             {clubs.map((club, index) =>
               club.profileType === "community" ? (
                 <div
@@ -465,12 +486,7 @@ function AvailableDiscovery({
               ) : null,
             )}
           </CardRail>
-          {clubs.length === 0 &&
-            (noClubs ? (
-              <p className={styles.status}>No clubs</p>
-            ) : (
-              <BrowseLink />
-            ))}
+          {clubs.length === 0 && (noClubs ? <p className={styles.status}>No clubs</p> : <BrowseLink />)}
         </div>
       )}
       {emptyGroup && (
@@ -517,11 +533,7 @@ function DiscoveryFrames() {
                   </article>
                 </div>
               ) : (
-                <div
-                  key={slot}
-                  data-testid="discovery-placeholder"
-                  className={styles.card}
-                >
+                <div key={slot} data-testid="discovery-placeholder" className={styles.card}>
                   <div className={`${styles.clubArtwork} ${styles.skeleton}`} />
                   <div className={styles.clubMetadata}>
                     <span className={styles.skeletonLine} />
@@ -585,11 +597,7 @@ export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
           )}
         {!groups?.emptyGroup && <BrowseLink />}
       </header>
-      {groups ? (
-        <AvailableDiscovery {...props} groups={groups} setFocused={setFocused} />
-      ) : (
-        <DiscoveryFrames />
-      )}
+      {groups ? <AvailableDiscovery {...props} groups={groups} setFocused={setFocused} /> : <DiscoveryFrames />}
     </section>
   );
 }

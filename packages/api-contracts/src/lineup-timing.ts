@@ -21,6 +21,16 @@ export function inferLineupEnds<T extends TimedLineupRow>(rows: readonly T[], ev
   });
 }
 
+type StartedSlot = { startAt: number; endAt?: number };
+
+function hasOrderedBounds(slot: StartedSlot, next: StartedSlot | undefined) {
+  if (!Number.isFinite(slot.startAt)) return false;
+  if (slot.endAt !== undefined && (!Number.isFinite(slot.endAt) || slot.endAt < slot.startAt)) {
+    return false;
+  }
+  return next === undefined || (Number.isFinite(next.startAt) && next.startAt >= slot.startAt);
+}
+
 /** Selects the single slot whose derived half-open interval contains scheduleNow. */
 export function joinLineupSlot<T extends { startAt: number; endAt?: number; followingBlocked?: boolean }>(
   slots: readonly T[],
@@ -34,15 +44,7 @@ export function joinLineupSlot<T extends { startAt: number; endAt?: number; foll
     const slot = effective[index];
     if (!slot) return undefined;
     const next = effective[index + 1];
-    if (
-      !Number.isFinite(slot.startAt) ||
-      (slot.endAt !== undefined &&
-        (!Number.isFinite(slot.endAt) || slot.endAt < slot.startAt)) ||
-      (next !== undefined &&
-        (!Number.isFinite(next.startAt) || next.startAt < slot.startAt))
-    ) {
-      return undefined;
-    }
+    if (!hasOrderedBounds(slot, next)) return undefined;
 
     // A join selects the scheduled performer; following still stops at untimed rows.
     const effectiveEnd = slot.endAt ?? next?.startAt;

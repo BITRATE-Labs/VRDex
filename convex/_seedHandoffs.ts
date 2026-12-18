@@ -5,31 +5,28 @@ import { normalizeSafePrivateSeedFieldValue } from "./_seedImports";
 type PersonProfile = Extract<Doc<"profiles">, { profileType: "person" }>;
 
 export function isClaimablePrivatePersonSeedCandidate(
-  candidate: Pick<
-    Doc<"seedImportCandidateProfiles">,
-    "claimState" | "profileType" | "publicationState"
-  >,
+  candidate: Pick<Doc<"seedImportCandidateProfiles">, "claimState" | "profileType" | "publicationState">,
 ): boolean {
-  return candidate.profileType === "person" &&
+  return (
+    candidate.profileType === "person" &&
     candidate.claimState === "unclaimed" &&
-    (candidate.publicationState === "draft_private" ||
-      candidate.publicationState === "review_pending");
+    (candidate.publicationState === "draft_private" || candidate.publicationState === "review_pending")
+  );
 }
 
 export function isReusablePrivateConciergeProfile(
-  profile: Pick<
-    PersonProfile,
-    "claimState" | "profileType" | "publicationState" | "publicSurfacingState"
-  >,
+  profile: Pick<PersonProfile, "claimState" | "profileType" | "publicationState" | "publicSurfacingState">,
 ): boolean {
-  return profile.profileType === "person" &&
+  return (
+    profile.profileType === "person" &&
     profile.claimState === "unclaimed" &&
     profile.publicationState === "draft_private" &&
     // An archived row is one an operator said should not exist. Reusing it
     // replays the seed fields and stamps `opted_out` over the archival, so
     // accepting an invitation issued earlier would erase the decision and hand
     // somebody ownership of the row it was made about.
-    profile.publicSurfacingState !== "archived";
+    profile.publicSurfacingState !== "archived"
+  );
 }
 
 export function canRevealAcceptedHandoffDestination(
@@ -62,9 +59,7 @@ export async function hashHandoffToken(token: string): Promise<string> {
   const value = new TextEncoder().encode(requireSecureHandoffToken(token));
   const digest = await crypto.subtle.digest("SHA-256", value);
 
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const HANDOFF_FIELD_LABELS: Record<string, string> = {
@@ -95,9 +90,43 @@ const CONCIERGE_PROFILE_FIELD_KEYS = [
   "person.roleTags",
 ] as const;
 
-export function projectHandoffPreviewField(
+function previewHandoffLinks(
   field: Doc<"seedImportCandidateFields">,
+  normalized: ReturnType<typeof normalizeSafePrivateSeedFieldValue>,
 ) {
+  // Through the sanitizer the write uses, not the raw seed value. The two
+  // disagree: normalization drops a link whose host no longer matches its
+  // provider and rewrites a VRCDN operator panel URL to the public page. A
+  // preview built from the raw list showed the owner links that the accept
+  // would then discard, so they confirmed one profile and got another --
+  // and showed them an operator preview URL that is not theirs to be handed.
+  //
+  // Provenance does not affect which links survive, so the stamp passed
+  // here is immaterial; the accept path decides the stored one from the
+  // batch's source type.
+  const previewLinks = sanitizeProfileLinksLeniently(normalized, "partner_provided").links.map((link) => ({
+    label: link.label,
+    url: link.url,
+  }));
+  // Nothing survived, so there is no field to offer. Listing it as "0
+  // prepared links" would invite the owner to confirm an empty write.
+  if (previewLinks.length === 0) {
+    return null;
+  }
+
+  const singleLink = previewLinks.length === 1 ? previewLinks[0] : undefined;
+
+  return {
+    id: field._id,
+    label: singleLink?.label ?? HANDOFF_FIELD_LABELS[field.fieldKey] ?? "Link",
+    value: singleLink?.label ?? `${previewLinks.length} prepared links`,
+    kind: singleLink === undefined ? ("link_list" as const) : ("link" as const),
+    ...(singleLink !== undefined ? { url: singleLink.url } : {}),
+    ...(singleLink === undefined ? { links: previewLinks } : {}),
+    selectedByDefault: true,
+  };
+}
+export function projectHandoffPreviewField(field: Doc<"seedImportCandidateFields">) {
   if (!isHandoffFieldAvailable(field)) {
     return null;
   }
@@ -106,36 +135,7 @@ export function projectHandoffPreviewField(
     const normalized = normalizeSafePrivateSeedFieldValue(field.fieldKey, field.value);
 
     if (field.fieldKey === "outboundLinks") {
-      // Through the sanitizer the write uses, not the raw seed value. The two
-      // disagree: normalization drops a link whose host no longer matches its
-      // provider and rewrites a VRCDN operator panel URL to the public page. A
-      // preview built from the raw list showed the owner links that the accept
-      // would then discard, so they confirmed one profile and got another --
-      // and showed them an operator preview URL that is not theirs to be handed.
-      //
-      // Provenance does not affect which links survive, so the stamp passed
-      // here is immaterial; the accept path decides the stored one from the
-      // batch's source type.
-      const previewLinks = sanitizeProfileLinksLeniently(normalized, "partner_provided").links.map(
-        (link) => ({ label: link.label, url: link.url }),
-      );
-      // Nothing survived, so there is no field to offer. Listing it as "0
-      // prepared links" would invite the owner to confirm an empty write.
-      if (previewLinks.length === 0) {
-        return null;
-      }
-
-      const singleLink = previewLinks.length === 1 ? previewLinks[0] : undefined;
-
-      return {
-        id: field._id,
-        label: singleLink?.label ?? HANDOFF_FIELD_LABELS[field.fieldKey] ?? "Link",
-        value: singleLink?.label ?? `${previewLinks.length} prepared links`,
-        kind: singleLink === undefined ? ("link_list" as const) : ("link" as const),
-        ...(singleLink !== undefined ? { url: singleLink.url } : {}),
-        ...(singleLink === undefined ? { links: previewLinks } : {}),
-        selectedByDefault: true,
-      };
+      return previewHandoffLinks(field, normalized);
     }
 
     if (Array.isArray(normalized)) {
@@ -160,15 +160,11 @@ export function projectHandoffPreviewField(
   }
 }
 
-export function isHandoffFieldAvailable(
-  field: Pick<Doc<"seedImportCandidateFields">, "reviewState">,
-): boolean {
+export function isHandoffFieldAvailable(field: Pick<Doc<"seedImportCandidateFields">, "reviewState">): boolean {
   return field.reviewState !== "rejected" && field.reviewState !== "needs_correction";
 }
 
-export function isHandoffBatchAvailable(
-  batch: Pick<Doc<"seedImportBatches">, "reviewState"> | null,
-): boolean {
+export function isHandoffBatchAvailable(batch: Pick<Doc<"seedImportBatches">, "reviewState"> | null): boolean {
   return batch !== null && batch.reviewState !== "rejected" && batch.reviewState !== "superseded";
 }
 
@@ -211,12 +207,14 @@ export function selectHandoffFields(
 }
 
 function genreSlug(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "genre";
+  return (
+    value
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "genre"
+  );
 }
 
 /**
@@ -325,6 +323,156 @@ export type SeedFieldPatchLinkStats = {
   deduplicatedCount: number;
 };
 
+type ConciergePatch = {
+  patch: Partial<PersonProfile>;
+  person: PersonProfile["person"];
+  personChanged: boolean;
+  fieldVisibility: NonNullable<PersonProfile["fieldVisibility"]>;
+};
+function clearProfileField(state: ConciergePatch, fieldKey: (typeof CONCIERGE_PROFILE_FIELD_KEYS)[number]) {
+  const { patch, fieldVisibility, person } = state;
+  delete fieldVisibility[visibilityKeyForSeedField(fieldKey)];
+
+  switch (fieldKey) {
+    case "aliases":
+      patch.aliases = [];
+      patch.searchAliases = [];
+      break;
+    case "tags":
+    case "genres":
+    case "outboundLinks":
+      patch[fieldKey] = [];
+      break;
+    case "headline":
+    case "bio":
+    case "about":
+    case "region":
+    case "timezone":
+      patch[fieldKey] = undefined;
+      break;
+    case "person.pronouns": {
+      const nextPerson = { ...person };
+      delete nextPerson.pronouns;
+      state.person = nextPerson;
+      state.personChanged = true;
+      break;
+    }
+    case "person.roleTags":
+      state.person = { ...person, roleTags: [] };
+      state.personChanged = true;
+      break;
+  }
+}
+function applyLinks(
+  state: ConciergePatch,
+  value: ReturnType<typeof normalizeSafePrivateSeedFieldValue>,
+  profile: PersonProfile | undefined,
+  options: SeedFieldPatchOptions | undefined,
+) {
+  const { patch } = state;
+  const linkSource = linkSourceForSeedSource(options?.sourceType);
+  // Through the same normalizer every other writer uses, rather than
+  // copied across as stored. The seed lane validated links as plain URLs,
+  // so it carried whatever the export held -- including VRCDN operator
+  // panel preview URLs, which are not a link to put on a public profile.
+  // Canonicalizing here collapses those onto the public vrcdn.live page
+  // and applies the provider host checks the import never ran.
+  const sanitized = sanitizeProfileLinksLeniently(value, linkSource);
+
+  if (options?.linkStats !== undefined) {
+    options.linkStats.droppedCount += sanitized.droppedCount;
+    options.linkStats.deduplicatedCount += sanitized.deduplicatedCount;
+  }
+
+  // Normalization discarding everything is not an instruction to delete.
+  // A merge or a re-derivation writes onto a profile that already exists,
+  // and a seed field whose every entry failed the provider-host checks
+  // would have patched `outboundLinks: []` over that profile's real links
+  // -- destroying live data to carry across nothing, while the run reported
+  // only that some seed rows had dropped. The counts still say it happened;
+  // the profile keeps what it had.
+  //
+  // A create is unaffected: there is nothing to preserve, and `[]` is what
+  // the profile would get anyway.
+  if (sanitized.links.length > 0 || (profile?.outboundLinks?.length ?? 0) === 0) {
+    patch.outboundLinks = sanitized.links;
+    return true;
+  }
+  return false;
+}
+function applyProfileField(
+  state: ConciergePatch,
+  field: Doc<"seedImportCandidateFields">,
+  value: ReturnType<typeof normalizeSafePrivateSeedFieldValue>,
+  profile: PersonProfile | undefined,
+  clearUnselectedFields: boolean,
+  options: SeedFieldPatchOptions | undefined,
+) {
+  const { patch, person } = state;
+  const genreSource = genreSourceForSeedSource(options?.sourceType);
+  switch (field.fieldKey) {
+    case "aliases":
+      patch.aliases = value as string[];
+      // Only cleared under concierge semantics, where the accepted selection is
+      // the whole profile. Publication must not wipe search-only handles and old
+      // spellings that the import never proposed to replace.
+      if (profile !== undefined && clearUnselectedFields) {
+        patch.searchAliases = [];
+      }
+      break;
+    case "tags":
+      patch.tags = value as string[];
+      break;
+    case "genres":
+      patch.genres = (value as string[]).map((displayName) => ({
+        slug: genreSlug(displayName),
+        displayName,
+        source: genreSource,
+        confidence: genreConfidenceForSeedField(field.confidence, options?.sourceType),
+        explicit: false,
+      }));
+      break;
+    case "headline":
+    case "bio":
+    case "about":
+    case "region":
+    case "timezone":
+      patch[field.fieldKey] = value as string;
+      break;
+    case "person.pronouns":
+      state.person = { ...person, pronouns: value as string };
+      state.personChanged = true;
+      break;
+    case "person.roleTags":
+      state.person = { ...person, roleTags: value as string[] };
+      state.personChanged = true;
+      break;
+  }
+}
+function beginConciergePatch(profile: PersonProfile | undefined): ConciergePatch {
+  const patch: Partial<PersonProfile> = {};
+  const fieldVisibility: NonNullable<PersonProfile["fieldVisibility"]> = {
+    ...(profile?.fieldVisibility ?? {}),
+  };
+  return {
+    patch,
+    fieldVisibility,
+    person: profile?.person ?? { roleTags: [] },
+    personChanged: false,
+  };
+}
+function clearUnselected(state: ConciergePatch, fields: Doc<"seedImportCandidateFields">[]) {
+  const selectedFieldKeys = new Set(fields.map((field) => field.fieldKey));
+
+  for (const fieldKey of CONCIERGE_PROFILE_FIELD_KEYS) {
+    if (selectedFieldKeys.has(fieldKey)) {
+      continue;
+    }
+
+    clearProfileField(state, fieldKey);
+  }
+}
+
 export function buildConciergeProfileFieldPatch(
   fields: Doc<"seedImportCandidateFields">[],
   profile?: PersonProfile,
@@ -332,157 +480,23 @@ export function buildConciergeProfileFieldPatch(
 ): Partial<PersonProfile> {
   const fieldVisibilitySource = options?.fieldVisibilitySource ?? "private";
   const clearUnselectedFields = options?.clearUnselectedFields ?? profile !== undefined;
-  const genreSource = genreSourceForSeedSource(options?.sourceType);
-  const linkSource = linkSourceForSeedSource(options?.sourceType);
-  const patch: Partial<PersonProfile> = {};
-  const fieldVisibility: NonNullable<PersonProfile["fieldVisibility"]> = {
-    ...(profile?.fieldVisibility ?? {}),
-  };
-  let person = profile?.person ?? { roleTags: [] };
-  let personChanged = false;
-  const selectedFieldKeys = new Set(fields.map((field) => field.fieldKey));
-
-  for (const fieldKey of clearUnselectedFields ? CONCIERGE_PROFILE_FIELD_KEYS : []) {
-    if (selectedFieldKeys.has(fieldKey)) {
-      continue;
-    }
-
-    delete fieldVisibility[visibilityKeyForSeedField(fieldKey)];
-
-    switch (fieldKey) {
-      case "aliases":
-        patch.aliases = [];
-        patch.searchAliases = [];
-        break;
-      case "tags":
-        patch.tags = [];
-        break;
-      case "genres":
-        patch.genres = [];
-        break;
-      case "headline":
-        patch.headline = undefined;
-        break;
-      case "bio":
-        patch.bio = undefined;
-        break;
-      case "about":
-        patch.about = undefined;
-        break;
-      case "outboundLinks":
-        patch.outboundLinks = [];
-        break;
-      case "region":
-        patch.region = undefined;
-        break;
-      case "timezone":
-        patch.timezone = undefined;
-        break;
-      case "person.pronouns": {
-        const nextPerson = { ...person };
-        delete nextPerson.pronouns;
-        person = nextPerson;
-        personChanged = true;
-        break;
-      }
-      case "person.roleTags":
-        person = { ...person, roleTags: [] };
-        personChanged = true;
-        break;
-    }
-  }
-
+  const state = beginConciergePatch(profile);
+  const { patch, fieldVisibility } = state;
+  if (clearUnselectedFields) clearUnselected(state, fields);
   for (const field of fields) {
     const value = normalizeSafePrivateSeedFieldValue(field.fieldKey, field.value);
-    // Written before the switch, and taken back below if the value turns out not
-    // to be written at all. A visibility describes the value it arrived with, so
-    // carrying it across on its own reclassifies whatever the profile already
-    // had: a private seed link field whose every entry was unusable would leave
-    // the live links in place and mark them private, hiding real links to
-    // describe links that never landed.
+    // A discarded link value must leave the existing visibility unchanged.
     const visibilityKey = visibilityKeyForSeedField(field.fieldKey);
     const previousVisibility = fieldVisibility[visibilityKey];
 
-    fieldVisibility[visibilityKey] =
-      fieldVisibilitySource === "private" ? "private" : field.visibility;
-
-    switch (field.fieldKey) {
-      case "aliases":
-        patch.aliases = value as string[];
-        // Only cleared under concierge semantics, where the accepted selection is
-        // the whole profile. Publication must not wipe search-only handles and old
-        // spellings that the import never proposed to replace.
-        if (profile !== undefined && clearUnselectedFields) {
-          patch.searchAliases = [];
-        }
-        break;
-      case "tags":
-        patch.tags = value as string[];
-        break;
-      case "genres":
-        patch.genres = (value as string[]).map((displayName) => ({
-          slug: genreSlug(displayName),
-          displayName,
-          source: genreSource,
-          confidence: genreConfidenceForSeedField(field.confidence, options?.sourceType),
-          explicit: false,
-        }));
-        break;
-      case "headline":
-      case "bio":
-      case "about":
-      case "region":
-      case "timezone":
-        patch[field.fieldKey] = value as string;
-        break;
-      case "outboundLinks": {
-        // Through the same normalizer every other writer uses, rather than
-        // copied across as stored. The seed lane validated links as plain URLs,
-        // so it carried whatever the export held -- including VRCDN operator
-        // panel preview URLs, which are not a link to put on a public profile.
-        // Canonicalizing here collapses those onto the public vrcdn.live page
-        // and applies the provider host checks the import never ran.
-        const sanitized = sanitizeProfileLinksLeniently(value, linkSource);
-
-        if (options?.linkStats !== undefined) {
-          options.linkStats.droppedCount += sanitized.droppedCount;
-          options.linkStats.deduplicatedCount += sanitized.deduplicatedCount;
-        }
-
-        // Normalization discarding everything is not an instruction to delete.
-        // A merge or a re-derivation writes onto a profile that already exists,
-        // and a seed field whose every entry failed the provider-host checks
-        // would have patched `outboundLinks: []` over that profile's real links
-        // -- destroying live data to carry across nothing, while the run reported
-        // only that some seed rows had dropped. The counts still say it happened;
-        // the profile keeps what it had.
-        //
-        // A create is unaffected: there is nothing to preserve, and `[]` is what
-        // the profile would get anyway.
-        if (sanitized.links.length > 0 || (profile?.outboundLinks?.length ?? 0) === 0) {
-          patch.outboundLinks = sanitized.links;
-        } else if (previousVisibility === undefined) {
-          delete fieldVisibility[visibilityKey];
-        } else {
-          fieldVisibility[visibilityKey] = previousVisibility;
-        }
-
-        break;
-      }
-      case "person.pronouns":
-        person = { ...person, pronouns: value as string };
-        personChanged = true;
-        break;
-      case "person.roleTags":
-        person = { ...person, roleTags: value as string[] };
-        personChanged = true;
-        break;
-    }
+    fieldVisibility[visibilityKey] = fieldVisibilitySource === "private" ? "private" : field.visibility;
+    if (field.fieldKey === "outboundLinks") {
+      if (applyLinks(state, value, profile, options)) continue;
+      if (previousVisibility === undefined) delete fieldVisibility[visibilityKey];
+      else fieldVisibility[visibilityKey] = previousVisibility;
+    } else applyProfileField(state, field, value, profile, clearUnselectedFields, options);
   }
-
-  if (personChanged) {
-    patch.person = person;
-  }
+  if (state.personChanged) patch.person = state.person;
   patch.fieldVisibility = fieldVisibility;
 
   return patch;

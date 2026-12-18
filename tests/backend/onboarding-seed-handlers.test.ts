@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
+import type { MutationCtx } from "../../convex/_generated/server";
+import type { Id } from "../../convex/_generated/dataModel";
 import schemaModule from "../../convex/schema";
 
 import { newClerkUserId } from "./_clerkTestIdentity";
@@ -22,6 +24,17 @@ const actor = {
   issuer: "vrdex",
   subject: "handler-tests",
 };
+
+function lookupGrant(userId: Id<"users">, feature: "super_admin" | "view_private_seed_lookup") {
+  return {
+    userId,
+    feature,
+    state: "active" as const,
+    grantedBy: actor,
+    grantedAt: NOW,
+    updatedAt: NOW,
+  };
+}
 
 function permissionedPayload(displayName = "DJ Example") {
   return {
@@ -95,6 +108,35 @@ function privateProfile(claimState: "unclaimed" | "claimed_unverified" | "claime
   };
 }
 
+function publishedSeedProfile(slug: string, creationSource: "community" | "import") {
+  return {
+    ...privateProfile("unclaimed"),
+    slug,
+    publicationState: "published" as const,
+    publicSurfacingState: "public" as const,
+    creationSource,
+    fieldVisibility: { bio: "private" as const },
+    bio: "Withheld biography",
+  };
+}
+
+async function publishSeedCandidate(
+  ctx: Pick<MutationCtx, "db">, candidate: Awaited<ReturnType<typeof importCandidate>>, profileId: Id<"profiles">,
+) {
+  await ctx.db.patch(candidate._id, {
+    publicationState: "published_unclaimed",
+    publishedProfileId: profileId,
+    publishedAt: NOW,
+    reviewState: "accepted",
+    updatedAt: NOW,
+  });
+  await ctx.db.patch(candidate.batchId, {
+    publicationPolicy: "reviewed_publication_allowed",
+    reviewState: "approved",
+    updatedAt: NOW,
+  });
+}
+
 describe("private seed Convex handlers", () => {
   it("rejects private lookup without an authenticated feature grant", async () => {
     const t = convexTest({ schema, modules });
@@ -114,14 +156,7 @@ describe("private seed Convex handlers", () => {
         clerkUserId: clerkUserId,
         name: "Seed lookup operator",
       });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "super_admin",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "super_admin"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -428,14 +463,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Crowded lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -520,14 +548,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Share lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -554,40 +575,13 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-merged-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        // The matched profile was created by a community submission and keeps
-        // saying so after the merge.
-        creationSource: "community" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
-      await ctx.db.patch(candidate._id, {
-        publicationState: "published_unclaimed",
-        publishedProfileId: profileId,
-        publishedAt: NOW,
-        reviewState: "accepted",
-        updatedAt: NOW,
-      });
-      await ctx.db.patch(candidate.batchId, {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        updatedAt: NOW,
-      });
+      // The matched profile keeps its community origin after the merge.
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-merged-import", "community"));
+      await publishSeedCandidate(ctx, candidate, profileId);
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Merge lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -609,15 +603,7 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-crowded-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        creationSource: "import" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-crowded-import", "import"));
 
       // Twelve rejected batches ahead of the live one, comfortably past the eight
       // the old bound would have read.
@@ -672,14 +658,7 @@ describe("private seed Convex handlers", () => {
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", { clerkUserId, name: "Crowd lookup operator" });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 
@@ -700,43 +679,17 @@ describe("private seed Convex handlers", () => {
     const t = convexTest({ schema, modules });
     const candidate = await importCandidate(t);
     const identity = await t.run(async (ctx) => {
-      const profileId = await ctx.db.insert("profiles", {
-        ...privateProfile("unclaimed"),
-        slug: "handler-published-import",
-        publicationState: "published" as const,
-        publicSurfacingState: "public" as const,
-        creationSource: "import" as const,
-        fieldVisibility: { bio: "private" as const },
-        bio: "Withheld biography",
-      });
-      await ctx.db.patch(candidate._id, {
-        publicationState: "published_unclaimed",
-        publishedProfileId: profileId,
-        publishedAt: NOW,
-        reviewState: "accepted",
-        updatedAt: NOW,
-      });
-      await ctx.db.patch(candidate.batchId, {
-        publicationPolicy: "reviewed_publication_allowed",
-        reviewState: "approved",
-        updatedAt: NOW,
-      });
+      const profileId = await ctx.db.insert("profiles", publishedSeedProfile("handler-published-import", "import"));
+      await publishSeedCandidate(ctx, candidate, profileId);
 
       const clerkUserId = newClerkUserId();
       const userId = await ctx.db.insert("users", {
         clerkUserId,
         name: "Seed lookup grant holder",
       });
-      await ctx.db.insert("accountFeatureGrants", {
-        userId,
-        // The narrow beta grant, not super_admin: super-admins are unrestricted
-        // and would pass whatever this checks.
-        feature: "view_private_seed_lookup",
-        state: "active",
-        grantedBy: actor,
-        grantedAt: NOW,
-        updatedAt: NOW,
-      });
+      // The narrow beta grant, not super_admin: super-admins are unrestricted
+      // and would pass whatever this checks.
+      await ctx.db.insert("accountFeatureGrants", lookupGrant(userId, "view_private_seed_lookup"));
       return { subject: clerkUserId, emailVerified: true };
     });
 

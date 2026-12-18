@@ -10,7 +10,23 @@ const previewClient = new ConvexReactClient("https://playwright-preview.convex.c
 const completionPreviewClient = new ConvexReactClient("https://playwright-preview.convex.cloud");
 // This gated fixture replaces only the external action result. The actual
 // claim component handles the queued response and subsequent context update.
-completionPreviewClient.action = async () => ({ state: "queued" } as never);
+completionPreviewClient.action = async () => ({ state: "queued" }) as never;
+
+function previewClaimState(
+  scenario: string | undefined,
+  completed: boolean,
+  privateProfile: boolean,
+) {
+  const completionDemo =
+    scenario === "background" || scenario === "returned" || scenario === "remaining";
+  const connected = scenario === "connected-unverified";
+  return {
+    completionDemo,
+    hasConnection: completed || connected,
+    owned: privateProfile || completionDemo || connected,
+    hasPendingProof: completionDemo && (!completed || scenario === "remaining"),
+  };
+}
 
 export function ClaimFlowPreview({
   discordLinked = true,
@@ -24,19 +40,34 @@ export function ClaimFlowPreview({
   completionScenario?: string;
 }) {
   const [completed, setCompleted] = useState(completionScenario === "returned");
-  const completionDemo = completionScenario === "background" || completionScenario === "returned" || completionScenario === "remaining";
+  const { completionDemo, hasConnection, owned, hasPendingProof } = previewClaimState(
+    completionScenario,
+    completed,
+    privateProfile,
+  );
   return (
     <ConvexProvider client={completionDemo ? completionPreviewClient : previewClient}>
-      {completionDemo ? <button type="button" onClick={() => setCompleted(true)}>Simulate collector completion</button> : null}
+      {completionDemo ? (
+        <button type="button" onClick={() => setCompleted(true)}>
+          Simulate collector completion
+        </button>
+      ) : null}
       <ClaimFlowContent
         initialAnalyticsJourneyId="00000000-0000-4000-8000-000000000001"
         reservedAnalyticsJourneyId="00000000-0000-4000-8000-000000000002"
         previewContext={{
-          verifiedConnections: completed || completionScenario === "connected-unverified" ? [{
-            assetType: "vrchat_user", assetExternalId: "usr_11111111-2222-3333-4444-555555555555",
-            url: "https://vrchat.com/home/user/usr_11111111-2222-3333-4444-555555555555",
-            displayName: "BASICBIT", verifiedAt: Date.UTC(2026, 9, 25), linkRole: "primary",
-          }] : [],
+          verifiedConnections: hasConnection
+            ? [
+                {
+                  assetType: "vrchat_user",
+                  assetExternalId: "usr_11111111-2222-3333-4444-555555555555",
+                  url: "https://vrchat.com/home/user/usr_11111111-2222-3333-4444-555555555555",
+                  displayName: "BASICBIT",
+                  verifiedAt: Date.UTC(2026, 9, 25),
+                  linkRole: "primary",
+                },
+              ]
+            : [],
           viewerContextKey: "preview",
           emailVerified: true,
           // `hasDiscord` is a VRDex verification watermark, and only the
@@ -53,19 +84,28 @@ export function ClaimFlowPreview({
           // a deployment without the adapter is the state where a Discord
           // affordance would unlock nothing visible.
           vrclinkingConfigured,
-          ownership: privateProfile || completionDemo || completionScenario === "connected-unverified" ? "viewer" : "available",
+          ownership: owned ? "viewer" : "available",
           verified: privateProfile,
           pendingClaimRequest: null,
-          pendingProof: completionDemo && (!completed || completionScenario === "remaining") ? {
-            id: "fixture-proof" as Id<"profileVerificationAttempts">,
-            targetType: "vrchat_user",
-            targetExternalId: "usr_11111111-2222-3333-4444-555555555555",
-            proofCode: "VRDEX19825",
-            expiresAt: 4_000_000_000_000,
-            expired: false,
-            analyticsJourneyId: "00000000-0000-4000-8000-000000000001",
-          } : null,
-          lastVerifiedProof: completed ? { at: Date.UTC(2026, 9, 25), connectionOnly: true, targetType: "vrchat_user", targetExternalId: "usr_11111111-2222-3333-4444-555555555555" } : null,
+          pendingProof: hasPendingProof
+            ? {
+                id: "fixture-proof" as Id<"profileVerificationAttempts">,
+                targetType: "vrchat_user",
+                targetExternalId: "usr_11111111-2222-3333-4444-555555555555",
+                proofCode: "VRDEX19825",
+                expiresAt: 4_000_000_000_000,
+                expired: false,
+                analyticsJourneyId: "00000000-0000-4000-8000-000000000001",
+              }
+            : null,
+          lastVerifiedProof: completed
+            ? {
+                at: Date.UTC(2026, 9, 25),
+                connectionOnly: true,
+                targetType: "vrchat_user",
+                targetExternalId: "usr_11111111-2222-3333-4444-555555555555",
+              }
+            : null,
         }}
         profile={{
           displayName: "BASICBIT",

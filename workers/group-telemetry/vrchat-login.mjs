@@ -32,6 +32,19 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
+function validLoopbackAddress(parsed, value, expectedPort) {
+  return (
+    !value.includes("@") &&
+    !parsed.username &&
+    !parsed.password &&
+    parsed.pathname === "/" &&
+    !parsed.search &&
+    !parsed.hash &&
+    Number(parsed.port || 80) === expectedPort &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname.toLowerCase())
+  );
+}
+
 function isLoopbackHost(host, expectedPort) {
   let parsed;
   try {
@@ -39,9 +52,7 @@ function isLoopbackHost(host, expectedPort) {
   } catch {
     return false;
   }
-  return !host.includes("@") && !parsed.username && !parsed.password && parsed.pathname === "/" &&
-    !parsed.search && !parsed.hash && Number(parsed.port || 80) === expectedPort &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname.toLowerCase());
+  return validLoopbackAddress(parsed, host, expectedPort);
 }
 
 function isLoopbackOrigin(origin, expectedPort) {
@@ -51,16 +62,87 @@ function isLoopbackOrigin(origin, expectedPort) {
   } catch {
     return false;
   }
-  return parsed.protocol === "http:" && !origin.includes("@") && !parsed.username && !parsed.password &&
-    parsed.pathname === "/" && !parsed.search && !parsed.hash && Number(parsed.port || 80) === expectedPort &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname.toLowerCase());
+  return parsed.protocol === "http:" && validLoopbackAddress(parsed, origin, expectedPort);
 }
 
 function requireServiceAccountId(body, expectedUserId) {
   const userId = typeof body?.id === "string" ? body.id.trim() : "";
-  if (!/^usr_[A-Za-z0-9-]{8,120}$/.test(userId)) throw new Error("VRChat returned a malformed service-account identity.");
-  if (expectedUserId && userId !== expectedUserId) throw new Error("Authenticated VRChat account does not match VRDEX_VRCHAT_PROOF_USER_ID.");
+  if (!/^usr_[A-Za-z0-9-]{8,120}$/.test(userId))
+    throw new Error("VRChat returned a malformed service-account identity.");
+  if (expectedUserId && userId !== expectedUserId)
+    throw new Error("Authenticated VRChat account does not match VRDEX_VRCHAT_PROOF_USER_ID.");
   return userId;
+}
+
+function storedAccountId(session, configuredUserId) {
+  const storedUserId = session?.userId;
+  if (storedUserId !== undefined && !/^usr_[A-Za-z0-9-]{8,120}$/.test(storedUserId)) {
+    throw new VrchatSessionValidationError("Stored VRChat service-account identity is malformed.", {
+      clearable: true,
+    });
+  }
+  if (configuredUserId && storedUserId && configuredUserId !== storedUserId) {
+    throw new VrchatSessionValidationError(
+      "Stored VRChat session belongs to a different configured service account.",
+      { clearable: true },
+    );
+  }
+  return storedUserId;
+}
+
+function loadStoredCookies(cookies, session) {
+  cookies.clear();
+  for (const [name, value] of [
+    ["auth", session?.authCookie],
+    ["twoFactorAuth", session?.twoFactorAuthCookie],
+  ]) {
+    if (value === undefined && name === "twoFactorAuth") continue;
+    if (
+      typeof value !== "string" ||
+      value.length < 8 ||
+      value.length > 4096 ||
+      /[\u0000-\u0020\u007f;]/.test(value)
+    ) {
+      throw new VrchatSessionValidationError(`Stored VRChat ${name} cookie is malformed.`, {
+        clearable: true,
+      });
+    }
+    cookies.set(name, value);
+  }
+}
+
+function checkRequiredFactors(body) {
+  const requiredFactors = Array.isArray(body?.requiresTwoFactorAuth) ? body.requiresTwoFactorAuth : [];
+  if (requiredFactors.includes("totp"))
+    throw new LoginChallenge("Authenticator verification is required.", "totp", true);
+  if (requiredFactors.includes("emailOtp"))
+    throw new LoginChallenge("Email verification is required.", "emailOtp", true);
+  if (requiredFactors.length > 0)
+    throw new Error("VRChat requested an unsupported verification method.");
+}
+
+function renderLoginFailure(login, error, response) {
+  if (error?.status === 413) {
+    response.statusCode = 413;
+    response.end("Login request body is too large");
+    return;
+  }
+  if (error instanceof LoginChallenge) {
+    login.render(response, { error: error.isInitial ? undefined : error.message, stage: error.kind });
+    return;
+  }
+  login.cookies.clear();
+  login.pendingCredentials = undefined;
+  login.render(response, { error: error instanceof Error ? error.message : "Login failed." });
+}
+
+function authenticateForm(login, params) {
+  return login.authenticate(
+    params.get("username")?.trim() ?? "",
+    params.get("password") ?? "",
+    params.get("factorKind")?.trim(),
+    params.get("code")?.trim(),
+  );
 }
 
 export class VrchatOperatorLogin {
@@ -78,7 +160,8 @@ export class VrchatOperatorLogin {
     // the process leaves production holding cookies VRChat has retired.
     requestTimeoutMs = 20_000,
   }) {
-    if (typeof userAgent !== "string" || userAgent.trim().length < 8) throw new Error("An identifying VRChat User-Agent is required.");
+    if (typeof userAgent !== "string" || userAgent.trim().length < 8)
+      throw new Error("An identifying VRChat User-Agent is required.");
     if (expectedUserId !== undefined && !/^usr_[A-Za-z0-9-]{8,120}$/.test(expectedUserId)) {
       throw new Error("VRDEX_VRCHAT_PROOF_USER_ID is malformed.");
     }
@@ -105,7 +188,7 @@ export class VrchatOperatorLogin {
 
   cookieHeader() {
     return ["auth", "twoFactorAuth"]
-      .flatMap((name) => this.cookies.has(name) ? [`${name}=${this.cookies.get(name)}`] : [])
+      .flatMap((name) => (this.cookies.has(name) ? [`${name}=${this.cookies.get(name)}`] : []))
       .join("; ");
   }
 
@@ -117,29 +200,19 @@ export class VrchatOperatorLogin {
   }
 
   async verifySession() {
-    const response = await this.providerRequest("/auth/user", { headers: { cookie: this.cookieHeader() } });
+    const response = await this.providerRequest("/auth/user", {
+      headers: { cookie: this.cookieHeader() },
+    });
     applySessionCookies(this.cookies, setCookieHeaders(response));
     const body = await response.json().catch(() => ({}));
-    if (response.status !== 200) throw new Error(`VRChat session validation failed (${response.status}).`);
+    if (response.status !== 200)
+      throw new Error(`VRChat session validation failed (${response.status}).`);
     return requireServiceAccountId(body, this.expectedUserId);
   }
 
   async validateSession(session) {
-    const storedUserId = session?.userId;
-    if (storedUserId !== undefined && !/^usr_[A-Za-z0-9-]{8,120}$/.test(storedUserId)) {
-      throw new VrchatSessionValidationError("Stored VRChat service-account identity is malformed.", { clearable: true });
-    }
-    if (this.expectedUserId && storedUserId && this.expectedUserId !== storedUserId) {
-      throw new VrchatSessionValidationError("Stored VRChat session belongs to a different configured service account.", { clearable: true });
-    }
-    this.cookies.clear();
-    for (const [name, value] of [["auth", session?.authCookie], ["twoFactorAuth", session?.twoFactorAuthCookie]]) {
-      if (value === undefined && name === "twoFactorAuth") continue;
-      if (typeof value !== "string" || value.length < 8 || value.length > 4096 || /[\u0000-\u0020\u007f;]/.test(value)) {
-        throw new VrchatSessionValidationError(`Stored VRChat ${name} cookie is malformed.`, { clearable: true });
-      }
-      this.cookies.set(name, value);
-    }
+    const storedUserId = storedAccountId(session, this.expectedUserId);
+    loadStoredCookies(this.cookies, session);
     // One deadline across the request *and* the body read. `fetch` resolves on
     // headers, so bounding only the request left a provider that sent headers
     // and then stalled the body hanging here — after `applySessionCookies`
@@ -160,7 +233,9 @@ export class VrchatOperatorLogin {
     } catch (cause) {
       // Not `clearable`: the session was never rejected, so the caller's
       // rotated-cookie recovery path should still save what it holds.
-      throw new VrchatSessionValidationError("VRChat session validation could not reach the provider.", { cause });
+      throw new VrchatSessionValidationError("VRChat session validation could not reach the provider.", {
+        cause,
+      });
     } finally {
       clearTimeout(deadline);
     }
@@ -176,7 +251,10 @@ export class VrchatOperatorLogin {
     }
     const expectedUserId = this.expectedUserId ?? storedUserId;
     if (expectedUserId && userId !== expectedUserId) {
-      throw new VrchatSessionValidationError("Stored VRChat session authenticated as a different service account.", { clearable: true });
+      throw new VrchatSessionValidationError(
+        "Stored VRChat session authenticated as a different service account.",
+        { clearable: true },
+      );
     }
     return {
       userId,
@@ -208,13 +286,15 @@ export class VrchatOperatorLogin {
   async authenticate(username, password, factorKind, code) {
     if (username || password) this.pendingCredentials = { username, password };
     const credentials = this.pendingCredentials;
-    if (!credentials?.username || !credentials.password) throw new Error("Username and password are required.");
+    if (!credentials?.username || !credentials.password)
+      throw new Error("Username and password are required.");
 
     if (factorKind === "totp" || factorKind === "emailOtp") {
       if (!code) throw new LoginChallenge("Enter the current verification code.", factorKind);
-      const path = factorKind === "totp"
-        ? "/auth/twofactorauth/totp/verify"
-        : "/auth/twofactorauth/emailotp/verify";
+      const path =
+        factorKind === "totp"
+          ? "/auth/twofactorauth/totp/verify"
+          : "/auth/twofactorauth/emailotp/verify";
       const response = await this.providerRequest(path, {
         method: "POST",
         headers: { cookie: this.cookieHeader(), "content-type": "application/json" },
@@ -222,23 +302,31 @@ export class VrchatOperatorLogin {
       });
       applySessionCookies(this.cookies, setCookieHeaders(response));
       await response.arrayBuffer().catch(() => undefined);
-      if (response.status !== 200) throw new LoginChallenge(`Verification failed (${response.status}).`, factorKind);
+      if (response.status !== 200)
+        throw new LoginChallenge(`Verification failed (${response.status}).`, factorKind);
       const userId = await this.verifySession();
-      return { userId, authCookie: this.cookies.get("auth"), twoFactorAuthCookie: this.cookies.get("twoFactorAuth") };
+      return {
+        userId,
+        authCookie: this.cookies.get("auth"),
+        twoFactorAuthCookie: this.cookies.get("twoFactorAuth"),
+      };
     }
 
     this.cookies.clear();
     const basic = Buffer.from(`${credentials.username}:${credentials.password}`).toString("base64");
-    const response = await this.providerRequest("/auth/user", { headers: { authorization: `Basic ${basic}` } });
+    const response = await this.providerRequest("/auth/user", {
+      headers: { authorization: `Basic ${basic}` },
+    });
     applySessionCookies(this.cookies, setCookieHeaders(response));
     const body = await response.json().catch(() => ({}));
-    const requiredFactors = Array.isArray(body?.requiresTwoFactorAuth) ? body.requiresTwoFactorAuth : [];
-    if (requiredFactors.includes("totp")) throw new LoginChallenge("Authenticator verification is required.", "totp", true);
-    if (requiredFactors.includes("emailOtp")) throw new LoginChallenge("Email verification is required.", "emailOtp", true);
-    if (requiredFactors.length > 0) throw new Error("VRChat requested an unsupported verification method.");
+    checkRequiredFactors(body);
     if (response.status !== 200) throw new Error(`VRChat login failed (${response.status}).`);
     const userId = requireServiceAccountId(body, this.expectedUserId);
-    return { userId, authCookie: this.cookies.get("auth"), twoFactorAuthCookie: this.cookies.get("twoFactorAuth") };
+    return {
+      userId,
+      authCookie: this.cookies.get("auth"),
+      twoFactorAuthCookie: this.cookies.get("twoFactorAuth"),
+    };
   }
 
   async readBody(request) {
@@ -247,7 +335,8 @@ export class VrchatOperatorLogin {
     for await (const chunk of request) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
-      if (size > MAX_LOGIN_BODY_BYTES) throw Object.assign(new Error("Login request body is too large."), { status: 413 });
+      if (size > MAX_LOGIN_BODY_BYTES)
+        throw Object.assign(new Error("Login request body is too large."), { status: 413 });
       chunks.push(buffer);
     }
     return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
@@ -255,7 +344,11 @@ export class VrchatOperatorLogin {
 
   render(response, { error, stage = "initial" } = {}) {
     const factor = stage === "totp" || stage === "emailOtp";
-    const title = factor ? (stage === "totp" ? "Authenticator code" : "Email verification code") : "VRDex service-account login";
+    const title = factor
+      ? stage === "totp"
+        ? "Authenticator code"
+        : "Email verification code"
+      : "VRDex service-account login";
     const fields = factor
       ? `<input type="hidden" name="factorKind" value="${stage}"><label>${title}<input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus></label>`
       : `<label>Username or email<input name="username" autocomplete="username" required autofocus></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label>`;
@@ -264,16 +357,26 @@ export class VrchatOperatorLogin {
     response.setHeader("cache-control", "no-store");
     response.setHeader("referrer-policy", "no-referrer");
     response.setHeader("x-frame-options", "DENY");
-    response.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>:root{color-scheme:dark;font-family:system-ui,sans-serif}body{min-height:100vh;margin:0;display:grid;place-items:center;background:#0b1020;color:#f8fafc}main{width:min(420px,calc(100vw - 32px));padding:28px;border:1px solid #334155;border-radius:12px;background:#111827}h1{font-size:1.35rem}p{color:#cbd5e1;line-height:1.5}.error{color:#fecaca}label{display:grid;gap:8px;margin:16px 0;font-weight:650}input,button{width:100%;padding:12px;border-radius:8px;font:inherit}input{border:1px solid #475569;background:#020617;color:#f8fafc}button{border:0;background:#67e8f9;color:#083344;font-weight:800;cursor:pointer}</style></head><body><main><h1>${title}</h1><p>Sign in for <strong>${accountLabel}</strong>. This local proof process sends the password and verification code directly to VRChat and never saves them. After authentication, it saves only the resulting session in the operating-system credential vault under this alias.</p>${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}<form method="POST" action="/submit?token=${encodeURIComponent(this.token)}">${fields}<button type="submit">${factor ? "Verify" : "Sign in"}</button></form></main></body></html>`);
+    response.setHeader(
+      "content-security-policy",
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    );
+    response.end(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>:root{color-scheme:dark;font-family:system-ui,sans-serif}body{min-height:100vh;margin:0;display:grid;place-items:center;background:#0b1020;color:#f8fafc}main{width:min(420px,calc(100vw - 32px));padding:28px;border:1px solid #334155;border-radius:12px;background:#111827}h1{font-size:1.35rem}p{color:#cbd5e1;line-height:1.5}.error{color:#fecaca}label{display:grid;gap:8px;margin:16px 0;font-weight:650}input,button{width:100%;padding:12px;border-radius:8px;font:inherit}input{border:1px solid #475569;background:#020617;color:#f8fafc}button{border:0;background:#67e8f9;color:#083344;font-weight:800;cursor:pointer}</style></head><body><main><h1>${title}</h1><p>Sign in for <strong>${accountLabel}</strong>. This local proof process sends the password and verification code directly to VRChat and never saves them. After authentication, it saves only the resulting session in the operating-system credential vault under this alias.</p>${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}<form method="POST" action="/submit?token=${encodeURIComponent(this.token)}">${fields}<button type="submit">${factor ? "Verify" : "Sign in"}</button></form></main></body></html>`,
+    );
   }
 
   renderSuccess(response) {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.setHeader("cache-control", "no-store");
     response.setHeader("referrer-policy", "no-referrer");
-    response.setHeader("content-security-policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-    response.end("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Authentication complete</title></head><body><p>VRChat authentication succeeded. You may close this window; keep the proof terminal open until it confirms session storage.</p></body></html>");
+    response.setHeader(
+      "content-security-policy",
+      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    );
+    response.end(
+      '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authentication complete</title></head><body><p>VRChat authentication succeeded. You may close this window; keep the proof terminal open until it confirms session storage.</p></body></html>',
+    );
   }
 
   validatedUrl(request, response) {
@@ -285,7 +388,11 @@ export class VrchatOperatorLogin {
     // Sandboxed browser surfaces serialize their otherwise same-page origin as
     // `null`. The loopback-only listener, exact Host/port check, and 192-bit
     // one-time URL token remain the CSRF boundary for that browser case.
-    if (request.headers.origin && request.headers.origin !== "null" && !isLoopbackOrigin(request.headers.origin, this.port)) {
+    if (
+      request.headers.origin &&
+      request.headers.origin !== "null" &&
+      !isLoopbackOrigin(request.headers.origin, this.port)
+    ) {
       response.statusCode = 403;
       response.end("Invalid origin");
       return undefined;
@@ -311,37 +418,25 @@ export class VrchatOperatorLogin {
       response.end("Not found");
       return;
     }
-    if (!(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) {
+    if (
+      !(request.headers["content-type"] ?? "")
+        .toLowerCase()
+        .startsWith("application/x-www-form-urlencoded")
+    ) {
       response.statusCode = 415;
       response.end("Unsupported content type");
       return;
     }
     try {
       const params = await this.readBody(request);
-      const result = await this.authenticate(
-        params.get("username")?.trim() ?? "",
-        params.get("password") ?? "",
-        params.get("factorKind")?.trim(),
-        params.get("code")?.trim(),
-      );
+      const result = await authenticateForm(this, params);
       if (!result.authCookie) throw new Error("VRChat did not issue an auth session cookie.");
       this.pendingCredentials = undefined;
       this.renderSuccess(response);
       this.resolveCompletion?.(result);
       await this.close();
     } catch (error) {
-      if (error?.status === 413) {
-        response.statusCode = 413;
-        response.end("Login request body is too large");
-        return;
-      }
-      if (error instanceof LoginChallenge) {
-        this.render(response, { error: error.isInitial ? undefined : error.message, stage: error.kind });
-        return;
-      }
-      this.cookies.clear();
-      this.pendingCredentials = undefined;
-      this.render(response, { error: error instanceof Error ? error.message : "Login failed." });
+      renderLoginFailure(this, error, response);
     }
   }
 

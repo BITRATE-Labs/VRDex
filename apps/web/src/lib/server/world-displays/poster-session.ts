@@ -39,58 +39,94 @@ async function readInput(request: Request, limit: number) {
   return Buffer.concat(chunks);
 }
 
+function reservationInput(url: URL): Reserve | null {
+  const id = url.searchParams.get("channelId") ?? "";
+  const version = Number(url.searchParams.get("version"));
+  if (!identifier.test(id) || !Number.isSafeInteger(version) || version < 1) return null;
+  return { channelId: id as Reserve["channelId"], expectedVersion: version };
+}
+
+function selectedEvent(body: Buffer): Reserve["event"] | null {
+  try {
+    const event = JSON.parse(body.toString());
+    if (typeof event.id !== "string" || !identifier.test(event.id) || typeof event.url !== "string")
+      return null;
+    // Convex checks the URL against the live selection. Only its returned
+    // source can reach the website's bounded import path.
+    return { id: event.id, url: event.url };
+  } catch {
+    return null;
+  }
+}
+
+function reservationFailure(cause: unknown) {
+  if (cause instanceof ConvexError) {
+    switch (cause.data) {
+      case "Poster upload limit":
+        return error(429);
+      case "Display access denied":
+        return error(403);
+      case "Display changed":
+        return error(412);
+      case "Unavailable poster":
+        return error(409);
+    }
+  }
+  return error(503);
+}
+
 export function displayPosterHandlers(deps = {
   session, store: storePoster, read: readStoredPoster,
   complete: (args: FunctionArgs<typeof internal.worldDisplayPosters.complete>) =>
     convexAdminHttpClient().mutation(internal.worldDisplayPosters.complete, args),
 }) {
+  async function completePoster(
+    client: NonNullable<Awaited<ReturnType<typeof session>>>,
+    reservation: Awaited<ReturnType<typeof client.reserve>>,
+    fromEvent: boolean,
+    body: Buffer,
+    mimeType: string,
+  ) {
+    try {
+      const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType });
+      if (!(await deps.complete(stored))) return error(409);
+      const current = await client.preview(stored.posterId);
+      if (current?.sha256 !== stored.sha256) return error(409);
+      return Response.json(
+        {
+          id: stored.posterId,
+          title: reservation.source?.title ?? "Upload",
+          url: `/api/account/world-displays/posters/${stored.posterId}`,
+        },
+        { headers },
+      );
+    } catch (cause) {
+      if (cause instanceof PosterInputError) return error(fromEvent ? 409 : 422);
+      return error(503);
+    }
+  }
+
   return {
     async upload(request: Request) {
       const url = new URL(request.url);
       if (request.headers.get("origin") !== url.origin) return error(403);
       const client = await deps.session();
       if (!client) return error(401);
-      const id = url.searchParams.get("channelId") ?? "";
-      const version = Number(url.searchParams.get("version"));
-      if (!identifier.test(id) || !Number.isSafeInteger(version) || version < 1) return error(400);
+      const input = reservationInput(url);
+      if (!input) return error(400);
       const mimeType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
       const fromEvent = mimeType === "application/json";
       if (!fromEvent && !displayImageTypes.includes(mimeType)) return error(415);
       const body = await readInput(request, fromEvent ? 16_384 : displayUploadBytes);
       if (!body) return error(413);
-      const input: Reserve = { channelId: id as Reserve["channelId"], expectedVersion: version };
       if (fromEvent) {
-        try {
-          const event = JSON.parse(body.toString());
-          if (typeof event.id !== "string" || !identifier.test(event.id) || typeof event.url !== "string") return error(400);
-          // Convex checks the URL against the live selection. Only its returned
-          // source can reach the website's bounded import path.
-          input.event = { id: event.id, url: event.url };
-        } catch { return error(400); }
+        const event = selectedEvent(body);
+        if (!event) return error(400);
+        input.event = event;
       }
-      const reservation = await client.reserve(input).catch(cause => {
-        if (cause instanceof ConvexError) {
-          switch (cause.data) {
-            case "Poster upload limit": return error(429);
-            case "Display access denied": return error(403);
-            case "Display changed": return error(412);
-            case "Unavailable poster": return error(409);
-          }
-        }
-        return error(503);
-      });
+      const reservation = await client.reserve(input).catch(reservationFailure);
       if (reservation instanceof Response) return reservation;
-      try {
-        const stored = await deps.store(reservation, fromEvent ? null : { body, mimeType });
-        if (!await deps.complete(stored)) return error(409);
-        const current = await client.preview(stored.posterId);
-        if (current?.sha256 !== stored.sha256) return error(409);
-        return Response.json({ id: stored.posterId, title: reservation.source?.title ?? "Upload",
-          url: `/api/account/world-displays/posters/${stored.posterId}` }, { headers });
-      } catch (cause) {
-        if (cause instanceof PosterInputError) return error(fromEvent ? 409 : 422);
-        return error(503);
-      }
+      return completePoster(client, reservation, fromEvent, body, mimeType);
     },
     async preview(id: string) {
       if (!identifier.test(id)) return error(404);

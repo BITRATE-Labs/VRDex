@@ -1,19 +1,11 @@
-import { spawnSync } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
+import { CONVEX_TARGET_NAMES } from "./convex-target.ts";
+import { fail } from "./lib/seed-operator.mjs";
 import {
-  CONVEX_TARGET_NAMES,
-  convexCliPath,
-  convexTargetEnv,
-  SEED_SCRIPT_TARGET_HELP,
-  resolveTargetName,
-  targetSelectorFlagError,
-} from "./convex-target.ts";
-import { readOption, unknownOption } from "./publish-seed-batch.mjs";
+  parseProfileOptions,
+  requireProfileActor,
+  runProfileOperation,
+} from "./lib/profile-operator.mjs";
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(scriptDir, "..");
 const args = process.argv.slice(2);
 
 const USAGE = [
@@ -41,67 +33,15 @@ const USAGE = [
   "answers for.",
 ].join("\n");
 
-const VALUE_OPTIONS = [
-  "--slug",
-  "--display-name",
-  "--new-slug",
-  "--reason",
-  "--actor-token",
-  "--actor-issuer",
-  "--actor-subject",
-  "--actor-name",
-  "--target",
-];
-const KNOWN_OPTIONS = [...VALUE_OPTIONS, "--confirm-claimed", "--apply"];
-
-function option(name) {
-  return readOption(args, name);
-}
-
-function flag(name) {
-  return args.includes(name);
-}
-
-function fail(message) {
-  console.error(message);
-  process.exit(1);
-}
-
 function main() {
-  if (args.length === 0 || flag("--help") || flag("-h")) {
-    console.log(USAGE);
-    return;
-  }
-
-  // The seed script's parser, not a second one: it already handles the
-  // package-manager `--`, repeats, positional strays and `--target=`.
-  const unknown = unknownOption(args, KNOWN_OPTIONS, VALUE_OPTIONS);
-
-  if (unknown !== undefined) {
-    fail(
-      `${unknown.reason === "repeated" ? "Repeated" : "Unrecognized"} option "${unknown.name}".\n\n${USAGE}`,
-    );
-  }
-
-  for (const name of VALUE_OPTIONS) {
-    if (args.includes(name) && option(name) === undefined) {
-      fail(`${name} needs a value.\n\n${USAGE}`);
-    }
-  }
-
-  const slug = option("--slug");
+  const parsed = parseProfileOptions(args, USAGE, {
+    values: ["--display-name", "--new-slug"],
+  });
+  if (!parsed) return;
+  const { option, slug, dryRun, confirmClaimed } = parsed;
   const displayName = option("--display-name");
   const newSlug = option("--new-slug");
   const reason = option("--reason");
-  const actorToken = option("--actor-token");
-  const actorIssuer = option("--actor-issuer");
-  const actorSubject = option("--actor-subject");
-  const actorName = option("--actor-name");
-
-  if (!slug) {
-    fail(`--slug is required.\n\n${USAGE}`);
-  }
-
   if (displayName === undefined && newSlug === undefined) {
     fail(`Give --display-name, --new-slug, or both.\n\n${USAGE}`);
   }
@@ -109,68 +49,16 @@ function main() {
   if (!reason) {
     fail(`--reason is required, recording why this identity is being changed.\n\n${USAGE}`);
   }
-
-  if (!actorToken || !actorIssuer || !actorSubject) {
-    fail(`This run requires actor identity.\n\n${USAGE}`);
-  }
-
-  const legacySelector = targetSelectorFlagError(args, SEED_SCRIPT_TARGET_HELP);
-
-  if (legacySelector) {
-    fail(legacySelector);
-  }
-
-  const requested = resolveTargetName(args);
-
-  if (requested.error) {
-    fail(requested.error);
-  }
-
-  const target = convexTargetEnv(requested.name);
-
-  if (!target.ok) {
-    fail(target.error);
-  }
-
-  console.error(`→ convex ${target.label} (${target.deployment})`);
-
-  const dryRun = !flag("--apply");
-  const result = spawnSync(
-    process.execPath,
-    [
-      convexCliPath,
-      "run",
-      "profileIdentity:setProfileIdentityAsOperator",
-      JSON.stringify({
-        slug,
-        reason,
-        dryRun,
-        confirmClaimed: flag("--confirm-claimed"),
-        ...(displayName === undefined ? {} : { displayName }),
-        ...(newSlug === undefined ? {} : { newSlug }),
-        actor: {
-          tokenIdentifier: actorToken,
-          issuer: actorIssuer,
-          subject: actorSubject,
-          ...(actorName ? { displayName: actorName } : {}),
-        },
-      }),
-    ],
-    { cwd: repoRoot, encoding: "utf8", env: target.env, windowsHide: true },
-  );
-
-  if (result.status !== 0) {
-    fail(`Rename call failed.\n${result.stderr ?? ""}`);
-  }
-
-  let response;
-
-  try {
-    response = JSON.parse(result.stdout.trim());
-  } catch {
-    fail("The rename call succeeded but its output could not be parsed.");
-  }
-
+  const actor = requireProfileActor(option, USAGE);
+  const response = runProfileOperation(args, "Rename", "profileIdentity:setProfileIdentityAsOperator", {
+    slug,
+    reason,
+    dryRun,
+    confirmClaimed,
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(newSlug === undefined ? {} : { newSlug }),
+    actor,
+  });
   const lines = [""];
 
   if (response.renamed) {

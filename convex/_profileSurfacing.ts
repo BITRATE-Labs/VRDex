@@ -1,11 +1,8 @@
+import { isPubliclySurfaced } from "./_profilePermissions";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { refreshClubPages } from "./worldDisplayPages";
-import {
-  createProfileSearchDocument,
-  upsertSearchDocument,
-  vocabularyForProfile,
-} from "./_searchDocuments";
+import { createProfileSearchDocument, upsertSearchDocument, vocabularyForProfile } from "./_searchDocuments";
 import { recordVocabularyTerms, releaseVocabularyTerms } from "./_vocabulary";
 
 export type ProfileReindexKey = {
@@ -13,28 +10,9 @@ export type ProfileReindexKey = {
   profileSlug: string;
 };
 
-export type HiddenSurfacingState = Exclude<
-  Doc<"profiles">["publicSurfacingState"],
-  "public"
->;
+export type HiddenSurfacingState = Exclude<Doc<"profiles">["publicSurfacingState"], "public">;
 
-/**
- * Whether a profile is currently readable by the public.
- *
- * The one definition, so a new hidden state is hidden everywhere by adding a
- * literal rather than by finding every comparison. `canReadProfile` and the seed
- * pipeline's `isPubliclyReadableProfile` both ask this question, and both used
- * to spell it out inline -- which is why adding `archived` needed this first.
- */
-export function isPubliclySurfaced(
-  profile: Pick<Doc<"profiles">, "publicSurfacingState"> &
-    // Optional because the seed queue gate's callers do not all load it, and its
-    // absence has to read as "not known to be published" rather than as
-    // published.
-    Partial<Pick<Doc<"profiles">, "publicationState">>,
-): boolean {
-  return profile.publicationState === "published" && profile.publicSurfacingState === "public";
-}
+export { isPubliclySurfaced };
 
 /**
  * Take a profile off every public surface, or put it back.
@@ -85,9 +63,11 @@ export async function setProfileSurfacing(
   }
 
   if (!isPubliclySurfaced(profile) && isPubliclySurfaced(updated) && updated.profileType === "community") {
-    const links = await db.query("profileExternalLinks")
-      .withIndex("by_profileId_assetType_state", (q) => q
-        .eq("profileId", profile._id).eq("assetType", "vrchat_group").eq("state", "active"))
+    const links = await db
+      .query("profileExternalLinks")
+      .withIndex("by_profileId_assetType_state", (q) =>
+        q.eq("profileId", profile._id).eq("assetType", "vrchat_group").eq("state", "active"),
+      )
       .take(100);
     const primary = links.find((link) => link.linkRole === "primary");
     if (primary) await db.patch(primary._id, { nextMemberPollAt: undefined });

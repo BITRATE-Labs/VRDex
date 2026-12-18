@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawnSync } from "node:child_process";
+import { listenOnLoopback, readRequestBody, runSmokeChild, writeJson } from "./_mcp-smoke-cli";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { describe, it } from "node:test";
 
+import { eventAndProfileWrites, intakeReads, mediaWrites, reviewReads, toolsRequiring } from "../fixtures/mcp-tool-scopes";
 import { hostedExpectedToolNames, smokeHostedClientMetadataDocument } from "../../scripts/smoke-vrdex-mcp-compat";
 
 const expectedTools = [
@@ -17,50 +18,34 @@ const expectedTools = [
   "vrdex_get_world",
   "vrdex_list_active_worlds",
 ];
-// A correct hosted deployment registers all write tools unconditionally, so the
-// success fixture has to model all of them: the smoke now fails a deployment that
-// is missing one, which is the whole point of asserting rather than flagging.
-// Per tool, mirroring the server. A fixture that gave every write tool the same
-// pair would keep passing a server that had stopped distinguishing them.
-const writeToolScopes: Record<string, string> = {
-  vrdex_event_intake_draft_save: "events:contribute",
-  vrdex_event_intake_extract: "events:contribute",
-  vrdex_event_intake_publish: "events:contribute",
-  vrdex_event_intake_poster_upload_begin: "events:contribute",
-  vrdex_event_intake_poster_upload_complete: "events:contribute",
-  vrdex_event_intake_artwork_select: "events:contribute",
-  vrdex_event_intake_event_update: "events:contribute",
-  vrdex_event_intake_event_retract: "events:contribute",
-  vrdex_event_create: "events:write",
-  vrdex_event_update: "events:write",
-  vrdex_event_intake_draft_save: "events:contribute",
-  vrdex_event_intake_extract: "events:contribute",
-  vrdex_event_intake_publish: "events:contribute",
-  vrdex_event_intake_poster_upload_begin: "events:contribute",
-  vrdex_event_intake_poster_upload_complete: "events:contribute",
-  vrdex_event_intake_artwork_select: "events:contribute",
-  vrdex_event_intake_event_update: "events:contribute",
-  vrdex_event_intake_event_retract: "events:contribute",
-  vrdex_profile_media_manage: "assets:write",
-  vrdex_profile_media_submit: "assets:contribute",
-  vrdex_profile_update: "profile:write",
-  vrdex_profile_submit: "profile:contribute",
-  vrdex_contribution_batch_create: "assets:contribute",
-  vrdex_contribution_batch_append: "assets:contribute",
-  vrdex_contribution_batch_archive: "assets:contribute",
-  vrdex_contribution_item_submit: "assets:contribute",
-  vrdex_contribution_item_revise: "assets:contribute",
-  vrdex_media_upload_begin: "assets:contribute",
-  vrdex_media_upload_complete: "assets:contribute",
-  vrdex_media_review_decide: "assets:review:write",
-  vrdex_media_review_rebase: "assets:review:write",
-  vrdex_media_review_decide_selected: "assets:review:write",
-  vrdex_media_submission_withdraw: "assets:contribute",
-  vrdex_media_submission_publish: "assets:publish",
-  vrdex_media_contribution_manage: "assets:contribute",
-  vrdex_media_contribution_place: "assets:publish",
-  vrdex_media_contribution_propose_placement: "assets:contribute",
+// Each nested list is one OAuth choice. Appending a mixed batch is the only
+// contribution operation that also offers a joint grant.
+type ResourceGrants = string | string[][];
+const contributionWrites = [["profile:contribute"], ["assets:contribute"]];
+const mediaUploads = [["assets:write"], ["assets:contribute"]];
+const writeToolScopes: Record<string, ResourceGrants> = {
+  ...toolsRequiring(
+    "events:contribute",
+    "vrdex_event_intake_draft_save",
+    "vrdex_event_intake_extract",
+    "vrdex_event_intake_publish",
+    "vrdex_event_intake_poster_upload_begin",
+    "vrdex_event_intake_poster_upload_complete",
+    "vrdex_event_intake_artwork_select",
+    "vrdex_event_intake_event_update",
+    "vrdex_event_intake_event_retract",
+  ),
+  ...eventAndProfileWrites,
+  vrdex_contribution_batch_create: contributionWrites,
+  vrdex_contribution_batch_append: [...contributionWrites, ["assets:contribute", "profile:contribute"]],
+  vrdex_contribution_batch_archive: contributionWrites,
+  vrdex_contribution_item_submit: contributionWrites,
+  vrdex_contribution_item_revise: contributionWrites,
+  vrdex_media_upload_begin: mediaUploads,
+  vrdex_media_upload_complete: mediaUploads,
+  ...mediaWrites,
 };
+
 // Independent hosted contract fixture, deliberately not imported from runtime schemas.
 const contributionSchemas: Record<string, Record<string, unknown>> = {
   vrdex_media_contribution_get: { inputSchema: { type: "object", additionalProperties: false, required: ["submissionId"] }, outputSchema: { required: ["submissionId", "assetId", "contributionVersion", "metadata", "canSelectPrimary", "canClearPrimary", "canProposePlacement", "canEditMetadata", "canRemove"] } },
@@ -72,23 +57,17 @@ const contributionSchemas: Record<string, Record<string, unknown>> = {
   vrdex_media_contribution_propose_placement: { inputSchema: { type: "object", additionalProperties: false, required: ["submissionId", "expectedContributionVersion", "idempotencyKey"] }, outputSchema: { required: ["operationId", "operationState"] } },
 };
 const expectedWriteTools = Object.keys(writeToolScopes);
-// Reads, but of the caller's own inventory, so they advertise a scope pair
-// rather than the anonymous public-read pair every other read carries.
-const contributionCollectionReadScopes = ["profile:contribute", "assets:contribute", "assets:review:read"];
-const ownedReadToolScopes: Record<string, string | string[]> = {
-  vrdex_event_intake_draft_get: "events:contribute",
-  vrdex_event_intake_event_get: "events:contribute",
-  vrdex_contribution_capacity: contributionCollectionReadScopes,
-  vrdex_contribution_status: contributionCollectionReadScopes,
-  vrdex_contribution_batch_get: contributionCollectionReadScopes,
-  vrdex_contribution_batch_items: contributionCollectionReadScopes,
+const collectionReads = [["profile:contribute"], ["assets:contribute"], ["assets:review:read"]];
+const ownedReadToolScopes: Record<string, ResourceGrants> = {
+  ...intakeReads,
+  vrdex_contribution_capacity: collectionReads,
+  vrdex_contribution_status: collectionReads,
+  vrdex_contribution_batch_get: collectionReads,
+  vrdex_contribution_batch_items: collectionReads,
   vrdex_list_my_media_submissions: "assets:contribute",
   vrdex_list_my_profiles: "profile:read",
   vrdex_get_my_media_submission: "assets:contribute",
-  vrdex_media_review_assignments: "assets:review:read",
-  vrdex_media_review_list: "assets:review:read",
-  vrdex_media_review_get: "assets:review:read",
-  vrdex_media_review_preview: "assets:review:read",
+  ...reviewReads,
   vrdex_media_submission_get: "assets:publish",
   vrdex_media_contribution_get: "assets:contribute",
   vrdex_media_submission_preview: "assets:publish",
@@ -96,22 +75,16 @@ const ownedReadToolScopes: Record<string, string | string[]> = {
 const expectedOwnedReadTools = Object.keys(ownedReadToolScopes);
 
 function securitySchemesForTool(name: string) {
-  if (expectedWriteTools.includes(name)) {
-    const scopes = name.startsWith("vrdex_contribution_")
-      ? ["profile:contribute", "assets:contribute"].map((scope) => ["mcp:write", scope])
-      : name === "vrdex_media_upload_begin" || name === "vrdex_media_upload_complete"
-        ? ["assets:write", "assets:contribute"].map((scope) => ["mcp:write", scope])
-        : [["mcp:write", writeToolScopes[name]]];
-    if (name === "vrdex_contribution_batch_append") {
-      scopes.push(["mcp:write", "assets:contribute", "profile:contribute"]);
-    }
-    return scopes.map((scope) => ({ scopes: scope, type: "oauth2" }));
+  const write = Object.hasOwn(writeToolScopes, name);
+  if (!write && !Object.hasOwn(ownedReadToolScopes, name)) {
+    return [{ type: "noauth" }, { scopes: ["mcp:read"], type: "oauth2" }];
   }
-  if (expectedOwnedReadTools.includes(name)) {
-    const scopes = ownedReadToolScopes[name];
-    return (Array.isArray(scopes) ? scopes : [scopes]).map((scope) => ({ scopes: ["mcp:read", scope], type: "oauth2" }));
-  }
-  return [{ type: "noauth" }, { scopes: ["mcp:read"], type: "oauth2" }];
+
+  const grants = write ? writeToolScopes[name] : ownedReadToolScopes[name];
+  assert.ok(grants, name);
+  const choices = typeof grants === "string" ? [[grants]] : grants;
+  const access = write ? "mcp:write" : "mcp:read";
+  return choices.map((resources) => ({ scopes: [access, ...resources], type: "oauth2" }));
 }
 
 function smokeEnv() {
@@ -139,400 +112,177 @@ function runSmoke(args: string[]) {
 }
 
 function runSmokeAsync(args: string[]) {
-  return new Promise<{ status: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--import", "tsx", "scripts/smoke-vrdex-mcp-compat.ts", ...args],
-      {
-        cwd: process.cwd(),
-        env: smokeEnv(),
-        stdio: ["ignore", "pipe", "pipe"],
+  return runSmokeChild(["scripts/smoke-vrdex-mcp-compat.ts", ...args], smokeEnv(), 15_000, "MCP smoke");
+}
+
+type HostedFixture = {
+  failure: boolean;
+  extraToolName?: string;
+  omittedScope?: string;
+};
+
+type HostedRequest = {
+  id?: number;
+  method?: string;
+  params?: {
+    arguments?: { id?: string; query?: string; type?: string };
+    name?: string;
+  };
+};
+
+const supportedScopes = [
+  "mcp:read", "profile:read", "mcp:write", "assets:write", "assets:contribute",
+  "assets:review:read", "assets:review:write", "assets:publish", "events:write",
+  "events:contribute", "profile:write", "profile:contribute",
+];
+
+async function registerFixtureClient(request: IncomingMessage, response: ServerResponse, origin: string) {
+  const registration = JSON.parse(await readRequestBody(request)) as { scope?: string };
+  assert.ok(registration.scope?.split(/\s+/).includes("assets:review:read"));
+  assert.ok(registration.scope?.split(/\s+/).includes("events:contribute"));
+  writeJson(response, 201, {
+    client_id: "vrdx_app_0123456789abcdef01234567",
+    client_name: "VRDex MCP Client",
+    grant_types: ["authorization_code"],
+    redirect_uris: ["http://localhost:8765/callback"],
+    response_types: ["code"],
+    authorization_server: origin,
+    resource: `${origin}/mcp`,
+    scope: registration.scope,
+    token_endpoint_auth_method: "none",
+  });
+}
+
+function fixtureToolCall(params: HostedRequest["params"], origin: string, failure: boolean) {
+  const { name, arguments: args } = params ?? {};
+  if (!failure && name === "search") {
+    return {
+      structuredContent: {
+        results: [{ id: "profile:community:afterglow", title: "Afterglow", url: `${origin}/afterglow` }],
       },
-    );
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error("MCP smoke child process timed out."));
-    }, 15_000);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr.push(chunk);
-    });
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (status) => {
-      clearTimeout(timeout);
-      resolve({
-        status,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
+    };
+  }
+  if (!failure && name === "fetch") {
+    return { structuredContent: { id: args?.id, text: "Title: Afterglow\nEntity type: profile" } };
+  }
+  // The protocol smoke sends an empty query before it checks data-backed reads.
+  if (args?.query === "") {
+    return { structuredContent: { query: "", results: [], type: args.type } };
+  }
+  if (failure) {
+    return { content: [{ text: "Search backend unavailable", type: "text" }], isError: true };
+  }
+  if (name !== "vrdex_search") return undefined;
+  return {
+    structuredContent: {
+      query: args?.query,
+      results: [{
+        entityType: "profile",
+        profileType: "community",
+        routePath: "/afterglow",
+        score: 42,
+        slug: "afterglow",
+        summary: "A warm VRChat club night.",
+        title: "Afterglow",
+      }],
+      type: args?.type,
+    },
+  };
 }
 
-function readRequestBody(request: IncomingMessage) {
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-
-    request.on("data", (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
-    request.on("end", () => {
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    request.on("error", reject);
-  });
+function fixtureResult(body: HostedRequest, origin: string, fixture: HostedFixture) {
+  switch (body.method) {
+    case "initialize":
+      return { protocolVersion: "2025-06-18", serverInfo: { name: "vrdex" } };
+    case "tools/list": {
+      // Both fixtures need a complete catalog so the smoke reaches the data checks.
+      const names = [...expectedTools, ...expectedOwnedReadTools, ...expectedWriteTools];
+      if (fixture.extraToolName) names.push(fixture.extraToolName);
+      return {
+        tools: names.map((name) => ({
+          _meta: { securitySchemes: securitySchemesForTool(name) },
+          ...contributionSchemas[name],
+          name,
+        })),
+      };
+    }
+    case "tools/call":
+      return fixtureToolCall(body.params, origin, fixture.failure);
+    default:
+      return undefined;
+  }
 }
 
-function writeJson(
+async function serveFixtureMcp(
+  request: IncomingMessage,
   response: ServerResponse,
-  statusCode: number,
-  body: unknown,
-  headers: Record<string, string> = {},
+  origin: string,
+  fixture: HostedFixture,
 ) {
-  response.writeHead(statusCode, {
-    "content-type": "application/json",
-    ...headers,
-  });
-  response.end(JSON.stringify(body));
+  if (request.headers.authorization !== undefined) {
+    response.writeHead(401, {
+      "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp:read"`,
+    });
+    response.end();
+    return;
+  }
+  const body = JSON.parse(await readRequestBody(request)) as HostedRequest;
+  const result = fixtureResult(body, origin, fixture);
+  if (result === undefined) {
+    writeJson(response, 400, { error: "unsupported_method" });
+    return;
+  }
+  writeJson(response, 200, { id: body.id, jsonrpc: "2.0", result });
 }
 
-async function startHostedFailureFixture() {
+async function startHostedFixture(fixture: HostedFixture) {
   const server = createServer(async (request, response) => {
     const origin = `http://${request.headers.host}`;
     const url = new URL(request.url ?? "/", origin);
-
-    if (request.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource/mcp") {
-      writeJson(response, 200, {
-        authorization_servers: [origin],
-        resource: `${origin}/mcp`,
-        scopes_supported: ["mcp:read", "profile:read", "mcp:write", "assets:write", "assets:contribute", "assets:review:read", "assets:review:write", "assets:publish", "events:write", "events:contribute", "profile:write", "profile:contribute"],
-      });
-      return;
+    switch (`${request.method} ${url.pathname}`) {
+      case "GET /.well-known/oauth-protected-resource/mcp":
+        return writeJson(response, 200, {
+          authorization_servers: [origin],
+          resource: `${origin}/mcp`,
+          scopes_supported: supportedScopes.filter((scope) => scope !== fixture.omittedScope),
+        });
+      case "GET /.well-known/oauth-authorization-server":
+        return writeJson(response, 200, {
+          authorization_endpoint: `${origin}/oauth/authorize`,
+          client_id_metadata_document_supported: true,
+          issuer: origin,
+          protected_resources: [`${origin}/mcp`],
+          registration_endpoint: `${origin}/oauth/register`,
+        });
+      case "POST /oauth/register":
+        if (fixture.failure) return writeJson(response, 500, { error: "server_error" });
+        return registerFixtureClient(request, response, origin);
+      case "GET /oauth/authorize":
+        if (fixture.failure) {
+          response.writeHead(200, { "content-type": "text/html" });
+          response.end("Authorization request failed");
+        } else {
+          response.writeHead(302, { location: `${origin}/sign-in?next=/oauth/authorize` });
+          response.end();
+        }
+        return;
+      case "POST /mcp":
+        return serveFixtureMcp(request, response, origin, fixture);
+      default:
+        response.writeHead(404);
+        response.end("Not found");
     }
-
-    if (request.method === "GET" && url.pathname === "/.well-known/oauth-authorization-server") {
-      writeJson(response, 200, {
-        authorization_endpoint: `${origin}/oauth/authorize`,
-        client_id_metadata_document_supported: true,
-        issuer: origin,
-        protected_resources: [`${origin}/mcp`],
-        registration_endpoint: `${origin}/oauth/register`,
-      });
-      return;
-    }
-
-    if (request.method === "POST" && url.pathname === "/oauth/register") {
-      writeJson(response, 500, { error: "server_error" });
-      return;
-    }
-
-    if (request.method === "GET" && url.pathname === "/oauth/authorize") {
-      response.writeHead(200, { "content-type": "text/html" });
-      response.end("Authorization request failed");
-      return;
-    }
-
-    if (request.method !== "POST" || url.pathname !== "/mcp") {
-      response.writeHead(404);
-      response.end("Not found");
-      return;
-    }
-
-    if (request.headers.authorization !== undefined) {
-      response.writeHead(401, {
-        "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp:read"`,
-      });
-      response.end();
-      return;
-    }
-
-    const body = JSON.parse(await readRequestBody(request)) as {
-      id?: number;
-      method?: string;
-      params?: {
-        arguments?: {
-          id?: string;
-          query?: string;
-          type?: string;
-        };
-        name?: string;
-      };
-    };
-
-    if (body.method === "initialize") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: { protocolVersion: "2025-06-18", serverInfo: { name: "vrdex" } },
-      });
-      return;
-    }
-
-    if (body.method === "tools/list") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          // This fixture models a deployment whose data-backed reads fail, not
-          // one missing tools, so its inventory is otherwise correct. Leaving
-          // the write tools out made the smoke abort on the tool list before it
-          // reached the read failures this test is about.
-          tools: [...expectedTools, ...expectedOwnedReadTools, ...expectedWriteTools].map((name) => ({
-            _meta: { securitySchemes: securitySchemesForTool(name) },
-            ...contributionSchemas[name],
-            name,
-          })),
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call" && body.params?.arguments?.query === "") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          structuredContent: {
-            query: "",
-            results: [],
-            type: body.params.arguments.type,
-          },
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          content: [{ text: "Search backend unavailable", type: "text" }],
-          isError: true,
-        },
-      });
-      return;
-    }
-
-    writeJson(response, 400, { error: "unsupported_method" });
   });
 
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-
-  const address = server.address();
-
-  assert.equal(typeof address, "object");
-  assert.notEqual(address, null);
-
-  return {
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
-    origin: `http://127.0.0.1:${address.port}`,
-  };
+  return listenOnLoopback(server);
 }
 
-async function startHostedSuccessFixture(extraToolName?: string, omittedScope?: string) {
-  const server = createServer(async (request, response) => {
-    const origin = `http://${request.headers.host}`;
-    const url = new URL(request.url ?? "/", origin);
+function startHostedFailureFixture() {
+  return startHostedFixture({ failure: true });
+}
 
-    if (request.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource/mcp") {
-      writeJson(response, 200, {
-        authorization_servers: [origin],
-        resource: `${origin}/mcp`,
-        scopes_supported: ["mcp:read", "profile:read", "mcp:write", "assets:write", "assets:contribute", "assets:review:read", "assets:review:write", "assets:publish", "events:write", "events:contribute", "profile:write", "profile:contribute"].filter((scope) => scope !== omittedScope),
-      });
-      return;
-    }
-
-    if (request.method === "GET" && url.pathname === "/.well-known/oauth-authorization-server") {
-      writeJson(response, 200, {
-        authorization_endpoint: `${origin}/oauth/authorize`,
-        client_id_metadata_document_supported: true,
-        issuer: origin,
-        protected_resources: [`${origin}/mcp`],
-        registration_endpoint: `${origin}/oauth/register`,
-      });
-      return;
-    }
-
-    if (request.method === "POST" && url.pathname === "/oauth/register") {
-      const registration = JSON.parse(await readRequestBody(request)) as { scope?: string };
-      assert.ok(registration.scope?.split(/\s+/).includes("assets:review:read"));
-      assert.ok(registration.scope?.split(/\s+/).includes("events:contribute"));
-      writeJson(response, 201, {
-        client_id: "vrdx_app_0123456789abcdef01234567",
-        client_name: "VRDex MCP Client",
-        grant_types: ["authorization_code"],
-        redirect_uris: ["http://localhost:8765/callback"],
-        response_types: ["code"],
-        authorization_server: origin,
-        resource: `${origin}/mcp`,
-        scope: registration.scope,
-        token_endpoint_auth_method: "none",
-      });
-      return;
-    }
-
-    if (request.method === "GET" && url.pathname === "/oauth/authorize") {
-      response.writeHead(302, { location: `${origin}/sign-in?next=/oauth/authorize` });
-      response.end();
-      return;
-    }
-
-    if (request.method !== "POST" || url.pathname !== "/mcp") {
-      response.writeHead(404);
-      response.end("Not found");
-      return;
-    }
-
-    if (request.headers.authorization !== undefined) {
-      response.writeHead(401, {
-        "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp:read"`,
-      });
-      response.end();
-      return;
-    }
-
-    const body = JSON.parse(await readRequestBody(request)) as {
-      id?: number;
-      method?: string;
-      params?: {
-        arguments?: {
-          id?: string;
-          query?: string;
-          type?: string;
-        };
-        name?: string;
-      };
-    };
-
-    if (body.method === "initialize") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: { protocolVersion: "2025-06-18", serverInfo: { name: "vrdex" } },
-      });
-      return;
-    }
-
-    if (body.method === "tools/list") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          tools: [...expectedTools, ...expectedOwnedReadTools, ...expectedWriteTools, ...(extraToolName ? [extraToolName] : [])].map((name) => ({
-            _meta: { securitySchemes: securitySchemesForTool(name) },
-            ...contributionSchemas[name],
-            name,
-          })),
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call" && body.params?.name === "search") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          structuredContent: {
-            results: [
-              {
-                id: "profile:community:afterglow",
-                title: "Afterglow",
-                url: `${origin}/afterglow`,
-              },
-            ],
-          },
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call" && body.params?.name === "fetch") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          structuredContent: {
-            id: body.params.arguments?.id,
-            text: "Title: Afterglow\nEntity type: profile",
-          },
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call" && body.params?.arguments?.query === "") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          structuredContent: {
-            query: "",
-            results: [],
-            type: body.params.arguments.type,
-          },
-        },
-      });
-      return;
-    }
-
-    if (body.method === "tools/call" && body.params?.name === "vrdex_search") {
-      writeJson(response, 200, {
-        id: body.id,
-        jsonrpc: "2.0",
-        result: {
-          structuredContent: {
-            query: body.params.arguments?.query,
-            results: [
-              {
-                entityType: "profile",
-                profileType: "community",
-                routePath: "/afterglow",
-                score: 42,
-                slug: "afterglow",
-                summary: "A warm VRChat club night.",
-                title: "Afterglow",
-              },
-            ],
-            type: body.params.arguments?.type,
-          },
-        },
-      });
-      return;
-    }
-
-    writeJson(response, 400, { error: "unsupported_method" });
-  });
-
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-
-  const address = server.address();
-
-  assert.equal(typeof address, "object");
-  assert.notEqual(address, null);
-
-  return {
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
-    origin: `http://127.0.0.1:${address.port}`,
-  };
+function startHostedSuccessFixture(extraToolName?: string, omittedScope?: string) {
+  return startHostedFixture({ failure: false, extraToolName, omittedScope });
 }
 
 describe("MCP compatibility smoke CLI", () => {

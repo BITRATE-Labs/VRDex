@@ -13,9 +13,17 @@ import {
   shouldCleanupFailedProfileAssetUpload,
   shouldInspectFailedProfileAssetUpload,
 } from "./profile-asset-storage";
+import {
+  type ProfileAssetStorageKeys,
+  profileAssetStorageKeys,
+  profileAssetUploadMetadata,
+  storePreparedProfileAsset,
+} from "./profile-asset-upload";
+
 import { fetchProfileAssetSourceUrl } from "./profile-asset-source-import";
 import {
   PROFILE_ASSET_MAX_STORED_BYTES,
+  type PreparedProfileAsset,
   validateAndPrepareProfileAsset,
 } from "./profile-asset-validation";
 
@@ -52,6 +60,47 @@ function isConvexApplicationError(error: unknown) {
   );
 }
 
+type ImportClient = NonNullable<McpProfileMediaImportDependencies["adminConvex"]>;
+
+function importDependencies(dependencies: McpProfileMediaImportDependencies) {
+  const adminConvex = dependencies.adminConvex ?? convexAdminHttpClient();
+  const deleteObjects = dependencies.deleteObjects ?? deleteProfileAssetObjects;
+  const fetchSource = dependencies.fetchSource ?? fetchProfileAssetSourceUrl;
+  const isStorageConfigured = dependencies.isStorageConfigured ?? isProfileAssetStorageConfigured;
+  const prepareAsset = dependencies.prepareAsset ?? validateAndPrepareProfileAsset;
+  const putObject = dependencies.putObject ?? putProfileAssetObject;
+  return { adminConvex, deleteObjects, fetchSource, isStorageConfigured, prepareAsset, putObject };
+}
+
+function validatePreparedSizes(prepared: PreparedProfileAsset) {
+  assertPreparedSize(prepared.source.body.byteLength);
+  assertPreparedSize(prepared.download.body.byteLength);
+  assertPreparedSize(prepared.display.body.byteLength);
+}
+
+async function releaseFailedImport(
+  adminConvex: ImportClient,
+  deleteObjects: typeof deleteProfileAssetObjects,
+  claim: ProfileAssetStorageKeys & { intentId: Id<"profileAssetUploadIntents"> },
+  processingToken: string,
+) {
+  const cleanupState = await adminConvex
+    .query(internal.profileAssets.getMcpImportIntentStateForStorageCleanup, {
+      intentId: claim.intentId,
+      processingToken,
+    })
+    .catch(() => null);
+  if (shouldCleanupFailedProfileAssetUpload(cleanupState)) {
+    await deleteObjects(profileAssetStorageKeys(claim)).catch(() => undefined);
+    await adminConvex
+      .mutation(internal.profileAssets.releaseMcpImportIntentStorageClaim, {
+        intentId: claim.intentId,
+        processingToken,
+      })
+      .catch(() => false);
+  }
+}
+
 /**
  * Complete a hosted MCP source import without exposing the upload token.
  *
@@ -63,13 +112,8 @@ export async function completeMcpProfileMediaImport(
   intentId: Id<"profileAssetUploadIntents">,
   dependencies: McpProfileMediaImportDependencies = {},
 ) {
-  const adminConvex = dependencies.adminConvex ?? convexAdminHttpClient();
-  const deleteObjects = dependencies.deleteObjects ?? deleteProfileAssetObjects;
-  const fetchSource = dependencies.fetchSource ?? fetchProfileAssetSourceUrl;
-  const isStorageConfigured =
-    dependencies.isStorageConfigured ?? isProfileAssetStorageConfigured;
-  const prepareAsset = dependencies.prepareAsset ?? validateAndPrepareProfileAsset;
-  const putObject = dependencies.putObject ?? putProfileAssetObject;
+  const { adminConvex, deleteObjects, fetchSource, isStorageConfigured, prepareAsset, putObject } =
+    importDependencies(dependencies);
 
   if (!isStorageConfigured()) {
     throw new Error("Profile asset storage is not configured.");
@@ -93,9 +137,7 @@ export async function completeMcpProfileMediaImport(
   try {
     const upload = await fetchSource(claim.sourceUrl!);
     const prepared = await prepareAsset(upload.body, upload.mimeType);
-    assertPreparedSize(prepared.source.body.byteLength);
-    assertPreparedSize(prepared.download.body.byteLength);
-    assertPreparedSize(prepared.display.body.byteLength);
+    validatePreparedSizes(prepared);
 
     const duplicate = await adminConvex.query(
       internal.profileAssets.hasDuplicateAssetForMcpImport,
@@ -109,26 +151,7 @@ export async function completeMcpProfileMediaImport(
       throw new Error("This image already exists in the profile media kit.");
     }
 
-    if (claim.sourceStorageKey !== undefined) {
-      await putObject({
-        storageKey: claim.sourceStorageKey,
-        body: prepared.source.body,
-        contentType: prepared.source.mimeType,
-        cacheControl: "private, no-store",
-      });
-    }
-    if (claim.downloadStorageKey !== undefined) {
-      await putObject({
-        storageKey: claim.downloadStorageKey,
-        body: prepared.download.body,
-        contentType: prepared.download.mimeType,
-      });
-    }
-    await putObject({
-      storageKey: claim.storageKey,
-      body: prepared.display.body,
-      contentType: prepared.display.mimeType,
-    });
+    await storePreparedProfileAsset(claim, prepared, putObject);
 
     finalizationAttempted = true;
     const completed = await adminConvex.mutation(
@@ -136,25 +159,7 @@ export async function completeMcpProfileMediaImport(
       {
         intentId: claim.intentId,
         processingToken,
-        mimeType: prepared.display.mimeType,
-        byteSize: prepared.display.body.byteLength,
-        contentSha256: prepared.download.contentSha256,
-        width: prepared.display.width,
-        height: prepared.display.height,
-        ...(claim.sourceStorageKey === undefined
-          ? {}
-          : {
-              sourceMimeType: prepared.source.mimeType,
-              sourceByteSize: prepared.source.body.byteLength,
-              sourceContentSha256: prepared.source.contentSha256,
-            }),
-        ...(claim.downloadStorageKey === undefined
-          ? {}
-          : {
-              downloadMimeType: prepared.download.mimeType,
-              downloadByteSize: prepared.download.body.byteLength,
-              downloadContentSha256: prepared.download.contentSha256,
-            }),
+        ...profileAssetUploadMetadata(claim, prepared),
       },
     );
 
@@ -162,25 +167,7 @@ export async function completeMcpProfileMediaImport(
   } catch (error) {
     const convexApplicationError = isConvexApplicationError(error);
     if (shouldInspectFailedProfileAssetUpload(finalizationAttempted, convexApplicationError)) {
-      const cleanupState = await adminConvex
-        .query(internal.profileAssets.getMcpImportIntentStateForStorageCleanup, {
-          intentId: claim.intentId,
-          processingToken,
-        })
-        .catch(() => null);
-      if (shouldCleanupFailedProfileAssetUpload(cleanupState)) {
-        await deleteObjects([
-          ...(claim.sourceStorageKey === undefined ? [] : [claim.sourceStorageKey]),
-          ...(claim.downloadStorageKey === undefined ? [] : [claim.downloadStorageKey]),
-          claim.storageKey,
-        ]).catch(() => undefined);
-        await adminConvex
-          .mutation(internal.profileAssets.releaseMcpImportIntentStorageClaim, {
-            intentId: claim.intentId,
-            processingToken,
-          })
-          .catch(() => false);
-      }
+      await releaseFailedImport(adminConvex, deleteObjects, claim, processingToken);
     }
 
     if (convexApplicationError) {
@@ -197,6 +184,18 @@ export async function completeMcpProfileMediaImport(
   }
 }
 
+const unsupportedImageErrors = [
+  "supported png",
+  "must be png, svg, jpeg, or webp",
+  "valid, still image",
+  "dimensions",
+  "width and height",
+  "svg root element",
+  "pixels or smaller",
+  "not a supported png",
+  "contents do not match",
+];
+
 function contributionValidationFailureCode(error: unknown) {
   const message = error instanceof Error ? error.message.toLowerCase() : "";
   if (message.includes("already proposed") || message.includes("duplicate")) {
@@ -208,17 +207,7 @@ function contributionValidationFailureCode(error: unknown) {
   if (message.includes("scripts") || message.includes("external references") || message.includes("unsafe")) {
     return "MCP_MEDIA_IMPORT_UNSAFE";
   }
-  if (
-    message.includes("supported png")
-    || message.includes("must be png, svg, jpeg, or webp")
-    || message.includes("valid, still image")
-    || message.includes("dimensions")
-    || message.includes("width and height")
-    || message.includes("svg root element")
-    || message.includes("pixels or smaller")
-    || message.includes("not a supported png")
-    || message.includes("contents do not match")
-  ) {
+  if (unsupportedImageErrors.some((fragment) => message.includes(fragment))) {
     return "MCP_MEDIA_IMPORT_UNSUPPORTED";
   }
   return "MCP_MEDIA_IMPORT_REJECTED";
@@ -261,26 +250,12 @@ async function prepareContributionAsset(
   }
 }
 
-/**
- * Import one public image into the reviewed community-proposal lifecycle.
- *
- * This deliberately uses contribution-specific Convex functions. The owner
- * importer above may create a public asset during finalization; this path may
- * only move a private submission from upload_pending to submitted.
- */
-export async function completeMcpProfileMediaSubmissionImport(
+async function claimMediaSubmission(
+  adminConvex: ImportClient,
   intentId: Id<"profileAssetUploadIntents">,
-  dependencies: McpProfileMediaImportDependencies = {},
+  processingToken: string,
+  isStorageConfigured: typeof isProfileAssetStorageConfigured,
 ) {
-  const adminConvex = dependencies.adminConvex ?? convexAdminHttpClient();
-  const deleteObjects = dependencies.deleteObjects ?? deleteProfileAssetObjects;
-  const fetchSource = dependencies.fetchSource ?? fetchProfileAssetSourceUrl;
-  const isStorageConfigured =
-    dependencies.isStorageConfigured ?? isProfileAssetStorageConfigured;
-  const prepareAsset = dependencies.prepareAsset ?? validateAndPrepareProfileAsset;
-  const putObject = dependencies.putObject ?? putProfileAssetObject;
-
-  const processingToken = randomUUID();
   const claim = await adminConvex.mutation(
     internal.profileMediaSubmissions.claimMcpMediaSubmissionImport,
     { intentId, processingToken },
@@ -315,34 +290,126 @@ export async function completeMcpProfileMediaSubmissionImport(
       "MCP_MEDIA_STORAGE_UNAVAILABLE",
     );
   }
+  return claim;
+}
 
-  let finalizationAttempted = false;
-  const storageKeys = [
-    ...(claim.sourceStorageKey === undefined ? [] : [claim.sourceStorageKey]),
-    ...(claim.downloadStorageKey === undefined ? [] : [claim.downloadStorageKey]),
-    claim.storageKey,
-  ];
-
-  const permit = await adminConvex.mutation(
-    internal.contributionCapacity.claimSourceFetch,
-    { intentId: claim.intentId },
-  );
+async function requireSourceFetchPermit(
+  adminConvex: ImportClient,
+  intentId: Id<"profileAssetUploadIntents">,
+  processingToken: string,
+) {
+  const permit = await adminConvex.mutation(internal.contributionCapacity.claimSourceFetch, {
+    intentId,
+  });
   if (!permit.allowed) {
-    await adminConvex.mutation(
-      internal.profileMediaSubmissions.retryMcpMediaSubmissionImport,
-      { intentId: claim.intentId, processingToken },
-    ).catch(() => false);
+    await adminConvex
+      .mutation(internal.profileMediaSubmissions.retryMcpMediaSubmissionImport, {
+        intentId,
+        processingToken,
+      })
+      .catch(() => false);
     throw new McpProfileMediaImportError(
-      "CONTRIBUTION_HOST_RATE", "indeterminate", "CONTRIBUTION_HOST_RATE",
+      "CONTRIBUTION_HOST_RATE",
+      "indeterminate",
+      "CONTRIBUTION_HOST_RATE",
     );
   }
+}
+
+function submissionFailureCode(error: unknown, convexApplicationError: boolean) {
+  if (error instanceof McpProfileMediaImportError) return error.code;
+  if (
+    convexApplicationError &&
+    typeof error === "object" &&
+    error !== null &&
+    "data" in error &&
+    typeof error.data === "object" &&
+    error.data !== null &&
+    "code" in error.data &&
+    typeof error.data.code === "string"
+  )
+    return error.data.code;
+  return contributionValidationFailureCode(error);
+}
+
+async function recoverSubmissionFinalization(
+  adminConvex: ImportClient,
+  intentId: Id<"profileAssetUploadIntents">,
+  processingToken: string,
+  error: unknown,
+  convexApplicationError: boolean,
+) {
+  const state = await adminConvex
+    .query(internal.profileMediaSubmissions.getMcpMediaSubmissionImportState, {
+      intentId,
+      processingToken,
+    })
+    .catch(() => null);
+  if (
+    state !== null &&
+    state.failureCode === undefined &&
+    state.intentState === "uploaded" &&
+    state.submission.status !== "upload_pending"
+  ) {
+    return { replayed: true as const, submission: state.submission };
+  }
+  if (state?.failureCode !== undefined) {
+    throw new McpProfileMediaImportError(state.failureCode, "rejected", state.failureCode);
+  }
+  if (state === null || !state.leaseMatches || !convexApplicationError) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Profile media submission finalization is uncertain.";
+    throw new McpProfileMediaImportError(message, "indeterminate");
+  }
+  return null;
+}
+
+async function storeContribution(
+  claim: ProfileAssetStorageKeys,
+  prepared: PreparedProfileAsset,
+  putObject: typeof putProfileAssetObject,
+) {
+  try {
+    await storePreparedProfileAsset(claim, prepared, putObject);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Profile media storage write failed.";
+    throw new McpProfileMediaImportError(message, "rejected", "MCP_MEDIA_STORAGE_WRITE_FAILED");
+  }
+}
+
+/**
+ * Import one public image into the reviewed community-proposal lifecycle.
+ *
+ * This deliberately uses contribution-specific Convex functions. The owner
+ * importer above may create a public asset during finalization; this path may
+ * only move a private submission from upload_pending to submitted.
+ */
+export async function completeMcpProfileMediaSubmissionImport(
+  intentId: Id<"profileAssetUploadIntents">,
+  dependencies: McpProfileMediaImportDependencies = {},
+) {
+  const { adminConvex, deleteObjects, fetchSource, isStorageConfigured, prepareAsset, putObject } =
+    importDependencies(dependencies);
+
+  const processingToken = randomUUID();
+  const claim = await claimMediaSubmission(
+    adminConvex,
+    intentId,
+    processingToken,
+    isStorageConfigured,
+  );
+
+  let finalizationAttempted = false;
+  const storageKeys = profileAssetStorageKeys(claim);
+
+  await requireSourceFetchPermit(adminConvex, claim.intentId, processingToken);
 
   try {
     const upload = await fetchContributionSource(fetchSource, claim.sourceUrl);
     const prepared = await prepareContributionAsset(prepareAsset, upload.body, upload.mimeType);
-    assertPreparedSize(prepared.source.body.byteLength);
-    assertPreparedSize(prepared.download.body.byteLength);
-    assertPreparedSize(prepared.display.body.byteLength);
+    validatePreparedSizes(prepared);
 
     const duplicate = await adminConvex.query(
       internal.profileMediaSubmissions.hasDuplicateMcpMediaSubmissionImport,
@@ -356,35 +423,7 @@ export async function completeMcpProfileMediaSubmissionImport(
       throw new Error("This image was already proposed for the profile.");
     }
 
-    try {
-      if (claim.sourceStorageKey !== undefined) {
-        await putObject({
-          storageKey: claim.sourceStorageKey,
-          body: prepared.source.body,
-          contentType: prepared.source.mimeType,
-          cacheControl: "private, no-store",
-        });
-      }
-      if (claim.downloadStorageKey !== undefined) {
-        await putObject({
-          storageKey: claim.downloadStorageKey,
-          body: prepared.download.body,
-          contentType: prepared.download.mimeType,
-        });
-      }
-      await putObject({
-        storageKey: claim.storageKey,
-        body: prepared.display.body,
-        contentType: prepared.display.mimeType,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Profile media storage write failed.";
-      throw new McpProfileMediaImportError(
-        message,
-        "rejected",
-        "MCP_MEDIA_STORAGE_WRITE_FAILED",
-      );
-    }
+    await storeContribution(claim, prepared, putObject);
 
     finalizationAttempted = true;
     const submission = await adminConvex.mutation(
@@ -392,72 +431,24 @@ export async function completeMcpProfileMediaSubmissionImport(
       {
         intentId: claim.intentId,
         processingToken,
-        mimeType: prepared.display.mimeType,
-        byteSize: prepared.display.body.byteLength,
-        contentSha256: prepared.download.contentSha256,
-        width: prepared.display.width,
-        height: prepared.display.height,
-        ...(claim.sourceStorageKey === undefined
-          ? {}
-          : {
-              sourceMimeType: prepared.source.mimeType,
-              sourceByteSize: prepared.source.body.byteLength,
-              sourceContentSha256: prepared.source.contentSha256,
-            }),
-        ...(claim.downloadStorageKey === undefined
-          ? {}
-          : {
-              downloadMimeType: prepared.download.mimeType,
-              downloadByteSize: prepared.download.body.byteLength,
-              downloadContentSha256: prepared.download.contentSha256,
-            }),
+        ...profileAssetUploadMetadata(claim, prepared),
       },
     );
     return { replayed: false as const, submission };
   } catch (error) {
     const convexApplicationError = isConvexApplicationError(error);
     if (finalizationAttempted) {
-      const state = await adminConvex
-        .query(internal.profileMediaSubmissions.getMcpMediaSubmissionImportState, {
-          intentId: claim.intentId,
-          processingToken,
-        })
-        .catch(() => null);
-      if (
-        state !== null &&
-        state.failureCode === undefined &&
-        state.intentState === "uploaded" &&
-        state.submission.status !== "upload_pending"
-      ) {
-        return { replayed: true as const, submission: state.submission };
-      }
-      if (state?.failureCode !== undefined) {
-        throw new McpProfileMediaImportError(
-          state.failureCode,
-          "rejected",
-          state.failureCode,
-        );
-      }
-      if (state === null || !state.leaseMatches || !convexApplicationError) {
-        const message = error instanceof Error
-          ? error.message
-          : "Profile media submission finalization is uncertain.";
-        throw new McpProfileMediaImportError(message, "indeterminate");
-      }
+      const recovered = await recoverSubmissionFinalization(
+        adminConvex,
+        claim.intentId,
+        processingToken,
+        error,
+        convexApplicationError,
+      );
+      if (recovered) return recovered;
     }
 
-    const applicationCode = error instanceof McpProfileMediaImportError
-      ? error.code
-      : convexApplicationError
-      && typeof error === "object"
-      && error !== null
-      && "data" in error
-      && typeof error.data === "object"
-      && error.data !== null
-      && "code" in error.data
-      && typeof error.data.code === "string"
-      ? error.data.code
-      : contributionValidationFailureCode(error);
+    const applicationCode = submissionFailureCode(error, convexApplicationError);
     const failureRecorded = await adminConvex
       .mutation(internal.profileMediaSubmissions.failMcpMediaSubmissionImport, {
         intentId: claim.intentId,

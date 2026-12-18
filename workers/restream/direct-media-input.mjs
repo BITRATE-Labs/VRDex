@@ -8,14 +8,109 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isPublicIPv4 } from "./source-relay.mjs";
 
+function isPublicMediaHost(hostname) {
+  return !isIP(hostname) && hostname.includes(".") &&
+    !/(?:^|\.)(localhost|local|internal|test|invalid)$/.test(hostname);
+}
+
 export function validateDirectMediaEndpoint(value, root = false) {
   if (typeof value !== "string" || value.length > 2048) throw Error("Unsupported direct media endpoint");
   const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search || (url.port && url.port !== "443") || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(localhost|local|internal|test|invalid)$/.test(url.hostname)) throw Error("Unsupported direct media endpoint");
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search ||
+      (url.port && url.port !== "443") || !isPublicMediaHost(url.hostname)) {
+    throw Error("Unsupported direct media endpoint");
+  }
   if (root && !/\.(mp4|webm|ts|m3u8)$/i.test(url.pathname)) throw Error("Unsupported direct media format");
   return url;
 }
 const publicAddress = (address) => isPublicIPv4(address) && !/^(?:192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(address);
+
+function responseMediaType(response, bound) {
+  const contentType = String(response.headers["content-type"] ?? "").split(";")[0].toLowerCase();
+  const declaredBytes = Number(response.headers["content-length"]);
+  if (Number.isFinite(declaredBytes) && declaredBytes > bound.responseBytes) { response.destroy(); throw Error("Media byte limit"); }
+  return contentType;
+}
+
+function isPlaylist(response, prefix, url, contentType) {
+  if (prefix.length) response.unshift(prefix);
+  if (prefix.length >= 1024 && !prefix.toString("utf8").trimStart()) {
+    response.destroy();
+    throw Error("Unsupported media prefix");
+  }
+  return prefix.toString("utf8").trimStart().startsWith("#EXTM3U") ||
+    /\.m3u8$/i.test(url.pathname) ||
+    ["application/vnd.apple.mpegurl", "application/x-mpegurl"].includes(contentType);
+}
+
+function byteMeter(session, manifest, bound) {
+  let bytes = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      bytes += chunk.length;
+      session.bytes += chunk.length;
+      const exceeded = bytes > (manifest ? bound.manifestBytes : bound.responseBytes) || session.bytes > bound.sessionBytes;
+      callback(exceeded ? Error("Media byte limit") : null, chunk);
+    },
+  });
+}
+
+function rewritePlaylist(text, url, routeFor) {
+  if (!text.trimStart().startsWith("#EXTM3U")) throw Error("Invalid playlist");
+  return text.split(/\r?\n/).map(line => {
+    if (!line.trim()) return line;
+    if (!line.startsWith("#")) return routeFor(new URL(line.trim(), url).href);
+    if (line.startsWith("#EXT-X-CONTENT-STEERING:")) throw Error("Unsupported playlist steering");
+    // Reject URI forms the rewriter cannot prove safe, rather than allowing
+    // a demuxer to follow an unvalidated network reference.
+    const rewritten = line.replace(/URI="([^"\r\n]+)"/g, (_match, uri) => `URI="${routeFor(new URL(uri, url).href)}"`);
+    if (/(?:^|[, :])URI=(?!")/.test(rewritten) || /(?:https?|file|data|ftp|tcp|udp):/i.test(rewritten.replace(/URI="http:\/\/127\.0\.0\.1:\d+\/[^\"]+"/g, ""))) throw Error("Unsupported playlist reference");
+    return rewritten;
+  }).join("\n");
+}
+
+function mediaHeaders(response, contentType) {
+  const headers = { "Content-Type": contentType || "application/octet-stream", "Cache-Control": "no-store" };
+  for (const name of ["content-length", "content-range", "accept-ranges"]) if (response.headers[name]) headers[name] = response.headers[name];
+  return headers;
+}
+
+function failRelayResponse(res) {
+  if (!res.headersSent) res.writeHead(502).end();
+  else res.destroy();
+}
+
+function canServe(stopped, route, req) {
+  return !stopped && route && ["GET", "HEAD"].includes(req.method);
+}
+
+function sessionAtLimit(session, bound) {
+  return session.closed || Date.now() >= session.expiresAt ||
+    session.active.size >= bound.parallel || session.bytes >= bound.sessionBytes;
+}
+
+function beginRequest(route, session, res, bound) {
+  route.lastUsedAt = Date.now();
+  route.active = (route.active ?? 0) + 1;
+  const abort = new AbortController();
+  let completed;
+  abort.closed = new Promise(resolve => { completed = resolve; });
+  session.active.add(abort);
+  const timer = setTimeout(() => abort.abort(), Math.min(bound.requestMs, session.expiresAt - Date.now()));
+  timer.unref?.();
+  const close = () => abort.abort();
+  res.once("close", close);
+  function finish() {
+    clearTimeout(timer);
+    res.removeListener("close", close);
+    session.active.delete(abort);
+    abort.abort();
+    completed();
+    route.active--;
+  }
+  return { abort, finish };
+}
+
 /** Every upstream fetch (including redirects, keys, maps, and playlist children)
  * resolves and pins public IPv4. FFmpeg receives opaque loopback URLs only.
  * Two acquisition sessions, eight concurrent requests per session, 1024 child
@@ -28,16 +123,10 @@ export async function createDirectMediaRelay({ resolveAddresses = lookup, reques
   let stopped = false;
   const server = createServer(async (req, res) => {
     const route = routes.get(req.url);
-    if (stopped || !route || !["GET", "HEAD"].includes(req.method)) return res.writeHead(404).end();
+    if (!canServe(stopped, route, req)) return res.writeHead(404).end();
     const session = route.session;
-    if (session.closed || Date.now() >= session.expiresAt || session.active.size >= bound.parallel || session.bytes >= bound.sessionBytes) return res.writeHead(429).end();
-    route.lastUsedAt = Date.now();
-    route.active = (route.active ?? 0) + 1;
-    const abort = new AbortController();
-    let completed; abort.closed = new Promise(resolve => { completed = resolve; });
-    session.active.add(abort);
-    const timer = setTimeout(() => abort.abort(), Math.min(bound.requestMs, session.expiresAt - Date.now())); timer.unref?.();
-    const close = () => abort.abort(); res.once("close", close);
+    if (sessionAtLimit(session, bound)) return res.writeHead(429).end();
+    const { abort, finish } = beginRequest(route, session, res, bound);
     const routeFor = (value) => {
       const url = validateDirectMediaEndpoint(value);
       let path = session.urls.get(url.href);
@@ -96,9 +185,7 @@ export async function createDirectMediaRelay({ resolveAddresses = lookup, reques
     }
     try {
       const { response, url } = await fetchPinned(route.url);
-      const contentType = String(response.headers["content-type"] ?? "").split(";")[0].toLowerCase();
-      const declaredBytes = Number(response.headers["content-length"]);
-      if (Number.isFinite(declaredBytes) && declaredBytes > bound.responseBytes) { response.destroy(); throw Error("Media byte limit"); }
+      const contentType = responseMediaType(response, bound);
       const prefixChunks = []; let prefixBytes = 0;
       while (prefixBytes < 1024 && !response.readableEnded) {
         if (!response.readableLength) await once(response, "readable", { signal: abort.signal });
@@ -107,40 +194,29 @@ export async function createDirectMediaRelay({ resolveAddresses = lookup, reques
         prefixChunks.push(chunk); prefixBytes += chunk.length;
         if (Buffer.concat(prefixChunks).toString("utf8").trimStart().length >= 8) break;
       }
-      const prefix = Buffer.concat(prefixChunks);
-      if (prefix.length) response.unshift(prefix);
-      if (prefixBytes >= 1024 && !prefix.toString("utf8").trimStart()) { response.destroy(); throw Error("Unsupported media prefix"); }
-      const manifest = prefix?.toString("utf8").trimStart().startsWith("#EXTM3U") || /\.m3u8$/i.test(url.pathname) || ["application/vnd.apple.mpegurl", "application/x-mpegurl"].includes(contentType);
-      let bytes = 0;
-      const meter = new Transform({ transform(chunk, _encoding, callback) {
-        bytes += chunk.length; session.bytes += chunk.length;
-        callback(bytes > (manifest ? bound.manifestBytes : bound.responseBytes) || session.bytes > bound.sessionBytes ? Error("Media byte limit") : null, chunk);
-      } });
+      const manifest = isPlaylist(response, Buffer.concat(prefixChunks), url, contentType);
+      const meter = byteMeter(session, manifest, bound);
       if (manifest) {
         let text = "";
         meter.setEncoding("utf8"); meter.on("data", chunk => { text += chunk; });
         await pipeline(response, meter, { signal: abort.signal });
-        if (!text.trimStart().startsWith("#EXTM3U")) throw Error("Invalid playlist");
-        text = text.split(/\r?\n/).map(line => {
-          if (!line.trim()) return line;
-          if (!line.startsWith("#")) return routeFor(new URL(line.trim(), url).href);
-          if (line.startsWith("#EXT-X-CONTENT-STEERING:")) throw Error("Unsupported playlist steering");
-          // Reject URI forms the rewriter cannot prove safe, rather than allowing
-          // a demuxer to follow an unvalidated network reference.
-          const rewritten = line.replace(/URI="([^"\r\n]+)"/g, (_match, uri) => `URI="${routeFor(new URL(uri, url).href)}"`);
-          if (/(?:^|[, :])URI=(?!")/.test(rewritten) || /(?:https?|file|data|ftp|tcp|udp):/i.test(rewritten.replace(/URI="http:\/\/127\.0\.0\.1:\d+\/[^\"]+"/g, ""))) throw Error("Unsupported playlist reference");
-          return rewritten;
-        }).join("\n");
+        text = rewritePlaylist(text, url, routeFor);
         res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" }).end(text);
-      } else {
-        const headers = { "Content-Type": contentType || "application/octet-stream", "Cache-Control": "no-store" };
-        for (const name of ["content-length", "content-range", "accept-ranges"]) if (response.headers[name]) headers[name] = response.headers[name];
-        res.writeHead(response.statusCode, headers);
-        if (req.method === "HEAD") { response.destroy(); res.end(); }
-        else await pipeline(response, meter, res, { signal: abort.signal });
+        return;
       }
-    } catch { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); }
-    finally { clearTimeout(timer); res.removeListener("close", close); session.active.delete(abort); abort.abort(); completed(); route.active--; }
+      const headers = mediaHeaders(response, contentType);
+      res.writeHead(response.statusCode, headers);
+      if (req.method === "HEAD") {
+        response.destroy();
+        res.end();
+        return;
+      }
+      await pipeline(response, meter, res, { signal: abort.signal });
+    } catch {
+      failRelayResponse(res);
+    } finally {
+      finish();
+    }
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   function dispose(session) {

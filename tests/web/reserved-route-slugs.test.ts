@@ -69,24 +69,7 @@ function servesItsOwnPath(directory: string, segment: string): boolean {
  * entities that were fine.
  */
 function servedRootSegments(directory: string): string[] {
-  return fs
-    .readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    // Next.js private folders (`_components`) are not routable.
-    .filter((entry) => !entry.name.startsWith("_"))
-    // `.well-known` cannot collide: a slug can never contain a dot.
-    .filter((entry) => !entry.name.startsWith("."))
-    // `[slug]` is the resolver itself, not a name it has to avoid.
-    .filter((entry) => !entry.name.startsWith("["))
-    .flatMap((entry) => {
-      const child = path.join(directory, entry.name);
-
-      if (entry.name.startsWith("(")) {
-        return servedRootSegments(child);
-      }
-
-      return servesItsOwnPath(child, entry.name) ? [entry.name] : [];
-    });
+  return rootSegments(directory, servesItsOwnPath);
 }
 
 /**
@@ -121,17 +104,31 @@ function interceptedEntitySubpaths(directory: string): EntitySubpath[] {
 
 /** Every top-level directory, served or not. All of them stay unassignable. */
 function allRouteDirectories(directory: string): string[] {
+  return rootSegments(directory, () => true);
+}
+
+function rootSegments(
+  directory: string,
+  include: (child: string, segment: string) => boolean,
+): string[] {
   return fs
     .readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
+    // Next.js private folders (`_components`) are not routable.
     .filter((entry) => !entry.name.startsWith("_"))
+    // `.well-known` cannot collide: a slug can never contain a dot.
     .filter((entry) => !entry.name.startsWith("."))
+    // `[slug]` is the resolver itself, not a name it has to avoid.
     .filter((entry) => !entry.name.startsWith("["))
-    .flatMap((entry) =>
-      entry.name.startsWith("(")
-        ? allRouteDirectories(path.join(directory, entry.name))
-        : [entry.name],
-    );
+    .flatMap((entry) => {
+      const child = path.join(directory, entry.name);
+
+      if (entry.name.startsWith("(")) {
+        return rootSegments(child, include);
+      }
+
+      return include(child, entry.name) ? [entry.name] : [];
+    });
 }
 
 /**

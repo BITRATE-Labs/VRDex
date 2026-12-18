@@ -4,71 +4,24 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
 
 import { publicProfileOutboundLinks, toPublicProfile } from "../../convex/_profilePublic";
 import { sanitizeEventSlotInputs } from "../../convex/_eventSlots";
 import { resolveEventStream } from "../../convex/_eventPlayback";
 import { ApiMeEventsResponseSchema, PublicEventSchema } from "../../packages/api-contracts/src/schemas";
-import { newClerkUserId } from "./_clerkTestIdentity";
+import { NOW, schema, seedOwnedCommunity } from "./_eventOwnershipFixture";
+
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/events.ts": () => import("../../convex/events"),
   "../../convex/profileAssets.ts": () => import("../../convex/profileAssets"),
   "../../convex/search.ts": () => import("../../convex/search"),
 };
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-const NOW = Date.parse("2026-07-24T12:00:00.000Z");
-
-async function seedOwnedCommunity(t: ReturnType<typeof convexTest>) {
-  return t.run(async (ctx) => {
-    const clerkUserId = newClerkUserId();
-    const userId = await ctx.db.insert("users", {
-      clerkUserId: clerkUserId,
-      name: "Community Owner",
-      email: "owner@example.com",
-      emailVerificationTime: NOW,
-    });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "faceless",
-      displayName: "The Faceless",
-      sortName: "the faceless",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: NOW,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: NOW,
-      updatedAt: NOW,
-    });
-
-    return {
-      profileId,
-      userId,
-      identity: {
-        subject: clerkUserId, emailVerified: true,
-        issuer: "test",
-        tokenIdentifier: `test|${userId}`,
-      },
-    };
-  });
-}
-
 
 describe("event performer stream contracts", () => {
   it("persists a browser selection and serializes the resolved public roster", async () => {
     const t = convexTest({ schema, modules });
-    const { identity } = await seedOwnedCommunity(t);
+    const { identity } = await seedOwnedCommunity(t, { bindOutputAccount: false });
     await t.run(async (ctx) => {
       await ctx.db.insert("profiles", {
         slug: "stream-person", displayName: "Stream Person", sortName: "stream person",
@@ -95,7 +48,7 @@ describe("event performer stream contracts", () => {
 
 async function lineupFixture() {
   const t = convexTest({ schema, modules });
-  const owner = await seedOwnedCommunity(t);
+  const owner = await seedOwnedCommunity(t, { bindOutputAccount: false });
   const personId = await t.run((ctx) => ctx.db.insert("profiles", {
     slug: "performer", displayName: "Performer", sortName: "performer", aliases: [], tags: [],
     claimState: "unclaimed", publicationState: "published", publicSurfacingState: "public",
@@ -168,15 +121,18 @@ it("keeps a removed explicit choice unavailable across partial updates and edito
   assert.equal(event.slots?.[0]?.stream, undefined);
   assert.equal(event.slots?.[1]?.stream?.streamId, "beta");
   const editable = await t.withIdentity(owner.identity).query(api.events.getEditableBySlug, { slug: created.slug });
-  assert.equal(editable?.slots[0]?.selectedStreamId, "alpha");
-  assert.deepEqual(editable?.slots[0]?.streamChoices.map((choice) => choice.streamId), ["beta"]);
+  assert.ok(editable);
+  const [firstSlot] = editable.slots;
+  assert.ok(firstSlot);
+  assert.equal(firstSlot.selectedStreamId, "alpha");
+  assert.deepEqual(firstSlot.streamChoices.map((choice) => choice.streamId), ["beta"]);
   await t.withIdentity(owner.identity).mutation(api.events.updateCommunityEvent, {
-    ...draft, currentSlug: created.slug, preservedSlotAssociationIds: editable?.preservedSlotAssociationIds,
-    preservedParticipantAssociationIds: editable?.preservedParticipantAssociationIds,
+    ...draft, currentSlug: created.slug, preservedSlotAssociationIds: editable.preservedSlotAssociationIds,
+    preservedParticipantAssociationIds: editable.preservedParticipantAssociationIds,
   });
   assert.equal((await read()).slots?.[0]?.stream, undefined);
   await t.withIdentity(owner.identity).mutation(api.events.updateCommunityEvent, {
-    ...draft, currentSlug: created.slug, preservedSlotAssociationIds: editable?.preservedSlotAssociationIds,
+    ...draft, currentSlug: created.slug, preservedSlotAssociationIds: editable.preservedSlotAssociationIds,
     slotLinks: draft.slotLinks.map((slot) => ({ ...slot, selectedStreamId: null })),
   });
   assert.equal((await read()).slots?.[0]?.stream?.streamId, "beta");

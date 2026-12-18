@@ -1,3 +1,5 @@
+import { decodeVisualImages } from "./image-readiness";
+import { interceptTimelineQueries, record } from "./home-timeline-transport";
 import { expect, type Page } from "@playwright/test";
 import { test, TIMELINE_NOW, loadCompleteSchedule, activateTimelineEventPreference } from "./home-timeline-fixture";
 import { initializeDiscovery, usableDiscovery } from "./home-discovery-fixture";
@@ -5,16 +7,7 @@ import { captureRouteScreenshot, prepareVisualPage, waitForVisualReady } from ".
 
 async function capture(page: Page, name: string) {
   await waitForVisualReady(page);
-  await page.locator("[data-home-schedule] img").evaluateAll(async (images) => {
-    await Promise.all(
-      images.map(async (image) => {
-        if (image instanceof HTMLImageElement) {
-          image.loading = "eager";
-          await image.decode();
-        }
-      }),
-    );
-  });
+  await decodeVisualImages(page.locator("[data-home-schedule] img"));
   const panel = name === "details" || name === "dense";
   {
     const discover = await usableDiscovery(page);
@@ -28,16 +21,7 @@ async function capture(page: Page, name: string) {
       discover.getByRole("list", { name: "Favorite people", exact: true })
         .getByRole("link", { name: "Nori", exact: true }),
     ).toBeVisible();
-    await discover.locator("img").evaluateAll(async (images) => {
-      await Promise.all(
-        images.map(async (image) => {
-          if (image instanceof HTMLImageElement) {
-            image.loading = "eager";
-            await image.decode();
-          }
-        }),
-      );
-    });
+    await decodeVisualImages(discover.locator("img"));
   }
   await page.evaluate((panel) => {
     const schedule = document.querySelector<HTMLElement>(
@@ -183,54 +167,18 @@ test.describe("Home schedule images @visual @snapshot @fixture", () => {
     await capture(page, "empty");
   });
   test("failed range keeps search and Retry usable", async ({ page }) => {
-    const record = (value: unknown): value is Record<string, unknown> =>
-      typeof value === "object" && value !== null && !Array.isArray(value);
     const failed = new Set<number>();
-    await page.routeWebSocket("**/api/**/sync", (socket) => {
-      const server = socket.connectToServer();
-      socket.onMessage((message) => {
-        const payload: unknown = JSON.parse(String(message));
+    await interceptTimelineQueries(page, () => ({
+      observeQuery(item) {
         if (
-          record(payload) &&
-          payload.type === "ModifyQuerySet" &&
-          Array.isArray(payload.modifications)
-        ) {
-          for (const item of payload.modifications)
-            if (
-              record(item) &&
-              item.udfPath === "eventTimeline:listPublic" &&
-              typeof item.queryId === "number"
-            )
-              failed.add(item.queryId);
-        }
-        server.send(message);
-      });
-      server.onMessage((message) => {
-        const payload: unknown = JSON.parse(String(message));
-        if (
-          record(payload) &&
-          payload.type === "Transition" &&
-          Array.isArray(payload.modifications)
-        ) {
-          payload.modifications = payload.modifications.map((item: unknown) =>
-            record(item) &&
-            item.type === "QueryUpdated" &&
-            typeof item.queryId === "number" &&
-            failed.has(item.queryId)
-              ? {
-                  type: "QueryFailed",
-                  queryId: item.queryId,
-                  errorMessage: "Injected transport failure",
-                  errorData: null,
-                  logLines: [],
-                  journal: item.journal,
-                }
-              : item,
-          );
-          socket.send(JSON.stringify(payload));
-        } else socket.send(message);
-      });
-    });
+          record(item) &&
+          item.udfPath === "eventTimeline:listPublic" &&
+          typeof item.queryId === "number"
+        )
+          failed.add(item.queryId);
+      },
+      failureFor: queryId => failed.has(queryId) ? "Injected transport failure" : undefined,
+    }));
     await page.goto("/");
     await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
       "data-state",

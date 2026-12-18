@@ -10,10 +10,7 @@ import {
   oauthConsentCompletionErrorDescription,
   oauthConsentOriginAllowed,
 } from "@/lib/server/oauth-consent-transaction";
-import {
-  createOAuthAuthorizationCodeValue,
-  hashOAuthAuthorizationCodeValue,
-} from "@/lib/server/oauth-pkce";
+import { createOAuthAuthorizationCodeValue, hashOAuthAuthorizationCodeValue } from "@/lib/server/oauth-pkce";
 import { oauthRateLimitResponse } from "@/lib/server/oauth-route-rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -25,28 +22,15 @@ function redirectResponse(location: string) {
   return Response.redirect(location, 303);
 }
 
-export async function POST(request: Request) {
-  const rateLimited = await oauthRateLimitResponse(request, "oauth_authorize");
+function signInForConsent(request: Request, transaction: string) {
+  const redirectTo = `/oauth/authorize/review?transaction=${encodeURIComponent(transaction)}`;
 
-  if (rateLimited !== null) {
-    return rateLimited;
-  }
+  return redirectResponse(
+    new URL(`/sign-in?redirectTo=${encodeURIComponent(redirectTo)}`, request.url).toString(),
+  );
+}
 
-  if (!oauthConsentOriginAllowed(request)) {
-    return Response.json(
-      { error: "invalid_request", error_description: "OAuth consent origin validation failed." },
-      { headers: { "cache-control": "no-store", pragma: "no-cache" }, status: 403 },
-    );
-  }
-
-  let form: FormData;
-
-  try {
-    form = await request.formData();
-  } catch {
-    return Response.json({ error: "invalid_request", error_description: "OAuth consent requires form data." }, { status: 400 });
-  }
-
+function readConsent(form: FormData): Response | { decision: "approve" | "deny"; transaction: string } {
   let transaction: string;
 
   try {
@@ -69,13 +53,42 @@ export async function POST(request: Request) {
       { headers: { "cache-control": "no-store", pragma: "no-cache" }, status: 400 },
     );
   }
+  return { decision, transaction };
+}
+
+export async function POST(request: Request) {
+  const rateLimited = await oauthRateLimitResponse(request, "oauth_authorize");
+
+  if (rateLimited !== null) {
+    return rateLimited;
+  }
+
+  if (!oauthConsentOriginAllowed(request)) {
+    return Response.json(
+      { error: "invalid_request", error_description: "OAuth consent origin validation failed." },
+      { headers: { "cache-control": "no-store", pragma: "no-cache" }, status: 403 },
+    );
+  }
+
+  let form: FormData;
+
+  try {
+    form = await request.formData();
+  } catch {
+    return Response.json(
+      { error: "invalid_request", error_description: "OAuth consent requires form data." },
+      { status: 400 },
+    );
+  }
+
+  const consent = readConsent(form);
+  if (consent instanceof Response) return consent;
+  const { transaction, decision } = consent;
 
   const authToken = await convexAuthToken();
 
   if (authToken === undefined) {
-    const redirectTo = `/oauth/authorize/review?transaction=${encodeURIComponent(transaction)}`;
-
-    return redirectResponse(new URL(`/sign-in?redirectTo=${encodeURIComponent(redirectTo)}`, request.url).toString());
+    return signInForConsent(request, transaction);
   }
 
   const convex = convexHttpClient();
@@ -84,9 +97,7 @@ export async function POST(request: Request) {
   const viewer = await convex.query(viewerQuery, {});
 
   if (viewer === null) {
-    const redirectTo = `/oauth/authorize/review?transaction=${encodeURIComponent(transaction)}`;
-
-    return redirectResponse(new URL(`/sign-in?redirectTo=${encodeURIComponent(redirectTo)}`, request.url).toString());
+    return signInForConsent(request, transaction);
   }
 
   const code = decision === "approve" ? createOAuthAuthorizationCodeValue() : undefined;

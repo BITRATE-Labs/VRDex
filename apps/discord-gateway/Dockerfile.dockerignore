@@ -2,7 +2,8 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
-!apps/*/package.json
+# pnpm verifies workspace patches even during filtered installs.
+!patches/*.patch
 !packages/*/package.json
 !apps/discord-gateway/**
 **/node_modules

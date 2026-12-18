@@ -9,16 +9,27 @@ import { decodeMarkerVisuals } from "./event-marker-record.mjs";
 import { buildMarkerContexts } from "./event-marker-contexts.mjs";
 import { packMarkerRecord, validateMarkerRecord } from "./event-marker-evidence.mjs";
 import { resolveDestinationProfile } from "../workers/restream/broadcast-profiles.mjs";
-import { assertProgramClock } from './event-marker-clock.mjs';
-import { programDecodeArguments } from './event-marker-program-guards.mjs';
-export async function probe(owner, file, {observeRaw,observeCapture,acquisition}={}) {
- const raw=await owner.run("ffprobe",["-v","error","-show_streams","-show_format","-of","json",file],{timeoutMs:15000,observeCapture,signal:acquisition?.signal});
- await observeRaw?.(raw);return JSON.parse(raw.toString());
+import { assertProgramClock } from "./event-marker-clock.mjs";
+import { programDecodeArguments } from "./event-marker-program-guards.mjs";
+
+export async function probe(owner, file, { observeRaw, observeCapture, acquisition } = {}) {
+  const raw = await owner.run("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", file], {
+    timeoutMs: 15000,
+    observeCapture,
+    signal: acquisition?.signal,
+  });
+  await observeRaw?.(raw);
+  return JSON.parse(raw.toString());
 }
+
 export async function createFixture(owner, file, id, { replayIntermediate = false } = {}) {
   if (!Object.hasOwn(SOURCE_FREQUENCIES, id)) throw Error("marker_fixture_identity");
   const frequency = SOURCE_FREQUENCIES[id];
-  const color = id === "a" ? F.identityColors.a : F.identityColors.b, M = F.marker, A = F.audio, O = F.output, E = F.expected;
+  const color = id === "a" ? F.identityColors.a : F.identityColors.b,
+    M = F.marker,
+    A = F.audio,
+    O = F.output,
+    E = F.expected;
   const filter = `drawbox=x=${M.identityX}:y=${M.identityY}:w=${M.identityWidth}:h=${M.identityHeight}:color=${color}:t=${M.fill},drawbox=x=${M.flashX}:y=${M.flashY}:w=${M.flashWidth}:h=${M.flashHeight}:color=${M.offColor}:t=${M.fill},drawbox=x=${M.flashX}:y=${M.flashY}:w=${M.flashWidth}:h=${M.flashHeight}:color=${M.onColor}:t=${M.fill}:enable='lt(mod(t,${M.periodSeconds}),${M.onSeconds})'`;
   await owner.run(
     "ffmpeg",
@@ -95,19 +106,43 @@ export async function probeFixture(owner, file, audioCodec = F.expected.audioCod
     sampleRate: Number(a.sample_rate),
   };
 }
+
 /** Loop lossless PCM before the one continuous AAC encoder. Repeating AAC
  * packets repeats encoder delay/padding and damages the boundary marker. */
 export function capacityReplayArguments(file, directory) {
   return [
-    "-hide_banner", "-loglevel", "error", "-re", "-stream_loop", "-1",
-    "-i", file, "-c:v", "copy", "-c:a", F.output.audioCodec,
-    "-b:a", F.output.audioBitrate, "-ar", F.expected.sampleRateText,
-    "-ac", F.output.channelsText, "-f", "hls", "-hls_time", "1",
-    "-hls_list_size", "8", "-hls_flags", "delete_segments+temp_file",
-    "-hls_segment_filename", directory + "/segment%d.ts",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-re",
+    "-stream_loop",
+    "-1",
+    "-i",
+    file,
+    "-c:v",
+    "copy",
+    "-c:a",
+    F.output.audioCodec,
+    "-b:a",
+    F.output.audioBitrate,
+    "-ar",
+    F.expected.sampleRateText,
+    "-ac",
+    F.output.channelsText,
+    "-f",
+    "hls",
+    "-hls_time",
+    "1",
+    "-hls_list_size",
+    "8",
+    "-hls_flags",
+    "delete_segments+temp_file",
+    "-hls_segment_filename",
+    directory + "/segment%d.ts",
     directory + "/index.m3u8",
   ];
 }
+
 export async function packetFacts(owner, file, audioWindow) {
   const child = owner.start(
     "ffprobe",
@@ -137,37 +172,38 @@ export async function packetFacts(owner, file, audioWindow) {
   child.stderr.on("data", (b) => {
     diagnosticBytes += b.length;
   });
+  function observeWindow(index, time, row) {
+    if (index === 1 && audioWindow && time >= audioWindow[0] && time <= audioWindow[1]) {
+      activeAudioBytes += Number(row.size);
+      activeAudioStart ??= time;
+      activeAudioEnd = time;
+    }
+  }
+
+  function observePacket(line) {
+    const row = Object.fromEntries(line.split("|").map((s) => s.split("=")));
+    const index = Number(row.stream_index),
+      time = Number(row.dts_time);
+    if (!Number.isFinite(time) || !row.dts_time) return;
+    if (last.has(index)) {
+      if (time < last.get(index)) throw Error("Nonmonotonic packet");
+      maxGap = Math.max(maxGap, time - last.get(index));
+    } else first.set(index, time);
+    observeWindow(index, time, row);
+    last.set(index, time);
+    bytes.set(index, (bytes.get(index) ?? 0) + Number(row.size));
+    if (index === 0 && row.flags?.includes("K")) {
+      if (lastKey !== undefined) maxGop = Math.max(maxGop, time - lastKey);
+      lastKey = time;
+    }
+    packets++;
+  }
   const timer = setTimeout(() => child.kill("SIGKILL"), 60000);
   try {
     for await (const line of createInterface({ input: child.stdout })) {
-      const row = Object.fromEntries(line.split("|").map((s) => s.split("=")));
-      const index = Number(row.stream_index),
-        time = Number(row.dts_time);
-      if (!Number.isFinite(time) || !row.dts_time) continue;
-      if (last.has(index)) {
-        if (time < last.get(index)) throw Error("Nonmonotonic packet");
-        maxGap = Math.max(maxGap, time - last.get(index));
-      } else first.set(index, time);
-      if (
-        index === 1 &&
-        audioWindow &&
-        time >= audioWindow[0] &&
-        time <= audioWindow[1]
-      ) {
-        activeAudioBytes += Number(row.size);
-        activeAudioStart ??= time;
-        activeAudioEnd = time;
-      }
-      last.set(index, time);
-      bytes.set(index, (bytes.get(index) ?? 0) + Number(row.size));
-      if (index === 0 && row.flags?.includes("K")) {
-        if (lastKey !== undefined) maxGop = Math.max(maxGop, time - lastKey);
-        lastKey = time;
-      }
-      packets++;
+      observePacket(line);
     }
-    if ((await child.closed) !== 0 || !packets || diagnosticBytes > 1048576)
-      throw Error("Packet verification failed");
+    if ((await child.closed) !== 0 || !packets || diagnosticBytes > 1048576) throw Error("Packet verification failed");
     return {
       maxGap,
       maxGop,
@@ -182,6 +218,7 @@ export async function packetFacts(owner, file, audioWindow) {
     child.kill("SIGKILL");
   }
 }
+
 const rawArgs = (file, start, duration, filter, one = false) => [
   "-hide_banner",
   "-loglevel",
@@ -201,14 +238,10 @@ const rawArgs = (file, start, duration, filter, one = false) => [
   "rawvideo",
   "pipe:1",
 ];
+
 /** Proof-only observation of the exact selected frame and submitted program tick.
  * Delegates original buffer methods without changing media, cursor or ownership. */
-export function observeSelectionMarkers(
-  input,
-  { source, quality },
-  getTick,
-  selections,
-) {
+export function observeSelectionMarkers(input, { source, quality }, getTick, selections) {
   const buffer = input.buffer;
   let lastIndex = -1,
     sourceLit = false,
@@ -222,8 +255,7 @@ export function observeSelectionMarkers(
       for (let x = 0; x < 4; x++)
         sum +=
           buffer.frame[
-            Math.floor(((32 + y * 16) * quality.height) / 1080) *
-              quality.width +
+            Math.floor(((32 + y * 16) * quality.height) / 1080) * quality.width +
               Math.floor(((160 + x * 16) * quality.width) / 1920)
           ];
     return sum / 16 > 180;
@@ -236,8 +268,7 @@ export function observeSelectionMarkers(
       if (on && !sourceLit) {
         sourceOnset = this.framePts;
         if (selected && getTick() < selected.tick + 4 * selected.fps) {
-          if (selected.sourcePulses.length >= 256)
-            throw Error("Source marker proof bound exceeded");
+          if (selected.sourcePulses.length >= 256) throw Error("Source marker proof bound exceeded");
           selected.sourcePulses.push(sourceOnset);
         }
       }
@@ -282,8 +313,7 @@ export function observeSelectionMarkers(
     const tick = getTick();
     if (selected && tick < selected.tick + 4 * selected.fps) {
       const on = flash();
-      if (on && !outputLit)
-        selected.pulses.push({ tick, sourcePts: this.framePts });
+      if (on && !outputLit) selected.pulses.push({ tick, sourcePts: this.framePts });
       selected.endTick = tick + 1;
       selected.lastSourcePts = this.framePts;
       outputLit = on;
@@ -303,8 +333,7 @@ export async function closeStartupMarkerRecording(renderer) {
   for (;;) {
     const state = renderer.getState();
     if (state.error) throw state.error;
-    if (state.ticks > holdTick && state.outputMs >= slateMs &&
-        state.renderedSourceId === undefined) break;
+    if (state.ticks > holdTick && state.outputMs >= slateMs && state.renderedSourceId === undefined) break;
     if (performance.now() >= deadline) throw Error("Startup marker slate was not rendered before deadline");
     await sleep(20);
   }
@@ -331,50 +360,65 @@ export async function closeStartupMarkerRecording(renderer) {
  * @returns {Promise<ObservedMediaMarkerRecord>}
  */
 export async function decodeMediaMarkerRecord(owner, file, options) {
-  if ('observeDecoded' in options || 'startCapture' in options)
-    throw Error('marker_qualified_decoder_required');
+  if ("observeDecoded" in options || "startCapture" in options) throw Error("marker_qualified_decoder_required");
   return decodeMarkerRecord(owner, file, options, () => undefined);
 }
+
 /** Require captured originals and a privately checked program clock.
  * @param {QualifiedDecodeOptions} options
  * @returns {Promise<ProgramClockMarkerRecord>}
  */
 export async function decodeQualifiedMediaMarkerRecord(owner, file, options) {
-  if (typeof options?.startCapture !== 'function' || typeof options?.observeDecoded !== 'function')
-    throw Error('marker_clock_unproven');
-  return decodeMarkerRecord(owner, file, options, async capture => {
-    if (!capture.nativeCapture) throw Error('marker_clock_unproven');
+  if (typeof options?.startCapture !== "function" || typeof options?.observeDecoded !== "function")
+    throw Error("marker_clock_unproven");
+  return decodeMarkerRecord(owner, file, options, async (capture) => {
+    if (!capture.nativeCapture) throw Error("marker_clock_unproven");
     const clock = await options.observeDecoded(capture);
     assertProgramClock(clock);
     return clock;
   });
 }
-/** Decode once without seeking and retain original integer timestamps. The
- * resolver is required and supplied only by the two module-owned wrappers.
- * @param {(capture:DecodedCapture)=>ProgramClock|undefined|Promise<ProgramClock|undefined>} resolveClock
- */
-export async function collectMarkerDecodeObservations(
-  owner,
-  file,
-  { width, height, maxSeconds, startCapture, finalProbe=probe },
-) {
-  if(!Number.isSafeInteger(width)||width<2||width>3840||!Number.isSafeInteger(height)||height<2||height>2160||!Number.isFinite(maxSeconds)||maxSeconds<=0||maxSeconds>2048)throw Error('marker_decode_bounds');
-  const original=programDecodeArguments(file,{width,height});
-  const stdio=["ignore", "ignore", "pipe", "pipe", "pipe", "pipe", "pipe"];
-  const captured=startCapture?await startCapture({original,stdio}):null;
-  if (startCapture && (!captured?.child || typeof captured.stop !== 'function' || typeof captured.finish !== 'function' ||
-      ![3,4,5,6].every(fd => typeof captured.child.stdio?.[fd]?.on === 'function'))) {
-    // A malformed supplier may already own a child. Close that child without
-    // launching an uncaptured replacement or invoking its observer.
-    if (typeof captured?.stop === 'function') captured.stop('marker_clock_unproven');
-    else captured?.child?.kill?.('SIGKILL');
-    const failure = Error('marker_clock_unproven');
-    try { if (typeof captured?.finish === 'function') await captured.finish(); }
-    catch (error) { failure.cause = error; }
-    await (captured?.child?.nativeClosed ?? captured?.child?.closed);
-    throw failure;
+
+function checkDecodeBounds(width, height, maxSeconds) {
+  if (
+    !Number.isSafeInteger(width) ||
+    width < 2 ||
+    width > 3840 ||
+    !Number.isSafeInteger(height) ||
+    height < 2 ||
+    height > 2160 ||
+    !Number.isFinite(maxSeconds) ||
+    maxSeconds <= 0 ||
+    maxSeconds > 2048
+  )
+    throw Error("marker_decode_bounds");
+}
+
+function malformedCapture(captured) {
+  return (
+    !captured?.child ||
+    typeof captured.stop !== "function" ||
+    typeof captured.finish !== "function" ||
+    ![3, 4, 5, 6].every((fd) => typeof captured.child.stdio?.[fd]?.on === "function")
+  );
+}
+
+async function closeMalformedCapture(captured) {
+  // A malformed supplier may already own a child. Close that child without
+  // launching an uncaptured replacement or invoking its observer.
+  if (typeof captured?.stop === "function") captured.stop("marker_clock_unproven");
+  else captured?.child?.kill?.("SIGKILL");
+  const failure = Error("marker_clock_unproven");
+  try {
+    if (typeof captured?.finish === "function") await captured.finish();
+  } catch (error) {
+    failure.cause = error;
   }
-  const child=startCapture?captured.child:owner.start("ffmpeg",original,{stdio});
+  await (captured?.child?.nativeClosed ?? captured?.child?.closed);
+  throw failure;
+}
+
+function collectDecodePipes(captured, child, maxSeconds) {
   const parts = [[], [], [], []],
     sizes = [0, 0, 0, 0];
   const caps = [
@@ -386,14 +430,16 @@ export async function collectMarkerDecodeObservations(
   let failed = false;
   const stop = () => {
     failed = true;
-    if(captured)captured.stop("byte_cap");else child.kill("SIGKILL");
+    if (captured) captured.stop("byte_cap");
+    else child.kill("SIGKILL");
   };
-  const timer = captured?null:setTimeout(stop, 120000);
+  const timer = captured ? null : setTimeout(stop, 120000);
   let diagnosticBytes = 0;
-  if(!captured)child.stderr.on("data", (chunk) => {
-    diagnosticBytes += chunk.length;
-    if (diagnosticBytes > 1048576) stop();
-  });
+  if (!captured)
+    child.stderr.on("data", (chunk) => {
+      diagnosticBytes += chunk.length;
+      if (diagnosticBytes > 1048576) stop();
+    });
   for (const [pipe, i] of [
     [5, 0],
     [3, 1],
@@ -405,12 +451,30 @@ export async function collectMarkerDecodeObservations(
       if (sizes[i] > caps[i]) stop();
       else parts[i].push(chunk);
     });
-  const nativeCapture=captured?await captured.finish():null;
-  if (captured && !Number.isInteger(nativeCapture?.native?.exitCode)) throw Error('marker_clock_unproven');
-  const code=captured?nativeCapture.native.exitCode:await child.closed;
+  return { parts, timer, failed: () => failed };
+}
+
+/** Decode once without seeking and retain original integer timestamps. The
+ * resolver is required and supplied only by the two module-owned wrappers.
+ * @param {(capture:DecodedCapture)=>ProgramClock|undefined|Promise<ProgramClock|undefined>} resolveClock
+ */
+export async function collectMarkerDecodeObservations(
+  owner,
+  file,
+  { width, height, maxSeconds, startCapture, finalProbe = probe },
+) {
+  checkDecodeBounds(width, height, maxSeconds);
+  const original = programDecodeArguments(file, { width, height });
+  const stdio = ["ignore", "ignore", "pipe", "pipe", "pipe", "pipe", "pipe"];
+  const captured = startCapture ? await startCapture({ original, stdio }) : null;
+  if (startCapture && malformedCapture(captured)) return closeMalformedCapture(captured);
+  const child = startCapture ? captured.child : owner.start("ffmpeg", original, { stdio });
+  const { parts, timer, failed } = collectDecodePipes(captured, child, maxSeconds);
+  const nativeCapture = captured ? await captured.finish() : null;
+  if (captured && !Number.isInteger(nativeCapture?.native?.exitCode)) throw Error("marker_clock_unproven");
+  const code = captured ? nativeCapture.native.exitCode : await child.closed;
   clearTimeout(timer);
-  if (code !== 0 || failed)
-    throw Error("Bounded timestamp marker decode failed");
+  if (code !== 0 || failed()) throw Error("Bounded timestamp marker decode failed");
   const videoMetadata = Buffer.concat(parts[0]).toString(),
     audioMetadata = Buffer.concat(parts[3]).toString(),
     rgb = Buffer.concat(parts[1]);
@@ -419,26 +483,45 @@ export async function collectMarkerDecodeObservations(
   const info = await finalProbe(owner, file);
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return {audioChunks:parts[2],audioRows:audio,videoRows:video,rgb,nativeCapture,finalProbe:info,recordingSha256:hash.digest("hex")};
+  return {
+    audioChunks: parts[2],
+    audioRows: audio,
+    videoRows: video,
+    rgb,
+    nativeCapture,
+    finalProbe: info,
+    recordingSha256: hash.digest("hex"),
+  };
 }
-async function decodeMarkerRecord(owner,file,options,resolveClock) {
-  const capture=await collectMarkerDecodeObservations(owner,file,options);
-  const clock=await resolveClock(capture);
-  const decoded={...decodeSourceAudio(capture.audioChunks,capture.audioRows,clock),...decodeMarkerVisuals(capture.rgb,capture.videoRows,clock),watermarks:[],audioMetadataRows:capture.audioRows.length,
-    ...(clock===undefined?{}:{clock,assurance:clock.assurance}),recordingSha256:capture.recordingSha256};
-  decoded.episodes.forEach((episode,id)=>{episode.id=id;});
-  if(clock!==undefined) {
+
+async function decodeMarkerRecord(owner, file, options, resolveClock) {
+  const capture = await collectMarkerDecodeObservations(owner, file, options);
+  const clock = await resolveClock(capture);
+  const decoded = {
+    ...decodeSourceAudio(capture.audioChunks, capture.audioRows, clock),
+    ...decodeMarkerVisuals(capture.rgb, capture.videoRows, clock),
+    watermarks: [],
+    audioMetadataRows: capture.audioRows.length,
+    ...(clock === undefined ? {} : { clock, assurance: clock.assurance }),
+    recordingSha256: capture.recordingSha256,
+  };
+  decoded.episodes.forEach((episode, id) => {
+    episode.id = id;
+  });
+  if (clock !== undefined) {
     // Bind the current file after the qualified observer has returned.
-    const currentHash=createHash("sha256");
-    for await(const chunk of createReadStream(file))currentHash.update(chunk);
-    decoded.recordingSha256=currentHash.digest("hex");
-    const checked=assertProgramClock(clock);
-    if(decoded.recordingSha256!==clock.inputSHA||decoded.recordingSha256!==checked.file.sha256)throw Error('marker_clock_binding');
+    const currentHash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) currentHash.update(chunk);
+    decoded.recordingSha256 = currentHash.digest("hex");
+    const checked = assertProgramClock(clock);
+    if (decoded.recordingSha256 !== clock.inputSHA || decoded.recordingSha256 !== checked.file.sha256)
+      throw Error("marker_clock_binding");
   }
-  decoded.videoStreamIndex=capture.finalProbe.streams.find(s=>s.codec_type==='video')?.index;
-  decoded.audioStreamIndex=capture.finalProbe.streams.find(s=>s.codec_type==='audio')?.index;
+  decoded.videoStreamIndex = capture.finalProbe.streams.find((s) => s.codec_type === "video")?.index;
+  decoded.audioStreamIndex = capture.finalProbe.streams.find((s) => s.codec_type === "audio")?.index;
   return decoded;
 }
+
 /** @typedef {Parameters<typeof buildMarkerContexts>[1]} ContextOptions
  * @typedef {{markerSchema:string, markerEvidence:ReturnType<typeof packMarkerRecord>, avDriftMs:number, markerCount:number, markerMethod:string, markerWindows:object[], transitionMarkers:object[], markerDecode:{videoFrames:number, audioWindows:number, videoRange:number[], audioRange:number[], complete:boolean}}} MediaMarkerMeasurement
  * @param {DecodeOptions & ContextOptions} options
@@ -446,15 +529,16 @@ async function decodeMarkerRecord(owner,file,options,resolveClock) {
  */
 export async function measureMediaMarkers(owner, file, options) {
   const decoded = await decodeMediaMarkerRecord(owner, file, options);
-  return summarizeDecodedMarkerFacts(decoded,options);
+  return summarizeDecodedMarkerFacts(decoded, options);
 }
+
 /** Summarize observed facts only; clock/capture authority belongs to the decoder. */
-export function summarizeDecodedMarkerFacts(decoded,options,comparison) {
-  const bound = buildMarkerContexts(decoded, options,comparison);
+export function summarizeDecodedMarkerFacts(decoded, options, comparison) {
+  const bound = buildMarkerContexts(decoded, options, comparison);
   decoded.contexts = bound.contexts;
   const markerEvidence = packMarkerRecord(decoded);
   validateMarkerRecord(markerEvidence);
-  const deltas = bound.contexts.flatMap(c => c.pairs.map(p => Math.abs(p.offsetNumerator / 720)));
+  const deltas = bound.contexts.flatMap((c) => c.pairs.map((p) => Math.abs(p.offsetNumerator / 720)));
   if (!deltas.length) throw Error("marker_context_missing");
   return {
     markerSchema: MARKER_SCHEMA,
@@ -467,11 +551,37 @@ export function summarizeDecodedMarkerFacts(decoded,options,comparison) {
     markerDecode: {
       videoFrames: decoded.videoFrames,
       audioWindows: decoded.audioMetadataRows,
-      videoRange: decoded.videoRange.map(n => n / 90000),
-      audioRange: decoded.audioRange.map(n => n / 48000),
+      videoRange: decoded.videoRange.map((n) => n / 90000),
+      audioRange: decoded.audioRange.map((n) => n / 48000),
       complete: true,
     },
   };
+}
+
+function frameIdentity(rgb) {
+  if (rgb.length !== 3) throw Error("Missing identity frame");
+  const [r, g, b] = rgb;
+  return r > 150 && r > g * 2 && r > b * 2
+    ? "a"
+    : b > 150 && b > r * 2 && b > g * 2
+      ? "b"
+      : r < 60 && g < 60 && b < 60
+        ? "slate"
+        : "unknown";
+}
+
+function bestFrameError(frame, reference) {
+  const size = 160 * 90 * 3;
+  let mse = Infinity;
+  for (let offset = 0; offset + size <= reference.length; offset += size) {
+    let sum = 0;
+    for (let i = 0; i < size; i++) {
+      const delta = frame[i] - reference[offset + i];
+      sum += delta * delta;
+    }
+    mse = Math.min(mse, sum / size);
+  }
+  return mse;
 }
 
 export async function observeMediaOutputFacts(
@@ -500,55 +610,21 @@ export async function observeMediaOutputFacts(
       y = Math.round((64 * p.height) / 1080);
     const rgb = await owner.run(
       "ffmpeg",
-      rawArgs(
-        file,
-        Number(info.format.start_time) + phase.atSeconds,
-        0.05,
-        `crop=2:2:${x}:${y},scale=1:1`,
-        true,
-      ),
+      rawArgs(file, Number(info.format.start_time) + phase.atSeconds, 0.05, `crop=2:2:${x}:${y},scale=1:1`, true),
       { maxBytes: 65536 },
     );
-    if (rgb.length !== 3) throw Error("Missing identity frame");
-    const [r, g, b] = rgb;
-    const identity =
-      r > 150 && r > g * 2 && r > b * 2
-        ? "a"
-        : b > 150 && b > r * 2 && b > g * 2
-          ? "b"
-          : r < 60 && g < 60 && b < 60
-            ? "slate"
-            : "unknown";
-    if (identity !== phase.identity)
-      throw Error("Wrong encoded source identity");
+    const identity = frameIdentity(rgb);
+    if (identity !== phase.identity) throw Error("Wrong encoded source identity");
     identities.push(identity);
     if (identity === "slate") continue;
     const frame = await owner.run(
       "ffmpeg",
-      rawArgs(
-        file,
-        Number(info.format.start_time) + phase.atSeconds,
-        0.05,
-        "scale=160:90",
-        true,
-      ),
+      rawArgs(file, Number(info.format.start_time) + phase.atSeconds, 0.05, "scale=160:90", true),
       { maxBytes: 65536 },
     );
     const reference = references[identity];
-    const size = 160 * 90 * 3;
-    let mse = Infinity;
-    for (let offset = 0; offset + size <= reference.length; offset += size) {
-      let sum = 0;
-      for (let i = 0; i < size; i++) {
-        const delta = frame[i] - reference[offset + i];
-        sum += delta * delta;
-      }
-      mse = Math.min(mse, sum / size);
-    }
-    psnr = Math.min(
-      psnr,
-      10 * Math.log10((255 * 255) / Math.max(mse, 0.00001)),
-    );
+    const mse = bestFrameError(frame, reference);
+    psnr = Math.min(psnr, 10 * Math.log10((255 * 255) / Math.max(mse, 0.00001)));
   }
   return {
     ...facts,
@@ -567,15 +643,42 @@ export async function observeMediaOutputFacts(
     info,
   };
 }
-export function markerMeasurementOptions(info,request,phases,selections,destination) {
-  const p=resolveDestinationProfile({settings:request.settings,destination});
-  return {width:p.width,height:p.height,selections,maxSeconds:request.durationSeconds+180,windows:phases.filter(phase=>phase.identity!=="slate").map(phase=>({identity:phase.identity,start:Number(info.format.start_time)+phase.atSeconds,end:Number(info.format.start_time)+phase.atSeconds+6}))};
+
+export function markerMeasurementOptions(info, request, phases, selections, destination) {
+  const p = resolveDestinationProfile({ settings: request.settings, destination });
+  return {
+    width: p.width,
+    height: p.height,
+    selections,
+    maxSeconds: request.durationSeconds + 180,
+    windows: phases
+      .filter((phase) => phase.identity !== "slate")
+      .map((phase) => ({
+        identity: phase.identity,
+        start: Number(info.format.start_time) + phase.atSeconds,
+        end: Number(info.format.start_time) + phase.atSeconds + 6,
+      })),
+  };
 }
-export async function verifyMedia(owner,file,request,destination,phases,references,internalDelayMs,selections) {
-  const {info,...facts}=await observeMediaOutputFacts(owner,file,request,destination,phases,references,internalDelayMs);
-  const markers=await measureMediaMarkers(owner,file,markerMeasurementOptions(info,request,phases,selections,destination));
-  return {...facts,...markers};
+
+export async function verifyMedia(owner, file, request, destination, phases, references, internalDelayMs, selections) {
+  const { info, ...facts } = await observeMediaOutputFacts(
+    owner,
+    file,
+    request,
+    destination,
+    phases,
+    references,
+    internalDelayMs,
+  );
+  const markers = await measureMediaMarkers(
+    owner,
+    file,
+    markerMeasurementOptions(info, request, phases, selections, destination),
+  );
+  return { ...facts, ...markers };
 }
+
 export async function referenceFrames(owner, file) {
   return owner.run(
     "ffmpeg",

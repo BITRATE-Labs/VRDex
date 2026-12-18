@@ -40,7 +40,10 @@ function LineupPreview({ event, resultKey }: { event: PublicEventPreview; result
         <ul className={styles.setList}>
           {slots.map((slot, index) => (
             <li key={`${slot.startAt}:${slot.displayLabel}:${index}`}>
-              <ViewerLocalEventTime className="font-mono text-sm whitespace-nowrap text-muted" timestamp={slot.startAt} />
+              <ViewerLocalEventTime
+                className="font-mono text-sm whitespace-nowrap text-muted"
+                timestamp={slot.startAt}
+              />
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-medium">
                 {slot.performer ? (
                   <Link
@@ -50,8 +53,12 @@ function LineupPreview({ event, resultKey }: { event: PublicEventPreview; result
                   >
                     <span>{slot.performer.displayName}</span>
                   </Link>
-                ) : <span>{slot.displayLabel}</span>}
-                {showRoles && slot.roleLabel ? <span className="text-sm font-normal text-muted">{slot.roleLabel}</span> : null}
+                ) : (
+                  <span>{slot.displayLabel}</span>
+                )}
+                {showRoles && slot.roleLabel ? (
+                  <span className="text-sm font-normal text-muted">{slot.roleLabel}</span>
+                ) : null}
               </span>
             </li>
           ))}
@@ -61,28 +68,78 @@ function LineupPreview({ event, resultKey }: { event: PublicEventPreview; result
   );
 }
 
-export function DiscoveryScheduledEvent({ event, resultKey, scheduledNow, status }: {
+function EventLocation({ event, resultKey }: { event: PublicEventPreview; resultKey: string }) {
+  const world = event.worlds[0];
+  return (
+    <>
+      {event.communityName || world ? (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          {event.communityName ? (
+            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+              <span className="text-sm text-muted">Hosted by</span>
+              {event.communitySlug ? (
+                <Link
+                  className={cn(linkStyle, "font-medium")}
+                  data-discovery-result={`${resultKey}:host`}
+                  href={`/${event.communitySlug}`}
+                >
+                  <span>{event.communityName}</span>
+                </Link>
+              ) : (
+                event.communityName
+              )}
+            </span>
+          ) : null}
+          {world ? (
+            <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted">
+              <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>
+                <span className="sr-only">World: </span>
+                {world.displayName}
+              </span>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function DiscoveryScheduledEvent({
+  event,
+  resultKey,
+  scheduledNow,
+  status,
+}: {
   event: PublicEventPreview;
   resultKey: string;
   scheduledNow: boolean;
   status: EventScheduleStatus;
 }) {
   const path = publicEventPath(event);
-  const artwork = safeImageUrl(event.thumbnailImageUrl) ?? safeImageUrl(event.posterImageUrl) ?? safeImageUrl(event.communityImageUrl);
-  const world = event.worlds[0];
+  const artwork =
+    safeImageUrl(event.thumbnailImageUrl) ??
+    safeImageUrl(event.posterImageUrl) ??
+    safeImageUrl(event.communityImageUrl);
+
   const showLineup = Boolean(event.nextSlots?.length || (path && event.slotCount > 0));
 
   return (
-    <article className={cn(
-      eventScheduleRowVariants({ status }),
-      "min-w-0 grid-cols-1 gap-3 p-4 wrap-anywhere sm:grid-cols-1 sm:gap-5 sm:p-6",
-      showLineup && styles.splitEvent,
-    )}>
+    <article
+      className={cn(
+        eventScheduleRowVariants({ status }),
+        "min-w-0 grid-cols-1 gap-3 p-4 wrap-anywhere sm:grid-cols-1 sm:gap-5 sm:p-6",
+        showLineup && styles.splitEvent,
+      )}
+    >
       <div className={cn(styles.eventDetails, artwork && styles.eventWithArt)}>
         {artwork ? (
           <EntityImage
             alt=""
-            className={cn(styles.eventArt, "rounded-card border border-border has-[img]:border-0 has-[img]:bg-transparent")}
+            className={cn(
+              styles.eventArt,
+              "rounded-card border border-border has-[img]:border-0 has-[img]:bg-transparent",
+            )}
             imageClassName="object-contain"
             label={event.title}
             sizes="(min-width: 900px) 112px, 56px"
@@ -95,7 +152,13 @@ export function DiscoveryScheduledEvent({ event, resultKey, scheduledNow, status
             {event.startAt !== undefined || event.eventDate ? (
               <span className="inline-flex min-w-0 items-start gap-2">
                 <CalendarDays aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                <ViewerLocalEventDateTime className="min-w-0" groupTime timestamp={event.startAt} eventDate={event.eventDate} scheduleKind={event.scheduleKind} />
+                <ViewerLocalEventDateTime
+                  className="min-w-0"
+                  groupTime
+                  timestamp={event.startAt}
+                  eventDate={event.eventDate}
+                  scheduleKind={event.scheduleKind}
+                />
               </span>
             ) : null}
           </div>
@@ -110,34 +173,16 @@ export function DiscoveryScheduledEvent({ event, resultKey, scheduledNow, status
               >
                 <span>{event.title}</span>
               </TrackedDiscoveryLink>
-            ) : event.title}
+            ) : (
+              event.title
+            )}
           </h3>
-          {event.communityName || world ? (
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              {event.communityName ? (
-                <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                  <span className="text-sm text-muted">Hosted by</span>
-                  {event.communitySlug ? (
-                    <Link
-                      className={cn(linkStyle, "font-medium")}
-                      data-discovery-result={`${resultKey}:host`}
-                      href={`/${event.communitySlug}`}
-                    >
-                      <span>{event.communityName}</span>
-                    </Link>
-                  ) : event.communityName}
-                </span>
-              ) : null}
-              {world ? (
-                <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted">
-                  <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span><span className="sr-only">World: </span>{world.displayName}</span>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+
+          <EventLocation event={event} resultKey={resultKey} />
         </div>
-        {event.summary ? <p className="line-clamp-3 text-body-sm text-muted sm:line-clamp-2">{event.summary}</p> : null}
+        {event.summary ? (
+          <p className="line-clamp-3 text-body-sm text-muted sm:line-clamp-2">{event.summary}</p>
+        ) : null}
       </div>
       {showLineup ? <LineupPreview event={event} resultKey={resultKey} /> : null}
     </article>

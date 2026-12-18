@@ -5,6 +5,7 @@ import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
 import { normalizeRecipients } from "../../convex/_clubInvitations";
 import { cancel as cancelBatch } from "../../convex/clubInvitations";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
@@ -275,28 +276,8 @@ async function setup() {
   const now = Date.now();
   const communityProfileId = await t.run(async (ctx) => {
     const userId = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const id = await ctx.db.insert("profiles", {
-      slug: "invite-club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: id,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
+    const id = await ctx.db.insert("profiles", publishedCommunity("invite-club", "Club", "club", now));
+    await ctx.db.insert("profileOwners", activeOwner(id, userId, now));
     await ctx.db.insert("communityVrchatIntegrations", {
       communityProfileId: id,
       vrchatGroupId: "grp_11111111-1111-1111-1111-111111111111",

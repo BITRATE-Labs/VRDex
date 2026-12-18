@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
+import { captureClubStoryByDevice } from "./helpers/club-storybook";
 
 test("membership bars and identifiable activity @storybook-visual", async ({
   page,
@@ -32,16 +33,7 @@ test("membership bars and identifiable activity @storybook-visual", async ({
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBeTruthy();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(
-        process.cwd(),
-        "../../.cache/artifacts",
-        `membership-${isMobile ? "mobile" : "desktop"}.png`,
-      ),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "membership");
   expect(errors).toEqual([]);
 });
 

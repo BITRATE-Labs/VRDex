@@ -1,11 +1,14 @@
+import type { TestContext } from "node:test";
 import { convexTest } from "convex-test";
 
-import { internal } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { internalQuery } from "../../convex/_generated/server";
 import { loadEventsWithFixtureCapacity } from "./_eventCapacityFixture";
 import { bindVrcdnTestAccount } from "./_eventOutputAccountFixture";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
+import { schema } from "./_convexTestSchema";
 
 type T = ReturnType<typeof convexTest>;
 type Alert = { key: string; subject: string; body: string };
@@ -22,6 +25,35 @@ export const seriesModules = {
   "../../convex/eventSeries.ts": () => import("../../convex/eventSeries"),
   "../../convex/eventSync.ts": () => import("../../convex/eventSync"),
 };
+
+export function enableRecurringEvents() {
+  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
+  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
+}
+
+export async function setupSeriesCommunity(test: TestContext, modules = seriesModules) {
+  test.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const t = convexTest({ schema, modules });
+  const owner = await seedSeriesCommunity(t);
+  return { t, owner };
+}
+
+// Friday nights starting November 6, 2026 at 20:00 New York time.
+export async function setupWeeklySeries(test: TestContext) {
+  const { t, owner } = await setupSeriesCommunity(test);
+  const event = await t.withIdentity(owner.identity).mutation(api.events.createCommunityEvent, {
+    title: "Harbor Night",
+    timezone: "America/New_York",
+    communitySlug: "faceless",
+    published: true,
+    startAt: Date.parse("2026-11-07T01:00:00Z"),
+  } as never);
+  const { seriesId } = await t.withIdentity(owner.identity).mutation(api.eventSeries.create, {
+    eventSlug: event.slug,
+    repeat: { frequency: "weekly" },
+  });
+  return { t, owner, seriesId };
+}
 
 export async function loadEventSeriesWithNotifier(sent: Alert[], resolved: string[], listFails = () => false) {
   const eventSeries = await import("../../convex/eventSeries");
@@ -50,29 +82,12 @@ export async function seedSeriesCommunity(t: T) {
       email: "owner@example.com",
       emailVerificationTime: Date.now(),
     });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "faceless",
-      displayName: "The Faceless",
-      sortName: "the faceless",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: Date.now(),
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("faceless", "The Faceless", "the faceless", Date.now()),
+    );
     bindVrcdnTestAccount(profileId, "vrcdn/main");
-    await ctx.db.insert("profileOwners", {
-      profileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
+    await ctx.db.insert("profileOwners", activeOwner(profileId, userId, Date.now()));
     return {
       profileId,
       userId,
@@ -137,7 +152,7 @@ export async function occurrenceOrNull(t: T, seriesId: Id<"eventSeries">, date: 
   );
 }
 
-export async function occurrence(t: T, seriesId: Id<"eventSeries">, date: string) {
+export async function occurrence(t: T, seriesId: Id<"eventSeries">, date: string): Promise<Doc<"events">> {
   const event = await occurrenceOrNull(t, seriesId, date);
   if (event === null) throw new Error(`No occurrence for ${date}.`);
   return event;

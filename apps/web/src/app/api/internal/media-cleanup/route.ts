@@ -8,6 +8,36 @@ import {
 } from "@/lib/server/profile-asset-storage";
 
 export const dynamic = "force-dynamic";
+
+async function cleanupIntakeObjects(
+  admin: NonNullable<ReturnType<typeof optionalConvexAdminHttpClient>>,
+) {
+  const sources = await admin.mutation(internal.eventIntakeSources.claimExpiredSources, {});
+  for (const row of sources) {
+    try {
+      await deleteProfileAssetObjects(row.storageKeys);
+      await admin.mutation(internal.eventIntakeSources.confirmSourceDeletion, {
+        posterAssetId: row.posterAssetId,
+        token: row.token,
+      });
+    } catch {
+      /* Keep the deletion obligation for retry. */
+    }
+  }
+  const artwork = await admin.mutation(internal.eventIntakeSources.claimAbandonedArtwork, {});
+  for (const row of artwork) {
+    try {
+      await deleteProfileAssetObjects(row.storageKeys);
+      await admin.mutation(internal.eventIntakeSources.confirmArtworkDeletion, {
+        artworkAssetId: row.artworkAssetId,
+        token: row.token,
+      });
+    } catch {
+      /* Keep the deletion obligation for retry. */
+    }
+  }
+}
+
 export async function POST(request: Request) {
   const expected = process.env.VRDEX_MEDIA_CLEANUP_TOKEN;
   const actual = request.headers.get("authorization");
@@ -23,20 +53,7 @@ export async function POST(request: Request) {
   if (!admin || !isProfileAssetStorageConfigured())
     return new Response(null, { status: 503 });
   // No request body or client-selected keys. The worker obtains exact leased obligations.
-  const sources = await admin.mutation(internal.eventIntakeSources.claimExpiredSources, {});
-  for (const row of sources) {
-    try {
-      await deleteProfileAssetObjects(row.storageKeys);
-      await admin.mutation(internal.eventIntakeSources.confirmSourceDeletion, { posterAssetId: row.posterAssetId, token: row.token });
-    } catch { /* Keep the deletion obligation for retry. */ }
-  }
-  const artwork = await admin.mutation(internal.eventIntakeSources.claimAbandonedArtwork, {});
-  for (const row of artwork) {
-    try {
-      await deleteProfileAssetObjects(row.storageKeys);
-      await admin.mutation(internal.eventIntakeSources.confirmArtworkDeletion, { artworkAssetId: row.artworkAssetId, token: row.token });
-    } catch { /* Keep the deletion obligation for retry. */ }
-  }
+  await cleanupIntakeObjects(admin);
   const work = await admin.mutation(internal.contributionCleanup.claim, {});
   const uploads = [];
   const proposals = [];

@@ -69,180 +69,119 @@ async function flushPromises() {
 
 const available: VrcdnHeartbeatProbeResult = { hasUnavailable: false };
 
+function heartbeatFixture({
+  random = 0.5,
+  visibility,
+  probe = async () => available,
+}: {
+  random?: number;
+  visibility?: FakeVisibility;
+  probe?: (call: number) => Promise<VrcdnHeartbeatProbeResult>;
+} = {}) {
+  const timers = new FakeTimers();
+  let calls = 0;
+  const heartbeat = new VrcdnLiveHeartbeat({
+    clearTimeout: timers.clearTimeout,
+    isVisible: visibility?.isVisible ?? (() => true),
+    now: () => timers.now,
+    probe: () => probe(++calls),
+    random: () => random,
+    setTimeout: timers.setTimeout,
+    subscribeToVisibility: visibility?.subscribe ?? (() => () => {}),
+  });
+  async function expectCallsAfter(elapsedMs: number, expected: number) {
+    timers.tick(elapsedMs);
+    await flushPromises();
+    assert.equal(calls, expected);
+  }
+  return { timers, heartbeat, calls: () => calls, expectCallsAfter };
+}
+
+async function pendingOnce(call: number) {
+  return call === 1
+    ? { hasUnavailable: false, pendingOfflineDelayMs: 10_000 }
+    : available;
+}
+
 describe("VRCDN live heartbeat", () => {
   it("checks immediately and then every 60 seconds while visible", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
-    });
+    const { heartbeat, calls, expectCallsAfter } = heartbeatFixture();
 
     heartbeat.start();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
-    timers.tick(59_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(59_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("keeps one per-tab jitter multiplier across heartbeat cycles", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
-    });
+    const { heartbeat, expectCallsAfter } = heartbeatFixture({ random: 0 });
 
     heartbeat.start();
     await flushPromises();
-    timers.tick(53_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(53_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
-    timers.tick(54_000);
-    await flushPromises();
-    assert.equal(calls, 3);
+    await expectCallsAfter(1, 2);
+    await expectCallsAfter(54_000, 3);
 
     heartbeat.stop();
   });
 
   it("uses a 120-second cadence while playback is active", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
-    });
+    const { heartbeat, expectCallsAfter } = heartbeatFixture();
 
     heartbeat.setPlaybackActive(true);
     heartbeat.start();
     await flushPromises();
 
-    timers.tick(119_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(119_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("moves an existing heartbeat to the playback cadence when playback begins", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
-    });
+    const { heartbeat, timers, expectCallsAfter } = heartbeatFixture();
 
     heartbeat.start();
     await flushPromises();
     timers.tick(10_000);
     heartbeat.setPlaybackActive(true);
-    timers.tick(50_000);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(50_000, 1);
 
-    timers.tick(60_000);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(60_000, 2);
 
     heartbeat.stop();
   });
 
   it("pauses while hidden and checks immediately when a visible page is stale", async () => {
-    const timers = new FakeTimers();
     const visibility = new FakeVisibility();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: visibility.isVisible,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: visibility.subscribe,
+    const { heartbeat, calls, expectCallsAfter } = heartbeatFixture({
+      visibility,
     });
 
     heartbeat.start();
     await flushPromises();
     visibility.setVisible(false);
-    timers.tick(61_000);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(61_000, 1);
 
     visibility.setVisible(true);
     await flushPromises();
-    assert.equal(calls, 2);
+    assert.equal(calls(), 2);
 
     heartbeat.stop();
   });
 
   it("resumes a paused pending-offline deadline when the page becomes visible", async () => {
-    const timers = new FakeTimers();
     const visibility = new FakeVisibility();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: visibility.isVisible,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return calls === 1
-          ? { hasUnavailable: false, pendingOfflineDelayMs: 10_000 }
-          : available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: visibility.subscribe,
+    const { heartbeat, timers, expectCallsAfter } = heartbeatFixture({
+      visibility,
+      probe: pendingOnce,
     });
 
     heartbeat.start();
@@ -251,183 +190,105 @@ describe("VRCDN live heartbeat", () => {
     visibility.setVisible(false);
     timers.tick(5_000);
     visibility.setVisible(true);
-    timers.tick(2_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(2_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("backs unavailable probes off through 15, 30, and 60 seconds", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return { hasUnavailable: true };
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
+    const { heartbeat, calls, expectCallsAfter } = heartbeatFixture({
+      probe: async () => ({ hasUnavailable: true }),
     });
 
     heartbeat.start();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
-    timers.tick(15_000);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(15_000, 2);
 
-    timers.tick(30_000);
-    await flushPromises();
-    assert.equal(calls, 3);
+    await expectCallsAfter(30_000, 3);
 
-    timers.tick(60_000);
-    await flushPromises();
-    assert.equal(calls, 4);
+    await expectCallsAfter(60_000, 4);
 
     heartbeat.stop();
   });
 
   it("checks a pending-offline stream again after ten seconds", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return calls === 1
-          ? { hasUnavailable: false, pendingOfflineDelayMs: 10_000 }
-          : available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
+    const { heartbeat, expectCallsAfter } = heartbeatFixture({
+      probe: pendingOnce,
     });
 
     heartbeat.start();
     await flushPromises();
-    timers.tick(9_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(9_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("backs off instead of looping when a pending-offline check is unavailable", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
+    const { heartbeat, timers, calls, expectCallsAfter } = heartbeatFixture({
       probe: async () => {
-        calls += 1;
         // The ten-second deadline already elapsed while the provider was
         // unreachable, so the lifecycle reports no remaining delay.
         return { hasUnavailable: true, pendingOfflineDelayMs: 0 };
       },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
     });
 
     heartbeat.start();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
     timers.tick(0);
     await flushPromises();
-    timers.tick(14_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(14_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("delays a sanity check requested within ten seconds of the last probe", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return available;
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
-    });
+    const { heartbeat, timers, calls, expectCallsAfter } = heartbeatFixture();
 
     heartbeat.start();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
     // A rebuffering player can raise a stall every few seconds; each one must
     // not turn into another fresh provider connection.
-    timers.tick(4_000);
-    heartbeat.requestSanityCheck();
-    await flushPromises();
-    assert.equal(calls, 1);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      timers.tick(4_000);
+      heartbeat.requestSanityCheck();
+      await flushPromises();
+      assert.equal(calls(), 1);
+    }
 
-    timers.tick(4_000);
-    heartbeat.requestSanityCheck();
-    await flushPromises();
-    assert.equal(calls, 1);
-
-    timers.tick(2_000);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(2_000, 2);
 
     timers.tick(10_000);
     heartbeat.requestSanityCheck();
     await flushPromises();
-    assert.equal(calls, 3);
+    assert.equal(calls(), 3);
 
     heartbeat.stop();
   });
 
   it("coalesces sanity checks without running concurrent probes", async () => {
-    const timers = new FakeTimers();
     const releases: Array<() => void> = [];
-    let calls = 0;
     let concurrent = 0;
     let maxConcurrent = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
+    const { heartbeat, timers, calls, expectCallsAfter } = heartbeatFixture({
       probe: async () => {
-        calls += 1;
         concurrent += 1;
         maxConcurrent = Math.max(maxConcurrent, concurrent);
         await new Promise<void>((resolve) => releases.push(resolve));
         concurrent -= 1;
         return available;
       },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
     });
 
     heartbeat.start();
@@ -435,21 +296,17 @@ describe("VRCDN live heartbeat", () => {
     timers.tick(3_000);
     heartbeat.requestSanityCheck();
     heartbeat.requestSanityCheck();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
     // The queued check still honours the ten-second floor from the probe it
     // waited on, rather than firing the moment that probe resolves.
     releases.shift()?.();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
-    timers.tick(6_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(6_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
     assert.equal(maxConcurrent, 1);
 
     releases.shift()?.();
@@ -457,54 +314,30 @@ describe("VRCDN live heartbeat", () => {
   });
 
   it("does not let a sanity check shorten an unavailable backoff", async () => {
-    const timers = new FakeTimers();
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
-      probe: async () => {
-        calls += 1;
-        return { hasUnavailable: true };
-      },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
+    const { heartbeat, timers, calls, expectCallsAfter } = heartbeatFixture({
+      probe: async () => ({ hasUnavailable: true }),
     });
 
     heartbeat.start();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
     timers.tick(4_000);
     heartbeat.requestSanityCheck();
-    timers.tick(10_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(10_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     heartbeat.stop();
   });
 
   it("does not let a check queued during an unavailable probe discard the backoff", async () => {
-    const timers = new FakeTimers();
     const releases: Array<() => void> = [];
-    let calls = 0;
-    const heartbeat = new VrcdnLiveHeartbeat({
-      clearTimeout: timers.clearTimeout,
-      isVisible: () => true,
-      now: () => timers.now,
+    const { heartbeat, calls, expectCallsAfter } = heartbeatFixture({
       probe: async () => {
-        calls += 1;
         await new Promise<void>((resolve) => releases.push(resolve));
         return { hasUnavailable: true };
       },
-      random: () => 0.5,
-      setTimeout: timers.setTimeout,
-      subscribeToVisibility: () => () => {},
     });
 
     heartbeat.start();
@@ -512,15 +345,11 @@ describe("VRCDN live heartbeat", () => {
     heartbeat.requestSanityCheck();
     releases.shift()?.();
     await flushPromises();
-    assert.equal(calls, 1);
+    assert.equal(calls(), 1);
 
-    timers.tick(14_999);
-    await flushPromises();
-    assert.equal(calls, 1);
+    await expectCallsAfter(14_999, 1);
 
-    timers.tick(1);
-    await flushPromises();
-    assert.equal(calls, 2);
+    await expectCallsAfter(1, 2);
 
     releases.shift()?.();
     heartbeat.stop();

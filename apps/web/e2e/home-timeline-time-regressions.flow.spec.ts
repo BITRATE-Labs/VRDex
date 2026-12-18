@@ -1,3 +1,4 @@
+import { bufferTimelineUpdates } from "./home-timeline-transport";
 import { expect } from "@playwright/test";
 import { test, TIMELINE_NOW } from "./home-timeline-fixture";
 
@@ -48,15 +49,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
   });
 
   test("keeps a compact schedule steady while loading an uncached date", async ({ page }, info) => {
-    let hold = false;
-    const buffered: (() => void)[] = [];
-    await page.routeWebSocket("**/api/**/sync", (socket) => {
-      const server = socket.connectToServer();
-      server.onMessage((message) => {
-        if (hold) buffered.push(() => socket.send(message));
-        else socket.send(message);
-      });
-    });
+    const updates = await bufferTimelineUpdates(page);
     await page.goto(`/?at=${Date.UTC(2026, 9, 27, 12)}&tz=UTC`);
     const status = page.getByLabel("Schedule data state");
     const lanes = page.getByTestId("public-timeline-lanes");
@@ -66,7 +59,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
     await expect(lanes).toHaveCSS("height", "188px");
 
     const initialHeight = await chartHeight();
-    hold = true;
+    updates.hold();
     try {
       await page.getByLabel("Schedule date", { exact: true }).fill("2026-11-02");
       await expect(status).toHaveAttribute("data-state", "loading");
@@ -75,8 +68,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
       await expect(lanes.getByRole("status")).toHaveText("Loading events");
       await page.screenshot({ path: info.outputPath("schedule-loading-uncached-date.png") });
     } finally {
-      hold = false;
-      buffered.splice(0).forEach((send) => send());
+      updates.release();
     }
     await expect(status).toHaveAttribute("data-state", "ready");
     expect(await chartHeight()).toBe(initialHeight);

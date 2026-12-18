@@ -3,7 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { VrchatProviderError } from "./vrchat-client.mjs";
 
 export const COLLECTOR_PROTOCOL_VERSION = "group-telemetry-v2";
-export const COLLECTOR_CAPABILITIES = Object.freeze(["telemetry_v1", "vrchat_proof_v1", "profile_link_destinations_v1", "automatic_group_aggregates_v2", "explicit_group_statistics_admission_v1", "membership_recovery_v1"]);
+export const COLLECTOR_CAPABILITIES = Object.freeze([
+  "telemetry_v1",
+  "vrchat_proof_v1",
+  "profile_link_destinations_v1",
+  "automatic_group_aggregates_v2",
+  "explicit_group_statistics_admission_v1",
+  "membership_recovery_v1",
+]);
 export const MAX_CONSECUTIVE_LOOP_FAILURES = 6;
 const PROVIDER_CATEGORIES = new Set([
   "authentication",
@@ -17,9 +24,7 @@ const PROVIDER_CATEGORIES = new Set([
 ]);
 
 export function boundedProviderCategory(value) {
-  return typeof value === "string" && PROVIDER_CATEGORIES.has(value)
-    ? value
-    : "unexpected";
+  return typeof value === "string" && PROVIDER_CATEGORIES.has(value) ? value : "unexpected";
 }
 
 export function collectorRuntimeMetadata(environment = process.env) {
@@ -29,9 +34,7 @@ export function collectorRuntimeMetadata(environment = process.env) {
   }
   const collectorVersion = environment.VRDEX_GROUP_TELEMETRY_RELEASE_VERSION?.trim();
   if (!collectorVersion || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(collectorVersion)) {
-    throw new Error(
-      "VRDEX_GROUP_TELEMETRY_RELEASE_VERSION must be a bounded release version.",
-    );
+    throw new Error("VRDEX_GROUP_TELEMETRY_RELEASE_VERSION must be a bounded release version.");
   }
   return {
     releaseSha,
@@ -99,22 +102,20 @@ export function failureDisposition(error, attempt, now = Date.now(), random = Ma
   };
 }
 
+function classifyLoopFailure(error, controlPlaneStatus) {
+  if (error instanceof VrchatProviderError) return "provider";
+  if (controlPlaneStatus !== undefined) return "control_plane_http";
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"))
+    return "timeout";
+  return error instanceof TypeError ? "transport" : "unexpected";
+}
+
 export function collectorLoopFailureEvent(error, phase, attempt) {
   const message = error instanceof Error ? error.message : "";
   const controlPlaneStatus = /^Control plane ([1-5][0-9]{2}):/.exec(message)?.[1];
-  const providerStatus = error instanceof VrchatProviderError && error.status > 0
-    ? String(error.status)
-    : undefined;
-  const failureClass = error instanceof VrchatProviderError
-    ? "provider"
-    : controlPlaneStatus !== undefined
-      ? "control_plane_http"
-      : error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
-        ? "timeout"
-        : error instanceof TypeError
-          ? "transport"
-          : "unexpected";
-
+  const providerStatus =
+    error instanceof VrchatProviderError && error.status > 0 ? String(error.status) : undefined;
+  const failureClass = classifyLoopFailure(error, controlPlaneStatus);
   return {
     event: "collector_control_plane_failure",
     phase,
@@ -150,7 +151,15 @@ export function pollId(integrationId, observedAt) {
 }
 
 export class TelemetryControlClient {
-  constructor({ endpoint, collectorAccountId, workerApiKey, vrchatUserId, releaseSha, workerId = `collector-${randomUUID()}`, fetcher = fetch }) {
+  constructor({
+    endpoint,
+    collectorAccountId,
+    workerApiKey,
+    vrchatUserId,
+    releaseSha,
+    workerId = `collector-${randomUUID()}`,
+    fetcher = fetch,
+  }) {
     this.endpoint = endpoint;
     this.collectorAccountId = collectorAccountId;
     this.workerApiKey = workerApiKey;
@@ -169,7 +178,11 @@ export class TelemetryControlClient {
   async send(operation, body = {}, { timeoutMs = 15_000, requirePayload = false } = {}) {
     const response = await this.fetcher(this.endpoint, {
       method: "POST",
-      headers: { authorization: `Bearer ${this.workerApiKey}`, "content-type": "application/json", "x-vrdex-collector-account": this.collectorAccountId },
+      headers: {
+        authorization: `Bearer ${this.workerApiKey}`,
+        "content-type": "application/json",
+        "x-vrdex-collector-account": this.collectorAccountId,
+      },
       body: JSON.stringify({
         operation,
         workerId: this.workerId,
@@ -189,7 +202,8 @@ export class TelemetryControlClient {
       unreadable = true;
     }
 
-    if (!response.ok) throw new Error(`Control plane ${response.status}: ${payload.error ?? "request_failed"}`);
+    if (!response.ok)
+      throw new Error(`Control plane ${response.status}: ${payload.error ?? "request_failed"}`);
     // A body that could not be read is not an empty result — but only where the
     // caller needs the payload. For `claim` and `proof_claim`, swallowing it made
     // an aborted read indistinguishable from "no work available", so a batch the

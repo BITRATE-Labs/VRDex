@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
+import { mediaApproval } from "./_contributionFixture";
 import {
   schema,
   modules as base,
@@ -74,13 +75,13 @@ it("backfills consumed approved legacy media as committed and never leases publi
   assert.ok(detail);
   assert.equal(
     (
-      await reviewer.mutation(api.profileMediaSubmissions.decideWithReceipt, {
-        submissionId: intent.submissionId,
-        expectedReviewVersion: detail.reviewVersion,
-        decision: "approve",
-        privateReason: "Synthetic legacy publication",
-        idempotencyKey: "approve",
-      })
+      await reviewer.mutation(
+        api.profileMediaSubmissions.decideWithReceipt,
+        mediaApproval(intent, detail, {
+          privateReason: "Synthetic legacy publication",
+          idempotencyKey: "approve",
+        }),
+      )
     ).operationState,
     "committed",
   );

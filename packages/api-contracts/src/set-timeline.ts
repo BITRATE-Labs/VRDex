@@ -48,10 +48,30 @@ export function trimSetTimeline(
   });
 }
 
+function allowedListeningQuery(query: URLSearchParams, video: boolean) {
+  for (const name of query.keys()) {
+    if (name !== "si" && !/^utm_(?:source|medium|campaign|content|term)$/.test(name)
+        && !(video && name === "v")) return false;
+  }
+  return true;
+}
+
+const MAX_LISTENING_URL_LENGTH = 1024;
+
+function listeningPath(host: string, path: string) {
+  if (host === "archive.org" && /^\/details\/[\w.-]+$/.test(path)) return "https://archive.org" + path;
+  if ((host === "soundcloud.com" || host === "mixcloud.com") && /^\/[\w.-]+\/[\w.-]+$/.test(path)) {
+    // A required trailing slash can put a Mixcloud page over the read limit.
+    const canonical = "https://" + host + path + (host === "mixcloud.com" ? "/" : "");
+    return canonical.length <= MAX_LISTENING_URL_LENGTH ? canonical : null;
+  }
+  return null;
+}
+
 // Admit canonical listening pages. Never fetch a supplied URL, attach credentials,
 // or copy an opaque query, playlist, private sharing token or fragment into the feed.
 export function listeningPage(value: string): string | null {
-  if (value.length > 1024 || !/^https:\/\/[a-z0-9.-]+\//i.test(value) ||
+  if (value.length > MAX_LISTENING_URL_LENGTH || !/^https:\/\/[a-z0-9.-]+\//i.test(value) ||
       /[\s\\#%]/.test(value) || /\/\.{1,2}(?:\/|$)/.test(value)) return null;
   let url: URL;
   try { url = new URL(value); } catch { return null; }
@@ -59,23 +79,16 @@ export function listeningPage(value: string): string | null {
   const path = url.pathname.replace(/\/$/, "");
   const video = host === "youtube.com" && path === "/watch";
   const query = url.searchParams;
-  for (const name of query.keys()) {
-    if (name !== "si" && !/^utm_(?:source|medium|campaign|content|term)$/.test(name)
-        && !(video && name === "v")) return null;
-  }
+  if (!allowedListeningQuery(query, video)) return null;
   if (video || host === "youtu.be") {
     if (video && query.getAll("v").length !== 1) return null;
     const id = video ? query.get("v")! : path.slice(1);
     return /^[\w-]{11}$/.test(id) ? "https://www.youtube.com/watch?v=" + id : null;
   }
-  if (host === "archive.org" && /^\/details\/[\w.-]+$/.test(path)) return "https://archive.org" + path;
-  if ((host === "soundcloud.com" || host === "mixcloud.com") && /^\/[\w.-]+\/[\w.-]+$/.test(path)) {
-    return "https://" + host + path + (host === "mixcloud.com" ? "/" : "");
-  }
-  return null;
+  return listeningPath(host, path);
 }
 
 export const SetRecordingInputSchema = z.strictObject({
-  url: z.string().max(1024).refine(value => listeningPage(value) !== null),
+  url: z.string().max(MAX_LISTENING_URL_LENGTH).refine(value => listeningPage(value) !== null),
   timeline: SetTimelineSchema.optional(),
 });

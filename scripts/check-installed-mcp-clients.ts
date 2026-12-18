@@ -484,9 +484,20 @@ function evaluateSurfacePreconditions(): SurfacePreconditionResult[] {
   return [evaluateClaudeDesktopSurface()];
 }
 
-function evaluateProviderCredentials(): ProviderCredentialResult[] {
+function openAiReadiness(): ProviderCredentialResult {
   const openAiKeyEnvName = process.env.VRDEX_OPENAI_MCP_API_KEY_ENV?.trim() || "OPENAI_API_KEY";
   const hasOpenAiKey = envPresent(openAiKeyEnvName);
+  return {
+    credentialSource: `${openAiKeyEnvName}=${hasOpenAiKey ? "present" : "missing"}`,
+    nextAction: hasOpenAiKey
+      ? "Run pnpm smoke:mcp-openai -- --hosted-url <target-/mcp-url> --hosted-data --hosted-query <known-public-query> against a target that exposes search and fetch."
+      : `Set ${openAiKeyEnvName}, then run pnpm smoke:mcp-openai -- --hosted-url <target-/mcp-url> --hosted-data --hosted-query <known-public-query> against a target that exposes search and fetch.`,
+    path: "OpenAI Responses API remote MCP",
+    status: hasOpenAiKey ? "pass" : "missing",
+  };
+}
+
+function geminiReadiness(): ProviderCredentialResult {
   const hasGeminiApiKey = envPresent("GEMINI_API_KEY");
   const hasVertexProject = envPresent("GOOGLE_CLOUD_PROJECT");
   const hasVertexLocation = envPresent("GOOGLE_CLOUD_LOCATION");
@@ -497,24 +508,18 @@ function evaluateProviderCredentials(): ProviderCredentialResult[] {
       ? "partial"
       : "missing";
 
-  return [
-    {
-      credentialSource: `${openAiKeyEnvName}=${hasOpenAiKey ? "present" : "missing"}`,
-      nextAction: hasOpenAiKey
-        ? "Run pnpm smoke:mcp-openai -- --hosted-url <target-/mcp-url> --hosted-data --hosted-query <known-public-query> against a target that exposes search and fetch."
-        : `Set ${openAiKeyEnvName}, then run pnpm smoke:mcp-openai -- --hosted-url <target-/mcp-url> --hosted-data --hosted-query <known-public-query> against a target that exposes search and fetch.`,
-      path: "OpenAI Responses API remote MCP",
-      status: hasOpenAiKey ? "pass" : "missing",
-    },
-    {
-      credentialSource: envPresenceSummary(["GEMINI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"]),
-      nextAction: geminiStatus === "pass"
-        ? "Run pnpm smoke:mcp-gemini-cli with --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed."
-        : "Set GEMINI_API_KEY, or configure complete Vertex AI Gemini CLI auth inputs, before running pnpm smoke:mcp-gemini-cli.",
-      path: "Gemini CLI model authentication",
-      status: geminiStatus,
-    },
-  ];
+  return {
+    credentialSource: envPresenceSummary(["GEMINI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"]),
+    nextAction: geminiStatus === "pass"
+      ? "Run pnpm smoke:mcp-gemini-cli with --gemini-package @google/gemini-cli@latest if Gemini CLI is not installed."
+      : "Set GEMINI_API_KEY, or configure complete Vertex AI Gemini CLI auth inputs, before running pnpm smoke:mcp-gemini-cli.",
+    path: "Gemini CLI model authentication",
+    status: geminiStatus,
+  };
+}
+
+function evaluateProviderCredentials(): ProviderCredentialResult[] {
+  return [openAiReadiness(), geminiReadiness()];
 }
 
 function runAutomationProbe(command: string, args: string[]) {
@@ -603,6 +608,23 @@ function evaluateAutomationSurfaces(): AutomationSurfaceResult[] {
   ];
 }
 
+function printSurfaceResults(results: (AutomationSurfaceResult | SurfacePreconditionResult)[]) {
+  console.log("| Client | Surface | Status | Evidence | Next action |");
+  console.log("| --- | --- | --- | --- | --- |");
+
+  for (const result of results) {
+    console.log(
+      `| ${[
+        markdownCell(result.client),
+        markdownCell(result.surface),
+        result.status,
+        markdownCell(result.evidence),
+        markdownCell(result.nextAction),
+      ].join(" | ")} |`,
+    );
+  }
+}
+
 function printResults(
   results: ClientResult[],
   automationResults: AutomationSurfaceResult[],
@@ -635,40 +657,14 @@ function printResults(
   console.log("");
   console.log("## CLI Automation Surface Notes");
   console.log("");
-  console.log("| Client | Surface | Status | Evidence | Next action |");
-  console.log("| --- | --- | --- | --- | --- |");
-
-  for (const result of automationResults) {
-    console.log(
-      `| ${[
-        markdownCell(result.client),
-        markdownCell(result.surface),
-        result.status,
-        markdownCell(result.evidence),
-        markdownCell(result.nextAction),
-      ].join(" | ")} |`,
-    );
-  }
+  printSurfaceResults(automationResults);
 
   console.log("");
   console.log("## Desktop And Hosted Product Preconditions");
   console.log("");
   console.log("These checks are setup signals only. They do not list MCP tools or replace manual matrix evidence.");
   console.log("");
-  console.log("| Client | Surface | Status | Evidence | Next action |");
-  console.log("| --- | --- | --- | --- | --- |");
-
-  for (const result of surfaceResults) {
-    console.log(
-      `| ${[
-        markdownCell(result.client),
-        markdownCell(result.surface),
-        result.status,
-        markdownCell(result.evidence),
-        markdownCell(result.nextAction),
-      ].join(" | ")} |`,
-    );
-  }
+  printSurfaceResults(surfaceResults);
 
   console.log("");
   console.log("## Model Provider Credential Preconditions");

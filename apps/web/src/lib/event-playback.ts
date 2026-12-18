@@ -65,6 +65,46 @@ export function handoffBoundaryAt(current: PlaybackSlot, next: PlaybackSlot): nu
     : Number.POSITIVE_INFINITY;
 }
 
+function inSilenceWindow(
+  scheduleNow: number,
+  eligibleAt: number,
+  silenceWindow: HandoffInput["silenceWindow"],
+  silenceDurationMs: number | undefined,
+) {
+  return (
+    scheduleNow >= (silenceWindow?.startAt ?? eligibleAt) &&
+    (!silenceWindow ||
+      (validTimestamp(silenceWindow.startAt) &&
+        validTimestamp(silenceWindow.endAt) &&
+        scheduleNow <= silenceWindow.endAt &&
+        scheduleNow - silenceWindow.startAt >= (silenceDurationMs ?? 0)))
+  );
+}
+
+function hasSustainedSilence({
+  evidence,
+  scheduleNow,
+  eligibleAt,
+  silenceWindow,
+  silenceDurationMs,
+}: Pick<
+  HandoffInput,
+  "evidence" | "scheduleNow" | "eligibleAt" | "silenceWindow" | "silenceDurationMs"
+>) {
+  const silenceDuration =
+    evidence.silenceSince === undefined ? -1 : evidence.observedAt - evidence.silenceSince;
+  return (
+    inSilenceWindow(scheduleNow, eligibleAt, silenceWindow, silenceDurationMs) &&
+    typeof silenceDurationMs === "number" &&
+    Number.isFinite(silenceDurationMs) &&
+    silenceDurationMs >= 0 &&
+    evidence.progressing &&
+    evidence.analysisActive &&
+    validTimestamp(silenceDuration) &&
+    silenceDuration >= silenceDurationMs
+  );
+}
+
 /** Decides a handoff from fresh observed evidence without comparing clock domains. */
 export function shouldHandoff(input: HandoffInput): boolean {
   const {
@@ -100,20 +140,7 @@ export function shouldHandoff(input: HandoffInput): boolean {
   const failureQualified =
     scheduleNow >= eligibleAt && validTimestamp(failureDuration) && failureDuration >= FAILURE_CONFIRMATION_MS;
 
-  const silenceDuration =
-    evidence.silenceSince === undefined
-      ? -1
-      : evidence.observedAt - evidence.silenceSince;
-  const silenceQualified =
-    scheduleNow >= (silenceWindow?.startAt ?? eligibleAt) &&
-    (!silenceWindow || (validTimestamp(silenceWindow.startAt) && validTimestamp(silenceWindow.endAt) && scheduleNow <= silenceWindow.endAt && scheduleNow - silenceWindow.startAt >= (silenceDurationMs ?? 0))) &&
-    typeof silenceDurationMs === "number" &&
-    Number.isFinite(silenceDurationMs) &&
-    silenceDurationMs >= 0 &&
-    evidence.progressing &&
-    evidence.analysisActive &&
-    validTimestamp(silenceDuration) &&
-    silenceDuration >= silenceDurationMs;
+  const silenceQualified = hasSustainedSilence({ evidence, scheduleNow, eligibleAt, silenceWindow, silenceDurationMs });
 
   return failureQualified || silenceQualified;
 }

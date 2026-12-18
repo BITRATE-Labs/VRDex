@@ -285,7 +285,9 @@ for (const [path, exports] of Object.entries(expected)) test(`R93 whole DATA own
 });
 test('R93 package includes all five whole DATA owners uniquely; workers import production settings', async () => {
   const manifest = JSON.parse(await readFile(join(root,'workers/restream/packaging-manifest.json')));
-  assert.equal(manifest.length, 145);
+  assert.equal(manifest.length, 151);
+  assert(manifest.includes('workers/restream/hosted-program.mjs'));
+  assert(manifest.includes('workers/restream/hosted-report.mjs'));
   assert.equal(new Set(manifest).size, manifest.length);
   assert(manifest.includes('workers/restream/poster-hold-frame.mjs'));
   for (const path of Object.keys(expected)) assert(manifest.includes(path), path);
@@ -472,21 +474,47 @@ differential('R93 retained-source input factory omitted/undefined/null and suppl
   assert.deepEqual(outcomes[1],outcomes[0]);await recordEvidence('inputFactories',outcomes[0]);
 });
 
+
+function* literalSignalCases() {
+  const families = [
+    'hidden105', 'hidden105_literal', 'unknown1000', '1000Hz', 'phasejump', 'phasejump_literal',
+    'foreign', 'foreign_literal', 'q30', 'q30offset', 'eq30', 'mixture_literal', 'missing', 'clean',
+  ];
+  for (const family of families) {
+    for (const source of ['a', 'b']) {
+      for (const placement of ['prefix', 'center', 'suffix', 0, 480]) {
+        yield { family, source, placement, durationMs: 30, jump: 2, phase: 1, foreignPhase: 2 };
+      }
+    }
+  }
+  for (const key of ['source', 'phase', 'foreignPhase', 'placement', 'durationMs', 'jump', 'ratio', 'loudSamples']) {
+    for (const value of [undefined, null, 0]) yield { family: 'foreign', [key]: value };
+  }
+}
+
+function* pulseBoundaryCases() {
+  for (const pulseSamples of [1439, 1440, 1441, 0, null, undefined]) {
+    for (const noise of ['none', '42', '43']) {
+      for (const source of ['a', 'b']) {
+        yield {
+          options: { family: 'clean', source },
+          config: { onset: 0, tail: 480, rowSamples: 1440, pulseSamples, noise },
+        };
+      }
+    }
+  }
+}
+
 differential('R93 retained-source full PCM families/defaults/boundaries and unchanged 636-frame canary', async () => {
   const before=await isolatedModules(baseline),after=await isolatedModules(root);
   const [oldSignals,newSignals]=await Promise.all([before.load('scripts/marker-qualification/signals.mjs'),after.load('scripts/marker-qualification/signals.mjs')]);
   const records=[];
-  const families=['hidden105','hidden105_literal','unknown1000','1000Hz','phasejump','phasejump_literal','foreign','foreign_literal','q30','q30offset','eq30','mixture_literal','missing','clean'];
-  const configurations=[];
-  for(const family of families)for(const source of ['a','b'])for(const placement of ['prefix','center','suffix',0,480])configurations.push({family,source,placement,durationMs:30,jump:2,phase:1,foreignPhase:2});
-  for(const key of ['source','phase','foreignPhase','placement','durationMs','jump','ratio','loudSamples'])for(const value of [undefined,null,0])configurations.push({family:'foreign',...{[key]:value}});
-  for(const options of configurations) {
+  for (const options of literalSignalCases()) {
     const outputs=[oldSignals,newSignals].map(m=>m.literalPcm(options));assert.deepEqual(plain(outputs[1].rows),plain(outputs[0].rows));assert.deepEqual(outputs[1].pcm,outputs[0].pcm);
     assert.equal(outputs[1].actualToneStart,outputs[0].actualToneStart);assert.equal(outputs[1].actualToneEnd,outputs[0].actualToneEnd);
     records.push({options,bytes:outputs[0].pcm.length,sha256:await sha256(outputs[0].pcm)});
   }
-  for(const pulseSamples of [1439,1440,1441,0,null,undefined])for(const noise of ['none','42','43'])for(const source of ['a','b']) {
-    const options={family:'clean',source},config={onset:0,tail:480,rowSamples:1440,pulseSamples,noise};
+  for (const { options, config } of pulseBoundaryCases()) {
     const a=oldSignals.literalPcm(options,config),b=newSignals.literalPcm(options,config);assert.deepEqual(a.pcm,b.pcm);assert.deepEqual(plain(a),plain(b));records.push({options,config,bytes:a.pcm.length,sha256:await sha256(a.pcm)});
   }
   for(const config of [undefined,null,{onset:undefined},{onset:null},{tail:null},{rowSamples:undefined},{noise:null}]) {
@@ -543,23 +571,61 @@ test('R93 all five DATA bodies survive catalog roundtrip, forced-kind rejection 
   const extra=structuredClone(catalog),code=extra.files.find(f=>f.kind==='implementationCode');code.kind='runtimeData';assert(validateImplementationCatalog(extra).includes(code),'additional DATA classifications remain supported');
 });
 
+
+async function assertMissingEof(runtime, absolute) {
+  const get = runtime.files.get.bind(runtime.files);
+  const { openNativeBindingDependencies } = await import('../../scripts/event-marker-native-binding.mjs');
+  const rawContext = get('/run/vrdex-native/context.json');
+  const context = JSON.parse(rawContext);
+  const intent = JSON.parse(context.intent.utf8);
+  await assert.rejects(openNativeBindingDependencies({
+    environment: {
+      ...intent.semanticEnvironment,
+      VRDEX_NATIVE_BINDING_CONTEXT_B64: rawContext.toString('base64'),
+    },
+    registerImplementationAssets: reservation,
+    read: async path => {
+      const body = Buffer.from(get(path));
+      body.bindingIdentity = {
+        path, regular: true, symlink: false, bytes: body.length, nlink: 1, dev: '85',
+        ino: '1', mtimeMs: 0, ctimeMs: 0, eof: path !== absolute,
+      };
+      return body;
+    },
+  }), /implementation_identity/);
+}
+
+async function assertAlteredDataRejected(path, mutation) {
+  const runtime = await simulatedProgramRuntime();
+  const absolute = '/app/' + path;
+  const original = runtime.files.get(absolute);
+  const acquire = () => runtime.dependencies({ registerImplementationAssets: reservation });
+  if (mutation === 'non-EOF') return assertMissingEof(runtime, absolute);
+  if (mutation === 'missing') {
+    runtime.files.delete(absolute);
+    const binding = await acquire();
+    assert.equal(binding.kind, 'Unproven');
+    assert(binding.missing.includes('runtime_input'));
+    return;
+  }
+
+  if (mutation === 'truncated') runtime.files.set(absolute, original.subarray(0, -1));
+  else if (mutation === 'hash-only') runtime.files.set(absolute, Buffer.from(hash(original)));
+  else runtime.files.set(absolute, Buffer.from(original.map((byte, index) => index === 0 ? byte ^ 1 : byte)));
+  await assert.rejects(acquire(), error => {
+    assert.match(error.message, /source_hash/);
+    const failed = error.bindingArtifacts.find(artifact => artifact.id === 'failed-source:' + path);
+    assert(failed);
+    assert.deepEqual(Buffer.from(failed.data, 'base64'), runtime.files.get(absolute));
+    return true;
+  });
+}
+
 test('R93 changed, truncated, absent and non-EOF whole DATA originals fail acquisition', async () => {
-  for(const path of dataPaths)for(const mutation of ['changed','truncated','missing','hash-only','non-EOF']) {
-    const runtime=await simulatedProgramRuntime(),absolute='/app/'+path,original=runtime.files.get(absolute);
-    if(mutation==='missing') runtime.files.delete(absolute);
-    else if(mutation==='non-EOF') {
-      const get=runtime.files.get.bind(runtime.files);
-      // Observe the real identity check through the reader boundary below.
-      const {openNativeBindingDependencies}=await import('../../scripts/event-marker-native-binding.mjs');
-      const context=JSON.parse(get('/run/vrdex-native/context.json')),intent=JSON.parse(context.intent.utf8);
-      await assert.rejects(openNativeBindingDependencies({environment:{...intent.semanticEnvironment,VRDEX_NATIVE_BINDING_CONTEXT_B64:get('/run/vrdex-native/context.json').toString('base64')},registerImplementationAssets:reservation,read:async p=>{
-        const b=Buffer.from(get(p));b.bindingIdentity={path:p,regular:true,symlink:false,bytes:b.length,nlink:1,dev:'85',ino:'1',mtimeMs:0,ctimeMs:0,eof:p!==absolute};return b;
-      }}),/implementation_identity/);continue;
-    } else runtime.files.set(absolute,mutation==='truncated'?original.subarray(0,-1):mutation==='hash-only'?Buffer.from(hash(original)):Buffer.from(original.map((b,i)=>i===0?b^1:b)));
-    if(mutation==='missing') {const b=await runtime.dependencies({registerImplementationAssets:reservation});assert.equal(b.kind,'Unproven');assert(b.missing.includes('runtime_input'));}
-    else await assert.rejects(runtime.dependencies({registerImplementationAssets:reservation}),error=>{
-      assert.match(error.message,/source_hash/);const failed=error.bindingArtifacts.find(a=>a.id==='failed-source:'+path);assert(failed);assert.deepEqual(Buffer.from(failed.data,'base64'),runtime.files.get(absolute));return true;
-    });
+  for (const path of dataPaths) {
+    for (const mutation of ['changed', 'truncated', 'missing', 'hash-only', 'non-EOF']) {
+      await assertAlteredDataRejected(path, mutation);
+    }
   }
 });
 

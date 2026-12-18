@@ -40,3 +40,14 @@ export async function recordApiRateLimitBlockedEvent(args: Parameters<typeof api
     return null;
   }
 }
+
+export async function recordRateLimitResponse<T extends Response>(response: T, args: Parameters<typeof apiRateLimitBlockedEventInput>[0]) {
+  await recordApiRateLimitBlockedEvent(args);
+
+  response.headers.set("Retry-After", String(args.rateLimit.retryAfterSeconds));
+  response.headers.set("RateLimit-Limit", String(args.rateLimit.limit));
+  response.headers.set("RateLimit-Remaining", String(args.rateLimit.remaining));
+  response.headers.set("RateLimit-Reset", String(Math.ceil(args.rateLimit.resetAt / 1_000)));
+
+  return response;
+}

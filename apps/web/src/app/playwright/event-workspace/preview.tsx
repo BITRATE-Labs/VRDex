@@ -12,6 +12,7 @@ import { EventIntakeForm } from "@/app/events/event-intake-form";
 import { EventPublicPage } from "@/app/_components/event-public-page";
 import { PageContainer, PageActions, PageShell } from "@/components/ui/page-shell";
 import { buttonVariants } from "@/components/ui/button";
+import { fixtureWatch } from "../fixture-watch";
 
 type Snapshot = {
   editable: NonNullable<FunctionReturnType<typeof api.events.getEditableBySlug>>;
@@ -20,9 +21,19 @@ type Snapshot = {
   staffPublic: FunctionReturnType<typeof api.events.getPublicBySlug>;
   intakePublic: FunctionReturnType<typeof api.events.getPublicBySlug>;
 };
-type Request = { type: "query" | "mutation" | "action" | "snapshot"; name: string; args: Record<string, unknown> };
-type Reply = { ok: true; result: unknown } | { ok: false; error: { message: string; data?: Value } };
-declare global { interface Window { organizerCheckpoint: (request: Request) => Promise<Reply> } }
+type Request = {
+  type: "query" | "mutation" | "action" | "snapshot";
+  name: string;
+  args: Record<string, unknown>;
+};
+type Reply =
+  | { ok: true; result: unknown }
+  | { ok: false; error: { message: string; data?: Value } };
+declare global {
+  interface Window {
+    organizerCheckpoint: (request: Request) => Promise<Reply>;
+  }
+}
 const fetchAccessToken = async () => "fixture-token";
 const useFixtureAuth = () => ({ isLoading: false, isAuthenticated: true, fetchAccessToken });
 
@@ -31,59 +42,121 @@ const useFixtureAuth = () => ({ isLoading: false, isAuthenticated: true, fetchAc
 function transport() {
   const cache = new Map<string, { value?: unknown; error?: Error }>();
   const listeners = new Set<() => void>();
-  const notify = () => listeners.forEach(listener => listener());
+  const notify = () => listeners.forEach((listener) => listener());
   async function request(type: Request["type"], name: string, args: Record<string, unknown>) {
     const reply = await window.organizerCheckpoint({ type, name, args });
-    if (!reply.ok) throw reply.error.data !== undefined ? new ConvexError(reply.error.data) : new Error(reply.error.message);
+    if (!reply.ok)
+      throw reply.error.data !== undefined
+        ? new ConvexError(reply.error.data)
+        : new Error(reply.error.message);
     return reply.result;
   }
-  async function command(type: "mutation" | "action", reference: FunctionReference<typeof type>, args: Record<string, unknown>) {
+  async function command(
+    type: "mutation" | "action",
+    reference: FunctionReference<typeof type>,
+    args: Record<string, unknown>,
+  ) {
     const result = await request(type, getFunctionName(reference), args);
     // Convex keeps the last value until a new consistent query result arrives.
     // Returning undefined here would unmount ConnectedIntake during its save.
-    await Promise.all([...cache.keys()].map(async key => {
-      const [name, queryArgs] = JSON.parse(key) as [string, Record<string, unknown>];
-      try { cache.set(key, { value: await request("query", name, queryArgs) }); }
-      catch (error) { cache.set(key, { error: error instanceof Error ? error : new Error(String(error)) }); }
-    }));
+    await Promise.all(
+      [...cache.keys()].map(async (key) => {
+        const [name, queryArgs] = JSON.parse(key) as [string, Record<string, unknown>];
+        try {
+          cache.set(key, { value: await request("query", name, queryArgs) });
+        } catch (error) {
+          cache.set(key, { error: error instanceof Error ? error : new Error(String(error)) });
+        }
+      }),
+    );
     notify();
     return result;
   }
   const client = {
-    setAuth(_fetch: unknown, onChange: (authenticated: boolean) => void) { onChange(true); }, clearAuth() {}, logger: { warn() {} },
-    query: (reference: FunctionReference<"query">, args: Record<string, unknown>) => request("query", getFunctionName(reference), args),
-    mutation: (reference: FunctionReference<"mutation">, args: Record<string, unknown>) => command("mutation", reference, args),
-    action: (reference: FunctionReference<"action">, args: Record<string, unknown>) => command("action", reference, args),
+    setAuth(_fetch: unknown, onChange: (authenticated: boolean) => void) {
+      onChange(true);
+    },
+    clearAuth() {},
+    logger: { warn() {} },
+    query: (reference: FunctionReference<"query">, args: Record<string, unknown>) =>
+      request("query", getFunctionName(reference), args),
+    mutation: (reference: FunctionReference<"mutation">, args: Record<string, unknown>) =>
+      command("mutation", reference, args),
+    action: (reference: FunctionReference<"action">, args: Record<string, unknown>) =>
+      command("action", reference, args),
     watchQuery(reference: FunctionReference<"query">, args: Record<string, unknown>) {
-      const name = getFunctionName(reference), key = JSON.stringify([name, args]);
-      return {
-        localQueryResult() {
-          if (!cache.has(key)) {
-            const entry: { value?: unknown; error?: Error } = {};
-            cache.set(key, entry);
-            void request("query", name, args).then(value => { entry.value = value; notify(); }, error => { entry.error = error; notify(); });
-          }
-          const entry = cache.get(key)!;
-          if (entry.error) throw entry.error;
-          return entry.value;
-        },
-        onUpdate(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }, journal: () => undefined,
-      };
+      const name = getFunctionName(reference),
+        key = JSON.stringify([name, args]);
+      return fixtureWatch(listeners, () => {
+        if (!cache.has(key)) {
+          const entry: { value?: unknown; error?: Error } = {};
+          cache.set(key, entry);
+          void request("query", name, args).then(
+            (value) => {
+              entry.value = value;
+              notify();
+            },
+            (error) => {
+              entry.error = error;
+              notify();
+            },
+          );
+        }
+        const entry = cache.get(key)!;
+        if (entry.error) throw entry.error;
+        return entry.value;
+      });
     },
   } as unknown as ConvexReactClient;
   return { client, snapshot: () => request("snapshot", "", {}) as Promise<Snapshot> };
 }
+function workspaceContent(view: string, snapshot: Snapshot) {
+  if (view === "staff")
+    return (
+      <EventEditorPage
+        communityName="Checkpoint Club"
+        communitySlug="checkpoint-club"
+        event={snapshot.editable}
+        discordPostText={snapshot.discord}
+      />
+    );
+  if (view.endsWith("-public")) {
+    const publicEvent = view === "staff-public" ? snapshot.staffPublic : snapshot.intakePublic;
+    return publicEvent ? <EventPublicPage event={publicEvent} /> : null;
+  }
+  return (
+    <PageShell className="py-10">
+      <PageContainer max={view === "inventory" ? "5xl" : "6xl"}>
+        <PageActions>
+          {view === "intake" ? (
+            <Link className={buttonVariants({ variant: "secondary" })} href="/account/events">
+              My events
+            </Link>
+          ) : null}
+        </PageActions>
+        {view === "intake" ? (
+          <EventIntakeForm
+            heading={<h1 className="text-3xl font-semibold">Add event</h1>}
+            draftId={snapshot.draftId}
+          />
+        ) : (
+          <ManagedEventsPanel />
+        )}
+      </PageContainer>
+    </PageShell>
+  );
+}
+
 export function EventWorkspaceCheckpoint({ view }: { view: string }) {
   const [fixture] = useState(transport);
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  useEffect(() => { void fixture.snapshot().then(setSnapshot); }, [fixture]);
+  useEffect(() => {
+    void fixture.snapshot().then(setSnapshot);
+  }, [fixture]);
   if (!snapshot) return null;
-  const publicEvent = view === "staff-public" ? snapshot.staffPublic : snapshot.intakePublic;
-  return <ConvexProviderWithAuth client={fixture.client} useAuth={useFixtureAuth}>
-    {view === "staff" ? <EventEditorPage communityName="Checkpoint Club" communitySlug="checkpoint-club" event={snapshot.editable} discordPostText={snapshot.discord} />
-      : view.endsWith("-public") ? publicEvent ? <EventPublicPage event={publicEvent} /> : null
-        : <PageShell className="py-10"><PageContainer max={view === "inventory" ? "5xl" : "6xl"}><PageActions>{view === "intake" ? <Link className={buttonVariants({ variant: "secondary" })} href="/account/events">My events</Link> : null}</PageActions>
-          {view === "intake" ? <EventIntakeForm heading={<h1 className="text-3xl font-semibold">Add event</h1>} draftId={snapshot.draftId} /> : <ManagedEventsPanel />}
-        </PageContainer></PageShell>}
-  </ConvexProviderWithAuth>;
+  return (
+    <ConvexProviderWithAuth client={fixture.client} useAuth={useFixtureAuth}>
+      {workspaceContent(view, snapshot)}
+    </ConvexProviderWithAuth>
+  );
 }

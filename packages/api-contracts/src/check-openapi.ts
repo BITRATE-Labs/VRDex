@@ -70,20 +70,11 @@ function extractExportedHttpMethods(source: string): Set<HttpMethod> {
   return methods;
 }
 
-async function assertOpenApiRouteParity() {
-  const routeFiles = await findRouteFiles(appApiRoot);
-  const routeMethodsByPath = new Map<string, Set<HttpMethod>>();
+type ApiPaths = NonNullable<ReturnType<typeof getOpenApiDocument>["paths"]>;
+type RouteMethods = ReadonlyMap<string, ReadonlySet<HttpMethod>>;
 
-  for (const routeFile of routeFiles) {
-    const routePath = routeFileToOpenApiPath(routeFile);
-    const source = await readFile(routeFile, "utf8");
-    routeMethodsByPath.set(routePath, extractExportedHttpMethods(source));
-  }
-
-  const openApiDocument = getOpenApiDocument();
-  const openApiPaths = openApiDocument.paths ?? {};
+function missingOperations(routeMethodsByPath: RouteMethods, openApiPaths: ApiPaths) {
   const missingOpenApiOperations: string[] = [];
-  const missingRouteHandlers: string[] = [];
 
   for (const [routePath, routeMethods] of routeMethodsByPath) {
     const pathItem = openApiPaths[routePath] as Record<string, unknown> | undefined;
@@ -94,6 +85,11 @@ async function assertOpenApiRouteParity() {
       }
     }
   }
+  return missingOpenApiOperations;
+}
+
+function missingHandlers(routeMethodsByPath: RouteMethods, openApiPaths: ApiPaths) {
+  const missingRouteHandlers: string[] = [];
 
   for (const [openApiPath, pathItem] of Object.entries(openApiPaths)) {
     if (!openApiPath.startsWith("/api/v0/")) {
@@ -109,6 +105,24 @@ async function assertOpenApiRouteParity() {
       }
     }
   }
+
+  return missingRouteHandlers;
+}
+
+async function assertOpenApiRouteParity() {
+  const routeFiles = await findRouteFiles(appApiRoot);
+  const routeMethodsByPath = new Map<string, Set<HttpMethod>>();
+
+  for (const routeFile of routeFiles) {
+    const routePath = routeFileToOpenApiPath(routeFile);
+    const source = await readFile(routeFile, "utf8");
+    routeMethodsByPath.set(routePath, extractExportedHttpMethods(source));
+  }
+
+  const openApiDocument = getOpenApiDocument();
+  const openApiPaths = openApiDocument.paths ?? {};
+  const missingOpenApiOperations = missingOperations(routeMethodsByPath, openApiPaths);
+  const missingRouteHandlers = missingHandlers(routeMethodsByPath, openApiPaths);
 
   if (missingOpenApiOperations.length > 0 || missingRouteHandlers.length > 0) {
     throw new Error(
@@ -127,22 +141,21 @@ async function assertOpenApiRouteParity() {
   }
 }
 
+async function readGeneratedArtifact(outputPath: string) {
+  try {
+    return await readFile(outputPath, "utf8");
+  } catch (error) {
+    if (isEnoent(error)) {
+      throw new Error(`Missing generated OpenAPI artifact: ${outputPath}`);
+    }
+    throw error;
+  }
+}
+
 const expectedJson = stringifyOpenApiDocument();
-const actualJson = await readFile(jsonOutputPath, "utf8").catch((error: unknown) => {
-  if (isEnoent(error)) {
-    throw new Error(`Missing generated OpenAPI artifact: ${jsonOutputPath}`);
-  }
-
-  throw error;
-});
+const actualJson = await readGeneratedArtifact(jsonOutputPath);
 const expectedYaml = stringifyOpenApiYamlDocument();
-const actualYaml = await readFile(yamlOutputPath, "utf8").catch((error: unknown) => {
-  if (isEnoent(error)) {
-    throw new Error(`Missing generated OpenAPI artifact: ${yamlOutputPath}`);
-  }
-
-  throw error;
-});
+const actualYaml = await readGeneratedArtifact(yamlOutputPath);
 
 if (actualJson !== expectedJson) {
   throw new Error("docs/api/openapi.json is stale. Run pnpm generate:api-openapi.");

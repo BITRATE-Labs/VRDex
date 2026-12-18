@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile, stat, readdir, writeFile, mkdir, mkdtemp, rm, chmod } from "node:fs/promises";
+import {
+  readFile,
+  stat,
+  readdir,
+  writeFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  chmod,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,63 +23,108 @@ import {
 } from "../src/worker/packager";
 import { source, fixture, until } from "./packager-fixture";
 const run = promisify(execFile);
-test("source metadata naming a full disk does not drain a healthy packager", { timeout: 20000 }, async () => {
-  const f = await fixture("libx264", null, false, "No space left on device");
+async function withPackager(
+  f: Awaited<ReturnType<typeof fixture>>,
+  check: (observed: {
+    handle: Awaited<ReturnType<typeof f.start>>;
+    snapshots: RenditionSnapshot[];
+    failures: PackagerFailure[];
+  }) => Promise<void>,
+) {
   const snapshots: RenditionSnapshot[] = [];
   const failures: PackagerFailure[] = [];
   let handle: Awaited<ReturnType<typeof f.start>> | undefined;
   try {
     handle = await f.start({
-      source, epoch: 1, directory: f.directory,
+      source,
+      epoch: 1,
+      directory: f.directory,
       signal: new AbortController().signal,
-      onSnapshot(snapshot) { snapshots.push(snapshot); },
-      onFailure(failure) { failures.push(failure); },
+      onSnapshot(snapshot) {
+        snapshots.push(snapshot);
+      },
+      onFailure(failure) {
+        failures.push(failure);
+      },
     });
-    await until(() => snapshots.some((snapshot) => snapshot.rendition === "video") || failures.length > 0);
-    assert.deepEqual(failures, []);
-    assert(snapshots.some((snapshot) => snapshot.rendition === "video"));
+    await check({ handle, snapshots, failures });
   } finally {
     await handle?.stop();
     await f.close();
   }
-});
-test("scratch pressure reports failure while physical cleanup remains pending", { timeout: 15000 }, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "relay-pressure-cleanup-"));
-  const wrapper = join(directory, "ffmpeg-sleeper");
-  await writeFile(wrapper, "#!/bin/sh\nexec sleep 30\n");
-  await chmod(wrapper, 0o700);
-  let releaseDispose: (() => void) | undefined;
-  const pendingDispose = new Promise<void>((resolve) => { releaseDispose = resolve; });
-  const failures: PackagerFailure[] = [];
-  const start = createPackager({
-    ffmpegPath: wrapper,
-    createRelay: async () => ({
-      createInput: () => ({
-        transportReady: Promise.resolve({ url: "http://127.0.0.1:1" }),
-        dispose: () => pendingDispose,
-      }),
-      stop() {},
-    }) as never,
-  });
-  let handle: Awaited<ReturnType<typeof start>> | undefined;
-  try {
-    handle = await start({
-      source, epoch: 1, directory, signal: new AbortController().signal,
-      scratchLimitBytes: 512 * 1024,
-      onSnapshot() { assert.fail("no media should publish"); },
-      onFailure(failure) { failures.push(failure); },
+}
+test(
+  "source metadata naming a full disk does not drain a healthy packager",
+  { timeout: 20000 },
+  async () => {
+    const f = await fixture("libx264", null, false, "No space left on device");
+    await withPackager(f, async ({ snapshots, failures }) => {
+      await until(
+        () =>
+          snapshots.some((snapshot) => snapshot.rendition === "video") ||
+          failures.length > 0,
+      );
+      assert.deepEqual(failures, []);
+      assert(snapshots.some((snapshot) => snapshot.rendition === "video"));
     });
-    const attempt = (await readdir(directory)).find((name) => name.startsWith("attempt-"));
-    assert(attempt);
-    await writeFile(join(directory, attempt, "unfinished.ts.tmp"), Buffer.alloc(1024 * 1024));
-    await until(() => failures.length === 1);
-    assert.equal(failures[0]?.kind, "pressure");
-  } finally {
-    releaseDispose?.();
-    await handle?.stop();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+  },
+);
+test(
+  "scratch pressure reports failure while physical cleanup remains pending",
+  { timeout: 15000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "relay-pressure-cleanup-"));
+    const wrapper = join(directory, "ffmpeg-sleeper");
+    await writeFile(wrapper, "#!/bin/sh\nexec sleep 30\n");
+    await chmod(wrapper, 0o700);
+    let releaseDispose: (() => void) | undefined;
+    const pendingDispose = new Promise<void>((resolve) => {
+      releaseDispose = resolve;
+    });
+    const failures: PackagerFailure[] = [];
+    const start = createPackager({
+      ffmpegPath: wrapper,
+      createRelay: async () =>
+        ({
+          createInput: () => ({
+            transportReady: Promise.resolve({ url: "http://127.0.0.1:1" }),
+            dispose: () => pendingDispose,
+          }),
+          stop() {},
+        }) as never,
+    });
+    let handle: Awaited<ReturnType<typeof start>> | undefined;
+    try {
+      handle = await start({
+        source,
+        epoch: 1,
+        directory,
+        signal: new AbortController().signal,
+        scratchLimitBytes: 512 * 1024,
+        onSnapshot() {
+          assert.fail("no media should publish");
+        },
+        onFailure(failure) {
+          failures.push(failure);
+        },
+      });
+      const attempt = (await readdir(directory)).find((name) =>
+        name.startsWith("attempt-"),
+      );
+      assert(attempt);
+      await writeFile(
+        join(directory, attempt, "unfinished.ts.tmp"),
+        Buffer.alloc(1024 * 1024),
+      );
+      await until(() => failures.length === 1);
+      assert.equal(failures[0]?.kind, "pressure");
+    } finally {
+      releaseDispose?.();
+      await handle?.stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 test(
   "scratch pressure from an unfinished segment fences publication and reaps acquisition",
   { timeout: 20000 },
@@ -87,16 +141,26 @@ test(
         signal: new AbortController().signal,
         scratchLimitBytes: 4 * 1024 * 1024,
         scratchRoot: f.directory,
-        onSnapshot: () => { published++; return new Promise<void>(() => {}); },
-        onFailure: (failure) => { failures.push(failure); },
+        onSnapshot: () => {
+          published++;
+          return new Promise<void>(() => {});
+        },
+        onFailure: (failure) => {
+          failures.push(failure);
+        },
       });
       await until(() => published === 1);
       assert.equal(f.counts().active, 1);
-      const attempt = (await readdir(f.directory)).find((name) => name.startsWith("attempt-"));
+      const attempt = (await readdir(f.directory)).find((name) =>
+        name.startsWith("attempt-"),
+      );
       assert(attempt);
       const otherAttempt = join(f.directory, "other-source", "attempt-2-incomplete");
       await mkdir(otherAttempt, { recursive: true });
-      await writeFile(join(otherAttempt, "video-999.ts.tmp"), Buffer.alloc(8 * 1024 * 1024));
+      await writeFile(
+        join(otherAttempt, "video-999.ts.tmp"),
+        Buffer.alloc(8 * 1024 * 1024),
+      );
       await until(() => failures.length === 1);
       assert.equal(failures[0]?.kind, "pressure");
       // Pressure is reported before physical cleanup, so stop() owns the reap.
@@ -113,15 +177,7 @@ test(
 async function probe(path: string) {
   const { stdout } = await run(
     "ffprobe",
-    [
-      "-v",
-      "error",
-      "-show_entries",
-      "stream=codec_name,codec_type",
-      "-of",
-      "json",
-      path,
-    ],
+    ["-v", "error", "-show_entries", "stream=codec_name,codec_type", "-of", "json", path],
     { timeout: 5000 },
   );
   return JSON.parse(stdout).streams as {
@@ -134,34 +190,16 @@ test(
   { timeout: 25000 },
   async () => {
     const f = await fixture();
-    const snapshots: RenditionSnapshot[] = [],
-      failures: PackagerFailure[] = [];
-    let handle: Awaited<ReturnType<typeof f.start>> | undefined;
-    try {
-      handle = await f.start({
-        source,
-        epoch: 1,
-        directory: f.directory,
-        signal: new AbortController().signal,
-        onSnapshot: (snapshot) => {
-          snapshots.push(snapshot);
-        },
-        onFailure: (failure) => {
-          failures.push(failure);
-        },
-      });
+    await withPackager(f, async ({ handle, snapshots, failures }) => {
       await until(
         () =>
-          snapshots.some(
-            (s) => s.rendition === "video" && s.segments.length >= 3,
-          ) && snapshots.some((s) => s.rendition === "audio" && s.sequence > 0),
+          snapshots.some((s) => s.rendition === "video" && s.segments.length >= 3) &&
+          snapshots.some((s) => s.rendition === "audio" && s.sequence > 0),
       );
       assert.deepEqual(failures, []);
       assert.equal(f.counts().acquisitions, 1);
       await delay(150);
-      const latestAudio = snapshots
-        .filter((s) => s.rendition === "audio")
-        .at(-1);
+      const latestAudio = snapshots.filter((s) => s.rendition === "audio").at(-1);
       assert(latestAudio?.segments[0]);
       const attemptName = latestAudio.segments[0].objectKey.split("/")[0];
       assert(attemptName);
@@ -171,9 +209,7 @@ test(
         "obsolete completed segments are pruned after publication",
       );
       for (const rendition of ["video", "audio"]) {
-        const snapshot = snapshots
-          .filter((s) => s.rendition === rendition)
-          .at(-1);
+        const snapshot = snapshots.filter((s) => s.rendition === rendition).at(-1);
         assert(snapshot);
         assert(snapshot.segments.length > 1);
         assert(
@@ -194,27 +230,12 @@ test(
         );
         const decoded = await run(
           "ffmpeg",
-          [
-            "-v",
-            "error",
-            "-i",
-            join(f.directory, segment.objectKey),
-            "-f",
-            "null",
-            "-",
-          ],
+          ["-v", "error", "-i", join(f.directory, segment.objectKey), "-f", "null", "-"],
           { timeout: 5000 },
         );
-        assert.equal(
-          decoded.stderr,
-          "",
-          "completed segments decode without media errors",
-        );
+        assert.equal(decoded.stderr, "", "completed segments decode without media errors");
         const playlist = await readFile(
-          join(
-            f.directory,
-            segment.objectKey.replace(/[^/]+$/, `${rendition}.m3u8`),
-          ),
+          join(f.directory, segment.objectKey.replace(/[^/]+$/, `${rendition}.m3u8`)),
           "utf8",
         );
         assert(!playlist.includes("#EXT-X-INDEPENDENT-SEGMENTS"));
@@ -223,10 +244,7 @@ test(
       await handle.stop();
       await until(() => f.counts().active === 0);
       assert.deepEqual((await readdir(f.directory)).sort(), ["input.mp4"]);
-    } finally {
-      await handle?.stop();
-      await f.close();
-    }
+    });
   },
 );
 test(
@@ -274,10 +292,7 @@ test(
       for (const rendition of ["video", "audio"] as const) {
         const first = snapshots.find((s) => s.rendition === rendition);
         assert(first);
-        assert.equal(
-          first.segments[0]?.sequence,
-          continuity[rendition].nextSequence,
-        );
+        assert.equal(first.segments[0]?.sequence, continuity[rendition].nextSequence);
         assert.equal(first.segments[0]?.discontinuity, true);
         assert.equal(
           first.discontinuitySequence,
@@ -305,32 +320,14 @@ test(
   { timeout: 20000 },
   async () => {
     const f = await fixture("mpeg4");
-    const snapshots: RenditionSnapshot[] = [],
-      failures: PackagerFailure[] = [];
-    let handle: Awaited<ReturnType<typeof f.start>> | undefined;
-    try {
-      handle = await f.start({
-        source,
-        epoch: 1,
-        directory: f.directory,
-        signal: new AbortController().signal,
-        onSnapshot: (s) => {
-          snapshots.push(s);
-        },
-        onFailure: (f) => {
-          failures.push(f);
-        },
-      });
+    await withPackager(f, async ({ snapshots, failures }) => {
       await until(() => failures.length > 0);
       assert.equal(failures[0]?.kind, "unsupported");
       assert.equal(failures.length, 1);
       assert.deepEqual(snapshots, []);
       await until(() => f.counts().active === 0);
       assert.equal(f.counts().acquisitions, 1);
-    } finally {
-      await handle?.stop();
-      await f.close();
-    }
+    });
   },
 );
 
@@ -339,32 +336,14 @@ test(
   { timeout: 15000 },
   async () => {
     const f = await fixture("libx264", "partial");
-    const snapshots: RenditionSnapshot[] = [],
-      failures: PackagerFailure[] = [];
-    let handle: Awaited<ReturnType<typeof f.start>> | undefined;
-    try {
-      handle = await f.start({
-        source,
-        epoch: 1,
-        directory: f.directory,
-        signal: new AbortController().signal,
-        onSnapshot: (s) => {
-          snapshots.push(s);
-        },
-        onFailure: (f) => {
-          failures.push(f);
-        },
-      });
+    await withPackager(f, async ({ snapshots, failures }) => {
       await until(() => failures.length > 0);
       assert.deepEqual(snapshots, []);
       assert.equal(failures.length, 1);
       assert.equal(f.counts().active, 0);
       assert.equal(f.counts().acquisitions, 1);
       assert.deepEqual((await readdir(f.directory)).sort(), ["input.mp4"]);
-    } finally {
-      await handle?.stop();
-      await f.close();
-    }
+    });
   },
 );
 test(
@@ -372,27 +351,12 @@ test(
   { timeout: 15000 },
   async () => {
     const f = await fixture("libx264", "timestamps");
-    const failures: PackagerFailure[] = [];
-    let handle: Awaited<ReturnType<typeof f.start>> | undefined;
-    try {
-      handle = await f.start({
-        source,
-        epoch: 1,
-        directory: f.directory,
-        signal: new AbortController().signal,
-        onSnapshot: () => {},
-        onFailure: (f) => {
-          failures.push(f);
-        },
-      });
+    await withPackager(f, async ({ failures }) => {
       await until(() => failures.length > 0);
       assert.equal(failures[0]?.kind, "timestamp");
       assert.equal(failures.length, 1);
       assert.equal(f.counts().active, 0);
-    } finally {
-      await handle?.stop();
-      await f.close();
-    }
+    });
   },
 );
 test(
@@ -460,11 +424,7 @@ test(
         handle.stop().then(() => true),
         delay(1500).then(() => false),
       ]);
-      assert.equal(
-        completed,
-        true,
-        "stop must not wait for external publication",
-      );
+      assert.equal(completed, true, "stop must not wait for external publication");
       assert.equal(callbackSignal?.aborted, true);
       await until(() => f.counts().active === 0);
       assert.deepEqual((await readdir(f.directory)).sort(), ["input.mp4"]);
@@ -481,22 +441,7 @@ test(
   { timeout: 15000 },
   async () => {
     const f = await fixture("libx264", "playlist");
-    const failures: PackagerFailure[] = [],
-      snapshots: RenditionSnapshot[] = [];
-    let handle: Awaited<ReturnType<typeof f.start>> | undefined;
-    try {
-      handle = await f.start({
-        source,
-        epoch: 1,
-        directory: f.directory,
-        signal: new AbortController().signal,
-        onSnapshot: (s) => {
-          snapshots.push(s);
-        },
-        onFailure: (f) => {
-          failures.push(f);
-        },
-      });
+    await withPackager(f, async ({ snapshots, failures }) => {
       await until(() => failures.length > 0);
       assert.equal(
         f.counts().acquisitions,
@@ -504,10 +449,7 @@ test(
         "decoder must not follow the disguised playlist URL",
       );
       assert.deepEqual(snapshots, []);
-    } finally {
-      await handle?.stop();
-      await f.close();
-    }
+    });
   },
 );
 

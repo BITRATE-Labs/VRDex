@@ -3,6 +3,8 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { publishedCommunity } from "./_communityRecords";
+import { insertActiveClubRole, staffSubject } from "./_connectedClubFixture";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
   schemaModule;
@@ -23,38 +25,19 @@ const content = {
 async function setup() {
   const t = convexTest({ schema, modules }),
     now = Date.now();
-  const identity = (subject: string) => ({
-    subject,
-    issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: `https://test.clerk.accounts.dev|${subject}`,
-  });
   const ids = await t.run(async (ctx) => {
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "posts",
-      displayName: "Posts",
-      sortName: "posts",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    const roleId = await ctx.db.insert("communityRoles", {
+    const communityProfileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("posts", "Posts", "posts", now),
+    );
+    const roleId = await insertActiveClubRole(ctx.db, now, {
       communityProfileId,
       key: "publisher",
       label: "Publisher",
       permissions: ["publish_posts"],
-      assignableRoleIds: [],
-      state: "active",
-      createdAt: now,
-      updatedAt: now,
     });
     for (const name of ["publisher", "other"]) {
-      const subject = identity(name);
+      const subject = staffSubject(name);
       await ctx.db.insert("users", { clerkUserId: name });
       await ctx.db.insert("communityAuthorities", {
         communityProfileId,
@@ -92,8 +75,8 @@ async function setup() {
   return {
     t,
     ...ids,
-    publisher: t.withIdentity(identity("publisher")),
-    other: t.withIdentity(identity("other")),
+    publisher: t.withIdentity(staffSubject("publisher")),
+    other: t.withIdentity(staffSubject("other")),
   };
 }
 it("saves unfinished drafts idempotently, rejects stale edits and isolates creators", async () => {

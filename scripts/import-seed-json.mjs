@@ -1,21 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-import {
-  CONVEX_TARGET_NAMES,
-  convexCliPath,
-  convexTargetEnv,
-  MAX_CONVEX_ARGS_BYTES,
-  SEED_SCRIPT_TARGET_HELP,
-  resolveTargetName,
-  targetSelectorFlagError,
-} from "./convex-target.ts";
+import { CONVEX_TARGET_NAMES, convexCliPath, MAX_CONVEX_ARGS_BYTES } from "./convex-target.ts";
+import { fail, isSeedEntry, repoRoot, requireOperatorTarget } from "./lib/seed-operator.mjs";
 
-const scriptPath = fileURLToPath(import.meta.url);
-const scriptDir = path.dirname(scriptPath);
-const repoRoot = path.resolve(scriptDir, "..");
 const args = process.argv.slice(2);
 
 /**
@@ -30,49 +19,16 @@ function option(name) {
   return index === -1 ? undefined : args[index + 1];
 }
 
-function fail(message) {
-  console.error(message);
-  process.exit(1);
-}
-
 // Assigned at the start of main(), never at module scope: tests import the
 // chunking helpers from this file, and resolving a target on import fails
 // wherever there is no .env.local -- CI, for one.
 let target;
 
-function requireTarget() {
-  const legacy = targetSelectorFlagError(args, SEED_SCRIPT_TARGET_HELP);
-
-  if (legacy) {
-    fail(legacy);
-  }
-
-  const requested = resolveTargetName(args);
-
-  if (requested.error) {
-    fail(requested.error);
-  }
-
-  const resolved = convexTargetEnv(requested.name);
-
-  if (!resolved.ok) {
-    fail(resolved.error);
-  }
-
-  console.error(`→ convex ${resolved.label} (${resolved.deployment})`);
-
-  return resolved;
-}
-
 function serializedByteLength(value) {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-export function chunkPermissionedSeedImport(
-  payload,
-  importedBy,
-  maxArgsBytes = MAX_CONVEX_IMPORT_ARGS_BYTES,
-) {
+function validateImportPayload(payload) {
   if (
     payload === null ||
     typeof payload !== "object" ||
@@ -97,7 +53,14 @@ export function chunkPermissionedSeedImport(
     }
     candidateIds.add(candidateId);
   }
+}
 
+export function chunkPermissionedSeedImport(
+  payload,
+  importedBy,
+  maxArgsBytes = MAX_CONVEX_IMPORT_ARGS_BYTES,
+) {
+  validateImportPayload(payload);
   const { candidates, ...metadata } = payload;
   const chunks = [];
   let currentCandidates = [];
@@ -160,9 +123,7 @@ function runConvexMutation(mutationArgs) {
   );
 }
 
-function main() {
-  target = requireTarget();
-
+function readImportOptions() {
   const file = option("--file");
   const actorToken = option("--actor-token");
   const actorIssuer = option("--actor-issuer");
@@ -175,6 +136,17 @@ function main() {
     );
   }
 
+  const importedBy = {
+    tokenIdentifier: actorToken,
+    issuer: actorIssuer,
+    subject: actorSubject,
+    ...(actorName ? { displayName: actorName } : {}),
+  };
+
+  return { file, importedBy };
+}
+
+function readImportPayload(file) {
   const inputPath = path.resolve(file);
   const relativeInputPath = path.relative(repoRoot, inputPath);
   if (!relativeInputPath.startsWith("..") && !path.isAbsolute(relativeInputPath)) {
@@ -185,23 +157,21 @@ function main() {
     fail("Seed import input must be a JSON file.");
   }
 
-  let payload;
   try {
     const stats = statSync(inputPath);
     if (!stats.isFile() || stats.size > 10 * 1024 * 1024) {
       fail("Seed import input must be a file no larger than 10 MiB.");
     }
-    payload = JSON.parse(readFileSync(inputPath, "utf8"));
+    return JSON.parse(readFileSync(inputPath, "utf8"));
   } catch {
     fail("Unable to read and parse the seed import JSON file.");
   }
+}
 
-  const importedBy = {
-    tokenIdentifier: actorToken,
-    issuer: actorIssuer,
-    subject: actorSubject,
-    ...(actorName ? { displayName: actorName } : {}),
-  };
+function main() {
+  target = requireOperatorTarget(args);
+  const { file, importedBy } = readImportOptions();
+  const payload = readImportPayload(file);
 
   let chunks;
   try {
@@ -239,7 +209,6 @@ function main() {
   );
 }
 
-const entryPath = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (entryPath?.toLowerCase() === scriptPath.toLowerCase()) {
+if (isSeedEntry(import.meta.url)) {
   main();
 }

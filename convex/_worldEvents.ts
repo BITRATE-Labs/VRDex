@@ -1,7 +1,13 @@
-import { dateOnlyEventsEnabled, eventSortAt, eventSortEndAt, publicEventSchedule, type StoredEventSchedule } from "./_eventSchedule";
+import {
+  compareCurrentFirstEvents,
+  dateOnlyEventsEnabled,
+  eventSortAt,
+  eventSortEndAt,
+  publicEventSchedule,
+} from "./_eventSchedule";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
-import { firstSafePublicImageUrl, optionalField, safeHttpsUrl, safePublicImageUrl } from "./_publicFields";
+import { publicEventUrls, optionalField, safeHttpsUrl } from "./_publicFields";
 import { canReadProfile } from "./_profilePermissions";
 import { safePublicLinkUrl } from "./_vrcdnLinks";
 
@@ -75,8 +81,8 @@ export type PublicActiveWorldPreview = {
     slug?: string;
     communitySlug?: string;
     startAt?: number;
-  scheduleKind?: "timed" | "date_only";
-  eventDate?: string;
+    scheduleKind?: "timed" | "date_only";
+    eventDate?: string;
     doorsOpenAt?: number;
     endAt?: number;
     timezone?: string;
@@ -89,30 +95,19 @@ export type PublicActiveWorldPreview = {
   };
 };
 
-async function getVisibleFutureEventCandidates(
+function scheduledPage(
   db: DatabaseReader,
-  now: number,
-): Promise<Doc<"events">[]> {
-  const visibleEvents: Doc<"events">[] = [];
-  let scannedEvents = 0;
-  let startAtCursor = now;
-  let creationTimeCursor: number | undefined;
-  let includeStartAtCursor = true;
-
-  while (
-    visibleEvents.length < ACTIVE_WORLD_QUERY_EVENT_LIMIT &&
-    scannedEvents < ACTIVE_WORLD_QUERY_SCAN_LIMIT
-  ) {
-    const pageSize = Math.min(
-      ACTIVE_WORLD_QUERY_EVENT_LIMIT,
-      ACTIVE_WORLD_QUERY_SCAN_LIMIT - scannedEvents,
-    );
-    const page = await db
-      .query("events")
-      .withIndex(dateOnlyEventsEnabled() ? "by_publicationState_eventStatus_sortAt" : "by_publicationState_eventStatus_startAt", (query) => {
-        const scheduled = query
-          .eq("publicationState", "published")
-          .eq("eventStatus", "scheduled");
+  startAtCursor: number,
+  creationTimeCursor: number | undefined,
+  includeStartAtCursor: boolean,
+  pageSize: number,
+) {
+  return db
+    .query("events")
+    .withIndex(
+      dateOnlyEventsEnabled() ? "by_publicationState_eventStatus_sortAt" : "by_publicationState_eventStatus_startAt",
+      (query) => {
+        const scheduled = query.eq("publicationState", "published").eq("eventStatus", "scheduled");
 
         if (creationTimeCursor !== undefined) {
           return scheduled
@@ -123,8 +118,20 @@ async function getVisibleFutureEventCandidates(
         return includeStartAtCursor
           ? scheduled.gte(dateOnlyEventsEnabled() ? "sortAt" : "startAt", startAtCursor)
           : scheduled.gt(dateOnlyEventsEnabled() ? "sortAt" : "startAt", startAtCursor);
-      })
-      .take(pageSize);
+      },
+    )
+    .take(pageSize);
+}
+async function getVisibleFutureEventCandidates(db: DatabaseReader, now: number): Promise<Doc<"events">[]> {
+  const visibleEvents: Doc<"events">[] = [];
+  let scannedEvents = 0;
+  let startAtCursor = now;
+  let creationTimeCursor: number | undefined;
+  let includeStartAtCursor = true;
+
+  while (visibleEvents.length < ACTIVE_WORLD_QUERY_EVENT_LIMIT && scannedEvents < ACTIVE_WORLD_QUERY_SCAN_LIMIT) {
+    const pageSize = Math.min(ACTIVE_WORLD_QUERY_EVENT_LIMIT, ACTIVE_WORLD_QUERY_SCAN_LIMIT - scannedEvents);
+    const page = await scheduledPage(db, startAtCursor, creationTimeCursor, includeStartAtCursor, pageSize);
 
     if (page.length === 0) {
       if (creationTimeCursor === undefined) {
@@ -167,27 +174,7 @@ function eventEndsAt(event: PublicWorldEventPreview): number {
   return eventSortEndAt(event);
 }
 
-function eventRecordEndsAt(event: StoredEventSchedule): number {
-  return eventSortEndAt(event);
-}
-
-function compareActiveEvents(
-  first: StoredEventSchedule,
-  second: StoredEventSchedule,
-  now: number,
-): number {
-  const firstIsCurrent = first.scheduleKind !== "date_only" && eventSortAt(first) <= now;
-  const secondIsCurrent = second.scheduleKind !== "date_only" && eventSortAt(second) <= now;
-
-  if (firstIsCurrent !== secondIsCurrent) return firstIsCurrent ? -1 : 1;
-  return firstIsCurrent
-    ? eventRecordEndsAt(first) - eventRecordEndsAt(second) || eventSortAt(first) - eventSortAt(second)
-    : eventSortAt(first) - eventSortAt(second);
-}
-
-function toPublicWorldEventPreview(
-  record: PublicWorldEventRecord,
-): PublicWorldEventPreview | null {
+function toPublicWorldEventPreview(record: PublicWorldEventRecord): PublicWorldEventPreview | null {
   const { association, community, event } = record;
 
   if (
@@ -199,10 +186,7 @@ function toPublicWorldEventPreview(
     return null;
   }
 
-  const sourceUrl = safeHttpsUrl(event.sourceUrl);
-  const posterImageUrl = safePublicImageUrl(event.posterImageUrl);
-  const bannerImageUrl = firstSafePublicImageUrl(event.bannerImageUrl, event.posterImageUrl);
-  const thumbnailImageUrl = firstSafePublicImageUrl(event.thumbnailImageUrl, event.posterImageUrl, event.bannerImageUrl);
+  const { sourceUrl, posterImageUrl, bannerImageUrl, thumbnailImageUrl } = publicEventUrls(event);
 
   return {
     ...optionalField("slug", event.slug),
@@ -239,10 +223,7 @@ function toPublicWorldEventPreview(
   };
 }
 
-export function createPublicWorldEventContext(
-  records: PublicWorldEventRecord[],
-  now: number,
-): PublicWorldEventContext {
+export function createPublicWorldEventContext(records: PublicWorldEventRecord[], now: number): PublicWorldEventContext {
   const previewsByEventId = new Map<string, PublicWorldEventPreview>();
 
   for (const record of records) {
@@ -257,7 +238,7 @@ export function createPublicWorldEventContext(
 
   const upcoming = previews
     .filter((event) => eventEndsAt(event) >= now)
-    .sort((first, second) => compareActiveEvents(first, second, now))
+    .sort((first, second) => compareCurrentFirstEvents(first, second, now))
     .slice(0, WORLD_EVENT_SECTION_LIMIT);
 
   const recent = previews
@@ -289,7 +270,7 @@ export function createPublicActiveWorldPreviews(
       event.eventStatus !== "scheduled" ||
       association.confirmationState !== "confirmed" ||
       (event.communityProfileId !== undefined && community === undefined) ||
-      eventRecordEndsAt(event) < now
+      eventSortEndAt(event) < now
     ) {
       continue;
     }
@@ -305,7 +286,8 @@ export function createPublicActiveWorldPreviews(
   return [...groups.values()]
     .flatMap(({ events, world }) => {
       const sortedEvents = [...events.values()].sort((first, second) =>
-        compareActiveEvents(first.event, second.event, now));
+        compareCurrentFirstEvents(first.event, second.event, now),
+      );
       const nextEventRecord = sortedEvents[0];
 
       if (nextEventRecord === undefined) {
@@ -343,57 +325,65 @@ export function createPublicActiveWorldPreviews(
         },
       ];
     })
-    .sort((first, second) => compareActiveEvents(first.nextEvent, second.nextEvent, now))
+    .sort((first, second) => compareCurrentFirstEvents(first.nextEvent, second.nextEvent, now))
     .slice(0, limitWithinBounds);
 }
 
+function worldEventsByStart(db: DatabaseReader, worldId: Id<"worlds">, now: number, range: "started" | "future") {
+  const events = db
+    .query("eventWorlds")
+    .withIndex(
+      dateOnlyEventsEnabled()
+        ? "by_world_confirmation_publication_status_sort"
+        : "by_world_confirmation_publication_status_start",
+      (query) => {
+        const scheduled = query
+          .eq("worldId", worldId)
+          .eq("confirmationState", "confirmed")
+          .eq("eventPublicationState", "published")
+          .eq("eventStatus", "scheduled");
+        const field = dateOnlyEventsEnabled() ? "eventSortAt" : "eventStartAt";
+        return range === "started" ? scheduled.lt(field, now) : scheduled.gte(field, now);
+      },
+    );
+  return range === "started"
+    ? events.order("desc").take(WORLD_EVENT_SECTION_SCAN_LIMIT)
+    : events.take(WORLD_EVENT_SECTION_SCAN_LIMIT);
+}
 export async function getPublicWorldEventContext(
   db: DatabaseReader,
   worldId: Id<"worlds">,
   now: number,
 ): Promise<PublicWorldEventContext> {
   const [startedAssociations, futureAssociations, previousAssociations] = await Promise.all([
+    worldEventsByStart(db, worldId, now, "started"),
+    worldEventsByStart(db, worldId, now, "future"),
     db
       .query("eventWorlds")
-      .withIndex(dateOnlyEventsEnabled() ? "by_world_confirmation_publication_status_sort" : "by_world_confirmation_publication_status_start", (query) =>
-        query
-          .eq("worldId", worldId)
-          .eq("confirmationState", "confirmed")
-          .eq("eventPublicationState", "published")
-          .eq("eventStatus", "scheduled")
-          .lt(dateOnlyEventsEnabled() ? "eventSortAt" : "eventStartAt", now),
-      )
-      .order("desc")
-      .take(WORLD_EVENT_SECTION_SCAN_LIMIT),
-    db
-      .query("eventWorlds")
-      .withIndex(dateOnlyEventsEnabled() ? "by_world_confirmation_publication_status_sort" : "by_world_confirmation_publication_status_start", (query) =>
-        query
-          .eq("worldId", worldId)
-          .eq("confirmationState", "confirmed")
-          .eq("eventPublicationState", "published")
-          .eq("eventStatus", "scheduled")
-          .gte(dateOnlyEventsEnabled() ? "eventSortAt" : "eventStartAt", now),
-      )
-      .take(WORLD_EVENT_SECTION_SCAN_LIMIT),
-    db
-      .query("eventWorlds")
-      .withIndex(dateOnlyEventsEnabled() ? "by_world_confirmation_publication_status_sortEnd" : "by_world_confirmation_publication_status_end", (query) =>
-        query
-          .eq("worldId", worldId)
-          .eq("confirmationState", "confirmed")
-          .eq("eventPublicationState", "published")
-          .eq("eventStatus", "scheduled")
-          .lt(dateOnlyEventsEnabled() ? "eventSortEndAt" : "eventEndAt", now),
+      .withIndex(
+        dateOnlyEventsEnabled()
+          ? "by_world_confirmation_publication_status_sortEnd"
+          : "by_world_confirmation_publication_status_end",
+        (query) =>
+          query
+            .eq("worldId", worldId)
+            .eq("confirmationState", "confirmed")
+            .eq("eventPublicationState", "published")
+            .eq("eventStatus", "scheduled")
+            .lt(dateOnlyEventsEnabled() ? "eventSortEndAt" : "eventEndAt", now),
       )
       .order("desc")
       .take(WORLD_EVENT_SECTION_SCAN_LIMIT),
   ]);
   // Classify from the live event below. Older links may still have a start-only end.
-  const associations = [...new Map(
-    [...startedAssociations, ...futureAssociations, ...previousAssociations]
-      .map(association => [association._id, association]),
-  ).values()];
+  const associations = [
+    ...new Map(
+      [...startedAssociations, ...futureAssociations, ...previousAssociations].map((association) => [
+        association._id,
+        association,
+      ]),
+    ).values(),
+  ];
 
   const records = (
     await Promise.all(
@@ -404,12 +394,8 @@ export async function getPublicWorldEventContext(
           return null;
         }
 
-        const communityDoc = event.communityProfileId === undefined
-          ? null
-          : await db.get(event.communityProfileId);
-        const community = communityDoc !== null && canReadProfile("public", communityDoc)
-          ? communityDoc
-          : null;
+        const communityDoc = event.communityProfileId === undefined ? null : await db.get(event.communityProfileId);
+        const community = communityDoc !== null && canReadProfile("public", communityDoc) ? communityDoc : null;
 
         if (event.communityProfileId !== undefined && community === null) {
           return null;
@@ -435,27 +421,23 @@ export async function getPublicActiveWorlds(
   const futureEvents = await getVisibleFutureEventCandidates(db, now);
   const startedEventCandidates = await db
     .query("events")
-    .withIndex(dateOnlyEventsEnabled() ? "by_publicationState_eventStatus_sortAt" : "by_publicationState_eventStatus_startAt", (query) =>
-      query
-        .eq("publicationState", "published")
-        .eq("eventStatus", "scheduled")
-        .lt(dateOnlyEventsEnabled() ? "sortAt" : "startAt", now),
+    .withIndex(
+      dateOnlyEventsEnabled() ? "by_publicationState_eventStatus_sortAt" : "by_publicationState_eventStatus_startAt",
+      (query) =>
+        query
+          .eq("publicationState", "published")
+          .eq("eventStatus", "scheduled")
+          .lt(dateOnlyEventsEnabled() ? "sortAt" : "startAt", now),
     )
     .order("desc")
     .take(ACTIVE_WORLD_QUERY_SCAN_LIMIT);
-  const currentEventCandidates = startedEventCandidates.filter(
-    (event) => eventSortEndAt(event) >= now,
-  );
+  const currentEventCandidates = startedEventCandidates.filter((event) => eventSortEndAt(event) >= now);
   const events = [...futureEvents, ...currentEventCandidates];
 
   const recordGroups = await Promise.all(
     events.map(async (event) => {
-      const communityDoc = event.communityProfileId === undefined
-        ? null
-        : await db.get(event.communityProfileId);
-      const community = communityDoc !== null && canReadProfile("public", communityDoc)
-        ? communityDoc
-        : null;
+      const communityDoc = event.communityProfileId === undefined ? null : await db.get(event.communityProfileId);
+      const community = communityDoc !== null && canReadProfile("public", communityDoc) ? communityDoc : null;
 
       if (event.communityProfileId !== undefined && community === null) {
         return [];
@@ -486,9 +468,7 @@ export async function getPublicActiveWorlds(
     }),
   );
 
-  const records = recordGroups
-    .flat()
-    .filter((record): record is PublicActiveWorldRecord => record !== null);
+  const records = recordGroups.flat().filter((record): record is PublicActiveWorldRecord => record !== null);
 
   return createPublicActiveWorldPreviews(records, now, limit);
 }

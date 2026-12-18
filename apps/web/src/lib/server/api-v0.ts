@@ -26,7 +26,7 @@ import {
   type ApiRateLimitQuotaTier,
   type ApiRateLimitResult,
 } from "@/lib/server/api-rate-limit";
-import { recordApiRateLimitBlockedEvent } from "@/lib/server/api-rate-limit-events";
+import { recordRateLimitResponse } from "@/lib/server/api-rate-limit-events";
 import { convexAdminHttpClient, convexHttpClient } from "@/lib/server/convex-http";
 import { getPlaywrightPublicProfileFixture } from "@/convex/playwright-fixtures";
 import { validateOAuthAccessTokenRecord } from "@/lib/server/oauth-dynamic-client-persistence";
@@ -144,6 +144,28 @@ function quotaTierForCredential(credential: ApiBearerCredentialContext): ApiRate
   return "standard";
 }
 
+function credentialFromOAuthRecord(
+  validation: Extract<Awaited<ReturnType<typeof validateOAuthAccessTokenRecord>>, { ok: true }>,
+  tokenId: string,
+) {
+  return {
+    kind: "oauth",
+    ...(validation.applicationId === undefined ? {} : { applicationId: String(validation.applicationId) }),
+    ...(validation.dynamicClientId === undefined ? {} : { dynamicClientId: String(validation.dynamicClientId) }),
+    clientId: validation.clientId,
+    subjectType: validation.subjectType,
+    tokenId,
+    ...(validation.userId === undefined ? {} : { userId: String(validation.userId) }),
+    ...("ownerKind" in validation ? { ownerKind: validation.ownerKind } : {}),
+    ...("ownerUserId" in validation ? { ownerUserId: String(validation.ownerUserId) } : {}),
+    ...("ownerCommunityProfileId" in validation && validation.ownerCommunityProfileId !== undefined
+      ? { ownerCommunityProfileId: String(validation.ownerCommunityProfileId) }
+      : {}),
+    scopes: validation.scopes,
+    trustTier: validation.trustTier,
+  } satisfies ApiBearerCredentialContext;
+}
+
 async function authenticateOptionalOAuthBearerToken(
   request: Request,
   tokenValue: string,
@@ -200,22 +222,7 @@ async function authenticateOptionalOAuthBearerToken(
   if (validation.ok) {
     return {
       ok: true as const,
-      credential: {
-        kind: "oauth",
-        ...(validation.applicationId === undefined ? {} : { applicationId: String(validation.applicationId) }),
-        ...(validation.dynamicClientId === undefined ? {} : { dynamicClientId: String(validation.dynamicClientId) }),
-        clientId: validation.clientId,
-        subjectType: validation.subjectType,
-        tokenId: claims.jti,
-        ...(validation.userId === undefined ? {} : { userId: String(validation.userId) }),
-        ...("ownerKind" in validation ? { ownerKind: validation.ownerKind } : {}),
-        ...("ownerUserId" in validation ? { ownerUserId: String(validation.ownerUserId) } : {}),
-        ...("ownerCommunityProfileId" in validation && validation.ownerCommunityProfileId !== undefined
-          ? { ownerCommunityProfileId: String(validation.ownerCommunityProfileId) }
-          : {}),
-        scopes: validation.scopes,
-        trustTier: validation.trustTier,
-      } satisfies ApiBearerCredentialContext,
+      credential: credentialFromOAuthRecord(validation, claims.jti),
       identity: { kind: "oauth_client", value: validation.clientId } satisfies ApiRateLimitIdentity,
     };
   }
@@ -338,20 +345,7 @@ async function rateLimitExceededResponse(args: {
     "This client exceeded the current rate limit for the requested API route class.",
   );
 
-  await recordApiRateLimitBlockedEvent({
-    identity: args.identity,
-    quotaTier: args.quotaTier,
-    rateLimit: args.rateLimit,
-    routeClass: args.routeClass,
-    windowMs: policy.windowMs,
-  });
-
-  response.headers.set("Retry-After", String(args.rateLimit.retryAfterSeconds));
-  response.headers.set("RateLimit-Limit", String(args.rateLimit.limit));
-  response.headers.set("RateLimit-Remaining", String(args.rateLimit.remaining));
-  response.headers.set("RateLimit-Reset", String(Math.ceil(args.rateLimit.resetAt / 1_000)));
-
-  return response;
+  return recordRateLimitResponse(response, { ...args, windowMs: policy.windowMs });
 }
 
 async function failedAuthenticationRateLimitResponse(
@@ -512,6 +506,16 @@ export function publicDataUnavailableResponse(resourceName: string) {
   return apiProblemResponse(createPublicDataUnavailableProblem(resourceName));
 }
 
+function profileResourceName(profileType?: "person" | "community") {
+  if (profileType === "person") return "Person profile";
+  if (profileType === "community") return "Community profile";
+  return "Profile";
+}
+
+function profileReadErrorCode(error: unknown) {
+  return typeof error === "object" && error !== null && "data" in error &&
+    typeof error.data === "object" && error.data !== null && "code" in error.data ? error.data.code : null;
+}
 
 /** Public profile reads re-evaluate group policy and never cache pre-opt-out data. */
 export async function publicProfileReadResponse(request: Request, target: { slug: string; profileType?: "person" | "community" }) {
@@ -538,10 +542,9 @@ export async function publicProfileReadResponse(request: Request, target: { slug
       parsed.data.statisticsStartAt === undefined ? undefined : { startAt: parsed.data.statisticsStartAt, endAt: parsed.data.statisticsEndAt! }) : null;
     if (fixture) return uncached(apiJson(PublicProfileSchema, fixture));
     const profile = await convexHttpClient().query(api.profiles.getPublicBySlug, { ...parsed.data, now: Date.now() });
-    return uncached(profile === null ? publicNotFoundResponse(target.profileType === "person" ? "Person profile" : target.profileType === "community" ? "Community profile" : "Profile") : apiJson(PublicProfileSchema, profile));
+    return uncached(profile === null ? publicNotFoundResponse(profileResourceName(target.profileType)) : apiJson(PublicProfileSchema, profile));
   } catch (error) {
-    const code = typeof error === "object" && error !== null && "data" in error &&
-      typeof error.data === "object" && error.data !== null && "code" in error.data ? error.data.code : null;
+    const code = profileReadErrorCode(error);
     if (code === "STATISTICS_RANGE_INVALID") return invalid();
     if (code === "STATISTICS_RANGE_LIMIT") return uncached(apiProblemResponse({ type: "about:blank", status: 400,
       title: "Statistics range exceeds the read limit", detail: "Choose a shorter statistics range." }));

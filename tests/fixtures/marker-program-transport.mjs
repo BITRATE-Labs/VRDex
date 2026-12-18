@@ -22,24 +22,68 @@ function packetize(body,pid,state) {
  while(offset<body.length){const n=Math.min(184,body.length-offset),b=Buffer.alloc(188,255);b.set([0x47,(pid>>8)|(offset===0?0x40:0),pid&255,(n<184?0x30:0x10)|(state[pid]++&15)]);if(n<184){b[4]=183-n;if(b[4])b[5]=0;}body.copy(b,188-n,offset,offset+n);offset+=n;result.push(b);}return result;
 }
 function adts(payload){const n=payload.length+7;return Buffer.concat([Buffer.from([255,241,0x4c,0x80|(n>>11),n>>3&255,(n&7)<<5|31,252]),payload]);}
-export function fakeProgramTransport({frames=2,audioUnits=5,audioPerPes=2,allKeyframes=false,keyInterval=Infinity}={}) {
- // High 854x480, POC2, flat PPS, 30fps VUI and single-CPB HRD.
- let s=bits(100,8)+bits(0,8)+bits(31,8)+ue(0)+ue(1)+ue(0)+ue(0)+'00'+ue(0)+ue(2)+ue(1)+'0'+ue(53)+ue(29)+'111'+ue(0)+ue(5)+ue(0)+ue(0);
- s+='1'+'0000'+'1'+bits(1,32)+bits(60,32)+'1'+'1'+ue(0)+bits(0,8)+ue(99)+ue(199)+'1'+bits(23,5)+bits(23,5)+bits(23,5)+bits(0,5)+'000'+'11'+ue(0)+ue(0)+ue(10)+ue(10)+ue(0)+ue(1);
- const sps=nal(0x67,s),pps=nal(0x68,ue(0)+ue(0)+'00'+ue(0)+ue(0)+ue(0)+'0'+'00'+ue(0)+ue(0)+ue(0)+'100');
- const buffer=sei(0,Buffer.from([0x80,0,0,0,0,0,0x40])),timing=sei(1,Buffer.alloc(6)),video=[],audio=Array.from({length:audioUnits},(_,i)=>adts(Buffer.from([0x20,i+1,0x80])));
- for(let i=0;i<frames;i++) {
-  const predictive=i&&!allKeyframes&&i%keyInterval!==0,epoch=allKeyframes?i:Number.isFinite(keyInterval)?Math.floor(i/keyInterval):0,frameNum=Number.isFinite(keyInterval)?i%keyInterval:i;
-  let text=ue(0)+ue(predictive?5:7)+ue(0)+bits(predictive?frameNum%16:0,4)+(predictive?'':ue(epoch%2));if(predictive)text+='00';text+=predictive?'0':'00';text+=ue(0)+ue(1)+'10110101';
-  const bodies=[...(predictive?[]:[sps,pps,buffer]),timing,nal(predictive?0x41:0x65,text)];
-  video.push(Buffer.concat([Buffer.from('0000000109f0','hex'),...bodies.flatMap((b,j)=>[Buffer.from(j===0||[7,8].includes(b[0]&31)?'00000001':'000001','hex'),b])]));
- }
- const state={257:0,258:0},chunks=[table(17,tables[2]),table(0,tables[0]),table(256,tables[1])];
- for(let i=0;i<Math.max(frames,Math.ceil(audioUnits/audioPerPes));i++) {
-  if(i<frames)chunks.push(...packetize(pes(video[i],257,1920+3000*i),257,state));
-  if(i*audioPerPes<audioUnits)chunks.push(...packetize(pes(Buffer.concat(audio.slice(i*audioPerPes,(i+1)*audioPerPes)),258,i*audioPerPes*1920),258,state));
- }
- return {bytes:Buffer.concat(chunks),video,audio};
+
+function videoParameters() {
+  // High 854x480, POC2, flat PPS, 30fps VUI and single-CPB HRD.
+  const profile = bits(100, 8) + bits(0, 8) + bits(31, 8) + ue(0) + ue(1) + ue(0) + ue(0) + '00';
+  const picture = ue(0) + ue(2) + ue(1) + '0' + ue(53) + ue(29) + '111' + ue(0) + ue(5) + ue(0) + ue(0);
+  const clock = '1' + '0000' + '1' + bits(1, 32) + bits(60, 32) + '1';
+  const hrd =
+    '1' + ue(0) + bits(0, 8) + ue(99) + ue(199) + '1' + bits(23, 5) + bits(23, 5) + bits(23, 5) + bits(0, 5);
+  const restrictions = '000' + '11' + ue(0) + ue(0) + ue(10) + ue(10) + ue(0) + ue(1);
+  const sps = nal(0x67, profile + picture + clock + hrd + restrictions);
+  const pps = nal(0x68, ue(0) + ue(0) + '00' + ue(0) + ue(0) + ue(0) + '0' + '00' + ue(0) + ue(0) + ue(0) + '100');
+  const buffer = sei(0, Buffer.from([0x80, 0, 0, 0, 0, 0, 0x40])),
+    timing = sei(1, Buffer.alloc(6));
+  return { sps, pps, buffer, timing };
+}
+
+function annexBUnit(body, index) {
+  const isParameterSet = [7, 8].includes(body[0] & 31);
+  return [Buffer.from(index === 0 || isParameterSet ? '00000001' : '000001', 'hex'), body];
+}
+
+function videoAccessUnit(i, { sps, pps, buffer, timing }, allKeyframes, keyInterval) {
+  const predictive = i && !allKeyframes && i % keyInterval !== 0,
+    epoch = allKeyframes ? i : Number.isFinite(keyInterval) ? Math.floor(i / keyInterval) : 0,
+    frameNum = Number.isFinite(keyInterval) ? i % keyInterval : i;
+  let text;
+  if (predictive) {
+    text = ue(0) + ue(5) + ue(0) + bits(frameNum % 16, 4) + '00' + '0';
+  } else {
+    text = ue(0) + ue(7) + ue(0) + bits(0, 4) + ue(epoch % 2) + '00';
+  }
+  text += ue(0) + ue(1) + '10110101';
+  const bodies = [...(predictive ? [] : [sps, pps, buffer]), timing, nal(predictive ? 0x41 : 0x65, text)];
+  return Buffer.concat([Buffer.from('0000000109f0', 'hex'), ...bodies.flatMap(annexBUnit)]);
+}
+
+function interleavePackets(video, audio, frames, audioUnits, audioPerPes) {
+  const state = { 257: 0, 258: 0 },
+    chunks = [table(17, tables[2]), table(0, tables[0]), table(256, tables[1])];
+  for (let i = 0; i < Math.max(frames, Math.ceil(audioUnits / audioPerPes)); i++) {
+    if (i < frames) chunks.push(...packetize(pes(video[i], 257, 1920 + 3000 * i), 257, state));
+    const start = i * audioPerPes;
+    if (start < audioUnits) {
+      const batch = Buffer.concat(audio.slice(start, (i + 1) * audioPerPes));
+      chunks.push(...packetize(pes(batch, 258, start * 1920), 258, state));
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+export function fakeProgramTransport({
+  frames = 2,
+  audioUnits = 5,
+  audioPerPes = 2,
+  allKeyframes = false,
+  keyInterval = Infinity
+} = {}) {
+  const parameters = videoParameters();
+  const video = [],
+    audio = Array.from({ length: audioUnits }, (_, i) => adts(Buffer.from([0x20, i + 1, 0x80])));
+  for (let i = 0; i < frames; i++) video.push(videoAccessUnit(i, parameters, allKeyframes, keyInterval));
+  return { bytes: interleavePackets(video, audio, frames, audioUnits, audioPerPes), video, audio };
 }
 
 /** Original-shaped VERBOSE/progress bytes for source-only orchestration. */

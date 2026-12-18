@@ -1,14 +1,7 @@
 import { expect, type Page } from "@playwright/test";
-import {
-  discoveryRotationKey,
-  discoveryRotationScore,
-} from "../src/lib/discovery/rotation";
+import { discoveryRotationKey, discoveryRotationScore } from "../src/lib/discovery/rotation";
 import type { TimelineFixture } from "./home-timeline-fixture";
-export {
-  test,
-  TIMELINE_NOW,
-  changeTimelineFixture,
-} from "./home-timeline-fixture";
+export { test, TIMELINE_NOW, changeTimelineFixture } from "./home-timeline-fixture";
 
 export async function initializeDiscovery(
   page: Page,
@@ -54,9 +47,9 @@ export async function initializeDiscovery(
 export async function usableDiscovery(page: Page) {
   const discover = page.getByRole("region", { name: "Discover", exact: true });
   await discover.scrollIntoViewIfNeeded();
-  await expect(
-    discover.getByTestId("discovery-event-card").first(),
-  ).toBeVisible({ timeout: 20000 });
+  await expect(discover.getByTestId("discovery-event-card").first()).toBeVisible({
+    timeout: 20000,
+  });
   return discover;
 }
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -73,17 +66,47 @@ export function observeDiscoveryQueries(page: Page) {
   let firstAddedAt: number | undefined;
   let maximumActive = 0,
     maximumPending = 0;
+  function observeFavoriteBounds(item: Record<string, unknown>) {
+    if (
+      item.udfPath === "homeDiscovery:favoriteLineup" &&
+      Array.isArray(item.args) &&
+      record(item.args[0])
+    ) {
+      const args = item.args[0];
+      if (Array.isArray(args.eventIds) && Array.isArray(args.favoriteProfileIds)) {
+        favoriteLineupBounds.maxEvents = Math.max(
+          favoriteLineupBounds.maxEvents,
+          args.eventIds.length,
+        );
+        favoriteLineupBounds.maxFavorites = Math.max(
+          favoriteLineupBounds.maxFavorites,
+          args.favoriteProfileIds.length,
+        );
+        if (!args.eventIds.length || !args.favoriteProfileIds.length)
+          favoriteLineupBounds.emptyRequests++;
+      }
+    }
+  }
+  function addDiscoveryQuery(item: Record<string, unknown>, queryId: number, udfPath: string) {
+    observeFavoriteBounds(item);
+    const identity = JSON.stringify([udfPath, item.args]);
+    if (seenArguments.has(identity)) repeatedArgumentsAdditions++;
+    else seenArguments.add(identity);
+    if (item.journal !== undefined && item.journal !== null) journalAdditions++;
+    firstAddedAt ??= performance.now();
+    counts[udfPath] = (counts[udfPath] ?? 0) + 1;
+    active.add(queryId);
+    pending.add(queryId);
+    maximumActive = Math.max(maximumActive, active.size);
+    maximumPending = Math.max(maximumPending, pending.size);
+  }
   page.on("websocket", (socket) => {
     // Count only Convex data sockets. HMR close events must not reset
     // discovery watcher counts during route changes.
     if (!/^\/api\/[^/]+\/sync$/.test(new URL(socket.url()).pathname)) return;
     socket.on("framesent", ({ payload }) => {
       const value: unknown = JSON.parse(String(payload));
-      if (
-        !record(value) ||
-        value.type !== "ModifyQuerySet" ||
-        !Array.isArray(value.modifications)
-      )
+      if (!record(value) || value.type !== "ModifyQuerySet" || !Array.isArray(value.modifications))
         return;
       for (const item of value.modifications) {
         if (!record(item) || typeof item.queryId !== "number") continue;
@@ -96,38 +119,15 @@ export function observeDiscoveryQueries(page: Page) {
           typeof item.udfPath === "string" &&
           item.udfPath.startsWith("homeDiscovery:")
         ) {
-          if (item.udfPath === "homeDiscovery:favoriteLineup" && Array.isArray(item.args) && record(item.args[0])) {
-            const args = item.args[0];
-            if (Array.isArray(args.eventIds) && Array.isArray(args.favoriteProfileIds)) {
-              favoriteLineupBounds.maxEvents = Math.max(favoriteLineupBounds.maxEvents, args.eventIds.length);
-              favoriteLineupBounds.maxFavorites = Math.max(favoriteLineupBounds.maxFavorites, args.favoriteProfileIds.length);
-              if (!args.eventIds.length || !args.favoriteProfileIds.length) favoriteLineupBounds.emptyRequests++;
-            }
-          }
-          const identity = JSON.stringify([item.udfPath, item.args]);
-          if (seenArguments.has(identity)) repeatedArgumentsAdditions++;
-          else seenArguments.add(identity);
-          if (item.journal !== undefined && item.journal !== null)
-            journalAdditions++;
-          firstAddedAt ??= performance.now();
-          counts[item.udfPath] = (counts[item.udfPath] ?? 0) + 1;
-          active.add(item.queryId);
-          pending.add(item.queryId);
-          maximumActive = Math.max(maximumActive, active.size);
-          maximumPending = Math.max(maximumPending, pending.size);
+          addDiscoveryQuery(item, item.queryId, item.udfPath);
         }
       }
     });
     socket.on("framereceived", ({ payload }) => {
       const value: unknown = JSON.parse(String(payload));
-      if (
-        record(value) &&
-        value.type === "Transition" &&
-        Array.isArray(value.modifications)
-      )
+      if (record(value) && value.type === "Transition" && Array.isArray(value.modifications))
         for (const item of value.modifications) {
-          if (record(item) && typeof item.queryId === "number")
-            pending.delete(item.queryId);
+          if (record(item) && typeof item.queryId === "number") pending.delete(item.queryId);
         }
     });
     socket.on("close", () => {
@@ -159,11 +159,7 @@ export async function discoveryTransportFailure(page: Page) {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
       const value: unknown = JSON.parse(String(message));
-      if (
-        record(value) &&
-        value.type === "ModifyQuerySet" &&
-        Array.isArray(value.modifications)
-      )
+      if (record(value) && value.type === "ModifyQuerySet" && Array.isArray(value.modifications))
         for (const item of value.modifications) {
           if (!record(item) || typeof item.queryId !== "number") continue;
           if (

@@ -14,6 +14,10 @@ on:
       - 'tests/backend/event-twitch-input.test.ts'
       - 'tests/fixtures/event-encoded-continuing-train.json'
       - 'tests/fixtures/source-marker-literal.mjs'
+      - 'tests/native/event-media-buffer.mjs'
+      - 'tests/native/event-media-decoder.mjs'
+      - 'tests/native/event-media-markers.mjs'
+      - 'tests/native/event-media-timing-fixtures.mjs'
       - 'tests/native/event-media-timing.test.mjs'
       - 'tests/scripts/event-capacity-output-contracts.test.mjs'
   workflow_dispatch:

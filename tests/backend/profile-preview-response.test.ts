@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { createProfileAssetTest, createProfileTest } from "./_profileTest";
 import { newClerkUserId } from "./_clerkTestIdentity";
-
-const modules = {
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-  "../../convex/profiles.ts": () => import("../../convex/profiles"),
-};
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 it("previews public community activity without exposing disabled metrics or saving the draft", async (context) => {
-  const t = convexTest({ schema, modules });
+  const t = createProfileTest();
   const now = Date.now();
   context.mock.timers.enable({ apis: ["Date"], now });
   const clerkUserId = newClerkUserId();
@@ -25,15 +19,11 @@ it("previews public community activity without exposing disabled metrics or savi
     const userId = await ctx.db.insert("users", {
       clerkUserId, email: "preview@example.test", emailVerificationTime: now,
     });
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "preview-community", displayName: "Preview Community", sortName: "preview community",
-      aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published",
-      publicSurfacingState: "public", creationSource: "self", updatedAt: now,
-      profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now,
-    });
+    const profileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("preview-community", "Preview Community", "preview community", now),
+    );
+    await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
     const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
       communityProfileId: profileId, vrchatGroupId: "grp_00000000-0000-4000-8000-000000000001",
       groupVisibility: "public", joinPolicy: "free", state: "active", killSwitchEnabled: false,
@@ -89,7 +79,7 @@ it("previews public community activity without exposing disabled metrics or savi
 
 it("uses authenticated asset routes for hidden owner previews without widening public access", async () => {
   process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
-  const t = convexTest({ schema, modules: { ...modules, "../../convex/profileAssets.ts": () => import("../../convex/profileAssets") } });
+  const t = createProfileAssetTest();
   const now = Date.now();
   const ownerId = newClerkUserId();
   const otherId = newClerkUserId();
@@ -102,7 +92,7 @@ it("uses authenticated asset routes for hidden owner previews without widening p
       publicSurfacingState: "public", creationSource: "self", updatedAt: now,
       profileType: "person", person: { roleTags: [] },
     });
-    await ctx.db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
+    await ctx.db.insert("profileOwners", activeOwner(profileId, userId, now));
     const assetId = await ctx.db.insert("profileAssets", {
       profileId, storageKey: "preview/asset.png", mimeType: "image/png", byteSize: 128,
       contentSha256: "hash", label: "Gallery image", visibility: "public", source: "owner_authored",

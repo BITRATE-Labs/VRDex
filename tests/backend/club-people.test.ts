@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
+import { seedConnectedClub } from "./_connectedClubFixture";
+import { schema } from "./_convexTestSchema";
 import { api, internal } from "../../convex/_generated/api";
 import type { PeopleSource } from "../../convex/_clubPeople";
 import { admitVerifiedAudit } from "../../convex/clubPeople";
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const modules = {
   "../../convex/clubPeople.ts": () => import("../../convex/clubPeople"),
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -46,126 +46,14 @@ it("review admission is private, bounded, replaces the old grant and expires", a
   test.mock.timers.tick(15 * 60000);
   await assert.rejects(s.owner.query(api.clubPeople.readView, { viewId: second.viewId }));
 });
-async function setup() {
+function setup() {
   delete process.env.VRDEX_PEOPLE_RESOLUTION_ENABLED;
   process.env.CLERK_JWT_ISSUER_DOMAIN = "https://test.clerk.accounts.dev";
   const t = convexTest({ schema, modules });
-  const now = Date.now();
-  const identity = {
-    subject: "owner",
-    issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: "https://test.clerk.accounts.dev|owner",
-  };
-  const ids = await t.run(async (ctx) => {
-    const user = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "connection-club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: communityProfileId,
-      userId: user,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: "usr_bot",
-      accountAlias: "bot",
-      state: "ready",
-      capacity: 10,
-      reservedHeadroom: 0,
-      assignedGroupCount: 1,
-      requestsPerMinute: 30,
-      secretRef: "secret",
-      workerKeyHash: "hash",
-      credentialGeneration: 1,
-      killSwitchEnabled: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId,
-      vrchatGroupId: "grp_test",
-      groupVisibility: "public",
-      joinPolicy: "free",
-      state: "active",
-      assignedCollectorAccountId: collectorAccountId,
-      enabledFeatures: ["membership_management", "posts"],
-      killSwitchEnabled: false,
-      requestsPerMinute: 10,
-      leaseGeneration: 1,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
-      consecutiveFailures: 0,
-      telemetryEpochStartedAt: now - 1000,
-      createdAt: now - 1000,
-      updatedAt: now,
-    });
-    const leaseId = await ctx.db.insert("collectorAccountLeases", {
-      integrationId,
-      collectorAccountId,
-      workerId: "worker",
-      fencingToken: 1,
-      state: "active",
-      claimedAt: now,
-      expiresAt: now + 60000,
-      updatedAt: now,
-    });
-    const roleId = await ctx.db.insert("communityRoles", {
-      communityProfileId,
-      key: "staff",
-      label: "Staff",
-      permissions: ["manage_integrations"],
-      assignableRoleIds: [],
-      state: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
-    return {
-      communityProfileId,
-      collectorAccountId,
-      integrationId,
-      leaseId,
-      roleId,
-    };
+  return seedConnectedClub(t, {
+    enabledFeatures: ["membership_management", "posts"],
+    permissions: ["group-members-manage", "group-members-viewall", "group-invites-manage", "group-audit-view"],
   });
-  return {
-    t,
-    owner: t.withIdentity(identity),
-    ...ids,
-    snapshot: {
-      collectorAccountId: ids.collectorAccountId,
-      integrationId: ids.integrationId,
-      workerKeyHash: "hash",
-      workerId: "worker",
-      fencingToken: 1,
-      epochStartedAt: now - 1000,
-      authority: {
-        groupId: "grp_test",
-        userId: "usr_bot",
-        membershipStatus: "member",
-        permissions: ["group-members-manage", "group-members-viewall", "group-invites-manage", "group-audit-view"],
-        observedAt: now,
-      },
-    },
-  };
 }
 
 async function ready(s: Awaited<ReturnType<typeof setup>>) {

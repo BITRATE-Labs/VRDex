@@ -68,14 +68,17 @@ function ledger(bytes: number, requests: number) {
   };
 }
 
-test("concurrent replays cannot reserve more payload or requests than one delivery permits", async () => {
-  const store = ledger(MAX_SEGMENT_PAYLOAD_BYTES * 3, 100);
-  const reserve = createTrafficReservation({
+function reserveFrom(store: ReturnType<typeof ledger>) {
+  return createTrafficReservation({
     client: store.client,
     tableName: "traffic-ledger",
     deliveryId,
     generation,
   });
+}
+test("concurrent replays cannot reserve more payload or requests than one delivery permits", async () => {
+  const store = ledger(MAX_SEGMENT_PAYLOAD_BYTES * 3, 100);
+  const reserve = reserveFrom(store);
   const results = await Promise.all(Array.from({ length: 50 }, () => reserve()));
   assert.equal(results.filter((result) => result.allowed).length, 3);
   assert.equal(results.filter((result) => !result.allowed).length, 47);
@@ -85,12 +88,7 @@ test("concurrent replays cannot reserve more payload or requests than one delive
 
 test("request allowance denies while bytes remain", async () => {
   const store = ledger(MAX_SEGMENT_PAYLOAD_BYTES * 4, 1);
-  const reserve = createTrafficReservation({
-    client: store.client,
-    tableName: "traffic-ledger",
-    deliveryId,
-    generation,
-  });
+  const reserve = reserveFrom(store);
   assert.deepEqual(await reserve(), { allowed: true });
   assert.deepEqual(await reserve(), {
     allowed: false,
@@ -102,12 +100,7 @@ test("request allowance denies while bytes remain", async () => {
 test("closure and generation mismatch deny even with available bytes and requests", async () => {
   for (const alter of ["close", "replaceGeneration"] as const) {
     const store = ledger(MAX_SEGMENT_PAYLOAD_BYTES * 4, 4);
-    const reserve = createTrafficReservation({
-      client: store.client,
-      tableName: "traffic-ledger",
-      deliveryId,
-      generation,
-    });
+    const reserve = reserveFrom(store);
     store[alter]();
     assert.deepEqual(await reserve(), {
       allowed: false,

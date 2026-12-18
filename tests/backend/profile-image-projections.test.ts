@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
+import { primaryLogo } from "./_communityRecords";
 import { getPublicProfileMediaKit } from "../../convex/_profileAssets";
 import { toPublicProfileShareCard } from "../../convex/_profileShareCard";
 import { projectPublicSearchResult } from "../../convex/_publicSearch";
 import { createProfileSearchDocument } from "../../convex/_searchDocuments";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const modules = { "../../convex/_generated/api.ts": () => import("../../convex/_generated/api") };
 
 it("search and share cards use custom portraits before banners and drop stale indexed images", async () => {
@@ -115,9 +115,7 @@ it("a private authored community logo suppresses automatic artwork", async () =>
       uploadedBy: { tokenIdentifier: "test:owner", issuer: "test", subject: "owner" },
       uploadedAt: 1, state: "active", updatedAt: 1,
     });
-    await ctx.db.insert("profileAssetPlacements", {
-      profileId, assetId, placement: "primary_logo", position: 0, state: "active", updatedAt: 1,
-    });
+    await ctx.db.insert("profileAssetPlacements", primaryLogo(profileId, assetId, 1));
   });
   for (const surface of ["profile_page", "discovery"] as const) {
     const mediaKit = await read(surface);

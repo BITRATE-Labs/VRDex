@@ -2,13 +2,14 @@
 
 import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
-import { Component, FormEvent, ReactNode, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { api } from "@convex-generated-api";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { Card, cardVariants } from "@/components/ui/card";
 import { Select } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import { cn } from "@/lib/cn";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 
@@ -370,29 +371,6 @@ function ConnectedPrivacyPanel({
   return <OwnerPrivacyPanel initialProfileId={initialProfileId} />;
 }
 
-class PrivacyPanelErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <Notice className="leading-7" variant="dashed">
-          Privacy settings are temporarily unavailable. Try again shortly.
-        </Notice>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
 export function PrivacyPanel({
   demoMode = false,
   initialProfileId,
@@ -409,8 +387,10 @@ export function PrivacyPanel({
   }
 
   return (
-    <PrivacyPanelErrorBoundary>
+    <PanelErrorBoundary
+      errorMessage="Privacy settings are temporarily unavailable. Try again shortly."
+    >
       <ConnectedPrivacyPanel demoMode={demoMode} initialProfileId={initialProfileId} />
-    </PrivacyPanelErrorBoundary>
+    </PanelErrorBoundary>
   );
 }

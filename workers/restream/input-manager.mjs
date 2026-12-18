@@ -67,6 +67,70 @@ export function createInputManager({
     );
     return entry.cleanup;
   }
+  function onTransportReady(entry, result) {
+    if (!valid(entry)) return;
+    entry.url = result.url;
+    entry.transport = result.transport;
+    entry.finite = result.finite;
+    entry.demuxer = result.demuxer;
+    state(entry, { kind: "transport_ready" });
+  }
+
+  function retryUnavailable(entry) {
+    if (!valid(entry)) return;
+    state(entry, { kind: "unavailable" });
+    const retry = retries.get(entry.key) ?? { attempt: 0 };
+    retry.timer = setTimeout(
+      () => {
+        retry.timer = undefined;
+        pump();
+      },
+      Math.min(10000, 1000 * 2 ** Math.min(retry.attempt++, 4)),
+    );
+    retry.timer.unref?.();
+    retries.set(entry.key, retry);
+    retire(entry);
+  }
+
+  function startInput(want) {
+    const entry = {
+      ...want,
+      generation: ++generation,
+      abort: new AbortController(),
+      retiring: false,
+    };
+    live.set(entry.key, entry);
+    try {
+      const factory =
+        entry.source.input?.kind === "direct_media"
+          ? createDirectMediaInput
+          : entry.source.input?.kind === "twitch"
+          ? createTwitchInput
+          : createVrcdnInput;
+      entry.handle = factory({
+        source: entry.source,
+        settings: bound,
+        signal: entry.abort.signal,
+        onState: (event) => queueMicrotask(() => state(entry, event)),
+        preparationExpiresAt: entry.preparationExpiresAt,
+        sessionExpiresAt: entry.sessionExpiresAt,
+      });
+      if (
+        !entry.handle?.transportReady?.then ||
+        typeof entry.handle.dispose !== "function"
+      )
+        throw Error("Invalid input handle");
+      entry.handle.transportReady.then(
+        (result) => onTransportReady(entry, result),
+        () => retryUnavailable(entry),
+      );
+    } catch {
+      // Factories must return an immediate handle or throw before allocating.
+      live.delete(entry.key);
+      state(entry, { kind: "unavailable" });
+    }
+  }
+
   function pump() {
     for (const entry of live.values())
       if (stopped || !desired.some((d) => d.key === entry.key)) retire(entry);
@@ -74,64 +138,7 @@ export function createInputManager({
     for (const want of desired) {
       if (live.size >= 2) break;
       if (live.has(want.key) || retries.get(want.key)?.timer) continue;
-      const entry = {
-        ...want,
-        generation: ++generation,
-        abort: new AbortController(),
-        retiring: false,
-      };
-      live.set(entry.key, entry);
-      try {
-        const factory =
-          entry.source.input?.kind === "direct_media"
-            ? createDirectMediaInput
-            : entry.source.input?.kind === "twitch"
-            ? createTwitchInput
-            : createVrcdnInput;
-        entry.handle = factory({
-          source: entry.source,
-          settings: bound,
-          signal: entry.abort.signal,
-          onState: (event) => queueMicrotask(() => state(entry, event)),
-          preparationExpiresAt: entry.preparationExpiresAt,
-          sessionExpiresAt: entry.sessionExpiresAt,
-        });
-        if (
-          !entry.handle?.transportReady?.then ||
-          typeof entry.handle.dispose !== "function"
-        )
-          throw Error("Invalid input handle");
-        entry.handle.transportReady.then(
-          (result) => {
-            if (valid(entry)) {
-              entry.url = result.url;
-              entry.transport = result.transport;
-              entry.finite = result.finite;
-              entry.demuxer = result.demuxer;
-              state(entry, { kind: "transport_ready" });
-            }
-          },
-          () => {
-            if (!valid(entry)) return;
-            state(entry, { kind: "unavailable" });
-            const retry = retries.get(entry.key) ?? { attempt: 0 };
-            retry.timer = setTimeout(
-              () => {
-                retry.timer = undefined;
-                pump();
-              },
-              Math.min(10000, 1000 * 2 ** Math.min(retry.attempt++, 4)),
-            );
-            retry.timer.unref?.();
-            retries.set(entry.key, retry);
-            retire(entry);
-          },
-        );
-      } catch {
-        // Factories must return an immediate handle or throw before allocating.
-        live.delete(entry.key);
-        state(entry, { kind: "unavailable" });
-      }
+      startInput(want);
     }
   }
   function bindSettings(value) {

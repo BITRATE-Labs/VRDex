@@ -100,6 +100,40 @@ function normalizeVocabularyAliases(aliases: string[] | undefined): string[] {
   return [...normalized].sort((first, second) => first.localeCompare(second));
 }
 
+async function updateVocabularyTerm(
+  db: DatabaseWriter,
+  candidate: VocabularyCandidate,
+  existing: Doc<"vocabularyTerms">,
+  label: string,
+  aliases: string[],
+  now: number,
+  incrementUsage: boolean,
+) {
+  // A retained key writes nothing unless this contributor is entitled to
+  // set the label and the label would actually move.
+  //
+  // Entitlement is the important half. Two spellings share one key, so with
+  // `Drum & Bass` on one public profile and `Drum and Bass` on another, every
+  // reindex re-asserted whichever spelling had just been saved -- an edit to
+  // one profile's bio flipped the discovery label to that profile's wording,
+  // and the last save won. A term the profile is alone in using is its to
+  // spell; a term other profiles are also holding is not.
+  //
+  // `usageCount` counts this contributor, so sole means exactly one. It is
+  // the same number the release path decrements, so the two agree about who
+  // holds a term.
+  if (!incrementUsage && (existing.usageCount > 1 || existing.label === label)) {
+    return;
+  }
+
+  await db.patch(existing._id, {
+    label: candidate.source === "seeded" ? label : existing.source === "seeded" ? existing.label : label,
+    aliases: candidate.source === "seeded" ? aliases : existing.aliases,
+    rank: candidate.source === "seeded" && candidate.rank !== undefined ? candidate.rank : existing.rank,
+    usageCount: existing.usageCount + (incrementUsage ? 1 : 0),
+    updatedAt: now,
+  });
+}
 export async function recordVocabularyTerms(
   db: DatabaseWriter,
   candidates: VocabularyCandidate[],
@@ -138,30 +172,7 @@ export async function recordVocabularyTerms(
       .unique();
 
     if (existing) {
-      // A retained key writes nothing unless this contributor is entitled to
-      // set the label and the label would actually move.
-      //
-      // Entitlement is the important half. Two spellings share one key, so with
-      // `Drum & Bass` on one public profile and `Drum and Bass` on another, every
-      // reindex re-asserted whichever spelling had just been saved -- an edit to
-      // one profile's bio flipped the discovery label to that profile's wording,
-      // and the last save won. A term the profile is alone in using is its to
-      // spell; a term other profiles are also holding is not.
-      //
-      // `usageCount` counts this contributor, so sole means exactly one. It is
-      // the same number the release path decrements, so the two agree about who
-      // holds a term.
-      if (!incrementUsage && (existing.usageCount > 1 || existing.label === label)) {
-        continue;
-      }
-
-      await db.patch(existing._id, {
-        label: candidate.source === "seeded" ? label : existing.source === "seeded" ? existing.label : label,
-        aliases: candidate.source === "seeded" ? aliases : existing.aliases,
-        rank: candidate.source === "seeded" && candidate.rank !== undefined ? candidate.rank : existing.rank,
-        usageCount: existing.usageCount + (incrementUsage ? 1 : 0),
-        updatedAt: now,
-      });
+      await updateVocabularyTerm(db, candidate, existing, label, aliases, now, incrementUsage);
       continue;
     }
 
@@ -197,11 +208,7 @@ export async function recordVocabularyTerms(
  * floor at zero rather than going negative, because the wider model is not
  * reference-counted yet and a stray release must not corrupt a shared term.
  */
-export async function releaseVocabularyTerms(
-  db: DatabaseWriter,
-  candidates: VocabularyCandidate[],
-  now: number,
-) {
+export async function releaseVocabularyTerms(db: DatabaseWriter, candidates: VocabularyCandidate[], now: number) {
   // Same deduplication as recordVocabularyTerms: releasing a shared key twice would
   // erase another contributor's usage.
   const seen = new Set<string>();
@@ -239,11 +246,7 @@ export async function releaseVocabularyTerms(
  * split back apart here. Counts floor at zero for the same reason as
  * `releaseVocabularyTerms`.
  */
-export async function releaseVocabularyKeys(
-  db: DatabaseWriter,
-  scopedKeys: string[],
-  now: number,
-) {
+export async function releaseVocabularyKeys(db: DatabaseWriter, scopedKeys: string[], now: number) {
   const seen = new Set<string>();
 
   for (const scopedKey of scopedKeys) {

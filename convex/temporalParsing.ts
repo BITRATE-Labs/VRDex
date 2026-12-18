@@ -2,13 +2,7 @@ import { v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import {
-  internalMutation,
-  internalQuery,
-  mutation,
-  query,
-} from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { getAccountFeatureAccess } from "./_accountFeatures";
 import { requireUser } from "./_identity";
 import { requireActiveVerifiedEmailUser } from "./_browserSessionAuthority";
@@ -82,11 +76,7 @@ function serviceEnabled(): boolean {
   return process.env.TEMPORAL_PARSING_ENABLED?.trim().toLowerCase() === "true";
 }
 
-async function requireTemporalAccess(
-  ctx: Pick<MutationCtx, "db">,
-  userId: Id<"users">,
-  now: number,
-) {
+async function requireTemporalAccess(ctx: Pick<MutationCtx, "db">, userId: Id<"users">, now: number) {
   const user = await ctx.db.get(userId);
   if (user === null) {
     throw new Error("account_not_found");
@@ -108,67 +98,65 @@ async function requireTemporalAccess(
   return user;
 }
 
-export async function insertTemporalJobRecord(
-  ctx: MutationCtx,
-  args: SubmitInput,
-  ownerUserId: Id<"users">,
-) {
-  const now = Date.now();
-  await requireTemporalAccess(ctx, ownerUserId, now);
-
-  const existing = args.idempotencyKeyHash === undefined
-    ? await ctx.db
-      .query("temporalParseJobs")
-      .withIndex("by_continuationTokenHash", (q) =>
-        q.eq("continuationTokenHash", args.continuationTokenHash),
-      )
-      .unique()
-    : await ctx.db
-      .query("temporalParseJobs")
-      .withIndex("by_ownerUserId_idempotencyKeyHash", (q) =>
-        q.eq("ownerUserId", ownerUserId)
-          .eq("idempotencyKeyHash", args.idempotencyKeyHash),
-      )
-      .unique();
-  if (existing !== null) {
-    if (existing.ownerUserId !== ownerUserId) {
-      throw new Error("continuation_conflict");
-    }
-    if (existing.expiresAt > now) {
-      if (existing.idempotencyFingerprint !== args.idempotencyFingerprint) {
-        throw new Error("idempotency_conflict");
-      }
-      return {
-        jobId: existing._id,
-        expiresAt: existing.expiresAt,
-        retainInput: existing.retainInput,
-        continuationNonce: existing.continuationNonce,
-        created: false,
-      };
-    }
-    const active = existing.status === "queued" || existing.status === "running";
-    await ctx.db.patch(existing._id, {
-      idempotencyKeyHash: undefined,
-      idempotencyFingerprint: undefined,
-      continuationNonce: undefined,
-      ...(!existing.retainInput ? {
-        inputText: undefined,
-        inputHash: undefined,
-        result: undefined,
-        ...(!active ? { errorDetail: undefined } : {}),
-      } : {}),
-      ...(active ? {
-        status: "failed" as const,
-        outcome: "timeout" as const,
-        errorCode: "continuation_expired",
-        errorDetail: "The temporal parse continuation expired before completion.",
-        totalLatencyMs: now - existing.createdAt,
-        completedAt: now,
-      } : {}),
-      updatedAt: now,
-    });
+function expiredJobPatch(job: Doc<"temporalParseJobs">, now: number) {
+  const active = job.status === "queued" || job.status === "running";
+  return {
+    idempotencyKeyHash: undefined,
+    idempotencyFingerprint: undefined,
+    ...(!job.retainInput
+      ? {
+          inputText: undefined,
+          inputHash: undefined,
+          result: undefined,
+          ...(!active ? { errorDetail: undefined } : {}),
+        }
+      : {}),
+    ...(active
+      ? {
+          status: "failed" as const,
+          outcome: "timeout" as const,
+          errorCode: "continuation_expired",
+          errorDetail: "The temporal parse continuation expired before completion.",
+          totalLatencyMs: now - job.createdAt,
+          completedAt: now,
+        }
+      : {}),
+    updatedAt: now,
+  };
+}
+async function priorContinuation(ctx: MutationCtx, args: SubmitInput, ownerUserId: Id<"users">, now: number) {
+  const existing =
+    args.idempotencyKeyHash === undefined
+      ? await ctx.db
+          .query("temporalParseJobs")
+          .withIndex("by_continuationTokenHash", (q) => q.eq("continuationTokenHash", args.continuationTokenHash))
+          .unique()
+      : await ctx.db
+          .query("temporalParseJobs")
+          .withIndex("by_ownerUserId_idempotencyKeyHash", (q) =>
+            q.eq("ownerUserId", ownerUserId).eq("idempotencyKeyHash", args.idempotencyKeyHash),
+          )
+          .unique();
+  if (existing === null) return null;
+  if (existing.ownerUserId !== ownerUserId) {
+    throw new Error("continuation_conflict");
   }
-
+  if (existing.expiresAt > now) {
+    if (existing.idempotencyFingerprint !== args.idempotencyFingerprint) {
+      throw new Error("idempotency_conflict");
+    }
+    return {
+      jobId: existing._id,
+      expiresAt: existing.expiresAt,
+      retainInput: existing.retainInput,
+      continuationNonce: existing.continuationNonce,
+      created: false,
+    };
+  }
+  await ctx.db.patch(existing._id, { ...expiredJobPatch(existing, now), continuationNonce: undefined });
+  return null;
+}
+async function checkJobLimits(ctx: MutationCtx, ownerUserId: Id<"users">, now: number) {
   const dailyLimit = positiveIntegerEnvironment("TEMPORAL_DAILY_ACCOUNT_LIMIT", DEFAULT_DAILY_ACCOUNT_LIMIT);
   const monthlyLimit = positiveIntegerEnvironment("TEMPORAL_MONTHLY_ACCOUNT_LIMIT", DEFAULT_MONTHLY_ACCOUNT_LIMIT);
   const [recent, daily, monthly, queuedForAccount, runningForAccount] = await Promise.all([
@@ -180,9 +168,7 @@ export async function insertTemporalJobRecord(
       .take(ACCOUNT_RATE_LIMIT),
     ctx.db
       .query("temporalParseJobs")
-      .withIndex("by_ownerUserId_createdAt", (q) =>
-        q.eq("ownerUserId", ownerUserId).gte("createdAt", utcDayStart(now)),
-      )
+      .withIndex("by_ownerUserId_createdAt", (q) => q.eq("ownerUserId", ownerUserId).gte("createdAt", utcDayStart(now)))
       .take(dailyLimit),
     ctx.db
       .query("temporalParseJobs")
@@ -192,15 +178,11 @@ export async function insertTemporalJobRecord(
       .take(monthlyLimit),
     ctx.db
       .query("temporalParseJobs")
-      .withIndex("by_ownerUserId_status_createdAt", (q) =>
-        q.eq("ownerUserId", ownerUserId).eq("status", "queued"),
-      )
+      .withIndex("by_ownerUserId_status_createdAt", (q) => q.eq("ownerUserId", ownerUserId).eq("status", "queued"))
       .collect(),
     ctx.db
       .query("temporalParseJobs")
-      .withIndex("by_ownerUserId_status_createdAt", (q) =>
-        q.eq("ownerUserId", ownerUserId).eq("status", "running"),
-      )
+      .withIndex("by_ownerUserId_status_createdAt", (q) => q.eq("ownerUserId", ownerUserId).eq("status", "running"))
       .collect(),
   ]);
   if (recent.length >= ACCOUNT_RATE_LIMIT) {
@@ -212,11 +194,19 @@ export async function insertTemporalJobRecord(
   if (monthly.length >= monthlyLimit) {
     throw new Error("account_monthly_limited");
   }
-  const activeJobs = [...queuedForAccount, ...runningForAccount]
-    .filter((job) => job.expiresAt > now);
+  const activeJobs = [...queuedForAccount, ...runningForAccount].filter((job) => job.expiresAt > now);
   if (activeJobs.length >= 1) {
     throw new Error("account_concurrency_limited");
   }
+}
+
+export async function insertTemporalJobRecord(ctx: MutationCtx, args: SubmitInput, ownerUserId: Id<"users">) {
+  const now = Date.now();
+  await requireTemporalAccess(ctx, ownerUserId, now);
+
+  const replay = await priorContinuation(ctx, args, ownerUserId, now);
+  if (replay) return replay;
+  await checkJobLimits(ctx, ownerUserId, now);
 
   const preference = await ctx.db
     .query("temporalParsingPreferences")
@@ -228,13 +218,17 @@ export async function insertTemporalJobRecord(
     ownerUserId,
     ...(args.credentialId === undefined ? {} : { credentialId: args.credentialId }),
     continuationTokenHash: args.continuationTokenHash,
-    ...(args.idempotencyKeyHash === undefined ? {} : {
-      idempotencyKeyHash: args.idempotencyKeyHash,
-    }),
+    ...(args.idempotencyKeyHash === undefined
+      ? {}
+      : {
+          idempotencyKeyHash: args.idempotencyKeyHash,
+        }),
     idempotencyFingerprint: args.idempotencyFingerprint,
-    ...(args.continuationNonce === undefined ? {} : {
-      continuationNonce: args.continuationNonce,
-    }),
+    ...(args.continuationNonce === undefined
+      ? {}
+      : {
+          continuationNonce: args.continuationNonce,
+        }),
     inputText: args.text,
     inputHash: args.inputHash,
     inputLength: args.text.length,
@@ -259,11 +253,7 @@ export async function insertTemporalJobRecord(
   };
 }
 
-async function insertJob(
-  ctx: MutationCtx,
-  args: SubmitInput,
-  ownerUserId: Id<"users">,
-) {
+async function insertJob(ctx: MutationCtx, args: SubmitInput, ownerUserId: Id<"users">) {
   const result = await insertTemporalJobRecord(ctx, args, ownerUserId);
   if (result.created) {
     await Promise.all([
@@ -345,11 +335,7 @@ export const getAccess = query({
   },
 });
 
-export async function scrubRetainedJobInputs(
-  ctx: MutationCtx,
-  ownerUserId: Id<"users">,
-  updatedAt: number,
-) {
+export async function scrubRetainedJobInputs(ctx: MutationCtx, ownerUserId: Id<"users">, updatedAt: number) {
   const jobs = await ctx.db
     .query("temporalParseJobs")
     .withIndex("by_ownerUserId_createdAt", (q) => q.eq("ownerUserId", ownerUserId))
@@ -357,20 +343,22 @@ export async function scrubRetainedJobInputs(
     .order("desc")
     .take(RETENTION_DELETE_BATCH);
   let deletedInputs = 0;
-  await Promise.all(jobs.map(async (job) => {
-    const active = job.status === "queued" || job.status === "running";
-    if (!active && job.inputText !== undefined) {
-      deletedInputs += 1;
-    }
-    await ctx.db.patch(job._id, {
-      inputText: active ? job.inputText : undefined,
-      inputHash: active ? job.inputHash : undefined,
-      result: active ? job.result : undefined,
-      errorDetail: active ? job.errorDetail : undefined,
-      retainInput: false,
-      updatedAt,
-    });
-  }));
+  await Promise.all(
+    jobs.map(async (job) => {
+      const active = job.status === "queued" || job.status === "running";
+      if (!active && job.inputText !== undefined) {
+        deletedInputs += 1;
+      }
+      await ctx.db.patch(job._id, {
+        inputText: active ? job.inputText : undefined,
+        inputHash: active ? job.inputHash : undefined,
+        result: active ? job.result : undefined,
+        errorDetail: active ? job.errorDetail : undefined,
+        retainInput: false,
+        updatedAt,
+      });
+    }),
+  );
   return {
     deletedInputs,
     batchFull: jobs.length === RETENTION_DELETE_BATCH,
@@ -443,9 +431,7 @@ export const getJobForApiOwner = internalQuery({
   handler: async (ctx, args) => {
     const job = await ctx.db
       .query("temporalParseJobs")
-      .withIndex("by_continuationTokenHash", (q) =>
-        q.eq("continuationTokenHash", args.continuationTokenHash),
-      )
+      .withIndex("by_continuationTokenHash", (q) => q.eq("continuationTokenHash", args.continuationTokenHash))
       .unique();
     if (job === null || job.ownerUserId !== args.ownerUserId) {
       return null;
@@ -492,9 +478,7 @@ export const markRunning = internalMutation({
     }
     const running = await ctx.db
       .query("temporalParseJobs")
-      .withIndex("by_status_createdAt", (q) =>
-        q.eq("status", "running").gte("createdAt", now - JOB_TTL_MS),
-      )
+      .withIndex("by_status_createdAt", (q) => q.eq("status", "running").gte("createdAt", now - JOB_TTL_MS))
       .first();
     if (running !== null && running._id !== job._id) {
       return { state: "busy" as const, expiresAt: job.expiresAt };
@@ -555,26 +539,7 @@ export const expireJob = internalMutation({
     if (job === null || job.expiresAt > now) {
       return;
     }
-    const active = job.status === "queued" || job.status === "running";
-    await ctx.db.patch(job._id, {
-      idempotencyKeyHash: undefined,
-      idempotencyFingerprint: undefined,
-      ...(!job.retainInput ? {
-        inputText: undefined,
-        inputHash: undefined,
-        result: undefined,
-        ...(!active ? { errorDetail: undefined } : {}),
-      } : {}),
-      ...(active ? {
-        status: "failed" as const,
-        outcome: "timeout" as const,
-        errorCode: "continuation_expired",
-        errorDetail: "The temporal parse continuation expired before completion.",
-        totalLatencyMs: now - job.createdAt,
-        completedAt: now,
-      } : {}),
-      updatedAt: now,
-    });
+    await ctx.db.patch(job._id, expiredJobPatch(job, now));
   },
 });
 export const completeJob = internalMutation({

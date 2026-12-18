@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
 import { reviewDetailSchema } from "../../packages/api-contracts/src/media-review";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { mediaApproval } from "./_contributionFixture";
 import {
   modules,
   schema,
@@ -77,10 +78,13 @@ it("projects automatic artwork without versioning unrelated kit state", async ()
   const changed = await actor.query(api.profileMediaSubmissions.reviewDetail, { submissionId: intent.submissionId });
   assert.ok(changed);
   assert.notEqual(changed.reviewVersion, after.reviewVersion);
-  const receipt = await actor.mutation(api.profileMediaSubmissions.decideWithReceipt, {
-    submissionId: intent.submissionId, expectedReviewVersion: after.reviewVersion, decision: "approve",
-    privateReason: "Inspected former identity", idempotencyKey: "old-linked-identity",
-  });
+  const receipt = await actor.mutation(
+    api.profileMediaSubmissions.decideWithReceipt,
+    mediaApproval(intent, after, {
+      privateReason: "Inspected former identity",
+      idempotencyKey: "old-linked-identity",
+    }),
+  );
   assert.equal(receipt.code, "review_changed");
   assert.equal((await t.run(ctx => ctx.db.get(intent.submissionId)))?.status, "submitted");
 });
@@ -193,13 +197,10 @@ it("persists same-user refusal for a super admin", async () => {
     submissionId: intent.submissionId,
   });
   assert.ok(detail);
-  const command = {
-    submissionId: intent.submissionId,
-    expectedReviewVersion: detail.reviewVersion,
-    decision: "approve" as const,
+  const command = mediaApproval(intent, detail, {
     privateReason: "Own upload",
     idempotencyKey: "self",
-  };
+  });
   const receipt = await actor.mutation(
     api.profileMediaSubmissions.decideWithReceipt,
     command,
@@ -236,13 +237,10 @@ it("excludes expired rows before indexed pagination and refuses expired decision
   assert.equal(page.isDone, true);
   const receipt = await actor.mutation(
     api.profileMediaSubmissions.decideWithReceipt,
-    {
-      submissionId: intent.submissionId,
-      expectedReviewVersion: detail.reviewVersion,
-      decision: "approve",
+    mediaApproval(intent, detail, {
       privateReason: "Expired",
       idempotencyKey: "expired",
-    },
+    }),
   );
   assert.equal(receipt.code, "expired");
 });
@@ -275,13 +273,10 @@ it("startReview is advisory and concurrent reviewers create only one asset", asy
     });
     return id;
   });
-  const command = {
-    submissionId: intent.submissionId,
-    expectedReviewVersion: detail.reviewVersion,
-    decision: "approve" as const,
+  const command = mediaApproval(intent, detail, {
     privateReason: "Verified",
     idempotencyKey: "race",
-  };
+  });
   const results = await Promise.all([
     actor.mutation(api.profileMediaSubmissions.decideWithReceipt, command),
     t.mutation(internal.profileMediaSubmissions.decideForMcpActor, {
@@ -357,13 +352,10 @@ it("invalidates versions when candidate, placement or rebase evidence changes", 
     });
     const receipt = await actor.mutation(
       api.profileMediaSubmissions.decideWithReceipt,
-      {
-        submissionId: intent.submissionId,
-        expectedReviewVersion: detail.reviewVersion,
-        decision: "approve",
+      mediaApproval(intent, detail, {
         privateReason: "Check changed evidence",
         idempotencyKey: change,
-      },
+      }),
     );
     assert.equal(receipt.code, ["candidate", "rebase"].includes(change) ? "review_changed" : undefined, change);
     assert.equal(
@@ -398,13 +390,10 @@ it("withdraws only the trusted actor's own submission and prevents approval afte
   assert.ok(detail);
   const result = await actor.mutation(
     api.profileMediaSubmissions.decideWithReceipt,
-    {
-      submissionId: intent.submissionId,
-      expectedReviewVersion: detail.reviewVersion,
-      decision: "approve",
+    mediaApproval(intent, detail, {
       privateReason: "Withdrawn",
       idempotencyKey: "withdrawn",
-    },
+    }),
   );
   assert.equal(result.code, "already_decided");
   assert.ok(
@@ -553,10 +542,13 @@ it("superadmin routine approval cannot enrich a profile claimed after upload", a
   const reviewer = t.withIdentity(s.moderatorIdentity);
   const detail = await reviewer.query(api.profileMediaSubmissions.reviewDetail, { submissionId: intent.submissionId });
   assert.ok(detail);
-  const receipt = await reviewer.mutation(api.profileMediaSubmissions.decideWithReceipt, {
-    submissionId: intent.submissionId, decision: "approve", expectedReviewVersion: detail.reviewVersion,
-    privateReason: "Routine enrichment must stop after claim", idempotencyKey: "claimed-admin",
-  });
+  const receipt = await reviewer.mutation(
+    api.profileMediaSubmissions.decideWithReceipt,
+    mediaApproval(intent, detail, {
+      privateReason: "Routine enrichment must stop after claim",
+      idempotencyKey: "claimed-admin",
+    }),
+  );
   assert.equal(receipt.operationState, "refused");
   assert.equal(receipt.code, "target_claimed");
   assert.equal((await t.run(ctx => ctx.db.query("profileAssets").collect())).length, 0);

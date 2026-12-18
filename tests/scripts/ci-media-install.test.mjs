@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { selectBackendTests } from '../../.github/scripts/run-backend-tests.cjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
 import { parse } from 'yaml';
 
 test('FFmpeg setup and the broad script suite run in the same separate job', async () => {
@@ -21,6 +22,60 @@ test('FFmpeg setup and the broad script suite run in the same separate job', asy
  const verify = apiSteps.find(step => step.name === 'Run MCP package verification');
  assert.equal(verify.run, 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
 });
+
+// Only inspect names and dependency skips. A simulated process can assert on
+// FFmpeg errors without invoking a binary or installing the media toolchain.
+const mediaTool = /\bff(?:mpeg|probe)\b/i;
+
+function isExpectedMessage(node) {
+ const property = node.parent;
+ if (!ts.isPropertyAssignment(property) || property.name.getText() !== 'message') return false;
+ const call = property.parent.parent;
+ return ts.isCallExpression(call) && /^assert\.(?:rejects|throws)$/.test(call.expression.getText());
+}
+
+function mediaReference(node) {
+ if (ts.isPropertyAssignment(node) && node.name.getText() === 'skip') {
+  return mediaTool.test(node.initializer.getText());
+ }
+ if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'skip') {
+  return node.arguments.some(arg => mediaTool.test(arg.getText()));
+ }
+ if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
+  return !isExpectedMessage(node) && /(?:^\s*|[/\\'"`]|[;&|]\s*)ff(?:mpeg|probe)\b/i.test(node.text);
+ }
+ return ts.forEachChild(node, mediaReference);
+}
+
+function needsMediaRunner(source) {
+ if (!mediaTool.test(source)) return false;
+ const file = ts.createSourceFile('backend.test.ts', source, ts.ScriptTarget.Latest, true);
+ return ts.forEachChild(file, mediaReference) === true;
+}
+
+test('media selection distinguishes executables and skips from simulated process diagnostics', () => {
+ for (const source of [
+  'spawnSync("ffmpeg", args)',
+  "const executable = '/opt/bin/ffprobe'",
+  'const executable = "C:\\\\tools\\\\ffmpeg.exe"',
+  'const cmd = `ffprobe -show_format ${input}`',
+  'exec("ffmpeg input.mp4")',
+  'const command = `ffmpeg ${args}`',
+  't.skip("requires FFmpeg")',
+  'test("probe", { skip: !available && "FFmpeg unavailable" }, check)',
+  'const cmd = "ffprobe media.mp4"; execSync(cmd)',
+  'spawnSync("sh", ["-c", "ffprobe input.mp4"])',
+  'const tool = `${bin}/ffmpeg`',
+ ]) assert.ok(needsMediaRunner(source), source);
+
+ for (const source of [
+  'assert.rejects(result, /FFmpeg exited before/)',
+  'assert.rejects(result, { message: "ffmpeg exited with 7" })',
+  'assert.equal(ffmpeg.progressMs, 1250)',
+  'execSync("echo FFmpeg unavailable")',
+ ]) assert.equal(needsMediaRunner(source), false, source);
+});
+
 test('both backend groups together run each tracked backend test exactly once', async () => {
  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'tests/backend'], { encoding: 'utf8' })
    .split('\0').filter(file => file.endsWith('.test.ts')).sort();
@@ -28,10 +83,8 @@ test('both backend groups together run each tracked backend test exactly once', 
  assert.deepEqual(media, ['output', 'poster', 'renderer'].map(name => `tests/backend/event-broadcast-${name}.test.ts`));
  const unit = selectBackendTests('unit');
  assert.deepEqual([...unit, ...media].sort(), tracked);
- // Match executable names and skip messages, not local variables like ffmpeg.progressMs.
- const tool = /["'`/\\]ff(?:mpeg|probe)\b|\.skip\([^\n]*\bff(?:mpeg|probe)\b/i;
  for (const file of unit) {
-  assert.doesNotMatch(await readFile(file, 'utf8'), tool, file + ' needs the backend media runner');
+  assert.equal(needsMediaRunner(await readFile(file, 'utf8')), false, file + ' needs the backend media runner');
  }
  assert.throws(() => selectBackendTests('unknown'), /Expected unit or media/);
 });

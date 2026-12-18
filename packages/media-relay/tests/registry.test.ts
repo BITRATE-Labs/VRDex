@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSourceDescriptor } from "../src/contracts";
-import { source, harness, output, flush } from "./registry-fixture";
+import type { PackagerOptions } from "../src/worker/packager";
+import { admission, flush, harness, output, source, workerBinding } from "./registry-fixture";
+import { streamSource } from "./stream-fixture";
+
+async function startPair(h: ReturnType<typeof harness>) {
+  const bravo = streamSource("Bravo");
+  h.setSources([admission(source), admission(bravo)]);
+  await h.tick();
+  await h.tick(1000);
+  return bravo;
+}
+
+async function publishInitialRenditions(h: ReturnType<typeof harness>, attempt: PackagerOptions) {
+  await output(attempt, h.now());
+  await output(attempt, h.now(), 0, "audio");
+}
+
 test("scratch exhaustion before an attempt starts drains admission", async () => {
   let starts = 0;
   let otherSignal: AbortSignal | undefined;
-  const bravo = parseSourceDescriptor({ ...source, streamId: "Bravo", streamKey: "vrcdn/Bravo/1" });
   const h = harness({
     packager: async (options) => {
       starts++;
@@ -18,12 +32,7 @@ test("scratch exhaustion before an attempt starts drains admission", async () =>
     },
   });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    await startPair(h);
     await h.tick(5000);
     assert.equal(starts, 2);
     assert(otherSignal?.aborted);
@@ -34,14 +43,8 @@ test("scratch exhaustion before an attempt starts drains admission", async () =>
 });
 test("scratch pressure fences every active job and prevents new admission", async () => {
   const h = harness();
-  const bravo = parseSourceDescriptor({ ...source, streamId: "Bravo", streamKey: "vrcdn/Bravo/1" });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    await startPair(h);
     assert.equal(h.attempts.length, 2);
     h.attempts[0]?.onFailure({ kind: "pressure", message: "scratch full" });
     await h.tick(1000);
@@ -54,15 +57,9 @@ test("scratch pressure fences every active job and prevents new admission", asyn
   }
 });
 test("pressure fences siblings and drains admission while physical cleanup is pending", async () => {
-  const bravo = parseSourceDescriptor({ ...source, streamId: "Bravo", streamKey: "vrcdn/Bravo/1" });
-  const charlie = parseSourceDescriptor({ ...source, streamId: "Charlie", streamKey: "vrcdn/Charlie/1" });
   const events: string[] = [];
   const h = harness({
-    binding: {
-      workerId: "one", workerEpoch: 1,
-      allocation: { cpuUnits: 1024, memoryMiB: 2048, evidenceId: "test-proof-1" },
-      maxSources: 3, draining: false,
-    },
+    binding: workerBinding(3),
     packager: async (options) => {
       h.attempts.push(options);
       return { stop: () => new Promise<void>(() => {}) };
@@ -71,20 +68,11 @@ test("pressure fences siblings and drains admission while physical cleanup is pe
     limits: { cleanupTimeoutMs: 20 },
   });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    const bravo = await startPair(h);
     assert.equal(h.attempts.length, 2);
     h.attempts[0]?.onFailure({ kind: "pressure", message: "scratch full" });
     assert(h.attempts.every((attempt) => attempt.signal.aborted));
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-      { source: charlie, admissionRevision: 0, state: "queued" },
-    ]);
+    h.setSources([admission(source), admission(bravo), admission(streamSource("Charlie"))]);
     await h.tick(1000);
     assert.equal(h.attempts.length, 2);
     assert(events.includes("scratch_pressure"));
@@ -93,37 +81,24 @@ test("pressure fences siblings and drains admission while physical cleanup is pe
   }
 });
 test("quota failure during an already-aborted cleanup drains sibling jobs", async () => {
-  const bravo = parseSourceDescriptor({ ...source, streamId: "Bravo", streamKey: "vrcdn/Bravo/1" });
-  const charlie = parseSourceDescriptor({ ...source, streamId: "Charlie", streamKey: "vrcdn/Charlie/1" });
   const events: string[] = [];
   const h = harness({
-    binding: {
-      workerId: "one", workerEpoch: 1,
-      allocation: { cpuUnits: 1024, memoryMiB: 2048, evidenceId: "test-proof-1" },
-      maxSources: 3, draining: false,
-    },
+    binding: workerBinding(3),
     packager: async (options) => {
       h.attempts.push(options);
-      return { async stop() {
-        if (options.source.streamKey === source.streamKey)
-          throw Object.assign(Error("quota exceeded"), { code: "EDQUOT" });
-      } };
+      return {
+        async stop() {
+          if (options.source.streamKey === source.streamKey)
+            throw Object.assign(Error("quota exceeded"), { code: "EDQUOT" });
+        },
+      };
     },
     metrics: (event) => events.push(event.kind),
   });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    const bravo = await startPair(h);
     assert.equal(h.attempts.length, 2);
-    h.setSources([
-      { source, admissionRevision: 0, state: "draining" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-      { source: charlie, admissionRevision: 0, state: "queued" },
-    ]);
+    h.setSources([admission(source, "draining"), admission(bravo), admission(streamSource("Charlie"))]);
     await h.tick(1000);
     assert(h.attempts[0]?.signal.aborted);
     assert(h.attempts[1]?.signal.aborted);
@@ -134,17 +109,11 @@ test("quota failure during an already-aborted cleanup drains sibling jobs", asyn
   }
 });
 test("typed scratch pressure from pending setup after abort still drains siblings", async () => {
-  const bravo = parseSourceDescriptor({ ...source, streamId: "Bravo", streamKey: "vrcdn/Bravo/1" });
-  const charlie = parseSourceDescriptor({ ...source, streamId: "Charlie", streamKey: "vrcdn/Charlie/1" });
   let releaseSetup: (() => void) | undefined;
   const pendingSetup = new Promise<void>((resolve) => { releaseSetup = resolve; });
   const events: string[] = [];
   const h = harness({
-    binding: {
-      workerId: "one", workerEpoch: 1,
-      allocation: { cpuUnits: 1024, memoryMiB: 2048, evidenceId: "test-proof-1" },
-      maxSources: 3, draining: false,
-    },
+    binding: workerBinding(3),
     packager: async (options) => {
       h.attempts.push(options);
       if (options.source.streamKey === source.streamKey) {
@@ -158,27 +127,15 @@ test("typed scratch pressure from pending setup after abort still drains sibling
     metrics: (event) => events.push(event.kind),
   });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    const bravo = await startPair(h);
     assert.equal(h.attempts.length, 2);
-    h.setSources([
-      { source, admissionRevision: 0, state: "draining" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
+    h.setSources([admission(source, "draining"), admission(bravo)]);
     await h.tick(1000);
     assert(h.attempts[0]?.signal.aborted);
     releaseSetup?.();
     await flush();
     assert(h.attempts[1]?.signal.aborted);
-    h.setSources([
-      { source, admissionRevision: 0, state: "draining" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-      { source: charlie, admissionRevision: 0, state: "queued" },
-    ]);
+    h.setSources([admission(source, "draining"), admission(bravo), admission(streamSource("Charlie"))]);
     await h.tick(1000);
     assert.equal(h.attempts.length, 2);
     assert.equal(h.registry.diagnostics().activeJobs, 2);
@@ -191,30 +148,12 @@ test("typed scratch pressure from pending setup after abort still drains sibling
 test("duplicate admitted grants share one job; drain retains valid work but denies new sources", async () => {
   const h = harness();
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source, admissionRevision: 0, state: "queued" },
-    ]);
+    h.setSources([admission(source), admission(source)]);
     await h.tick();
     await h.tick(1000);
     assert.equal(h.attempts.length, 1);
     h.registry.drain();
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      {
-        source: {
-          ...source,
-          streamId: "Bravo",
-          streamKey: parseSourceDescriptor({
-            ...source,
-            streamId: "Bravo",
-            streamKey: "vrcdn/Bravo/1",
-          }).streamKey,
-        },
-        admissionRevision: 0,
-        state: "queued",
-      },
-    ]);
+    h.setSources([admission(source), admission(streamSource("Bravo"))]);
     await h.tick(10000);
     assert.equal(h.attempts.length, 1);
     assert(!h.attempts[0]?.signal.aborted);
@@ -224,22 +163,11 @@ test("duplicate admitted grants share one job; drain retains valid work but deni
 });
 test("source crash is isolated and recovery resumes after cleanup with increasing continuity", async () => {
   const h = harness();
-  const bravo = parseSourceDescriptor({
-    ...source,
-    streamId: "Bravo",
-    streamKey: "vrcdn/Bravo/1",
-  });
   try {
-    h.setSources([
-      { source, admissionRevision: 0, state: "queued" },
-      { source: bravo, admissionRevision: 0, state: "queued" },
-    ]);
-    await h.tick();
-    await h.tick(1000);
+    await startPair(h);
     const first = h.attempts[0];
     assert(first);
-    await output(first, h.now());
-    await output(first, h.now(), 0, "audio");
+    await publishInitialRenditions(h, first);
     first.onFailure({ kind: "source", message: "gone" });
     await flush();
     await h.tick(1000);
@@ -286,7 +214,7 @@ test("demand health outage denies new jobs", async () => {
 
 test("watchdog independently fences during stalled teardown and renewal without a reconcile call", async () => {
   let entered = 0;
-  let active: import("../src/worker/packager").PackagerOptions | undefined;
+  let active: PackagerOptions | undefined;
   const h = harness({
     packager: async (options) => {
       active = options;
@@ -306,8 +234,7 @@ test("watchdog independently fences during stalled teardown and renewal without 
     await h.tick(10000);
     await h.tick(18000);
     assert(active);
-    await output(active, h.now());
-    await output(active, h.now(), 0, "audio");
+    await publishInitialRenditions(h, active);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(entered, 0);
     h.advance(1000);
@@ -388,8 +315,7 @@ test("a restarted packager retains an immutable continuity baseline as more outp
     await h.tick(1000);
     const first = h.attempts[0];
     assert(first);
-    await output(first, h.now());
-    await output(first, h.now(), 0, "audio");
+    await publishInitialRenditions(h, first);
     first.onFailure({ kind: "source", message: "gone" });
     await flush();
     await h.tick(1000);
@@ -438,19 +364,7 @@ test("retirement uses a bounded ten-minute cutoff and never blocks admission", a
 });
 
 test("a terminal source now owned elsewhere frees its local slot after cleanup", async () => {
-  const h = harness({
-    binding: {
-      workerId: "one",
-      workerEpoch: 1,
-      allocation: {
-        cpuUnits: 1024,
-        memoryMiB: 2048,
-        evidenceId: "test-proof-1",
-      },
-      maxSources: 1,
-      draining: false,
-    },
-  });
+  const h = harness({ binding: workerBinding(1) });
   try {
     await h.tick();
     const first = h.attempts[0];
@@ -461,12 +375,7 @@ test("a terminal source now owned elsewhere frees its local slot after cleanup",
     first.onFailure({ kind: "unsupported", message: "codec" });
     h.setSources([]);
     await h.tick(1000);
-    const bravo = parseSourceDescriptor({
-      ...source,
-      streamId: "Bravo",
-      streamKey: "vrcdn/Bravo/1",
-    });
-    h.setSources([{ source: bravo, state: "queued", admissionRevision: 0 }]);
+    h.setSources([admission(streamSource("Bravo"))]);
     await h.tick(1000);
     assert.equal(h.attempts.length, 2);
   } finally {
@@ -496,17 +405,7 @@ test("unsupported packager failure preserves an explicit terminal reason in cont
 
 test("disappearing terminal job retains its slot while an observation ignores cancellation", async () => {
   const h = harness({
-    binding: {
-      workerId: "one",
-      workerEpoch: 1,
-      allocation: {
-        cpuUnits: 1024,
-        memoryMiB: 2048,
-        evidenceId: "test-proof-1",
-      },
-      maxSources: 1,
-      draining: false,
-    },
+    binding: workerBinding(1),
     limits: { operationTimeoutMs: 20 },
   });
   let release = () => {};
@@ -535,12 +434,8 @@ test("disappearing terminal job retains its slot while an observation ignores ca
     assert(first);
     first.onFailure({ kind: "unsupported", message: "codec" });
     await flush();
-    const bravo = parseSourceDescriptor({
-      ...source,
-      streamId: "Bravo",
-      streamKey: "vrcdn/Bravo/1",
-    });
-    h.setSources([{ source: bravo, state: "queued", admissionRevision: 0 }]);
+    const bravo = streamSource("Bravo");
+    h.setSources([admission(bravo)]);
     for (let i = 0; i < 3; i++) {
       await h.tick(1000);
       assert.equal(

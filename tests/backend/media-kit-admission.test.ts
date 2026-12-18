@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
-import { modules, schema, seed, createAndUpload, NOW } from "./_mediaReviewFixture";
-process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
-process.env.VRDEX_PROFILE_MEDIA_DIRECT_UPLOAD_ENABLED = "true";
-process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
+import { assignMediaReview, enableMediaSubmissions, modules, schema, seed, createAndUpload, NOW } from "./_mediaReviewFixture";
+enableMediaSubmissions();
 async function fixture(assigned = false) {
   const t = convexTest({ schema, modules }); const s = await seed(t);
   const { intent } = await createAndUpload(t, s);
@@ -15,10 +13,7 @@ async function fixture(assigned = false) {
   if (assigned) await t.run(async ctx => {
     const grant = (await ctx.db.query("accountFeatureGrants").collect()).find(g => g.userId === s.moderatorUserId)!;
     await ctx.db.patch(grant._id, { feature: "media_reviewer" });
-    const batchId = await ctx.db.insert("contributionBatches", { actorUserId: s.contributorUserId, idempotencyKey: "collection", label: "Collection", archived: false, rowCount: 1, createdAt: NOW });
-    const revisionId = await ctx.db.insert("contributionItemRevisions", { actorUserId: s.contributorUserId, batchId, itemKey: "one", revision: 1, payload: JSON.stringify({kind: "media"}), bytes: 10, createdAt: NOW });
-    await ctx.db.insert("contributionItemAttempts", { actorUserId: s.contributorUserId, revisionId, oauthClientId: "fixture", submissionId: intent.submissionId, intentId: intent.intentId, receipt: { operationId: "one", operationState: "committed" }, createdAt: NOW });
-    await ctx.db.insert("contributionBatchReviewers", { batchId, reviewerUserId: s.moderatorUserId, active: true, expiresAt: Date.now() + 600000 });
+    await assignMediaReview(ctx.db, s, intent);
   });
   return { t, s, intent };
 }

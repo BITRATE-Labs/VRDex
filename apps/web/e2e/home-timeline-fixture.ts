@@ -24,21 +24,56 @@ export type TimelineFixture = {
   profileIds: string[];
   lineupEntryIds: string[];
 };
+type TimelineScenario =
+  | "default"
+  | "prefetch"
+  | "detail"
+  | "detail-visual"
+  | "discovery"
+  | "discovery-dense"
+  | "discovery-sparse"
+  | "discovery-clubs"
+  | "discovery-roster"
+  | "timeline-visual"
+  | "short-sets"
+  | "recent-timestamps";
+function timelineData(runId: string, timelineScenario: TimelineScenario, timelineStartAt: number) {
+  if (timelineScenario === "prefetch")
+    return { runId, startAt: Date.UTC(2026, 9, 26), scenario: "prefetch" };
+  return {
+    runId,
+    startAt: timelineStartAt,
+    ...(timelineScenario === "detail" ||
+    timelineScenario === "detail-visual" ||
+    timelineScenario === "timeline-visual" ||
+    timelineScenario === "short-sets" ||
+    timelineScenario === "recent-timestamps" ||
+    timelineScenario.startsWith("discovery")
+      ? { scenario: timelineScenario }
+      : {}),
+  };
+}
+function isIdList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === "string");
+}
+function assertTimelineIds(value: unknown): asserts value is Omit<TimelineFixture, "runId"> {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("eventIds" in value) ||
+    !isIdList(value.eventIds) ||
+    !("slotIds" in value) ||
+    !isIdList(value.slotIds) ||
+    !("profileIds" in value) ||
+    !isIdList(value.profileIds) ||
+    !("lineupEntryIds" in value) ||
+    !isIdList(value.lineupEntryIds)
+  )
+    throw Error("Invalid timeline fixture result");
+}
 export const test = base.extend<{
   timelineFixture: TimelineFixture;
-  timelineScenario:
-    | "default"
-    | "prefetch"
-    | "detail"
-    | "detail-visual"
-    | "discovery"
-    | "discovery-dense"
-    | "discovery-sparse"
-    | "discovery-clubs"
-    | "discovery-roster"
-    | "timeline-visual"
-    | "short-sets"
-    | "recent-timestamps";
+  timelineScenario: TimelineScenario;
   timelineStartAt: number;
 }>({
   timelineScenario: ["default", { option: true }],
@@ -46,12 +81,9 @@ export const test = base.extend<{
   page: async ({ page, timelineFixture, request }, provide, info) => {
     const diagnostics: { kind: string; message: string }[] = [];
     const capture = (kind: string, message: string) => {
-      if (diagnostics.length < 50)
-        diagnostics.push({ kind, message: message.slice(0, 2000) });
+      if (diagnostics.length < 50) diagnostics.push({ kind, message: message.slice(0, 2000) });
     };
-    page.on("pageerror", (error) =>
-      capture("pageerror", error.stack ?? error.message),
-    );
+    page.on("pageerror", (error) => capture("pageerror", error.stack ?? error.message));
     page.on("console", (message) => {
       if (message.type() === "error") capture("console", message.text());
     });
@@ -68,51 +100,42 @@ export const test = base.extend<{
         : null;
     if (runtimeDiagnostics) {
       await runtimeDiagnostics.send("Runtime.enable");
-      runtimeDiagnostics.on(
-        "Runtime.exceptionThrown",
-        ({ exceptionDetails: d }) => {
-          capture(
-            "exception-location",
-            JSON.stringify({
-              text: d.text,
-              url: d.url,
-              scriptId: d.scriptId,
-              line: d.lineNumber,
-              column: d.columnNumber,
-              description: d.exception?.description,
-            }),
-          );
-          const scriptId = d.scriptId;
-          if (scriptId)
-            void (async () => {
-              // Enable the debugger after a fault, preserving normal bootstrap timing.
-              await runtimeDiagnostics.send("Debugger.enable");
-              const { scriptSource } = await runtimeDiagnostics.send(
-                "Debugger.getScriptSource",
-                { scriptId },
-              );
-              const lines = scriptSource.split("\n");
-              const line = lines[d.lineNumber] ?? lines[0] ?? "";
-              capture(
-                "exception-source",
-                JSON.stringify({
-                  bytes: scriptSource.length,
-                  lines: lines.length,
-                  excerpt: line.slice(
-                    Math.max(0, d.columnNumber - 500),
-                    d.columnNumber + 500,
-                  ),
-                }),
-              );
-            })().catch((error) => capture("diagnostic-error", String(error)));
-        },
-      );
+      runtimeDiagnostics.on("Runtime.exceptionThrown", ({ exceptionDetails: d }) => {
+        capture(
+          "exception-location",
+          JSON.stringify({
+            text: d.text,
+            url: d.url,
+            scriptId: d.scriptId,
+            line: d.lineNumber,
+            column: d.columnNumber,
+            description: d.exception?.description,
+          }),
+        );
+        const scriptId = d.scriptId;
+        if (scriptId)
+          void (async () => {
+            // Enable the debugger after a fault, preserving normal bootstrap timing.
+            await runtimeDiagnostics.send("Debugger.enable");
+            const { scriptSource } = await runtimeDiagnostics.send("Debugger.getScriptSource", {
+              scriptId,
+            });
+            const lines = scriptSource.split("\n");
+            const line = lines[d.lineNumber] ?? lines[0] ?? "";
+            capture(
+              "exception-source",
+              JSON.stringify({
+                bytes: scriptSource.length,
+                lines: lines.length,
+                excerpt: line.slice(Math.max(0, d.columnNumber - 500), d.columnNumber + 500),
+              }),
+            );
+          })().catch((error) => capture("diagnostic-error", String(error)));
+      });
     }
     // Only the run-owned image URL is bridged to original local artwork.
     // Public event/profile query responses always come from the real backend.
-    const artwork = await request.get(
-      "/api/e2e/fixture-assets/fixture-prism-timeline-logo",
-    );
+    const artwork = await request.get("/api/e2e/fixture-assets/fixture-prism-timeline-logo");
     await expect(artwork).toBeOK();
     const artworkBody = await artwork.body();
     await page
@@ -153,20 +176,11 @@ export const test = base.extend<{
     }
   },
   timelineFixture: [
-    async (
-      { request, baseURL, timelineScenario, timelineStartAt },
-      provide,
-      info,
-    ) => {
-      if (
-        !["127.0.0.1", "localhost", "[::1]"].includes(
-          new URL(baseURL ?? "").hostname,
-        )
-      )
+    async ({ request, baseURL, timelineScenario, timelineStartAt }, provide, info) => {
+      if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL ?? "").hostname))
         throw Error("Timeline fixtures require loopback");
       const headers = {
-        "x-vrdex-e2e-token":
-          process.env.VRDEX_E2E_BROWSER_TOKEN ?? "local-playwright-token",
+        "x-vrdex-e2e-token": process.env.VRDEX_E2E_BROWSER_TOKEN ?? "local-playwright-token",
       };
       // Keep every derived profile slug inside the canonical 64-character limit.
       const runId = `playwright-timeline-${randomUUID().replaceAll("-", "").slice(0, 24)}`;
@@ -189,62 +203,29 @@ export const test = base.extend<{
       let responseStatus: number | null = null;
       let primaryFailure: { error: unknown } | undefined;
       await withTimelineFixtureLease(
-        process.env.PLAYWRIGHT_CONVEX_URL ??
-          process.env.CONVEX_URL ??
-          "http://127.0.0.1:3210",
+        process.env.PLAYWRIGHT_CONVEX_URL ?? process.env.CONVEX_URL ?? "http://127.0.0.1:3210",
         async (blockAfterCleanupFailure, manifest) => {
           try {
             const response = await request.post("/api/e2e/home-timeline", {
               headers,
-              data:
-                timelineScenario === "prefetch"
-                  ? {
-                      runId,
-                      startAt: Date.UTC(2026, 9, 26),
-                      scenario: "prefetch",
-                    }
-                  : {
-                      runId,
-                      startAt: timelineStartAt,
-                      ...(timelineScenario === "detail" ||
-                      timelineScenario === "detail-visual" ||
-                      timelineScenario === "timeline-visual" ||
-                      timelineScenario === "short-sets" ||
-                      timelineScenario === "recent-timestamps" ||
-                      timelineScenario.startsWith("discovery")
-                        ? { scenario: timelineScenario }
-                        : {}),
-                    },
+              data: timelineData(runId, timelineScenario, timelineStartAt),
             });
             responseStatus = response.status();
             stage = "response";
             await expect(response).toBeOK();
             stage = "decode";
             const value: unknown = await response.json();
-            if (
-              !value ||
-              typeof value !== "object" ||
-              !("eventIds" in value) ||
-              !Array.isArray(value.eventIds) ||
-              !value.eventIds.every((id) => typeof id === "string") ||
-              !("slotIds" in value) ||
-              !Array.isArray(value.slotIds) ||
-              !value.slotIds.every((id) => typeof id === "string") ||
-              !("profileIds" in value) ||
-              !Array.isArray(value.profileIds) ||
-              !value.profileIds.every((id) => typeof id === "string") ||
-              !("lineupEntryIds" in value) ||
-              !Array.isArray(value.lineupEntryIds) ||
-              !value.lineupEntryIds.every((id) => typeof id === "string")
-            )
-              throw Error("Invalid timeline fixture result");
+            assertTimelineIds(value);
             stage = "manifest";
-            await manifest.recordCreated({
-              eventIds: value.eventIds,
-              slotIds: value.slotIds,
-              profileIds: value.profileIds,
-              lineupEntryIds: value.lineupEntryIds,
-            }, expectedCounts);
+            await manifest.recordCreated(
+              {
+                eventIds: value.eventIds,
+                slotIds: value.slotIds,
+                profileIds: value.profileIds,
+                lineupEntryIds: value.lineupEntryIds,
+              },
+              expectedCounts,
+            );
             created = true;
             stage = "body";
             await provide({

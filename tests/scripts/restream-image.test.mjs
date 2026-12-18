@@ -114,67 +114,109 @@ function fakeDockerWrapper(directory, options) {
   return `#!/bin/sh\nif [ "$1" = cp ]; then\n  [ "$#" -eq 3 ] && [ "$3" = - ] && [ -f "$FIXTURE/container" ] || exit 1\n  case "$2" in\n${copyCases}\n    *) echo 'invalid stopped-container copy' >&2; exit 1 ;;\n  esac\n  [ -f "$archive" ] || exit 1\n  exec cat "$archive"\nfi\nexec '${process.execPath}' '${directory}/fake-cli.mjs' docker "$@"\n`;
 }
 
+async function stageRuntimeSources(directory, options) {
+  for (const subdirectory of ['bin', 'image', 'archives', 'provenance', 'temporary']) await mkdir(join(directory, subdirectory));
+  const expected = [];
+  for (const file of files) {
+    if (typeof file !== 'string' || file.startsWith('/') || file.split('/').some(part => !part || part === '.' || part === '..')) throw Error('invalid packaged source path');
+    const content = await readFile(file);
+    expected.push(`${createHash('sha256').update(content).digest('hex')}  ${file}`);
+    for (const prefix of ['', 'image/']) {
+      await mkdir(dirname(join(directory, prefix, file)), { recursive: true });
+      const value = Buffer.from(content);
+      if (options.badFile === file && prefix && options.badKind === 'hash') value[0] ^= 1;
+      await writeFile(join(directory, prefix, file), value);
+    }
+  }
+  return expected;
+}
+
+async function prepareImageTools(directory, options) {
+  await writeFile(join(directory, 'provenance/source-sha.txt'), `${sha}\n`);
+  await writeFile(join(directory, 'fake-cli.mjs'), fakeCli);
+  await writeFile(join(directory, 'archive.py'), archiveFixture);
+  await writeFile(join(directory, 'archive-sources.json'), JSON.stringify(files));
+  const prepared = spawnSync('python3', [join(directory, 'archive.py'), directory, options.badFile ?? '', options.badKind ?? ''], { encoding: 'utf8', timeout: 30000 });
+  if (prepared.status !== 0 || prepared.error) throw Error(`fixture archive preparation failed: ${prepared.stderr || prepared.error}`);
+  for (const tool of ['docker', 'aws', 'rm']) await writeFile(join(directory, 'bin', tool), tool === 'docker'
+    ? fakeDockerWrapper(directory, options)
+    : `#!/bin/sh\nexec '${process.execPath}' '${directory}/fake-cli.mjs' ${tool} "$@"\n`, { mode: 0o755 });
+  // Count the actual verification boundary, then delegate stdin/argv/status
+  // unchanged to host Python. Archive preparation happens before this wrapper.
+  await writeFile(join(directory, 'bin/python3'), `#!/bin/sh\nprintf '%s\\n' '["python3"]' >> "$FIXTURE/calls.jsonl" || exit 1\nexec ${shellQuote(python.stdout.trim())} "$@"\n`, { mode: 0o755 });
+}
+
+function runPublishStep(directory, step, options) {
+  return spawnSync('bash', ['-c', step.run], {
+    cwd: directory,
+    encoding: 'utf8',
+    timeout: 30000,
+    env: {
+      ...process.env,
+      PATH: `${directory}/bin:${process.env.PATH}`,
+      TMPDIR: join(directory, 'temporary'),
+      FIXTURE: directory,
+      AWS_REGION: 'us-east-1',
+      ECR_REPOSITORY: 'vrdex-restream-worker',
+      REPOSITORY_URI: repository,
+      RELEASE_SHA: sha,
+      IMAGE_TAG: `proof-${sha}`,
+      DIGEST: options.digest ?? digest,
+      POST_DIGEST: options.postDigest ?? '',
+      MODE: options.mode ?? 'existing',
+      LABEL: options.label ?? '',
+      BAD_FILE: options.badFile ?? '',
+      BAD_KIND: options.badKind ?? '',
+      RUN_FAILURE: String(options.runFailure ?? false),
+      DOCKER_RM_FAILURE: String(options.dockerRmFailure ?? false),
+      TEMP_RM_FAILURE: String(options.tempRmFailure ?? false),
+    },
+  });
+}
+
+async function recordPublishError(directory, options, result) {
+  // Preserve the last real boundary before finally removes a timed-out fixture.
+  const ledger = await readFile(join(directory, 'calls.jsonl'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  await appendFile(`${process.env.RESTREAM_IMAGE_TEST_EVIDENCE}.failures`, `${JSON.stringify({ options, directory,
+    error: result.error.message, code: result.error.code, status: result.status, signal: result.signal,
+    stdout: result.stdout, stderr: result.stderr, ledger })}\n`);
+}
+
+async function inspectPublishResult(directory, options, result) {
+  const calls = (await readFile(join(directory, 'calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(calls.filter(call => call[0] === 'python3').length, calls.some(call => call[0] === 'docker' && call[1] === 'cp') ? 1 : 0,
+    'one real verification interpreter must handle all sequential copies');
+  const provenance = {};
+  for (const file of await readdir(join(directory, 'provenance'))) provenance[file] = await readFile(join(directory, 'provenance', file), 'utf8');
+  assert.equal((await readdir(directory)).includes('container'), options.dockerRmFailure ?? false, 'stopped container removal state');
+  const temporary = await readdir(join(directory, 'temporary'));
+  if (!options.tempRmFailure) assert.deepEqual(temporary, [], 'host extraction directory must be removed');
+  const snapshot = (await readdir(directory)).includes('temporary-snapshot.json') ? JSON.parse(await readFile(join(directory, 'temporary-snapshot.json'), 'utf8')) : [];
+  const evidence = { options, status: result.status, calls, temporary, snapshot,
+    expectedHashes: provenance['expected-runtime.sha256'], actualHashes: provenance['actual-runtime.sha256'],
+    imageUri: provenance['image-uri.txt'] ?? null };
+  return { calls, provenance, snapshot, temporary, evidence };
+}
+
 async function publish(options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'restream-image-test-'));
   let evidence;
   try {
-    for (const subdirectory of ['bin', 'image', 'archives', 'provenance', 'temporary']) await mkdir(join(directory, subdirectory));
-    const expected = [];
-    for (const file of files) {
-      if (typeof file !== 'string' || file.startsWith('/') || file.split('/').some(part => !part || part === '.' || part === '..')) throw Error('invalid packaged source path');
-      const content = await readFile(file);
-      expected.push(`${createHash('sha256').update(content).digest('hex')}  ${file}`);
-      for (const prefix of ['', 'image/']) {
-        await mkdir(dirname(join(directory, prefix, file)), { recursive: true });
-        const value = Buffer.from(content);
-        if (options.badFile === file && prefix && options.badKind === 'hash') value[0] ^= 1;
-        await writeFile(join(directory, prefix, file), value);
-      }
-    }
-    await writeFile(join(directory, 'provenance/source-sha.txt'), `${sha}\n`);
-    await writeFile(join(directory, 'fake-cli.mjs'), fakeCli);
-    await writeFile(join(directory, 'archive.py'), archiveFixture);
-    await writeFile(join(directory, 'archive-sources.json'), JSON.stringify(files));
-    const prepared = spawnSync('python3', [join(directory, 'archive.py'), directory, options.badFile ?? '', options.badKind ?? ''], { encoding: 'utf8', timeout: 30000 });
-    if (prepared.status !== 0 || prepared.error) throw Error(`fixture archive preparation failed: ${prepared.stderr || prepared.error}`);
-    for (const tool of ['docker', 'aws', 'rm']) await writeFile(join(directory, 'bin', tool), tool === 'docker'
-      ? fakeDockerWrapper(directory, options)
-      : `#!/bin/sh\nexec '${process.execPath}' '${directory}/fake-cli.mjs' ${tool} "$@"\n`, { mode: 0o755 });
-    // Count the actual verification boundary, then delegate stdin/argv/status
-    // unchanged to host Python. Archive preparation happens before this wrapper.
-    await writeFile(join(directory, 'bin/python3'), `#!/bin/sh\nprintf '%s\\n' '["python3"]' >> "$FIXTURE/calls.jsonl" || exit 1\nexec ${shellQuote(python.stdout.trim())} "$@"\n`, { mode: 0o755 });
+    const expected = await stageRuntimeSources(directory, options);
+    await prepareImageTools(directory, options);
     const workflow = parse(await readFile('.github/workflows/restream-image.yml', 'utf8'));
     const step = workflow.jobs.image.steps.find(value => value.name === 'Build and publish immutable image');
-    const result = spawnSync('bash', ['-c', step.run], {
-      cwd: directory, encoding: 'utf8', timeout: 30000,
-      env: { ...process.env, PATH: `${directory}/bin:${process.env.PATH}`, TMPDIR: join(directory, 'temporary'), FIXTURE: directory,
-        AWS_REGION: 'us-east-1', ECR_REPOSITORY: 'vrdex-restream-worker', REPOSITORY_URI: repository,
-        RELEASE_SHA: sha, IMAGE_TAG: `proof-${sha}`, DIGEST: options.digest ?? digest, POST_DIGEST: options.postDigest ?? '',
-        MODE: options.mode ?? 'existing', LABEL: options.label ?? '', BAD_FILE: options.badFile ?? '', BAD_KIND: options.badKind ?? '', RUN_FAILURE: String(options.runFailure ?? false), DOCKER_RM_FAILURE: String(options.dockerRmFailure ?? false), TEMP_RM_FAILURE: String(options.tempRmFailure ?? false) },
-    });
+    const result = runPublishStep(directory, step, options);
     if (result.error && process.env.RESTREAM_IMAGE_TEST_EVIDENCE) {
-      // Preserve the last real boundary before finally removes a timed-out fixture.
-      const ledger = await readFile(join(directory, 'calls.jsonl'), 'utf8').catch(error => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
-      await appendFile(`${process.env.RESTREAM_IMAGE_TEST_EVIDENCE}.failures`, `${JSON.stringify({ options, directory,
-        error: result.error.message, code: result.error.code, status: result.status, signal: result.signal,
-        stdout: result.stdout, stderr: result.stderr, ledger })}\n`);
+      await recordPublishError(directory, options, result);
     }
     assert.equal(result.error, undefined);
-    const calls = (await readFile(join(directory, 'calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(calls.filter(call => call[0] === 'python3').length, calls.some(call => call[0] === 'docker' && call[1] === 'cp') ? 1 : 0,
-      'one real verification interpreter must handle all sequential copies');
-    const provenance = {};
-    for (const file of await readdir(join(directory, 'provenance'))) provenance[file] = await readFile(join(directory, 'provenance', file), 'utf8');
-    assert.equal((await readdir(directory)).includes('container'), options.dockerRmFailure ?? false, 'stopped container removal state');
-    const temporary = await readdir(join(directory, 'temporary'));
-    if (!options.tempRmFailure) assert.deepEqual(temporary, [], 'host extraction directory must be removed');
-    const snapshot = (await readdir(directory)).includes('temporary-snapshot.json') ? JSON.parse(await readFile(join(directory, 'temporary-snapshot.json'), 'utf8')) : [];
-    evidence = { options, status: result.status, calls, temporary, snapshot,
-      expectedHashes: provenance['expected-runtime.sha256'], actualHashes: provenance['actual-runtime.sha256'],
-      imageUri: provenance['image-uri.txt'] ?? null };
+    const inspection = await inspectPublishResult(directory, options, result);
+    const { calls, provenance, snapshot, temporary } = inspection;
+    evidence = inspection.evidence;
     return { ...result, calls, provenance, snapshot, temporary, expected: `${expected.join('\n')}\n` };
   } finally {
     await rm(directory, { recursive: true, force: true });

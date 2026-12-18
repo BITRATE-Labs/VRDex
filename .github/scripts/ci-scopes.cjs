@@ -100,19 +100,21 @@ function narrowableFlowAreas(files, flows, media) {
   for (const [area, specs] of Object.entries(FLOW_AREA_SPECS)) {
     if (specs.some(spec => direct?.test(spec) || files.includes("apps/web/e2e/" + spec))) retained.add(area);
   }
-  // These backend and account paths do not have a focused browser job.
-  for (const file of files) {
-    if (/^(?:convex|apps\/web\/src)\/.*(?:access|auth|claim|identity|invit|member|operator|ownership|permission|role|verification)/i.test(file)) {
-      retained.add("flow-events-clubs");
-      retained.add("flow-profiles-contributions");
-    }
-    if (/^convex\/_?(?:event|club)|^apps\/web\/src\/app\/(?:api\/)?account\/communities\//i.test(file)) retained.add("flow-events-clubs");
-    if (/^convex\/_?(?:profile|contribution)/i.test(file)) retained.add("flow-profiles-contributions");
-    if (/^convex\/_?(?:home|timeline|discovery)/i.test(file)) retained.add("flow-home-discovery");
-    if (/^convex\/_?search/i.test(file)) retained.add("flow-search");
-    if (/^convex\/_?(?:broadcast|eventMedia|playback)|^apps\/web\/.*(?:broadcast|host-view|stream-settings)/i.test(file)) retained.add("flow-broadcast-playback");
-  }
+  for (const file of files) retainAffectedFlows(file, retained);
   return Object.keys(FLOW_AREA_SPECS).filter(area => !retained.has(area));
+}
+
+// These backend and account paths do not have a focused browser job.
+function retainAffectedFlows(file, retained) {
+  if (/^(?:convex|apps\/web\/src)\/.*(?:access|auth|claim|identity|invit|member|operator|ownership|permission|role|verification)/i.test(file)) {
+    retained.add("flow-events-clubs");
+    retained.add("flow-profiles-contributions");
+  }
+  if (/^convex\/_?(?:event|club)|^apps\/web\/src\/app\/(?:api\/)?account\/communities\//i.test(file)) retained.add("flow-events-clubs");
+  if (/^convex\/_?(?:profile|contribution)/i.test(file)) retained.add("flow-profiles-contributions");
+  if (/^convex\/_?(?:home|timeline|discovery)/i.test(file)) retained.add("flow-home-discovery");
+  if (/^convex\/_?search/i.test(file)) retained.add("flow-search");
+  if (/^convex\/_?(?:broadcast|eventMedia|playback)|^apps\/web\/.*(?:broadcast|host-view|stream-settings)/i.test(file)) retained.add("flow-broadcast-playback");
 }
 
 function narrowableScriptAreas(files) {
@@ -153,58 +155,83 @@ function coreCoverage(files, full) {
   };
 }
 
+function addBrowserSurface(plan, file) {
+  if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) plan.broad = true;
+  const surfaces = SURFACES.filter(area => area.path.test(file));
+  for (const surface of surfaces) {
+    if (surface.flows) plan.flows.add(surface.flows);
+    if (surface.public) plan.previews.add(surface.public);
+    plan.media ||= Boolean(surface.media);
+    plan.storybook ||= Boolean(surface.storybook);
+    plan.claimAuth ||= Boolean(surface.claimAuth);
+  }
+  if (!surfaces.length && !/^(docs\/|tests\/web\/|[^/]+\.md$)/.test(file)) {
+    plan.broad = true;
+  }
+}
+
+function browserSurfaces(files, browsers, full) {
+  const plan = {
+    flows: new Set(),
+    previews: new Set(),
+    broad: full || (browsers && files.length === 0),
+    keepPathPlan: full || files.length === 0 || files.some(file => DIRECT_BROWSER_INPUT.test(file)),
+    media: false,
+    storybook: false,
+    claimAuth: false,
+  };
+  if (browsers) {
+    for (const file of files) addBrowserSurface(plan, file);
+  }
+  return plan;
+}
+
+// Determine what can be waived before broadening the selected paths to all specs.
+function broadFallbackAreas(files, full, { keepPathPlan, storybook, previews, flows, media }) {
+  const narrowable = [];
+  if (!keepPathPlan) {
+    if (!storybook) narrowable.push("storybook");
+    if (!previews.size) narrowable.push("public-preview", "public-smoke");
+  }
+  if (!full) narrowable.push(...narrowableFlowAreas(files, flows, media));
+  return narrowable;
+}
+
+function browserJobs({ broad, media, storybook, flows, previews }, visuals) {
+  const selected = new Set();
+  if (broad) {
+    selected.add("playwright-public-smoke");
+    selected.add("playwright-hosted-data-flow");
+    selected.add("broadcast-native-acceptance");
+  }
+  if (flows.size || media) selected.add("playwright-data-flow");
+  if (storybook) { selected.add("build-storybook"); selected.add("storybook-component-preview"); }
+  if (previews.size) selected.add("playwright-public-preview");
+  if (visuals && previews.size) selected.add("playwright-image-diff");
+  if (visuals && storybook) selected.add("storybook-image-diff");
+  return OPTIONAL_JOBS.filter(job => selected.has(job));
+}
+
 function selectCoverage({ eventName, labels, files }) {
   const full = eventName === "pull_request" && labels.some(label => label.name === "ci:full");
   const visuals = eventName === "pull_request" && (full || labels.some(label => label.name === "ci:visuals"));
   const browsers = eventName === "pull_request" && (visuals || labels.some(label => label.name === "ci:browsers"));
   const core = coreCoverage(files, full || eventName !== "pull_request");
-  const selected = new Set();
-  const flows = new Set();
-  const previews = new Set();
-  let broad = full;
-  const keepPathPlan = full || files.length === 0 || files.some(file => DIRECT_BROWSER_INPUT.test(file));
-  let media = false;
-  let storybook = false;
-  let claimAuth = false;
-  const narrowable = [];
-  if (browsers) {
-    for (const file of files) {
-      if (/^apps\/web\/.*(?:broadcast|host-view|\/host\/|\/account\/|\/auth|\/clerk|profile-(?:claim|private-record|link-verification)|claim|invit|member|ownership|role|permission|verification|operator|stream-settings)/.test(file)) broad = true;
-      const surfaces = SURFACES.filter(area => area.path.test(file));
-      for (const surface of surfaces) {
-        if (surface.flows) flows.add(surface.flows);
-        if (surface.public) previews.add(surface.public);
-        media ||= Boolean(surface.media);
-        storybook ||= Boolean(surface.storybook);
-        claimAuth ||= Boolean(surface.claimAuth);
-      }
-      if (!surfaces.length && !/^(docs\/|tests\/web\/|[^/]+\.md$)/.test(file)) {
-        broad = true;
-      }
-    }
-    if (files.length === 0) broad = true;
-    if (broad && !keepPathPlan) {
-      if (!storybook) narrowable.push("storybook");
-      if (!previews.size) narrowable.push("public-preview", "public-smoke");
-    }
-    if (broad) {
-      if (!full) narrowable.push(...narrowableFlowAreas(files, flows, media));
-      flows.clear(); flows.add(".*");
-      previews.clear(); previews.add(".*");
-      media = true; storybook = true;
-      selected.add("playwright-public-smoke");
-      selected.add("playwright-hosted-data-flow");
-      selected.add("broadcast-native-acceptance");
-    }
-    if (flows.size || media) selected.add("playwright-data-flow");
-    if (storybook) { selected.add("build-storybook"); selected.add("storybook-component-preview"); }
-    if (previews.size) selected.add("playwright-public-preview");
-    if (visuals && previews.size) selected.add("playwright-image-diff");
-    if (visuals && storybook) selected.add("storybook-image-diff");
+  const surfaces = browserSurfaces(files, browsers, full);
+  const { flows, previews, broad, claimAuth } = surfaces;
+  let narrowable = [];
+  if (broad) {
+    narrowable = broadFallbackAreas(files, full, surfaces);
+    flows.clear();
+    flows.add(".*");
+    previews.clear();
+    previews.add(".*");
+    surfaces.media = true;
+    surfaces.storybook = true;
   }
-  return { browsers, visuals, full, jobs: OPTIONAL_JOBS.filter(job => selected.has(job)), narrowable,
+  return { browsers, visuals, full, jobs: browserJobs(surfaces, visuals), narrowable,
     flows: flows.size > 0, flowPattern: [...flows].join("|"), publicPattern: [...previews].join("|"),
-    media, claimAuth: browsers && (broad || claimAuth), analytics: browsers && broad, ...core };
+    media: surfaces.media, claimAuth: browsers && (broad || claimAuth), analytics: browsers && broad, ...core };
 }
 
 function selectBrowserJobs({ jobs, narrowable }, skipList = "") {

@@ -75,53 +75,45 @@ describe("Gemini CLI MCP smoke harness", () => {
     );
   });
 
-  it("runs disposable package launches through cmd.exe on Windows", () => {
-    const spawn = geminiSpawnForPlatform({
-      comSpec: "C:\\Windows\\System32\\cmd.exe",
-      geminiCommand: "gemini.cmd",
-      geminiPackage: "@google/gemini-cli@0.49.0",
+  for (const { name, platform, geminiCommand, expectedCommand } of [
+    {
+      name: "selects the Windows package shim without constructing a shell command",
       platform: "win32",
-      promptArgs: ["--version"],
-    });
-
-    assert.equal(spawn.command, "C:\\Windows\\System32\\cmd.exe");
-    assert.deepEqual(spawn.args, [
-      "/d",
-      "/s",
-      "/c",
-      "npx.cmd",
-      "--yes",
-      "@google/gemini-cli@0.49.0",
-      "--version",
-    ]);
-  });
-
-  it("keeps package launches direct on non-Windows platforms", () => {
-    const spawn = geminiSpawnForPlatform({
-      geminiCommand: "gemini",
-      geminiPackage: "@google/gemini-cli@0.49.0",
+      geminiCommand: "gemini.cmd",
+      expectedCommand: "npx.cmd",
+    },
+    {
+      name: "keeps package launches direct on non-Windows platforms",
       platform: "linux",
-      promptArgs: ["--version"],
+      geminiCommand: "gemini",
+      expectedCommand: "npx",
+    },
+  ] as const) {
+    it(name, () => {
+      const spawn = geminiSpawnForPlatform({
+        geminiCommand,
+        geminiPackage: "@google/gemini-cli@0.49.0",
+        platform,
+        promptArgs: ["--version"],
+      });
+
+      assert.equal(spawn.command, expectedCommand);
+      assert.deepEqual(spawn.args, ["--yes", "@google/gemini-cli@0.49.0", "--version"]);
     });
+  }
 
-    assert.equal(spawn.command, "npx");
-    assert.deepEqual(spawn.args, ["--yes", "@google/gemini-cli@0.49.0", "--version"]);
-  });
-
-  it("routes installed Windows command launches through cmd.exe too", () => {
+  it("keeps the installed Windows shim separate from its prompt arguments", () => {
     const spawn = geminiSpawnForPlatform({
       geminiCommand: "gemini.cmd",
       platform: "win32",
       promptArgs: ["--version"],
     });
 
-    assert.equal(spawn.command, "cmd.exe");
-    assert.deepEqual(spawn.args, ["/d", "/s", "/c", "gemini.cmd", "--version"]);
+    assert.deepEqual(spawn, { command: "gemini.cmd", args: ["--version"] });
   });
 
   it("launches native Windows executables directly for reliable tree termination", () => {
     const spawn = geminiSpawnForPlatform({
-      comSpec: "C:\\Windows\\System32\\cmd.exe",
       geminiCommand: "C:\\Program Files\\nodejs\\node.exe",
       platform: "win32",
       promptArgs: ["fixture.mjs"],

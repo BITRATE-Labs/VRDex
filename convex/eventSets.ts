@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import type { PublicEventSet, PublicEventSets } from "../packages/api-contracts/src/event-sets";
-import { mutation, query, type DatabaseReader } from "./_generated/server";
+import { mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { SetRecordingInputSchema, listeningPage, type SetTimeline } from "../packages/api-contracts/src/set-timeline";
 import { getEventBySlug } from "./_eventSlugs";
@@ -9,7 +9,7 @@ import { identityEmailVerified } from "./_identity";
 import { getBrowserAdminMode } from "./adminMode";
 import { canUpdateEvent } from "./events";
 import { setBilling } from "./_eventSetBilling";
-import { artistOwner, findEventSets, observedPublicSet, projectEventSets, readRecordings, readTimeline } from "./_eventSets";
+import { type SetRow, artistOwner, findEventSets, observedPublicSet, projectEventSets, readRecordings, readTimeline } from "./_eventSets";
 
 export const listPublic = query({
   args: { slug: v.string() },
@@ -58,6 +58,40 @@ export const publicOnAir = query({
   },
 });
 
+type Recording = Doc<"eventSetRecordings">;
+
+async function ownedArtists(db: DatabaseReader, grants: Doc<"profileOwners">[], rows: SetRow[]) {
+  const owned = new Set<Id<"profiles">>();
+  if (grants.length) {
+    const credits = new Set(rows.flatMap(row => row.summary.artists.map(a => a.profile?.id)));
+    for (const { profileId, _id } of grants) {
+      if (credits.has(profileId) && (await artistOwner(db, profileId))?._id === _id) owned.add(profileId);
+    }
+  }
+  return owned;
+}
+
+function lineupActions(
+  { slot, summary }: Pick<SetRow, "slot" | "summary">,
+  links: Recording[],
+  owned: Set<Id<"profiles">>,
+  manage: boolean,
+  verified: boolean,
+) {
+  const editors = [], paused = [];
+  for (const { profile, label } of summary.artists) {
+    const artistId = profile?.id;
+    if (!artistId || !(manage || owned.has(artistId))) continue;
+    const entry = links.find(l => l.slotId === slot._id && l.artistId === artistId);
+    if (entry?.paused) {
+      if (manage) paused.push({ artistId, label, id: entry._id, version: entry.version });
+    } else if (verified && owned.has(artistId)) {
+      editors.push({ artistId, label, expectedVersion: entry?.version ?? 0, expectedSlotUpdatedAt: slot.updatedAt });
+    }
+  }
+  return { editors, paused };
+}
+
 // One subscription per event. Do not subscribe ordinary page visits to broadcast heartbeats.
 export const forLineup = query({
   args: { slug: v.string() },
@@ -74,13 +108,7 @@ export const forLineup = query({
     const source = await projectEventSets(db, event);
     if (!source) return [];
     const { visible, links } = await readRecordings(db, event._id, source.rows);
-    const owned = new Set<Id<"profiles">>();
-    if (grants.length) {
-      const credits = new Set(source.rows.flatMap(row => row.summary.artists.map(a => a.profile?.id)));
-      for (const { profileId, _id } of grants) {
-        if (credits.has(profileId) && (await artistOwner(db, profileId))?._id === _id) owned.add(profileId);
-      }
-    }
+    const owned = await ownedArtists(db, grants, source.rows);
     const manage = actor && links.some(l => l.url || l.paused) && await canUpdateEvent(
       db, event, actor.subject, actor.userId, Boolean(await getBrowserAdminMode(ctx, actor.userId)),
     );
@@ -91,17 +119,7 @@ export const forLineup = query({
           remove: { id: record._id, version: record.version }, block: !owned.has(record.artistId),
         } : {}),
       }));
-      const editors = [], paused = [];
-      for (const { profile, label } of summary.artists) {
-        const artistId = profile?.id;
-        if (!artistId || !(manage || owned.has(artistId))) continue;
-        const entry = links.find(l => l.slotId === slot._id && l.artistId === artistId);
-        if (entry?.paused) {
-          if (manage) paused.push({ artistId, label, id: entry._id, version: entry.version });
-        } else if (verified && owned.has(artistId)) {
-          editors.push({ artistId, label, expectedVersion: entry?.version ?? 0, expectedSlotUpdatedAt: slot.updatedAt });
-        }
-      }
+      const { editors, paused } = lineupActions({ slot, summary }, links, owned, !!manage, verified);
       return recordings.length || editors.length || paused.length
         ? [{ eventId: event._id, setId: slot._id, recordings, editors, paused }] : [];
     });
@@ -126,6 +144,38 @@ const timeline = v.object({
   entries: v.array(v.object({ label: v.string(), start: v.number(), end: v.number() })),
 });
 
+type Credit = {
+  eventId: Id<"events">;
+  setId: Id<"eventSlots">;
+  artistId: Id<"profiles">;
+  expectedSlotUpdatedAt: number;
+};
+
+async function publishedCredit(db: DatabaseReader, args: Credit) {
+  const event = await db.get(args.eventId);
+  const source = event?.slug ? await findEventSets(db, event.slug) : null;
+  const row = source?.rows.find(candidate => candidate.slot._id === args.setId);
+  if (!row || row.slot.eventId !== args.eventId || row.slot.updatedAt !== args.expectedSlotUpdatedAt ||
+      !row.summary.artists.some(credit => credit.profile?.id === args.artistId)) throw Error("Set unavailable or changed.");
+
+  return row;
+}
+
+async function sameRecording(
+  db: DatabaseReader, previous: Recording, ownershipId: Id<"profileOwners">, url: string,
+  billing: string, next?: SetTimeline,
+) {
+  return previous.ownershipId === ownershipId && previous.url === url && previous.billing === billing &&
+    sameTimeline(await readTimeline(db, previous), next);
+}
+
+async function requireArtistOwner(ctx: MutationCtx, artistId: Id<"profiles">) {
+  const user = await requireActiveVerifiedEmailUser(ctx);
+  const owner = await artistOwner(ctx.db, artistId);
+  if (!owner || owner.userId !== user._id) throw Error("Artist ownership required.");
+  return owner;
+}
+
 export const publish = mutation({
   args: {
     eventId: v.id("events"), setId: v.id("eventSlots"), artistId: v.id("profiles"),
@@ -134,15 +184,8 @@ export const publish = mutation({
   },
   handler: async (ctx, args) => {
     const { db } = ctx;
-    const user = await requireActiveVerifiedEmailUser(ctx);
-    const owner = await artistOwner(db, args.artistId);
-    if (!owner || owner.userId !== user._id) throw Error("Artist ownership required.");
-    const event = await db.get(args.eventId);
-    const source = event?.slug ? await findEventSets(db, event.slug) : null;
-    const row = source?.rows.find(candidate => candidate.slot._id === args.setId);
-    if (!row || row.slot.eventId !== args.eventId || row.slot.updatedAt !== args.expectedSlotUpdatedAt ||
-        !row.summary.artists.some(credit => credit.profile?.id === args.artistId)) throw Error("Set unavailable or changed.");
-
+    const owner = await requireArtistOwner(ctx, args.artistId);
+    const row = await publishedCredit(db, args);
     const parsed = SetRecordingInputSchema.safeParse(args.recording);
     if (!parsed.success) throw Error("Invalid recording.");
     const url = listeningPage(parsed.data.url)!;
@@ -150,8 +193,7 @@ export const publish = mutation({
     if (previous?.paused) throw Error("Recording unavailable.");
     const billing = setBilling(row.slot);
     const version = previous?.version ?? 0;
-    if (previous && previous.ownershipId === owner._id && previous.url === url && previous.billing === billing &&
-        sameTimeline(await readTimeline(db, previous), parsed.data.timeline)) {
+    if (previous && await sameRecording(db, previous, owner._id, url, billing, parsed.data.timeline)) {
       return { id: previous._id, version };
     }
     if (args.expectedVersion !== version) throw Error("Recording changed.");
@@ -170,23 +212,34 @@ export const publish = mutation({
   },
 });
 
+async function recordingAuthority(ctx: MutationCtx, id: Id<"eventSetRecordings">, allow: boolean) {
+  const { db } = ctx;
+  const actor = await requireActiveBrowserSessionSubject(ctx);
+  const link = await db.get(id);
+  if (!link) throw Error("Recording unavailable.");
+  const owner = await db.get(link.ownershipId);
+  const event = await db.get(link.eventId);
+  const activation = await getBrowserAdminMode(ctx, actor.userId);
+  const self = !allow && owner?.state === "active" && owner.userId === actor.userId && owner.profileId === link.artistId;
+  if (!self && !(event && await canUpdateEvent(db, event, actor.subject, actor.userId, Boolean(activation)))) {
+    throw Error("Recording unavailable.");
+  }
+  return { self, link, actor, event, activation };
+}
+
+function recordingChangeNeeded(link: Recording, version: number, self: boolean, allow: boolean) {
+  if (!allow && !link.url && (self || link.paused)) return false;
+  if (version !== link.version || (allow ? !link.paused : !link.url)) throw Error("Recording changed.");
+  return true;
+}
+
 const recordingAction = (action: "remove" | "allow") => mutation({
   args: { id: v.id("eventSetRecordings"), version: v.number() },
   handler: async (ctx, { id, version }) => {
     const { db } = ctx;
-    const actor = await requireActiveBrowserSessionSubject(ctx);
-    const link = await db.get(id);
-    if (!link) throw Error("Recording unavailable.");
-    const owner = await db.get(link.ownershipId);
-    const event = await db.get(link.eventId);
-    const activation = await getBrowserAdminMode(ctx, actor.userId);
     const allow = action === "allow";
-    const self = !allow && owner?.state === "active" && owner.userId === actor.userId && owner.profileId === link.artistId;
-    if (!self && !(event && await canUpdateEvent(db, event, actor.subject, actor.userId, Boolean(activation)))) {
-      throw Error("Recording unavailable.");
-    }
-    if (!allow && !link.url && (self || link.paused)) return;
-    if (version !== link.version || (allow ? !link.paused : !link.url)) throw Error("Recording changed.");
+    const { self, link, actor, event, activation } = await recordingAuthority(ctx, id, allow);
+    if (!recordingChangeNeeded(link, version, self, allow)) return;
     if (link.timelineId) await db.delete(link.timelineId);
     await db.patch(id, {
       url: undefined, timelineId: undefined, entryCount: 0, version: version + 1,

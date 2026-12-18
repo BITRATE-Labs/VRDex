@@ -1,3 +1,6 @@
+import { recordOperationAdmission } from "./club-operation-admission";
+import { clubQueryWatch } from "./club-query-watch";
+
 import { ClubPeopleFixture } from "./club-people-fixture";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
@@ -16,10 +19,7 @@ import {
   type ArgsAndOptions,
 } from "convex/server";
 import { ClubScheduled } from "@/app/account/communities/[slug]/club-scheduled";
-import {
-  ClubWorkspaceView,
-  type WorkspaceData,
-} from "@/app/account/communities/[slug]/club-workspace";
+import { ClubWorkspaceView, type WorkspaceData } from "@/app/account/communities/[slug]/club-workspace";
 import { PageContainer, PageShell } from "@/components/ui/page-shell";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
@@ -34,15 +34,11 @@ class ScheduledFixtureClient extends ConvexReactClient {
   private readonly fixtureListeners = new Set<() => void>();
   private readonly cache = new Map<string, unknown>();
   private eventStartAt = Date.now() + 86400_000;
-  private jobs = (
-    ["pending", "pending", "indeterminate", "missed"] as const
-  ).map((state, index) => ({
+  private jobs = (["pending", "pending", "indeterminate", "missed"] as const).map((state, index) => ({
     id: `fixture-operation-${index}`,
     payload: {
       kind: "publish_post",
-      title: ["Doors open", "Tomorrow night", "Last call", "Afterhours recap"][
-        index
-      ],
+      title: ["Doors open", "Tomorrow night", "Last call", "Afterhours recap"][index],
       text: "Friday at Afterhours",
       visibility: "group",
       sendNotification: false,
@@ -87,8 +83,26 @@ class ScheduledFixtureClient extends ConvexReactClient {
           roleId: "grol_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         },
       });
-    if (mixedCaseUsers) Object.assign(this.jobs[0], { id: "Action-MiXeD", payload: { kind: "assign_role", targetUserId: "USR_AaAaAaAa-AAAA-aaaa-AAAA-aAaAaAaAaAaA", roleId: "grol_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" } });
-    if (pagedPeople) this.jobs = Array.from({ length: pagedPeople + 7 }, (_, index) => ({ ...this.jobs[0], id: `Action-MiXeD-${index}`, state: index >= pagedPeople && index < pagedPeople + 5 ? "succeeded" : "pending", payload: { ...this.jobs[0].payload, kind: "invite_member", targetUserId: `usr_00000000-0000-0000-0000-${String(index + 1).padStart(12, "0")}` } }));
+    if (mixedCaseUsers)
+      Object.assign(this.jobs[0], {
+        id: "Action-MiXeD",
+        payload: {
+          kind: "assign_role",
+          targetUserId: "USR_AaAaAaAa-AAAA-aaaa-AAAA-aAaAaAaAaAaA",
+          roleId: "grol_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        },
+      });
+    if (pagedPeople)
+      this.jobs = Array.from({ length: pagedPeople + 7 }, (_, index) => ({
+        ...this.jobs[0],
+        id: `Action-MiXeD-${index}`,
+        state: index >= pagedPeople && index < pagedPeople + 5 ? "succeeded" : "pending",
+        payload: {
+          ...this.jobs[0].payload,
+          kind: "invite_member",
+          targetUserId: `usr_00000000-0000-0000-0000-${String(index + 1).padStart(12, "0")}`,
+        },
+      }));
   }
   simulateOtherEditor() {
     this.jobs = this.jobs.map((job, index) =>
@@ -107,30 +121,57 @@ class ScheduledFixtureClient extends ConvexReactClient {
     // Keep the subscribed picker snapshot unchanged to model a move during submit.
     this.eventStartAt += 86400_000;
   }
+
+  private actionPage(cursor: string | undefined, pageIndex: number, waiting: boolean) {
+    if (this.pagedPeople) {
+      const end = this.pagedPeople + 5;
+      return cursor ? this.jobs.slice(end) : this.jobs.slice(0, end);
+    }
+    if (!this.delayedActions) return this.jobs;
+    if (waiting && pageIndex !== 0) return [];
+    // Start with the opposite view so the requested jobs only appear after paging.
+    const pending = this.delayedActions.view === "pending";
+    return waiting === pending ? this.jobs.slice(2, 4) : this.jobs.slice(0, 2);
+  }
+
+  private actions(args: unknown) {
+    const { paginationOpts, view = "all" } = args as { paginationOpts?: { cursor?: string }; view?: string };
+    const cursor = paginationOpts?.cursor;
+    const inView = (job: (typeof this.jobs)[number]) => {
+      const pending = ["pending", "claimed", "submitted"].includes(job.state);
+      return view === "all" || (view === "pending" ? pending : !pending);
+    };
+    const pageIndex = cursor ? Number(cursor.slice("actions-".length)) : 0;
+    const waiting = !!this.delayedActions && pageIndex < this.delayedActions.pages;
+    return {
+      page: this.actionPage(cursor, pageIndex, waiting).filter(inView),
+      isDone: this.pagedPeople ? Boolean(cursor) || view === "history" : !waiting,
+      continueCursor: this.pagedPeople ? "next-people" : waiting ? `actions-${pageIndex + 1}` : "",
+    };
+  }
+
+  private notificationPage(args: unknown) {
+    const cursor = (args as { paginationOpts?: { cursor?: string } })?.paginationOpts?.cursor;
+    return this.pagedNotifications && cursor !== "older-notifications-2"
+      ? {
+          page: [],
+          isDone: false,
+          continueCursor: cursor ? "older-notifications-2" : "older-notifications-1",
+        }
+      : {
+          page: this.notifications.filter((row) => !(args as { unreadOnly?: boolean }).unreadOnly || !row.read),
+          isDone: true,
+          continueCursor: "",
+        };
+  }
+
   private result(name: string, args?: unknown) {
     const key = name + JSON.stringify(args);
     if (this.cache.has(key)) return this.cache.get(key);
     let result: unknown;
-    if (name === "clubPeople:readView") result = this.peopleFixture.read(String((args as {viewId: string}).viewId));
-    else if (name === "clubOperations:list") {
-      const { paginationOpts, view = "all" } = args as { paginationOpts?: { cursor?: string }; view?: string };
-      const cursor = paginationOpts?.cursor;
-      const inView = (job: typeof this.jobs[number]) => {
-        const pending = ["pending", "claimed", "submitted"].includes(job.state);
-        return view === "all" || (view === "pending" ? pending : !pending);
-      };
-      const pageIndex = cursor ? Number(cursor.slice("actions-".length)) : 0;
-      const waiting = this.delayedActions && pageIndex < this.delayedActions.pages;
-      const pending = this.delayedActions?.view === "pending";
-      result = {
-        page: (this.pagedPeople ? cursor ? this.jobs.slice(this.pagedPeople + 5) : this.jobs.slice(0, this.pagedPeople + 5) : this.delayedActions
-          ? waiting ? pageIndex === 0 ? this.jobs.slice(pending ? 2 : 0, pending ? 4 : 2) : []
-            : this.jobs.slice(pending ? 0 : 2, pending ? 2 : 4)
-          : this.jobs).filter(inView),
-        isDone: this.pagedPeople ? Boolean(cursor) || view === "history" : !waiting,
-        continueCursor: this.pagedPeople ? "next-people" : waiting ? `actions-${pageIndex + 1}` : "",
-      };
-    }
+    if (name === "clubPeople:readView")
+      result = this.peopleFixture.read(String((args as { viewId: string }).viewId));
+    else if (name === "clubOperations:list") result = this.actions(args);
     else if (name === "clubProviderReads:context")
       result = { permittedProviderRoleIds: ["grol_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"] };
     else if (name === "clubProviderReads:get")
@@ -158,40 +199,20 @@ class ScheduledFixtureClient extends ConvexReactClient {
         isDone: true,
         continueCursor: "",
       };
-    else if (name === "clubNotifications:list") {
-      const cursor = (args as { paginationOpts?: { cursor?: string } })
-        ?.paginationOpts?.cursor;
-      result =
-        this.pagedNotifications && cursor !== "older-notifications-2"
-          ? {
-              page: [],
-              isDone: false,
-              continueCursor: cursor
-                ? "older-notifications-2"
-                : "older-notifications-1",
-            }
-          : { page: this.notifications.filter(row => !(args as { unreadOnly?: boolean }).unreadOnly || !row.read), isDone: true, continueCursor: "" };
-    } else throw new Error(`Unmocked ${name}`);
+    else if (name === "clubNotifications:list") result = this.notificationPage(args);
+    else throw new Error(`Unmocked ${name}`);
     this.cache.set(key, result);
     return result;
   }
+
   override watchQuery<Query extends FunctionReference<"query">>(
     query: Query,
     ..._args: ArgsAndOptions<Query, WatchQueryOptions>
   ): Watch<FunctionReturnType<Query>> {
-    void _args;
-    return {
-      onUpdate: (callback) => {
-        this.fixtureListeners.add(callback);
-        return () => this.fixtureListeners.delete(callback);
-      },
-      localQueryResult: () =>
-        this.result(
-          getFunctionName(query),
-          _args[0],
-        ) as FunctionReturnType<Query>,
-      journal: () => undefined,
-    };
+    return clubQueryWatch<FunctionReturnType<Query>>(
+      this.fixtureListeners,
+      () => this.result(getFunctionName(query), _args[0]) as FunctionReturnType<Query>,
+    );
   }
   override async query<Query extends FunctionReference<"query">>(
     query: Query,
@@ -202,51 +223,74 @@ class ScheduledFixtureClient extends ConvexReactClient {
       throw new Error(`Unmocked query ${getFunctionName(query)}`);
     return (Date.now() + (this.clockAhead ? 2 * 86400_000 : 0)) as FunctionReturnType<Query>;
   }
+
+  private cancelOperation(value: Record<string, unknown>) {
+    document.documentElement.dataset.scheduledCancel = JSON.stringify(value);
+    const job = this.jobs.find((job) => job.id === value.operationId);
+    if (job) {
+      if (job.revision !== value.expectedRevision) throw new Error("Refresh to continue.");
+      job.state = "cancelled";
+    }
+  }
+
+  private editOperation(value: Record<string, unknown>) {
+    document.documentElement.dataset.scheduledEdit = JSON.stringify(value);
+    if (this.roleEdit && typeof (value.payload as { roleId?: unknown }).roleId === "string")
+      this.onRoleSubmitted((value.payload as { roleId: string }).roleId);
+    const job = this.jobs.find((job) => job.id === value.operationId);
+    if (job) {
+      if (job.revision !== value.expectedRevision) throw new Error("Refresh to continue.");
+      const schedule = value.schedule as { kind: string; offsetMs?: number };
+      if (
+        schedule.kind === "event_relative" &&
+        value.reviewedDueAt !== this.eventStartAt + (schedule.offsetMs ?? 0)
+      )
+        throw new Error("Refresh to continue.");
+      Object.assign(job, {
+        revision: job.revision + 1,
+        payload: value.payload,
+        schedule: value.schedule,
+        actor: subject("fixture"),
+      });
+    }
+  }
+
+  private scheduledPeople(
+    source: FunctionArgs<typeof import("@convex-generated-api").api.clubPeople.requestView>["source"],
+  ) {
+    return source.kind === "scheduled_operations"
+      ? this.jobs
+          .filter((job) => source.operationIds.includes(job.id as Id<"clubOperations">))
+          .flatMap((job) =>
+            "targetUserId" in job.payload && typeof job.payload.targetUserId === "string"
+              ? [job.payload.targetUserId]
+              : [],
+          )
+      : [];
+  }
+
   override async mutation<Mutation extends FunctionReference<"mutation">>(
     mutation: Mutation,
     ...args: ArgsAndOptions<Mutation, MutationOptions<FunctionArgs<Mutation>>>
   ): Promise<FunctionReturnType<Mutation>> {
     const name = getFunctionName(mutation);
     const value = args[0] as Record<string, unknown>;
-    if (name === "clubProviderReads:request")
-      return "fixture-role-read" as FunctionReturnType<Mutation>;
+    if (name === "clubProviderReads:request") return "fixture-role-read" as FunctionReturnType<Mutation>;
     if (name === "clubPeople:requestView") {
-      const source = value.source as FunctionArgs<typeof import("@convex-generated-api").api.clubPeople.requestView>["source"];
-      if (source.kind === "scheduled_operations") {
-        const admissions = JSON.parse(document.documentElement.dataset.operationAdmissions ?? "[]") as string[][];
-        admissions.push(source.operationIds); document.documentElement.dataset.operationAdmissions = JSON.stringify(admissions);
-        if (admissions.length > 1) await new Promise(resolve => setTimeout(resolve, 500));
+      const source = value.source as FunctionArgs<
+        typeof import("@convex-generated-api").api.clubPeople.requestView
+      >["source"];
+      if (source.kind === "scheduled_operations" && recordOperationAdmission(source.operationIds)) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
       }
-      const result = this.peopleFixture.request(source, source.kind === "scheduled_operations" ? this.jobs.filter(job => source.operationIds.includes(job.id as Id<"clubOperations">)).flatMap(job => "targetUserId" in job.payload && typeof job.payload.targetUserId === "string" ? [job.payload.targetUserId] : []) : []);
+      const result = this.peopleFixture.request(source, this.scheduledPeople(source));
       this.cache.clear();
-      this.fixtureListeners.forEach(callback => callback());
+      this.fixtureListeners.forEach((callback) => callback());
       return result as FunctionReturnType<Mutation>;
     } else if (name === "clubOperations:edit") {
-      document.documentElement.dataset.scheduledEdit = JSON.stringify(value);
-      if (this.roleEdit && typeof (value.payload as { roleId?: unknown }).roleId === "string")
-        this.onRoleSubmitted((value.payload as { roleId: string }).roleId);
-      const job = this.jobs.find((job) => job.id === value.operationId);
-      if (job) {
-        if (job.revision !== value.expectedRevision)
-          throw new Error("Refresh to continue.");
-        const schedule = value.schedule as { kind: string; offsetMs?: number };
-        if (schedule.kind === "event_relative" &&
-            value.reviewedDueAt !== this.eventStartAt + (schedule.offsetMs ?? 0))
-          throw new Error("Refresh to continue.");
-        Object.assign(job, {
-          revision: job.revision + 1,
-          payload: value.payload,
-          schedule: value.schedule,
-          actor: subject("fixture"),
-        });
-      }
+      this.editOperation(value);
     } else if (name === "clubOperations:cancel") {
-      document.documentElement.dataset.scheduledCancel = JSON.stringify(value);
-      const job = this.jobs.find((job) => job.id === value.operationId);
-      if (job) {
-        if (job.revision !== value.expectedRevision) throw new Error("Refresh to continue.");
-        job.state = "cancelled";
-      }
+      this.cancelOperation(value);
     } else if (name === "clubNotifications:markRead")
       this.notifications = this.notifications.map((item) => ({
         ...item,
@@ -258,6 +302,32 @@ class ScheduledFixtureClient extends ConvexReactClient {
     return null as FunctionReturnType<Mutation>;
   }
 }
+
+function scheduledWorkspace(staff: boolean, roleEdit: boolean): WorkspaceData {
+  return {
+    community: {
+      _id: "fixture-club" as Id<"profiles">,
+      slug: "afterhours",
+      displayName: "Afterhours",
+    },
+    actor: {
+      kind: staff || roleEdit ? "staff" : "owner",
+      subject: subject("fixture"),
+      roleIds: [],
+      permissions: roleEdit ? ["assign_vrchat_roles"] : staff ? ["publish_posts"] : [],
+    },
+    roles: [],
+    assignments: [],
+    hasMoreAssignments: false,
+    actionLog: [],
+    visibility: null,
+    integration: null,
+    connectionState: "active",
+    eventConnectorsEnabled: false,
+    readableCategories: [],
+  };
+}
+
 function ScheduledFixture({
   staff = false,
   pagedNotifications = false,
@@ -283,47 +353,29 @@ function ScheduledFixture({
 }) {
   const [submittedRoleId, setSubmittedRoleId] = useState("");
   const [client] = useState(
-    () => new ScheduledFixtureClient(pagedNotifications, immediate, clockAhead, roleEdit, setSubmittedRoleId, delayedActions, mixedCaseUsers, pagedPeople),
+    () =>
+      new ScheduledFixtureClient(
+        pagedNotifications,
+        immediate,
+        clockAhead,
+        roleEdit,
+        setSubmittedRoleId,
+        delayedActions,
+        mixedCaseUsers,
+        pagedPeople,
+      ),
   );
-  const data: WorkspaceData = {
-    community: {
-      _id: "fixture-club" as Id<"profiles">,
-      slug: "afterhours",
-      displayName: "Afterhours",
-    },
-    actor: {
-      kind: staff || roleEdit ? "staff" : "owner",
-      subject: subject("fixture"),
-      roleIds: [],
-      permissions: roleEdit ? ["assign_vrchat_roles"] : staff ? ["publish_posts"] : [],
-    },
-    roles: [],
-    assignments: [],
-    hasMoreAssignments: false,
-    actionLog: [],
-    visibility: null,
-    integration: null,
-    connectionState: "active",
-    eventConnectorsEnabled: false,
-    readableCategories: [],
-  };
+  const data = scheduledWorkspace(staff, roleEdit);
   return (
     <ConvexProvider client={client}>
       <PageShell>
         <PageContainer max="7xl">
-          <ClubWorkspaceView
-            data={data}
-            pathname="/account/communities/afterhours/scheduled"
-          >
+          <ClubWorkspaceView data={data} pathname="/account/communities/afterhours/scheduled">
             {conflict ? (
-              <button onClick={() => client.simulateOtherEditor()}>
-                Simulate other editor
-              </button>
+              <button onClick={() => client.simulateOtherEditor()}>Simulate other editor</button>
             ) : null}
             {mutableEvent ? (
-              <button onClick={() => client.simulateEventMove()}>
-                Move event during submit
-              </button>
+              <button onClick={() => client.simulateEventMove()}>Move event during submit</button>
             ) : null}
             {roleEdit ? <output aria-label="Submitted role ID">{submittedRoleId || "none"}</output> : null}
             <ClubScheduled />

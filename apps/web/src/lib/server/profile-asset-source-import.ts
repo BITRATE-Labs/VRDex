@@ -96,6 +96,16 @@ function ipv4Parts(address: string): number[] | null {
   return parts;
 }
 
+function isReservedIpv4Network(a: number, b: number) {
+  return (
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0) ||
+    (a === 192 && b === 168)
+  );
+}
+
 function isPrivateIpv4(address: string): boolean {
   const parts = ipv4Parts(address);
 
@@ -109,11 +119,7 @@ function isPrivateIpv4(address: string): boolean {
     a === 10 ||
     a === 127 ||
     a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 0) ||
-    (a === 192 && b === 168) ||
+    isReservedIpv4Network(a, b) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
     (a === 203 && b === 0 && c === 113)
@@ -122,6 +128,18 @@ function isPrivateIpv4(address: string): boolean {
 
 function hexPart(address: string, index: number): number {
   return Number.parseInt(address.split(":")[index] || "0", 16);
+}
+
+function isReservedIpv6Prefix(first: number) {
+  return (
+    first === 0 ||
+    first === 0x100 ||
+    first === 0x2002 ||
+    (first >= 0xfc00 && first <= 0xfdff) ||
+    (first >= 0xfe80 && first <= 0xfebf) ||
+    (first >= 0xfec0 && first <= 0xfeff) ||
+    (first >= 0xff00 && first <= 0xffff)
+  );
 }
 
 function isPrivateIpv6(address: string): boolean {
@@ -139,13 +157,7 @@ function isPrivateIpv6(address: string): boolean {
   const second = hexPart(normalized, 1);
   const third = hexPart(normalized, 2);
   return (
-    first === 0 ||
-    first === 0x100 ||
-    first === 0x2002 ||
-    (first >= 0xfc00 && first <= 0xfdff) ||
-    (first >= 0xfe80 && first <= 0xfebf) ||
-    (first >= 0xfec0 && first <= 0xfeff) ||
-    (first >= 0xff00 && first <= 0xffff) ||
+    isReservedIpv6Prefix(first) ||
     (first === 0x64 && second === 0xff9b && third === 0x1) ||
     (first === 0x2001 && second === 0xdb8)
   );
@@ -317,6 +329,29 @@ async function responseBodyWithLimit(
   return body;
 }
 
+function validatedSourceType(response: IncomingMessage) {
+  if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
+    response.destroy();
+    throw new ProfileAssetSourceHttpError(response.statusCode ?? 0);
+  }
+
+  let mimeType: string;
+  try {
+    mimeType = normalizedContentType(firstHeaderValue(response.headers["content-type"]));
+    assertAllowedMimeType(mimeType);
+    const contentLength = contentLengthFromHeader(
+      firstHeaderValue(response.headers["content-length"]),
+    );
+    if (contentLength !== null) {
+      assertAllowedByteSize(contentLength);
+    }
+  } catch (error) {
+    response.destroy();
+    throw error;
+  }
+  return mimeType;
+}
+
 export async function fetchProfileAssetSourceUrl(
   sourceUrl: string,
   dependencies: ProfileAssetSourceImportDependencies = {},
@@ -368,25 +403,7 @@ export async function fetchProfileAssetSourceUrl(
         currentUrl = redirectedUrl;
         continue;
       }
-      if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
-        response.destroy();
-        throw new ProfileAssetSourceHttpError(response.statusCode ?? 0);
-      }
-
-      let mimeType: string;
-      try {
-        mimeType = normalizedContentType(firstHeaderValue(response.headers["content-type"]));
-        assertAllowedMimeType(mimeType);
-        const contentLength = contentLengthFromHeader(
-          firstHeaderValue(response.headers["content-length"]),
-        );
-        if (contentLength !== null) {
-          assertAllowedByteSize(contentLength);
-        }
-      } catch (error) {
-        response.destroy();
-        throw error;
-      }
+      const mimeType = validatedSourceType(response);
 
       return {
         body: await responseBodyWithLimit(response, abortController.signal),

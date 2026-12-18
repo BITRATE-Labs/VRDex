@@ -21,9 +21,7 @@ test("coalesces concurrent native observations at ten seconds and retains monoto
     },
   });
   await Promise.all(
-    Array.from({ length: 20 }, () =>
-      demand.recordDemand({ streamKey, at: now }),
-    ),
+    Array.from({ length: 20 }, () => demand.recordDemand({ streamKey, at: now })),
   );
   assert.equal(writes, 1);
   now = 109999;
@@ -74,9 +72,7 @@ test("demand outage reports unhealthy, preserves last observation and bounds phy
     }),
     { healthy: false, activity: [] },
   );
-  await assert.rejects(
-    demand.recordDemand({ streamKey: streamKeyFor("Beta"), at: now }),
-  );
+  await assert.rejects(demand.recordDemand({ streamKey: streamKeyFor("Beta"), at: now }));
 });
 test("DynamoDB write contract uses conditional max-time update without ownership mutation", () => {
   const update = dynamoDemandUpdate({
@@ -88,8 +84,7 @@ test("DynamoDB write contract uses conditional max-time update without ownership
     TableName: "demand",
     Key: { streamKey },
     UpdateExpression: "SET lastActivityAt = :at",
-    ConditionExpression:
-      "attribute_not_exists(lastActivityAt) OR lastActivityAt < :at",
+    ConditionExpression: "attribute_not_exists(lastActivityAt) OR lastActivityAt < :at",
     ExpressionAttributeValues: { ":at": 100000 },
   });
 });
@@ -173,7 +168,7 @@ test("concurrent empty scans share one physical health probe", async () => {
 });
 
 import { harness, output } from "./registry-fixture";
-import { parseSourceDescriptor } from "../src/contracts";
+import { streamSource } from "./stream-fixture";
 test("real demand adapter outage keeps existing jobs only through bounded idle grace and denies new starts", async () => {
   let offline = false;
   const rows = new Map<string, number>();
@@ -203,12 +198,7 @@ test("real demand adapter outage keeps existing jobs only through bounded idle g
     h.setSources([
       { source: attempt.source, admissionRevision: 0, state: "queued" },
       {
-        source: parseSourceDescriptor({
-          streamKey: "vrcdn/Beta/1",
-          streamId: "Beta",
-          inputFormat: "vrcdn_fmp4",
-          packagingVersion: 1,
-        }),
+        source: streamSource("Beta"),
         admissionRevision: 0,
         state: "queued",
       },
@@ -221,9 +211,7 @@ test("real demand adapter outage keeps existing jobs only through bounded idle g
     }
     assert.equal(attempt.signal.aborted, true);
     assert.equal(h.attempts.length, 1);
-    assert.ok(
-      h.observations.at(-1)?.jobs.some((job) => job.state === "stopped"),
-    );
+    assert.ok(h.observations.at(-1)?.jobs.some((job) => job.state === "stopped"));
   } finally {
     await h.registry.stop();
   }

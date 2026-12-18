@@ -13,6 +13,17 @@ const modules = {
     import("../../convex/e2eHomeTimeline"),
   "../../convex/eventTimeline.ts": () => import("../../convex/eventTimeline"),
 };
+
+function localTimelineEnvironment() {
+  return {
+    CONVEX_CLOUD_URL: "http://127.0.0.1:3210",
+    VRDEX_ENABLE_E2E_HELPERS: "true",
+    VRDEX_E2E_CONVEX_SECRET: "test-secret",
+    NODE_ENV: "production",
+    VERCEL_ENV: "development",
+  } as const;
+}
+
 it("rejects hosted/production/disabled/wrong-secret fixtures and cleans only the exact run", async () => {
   const t = convexTest({ schema, modules });
   const original = { ...process.env };
@@ -85,13 +96,7 @@ it("rejects hosted/production/disabled/wrong-secret fixtures and cleans only the
 it("only changes owned event state and saved reads drop hidden content", async () => {
   const original = { ...process.env };
   try {
-    Object.assign(process.env, {
-      CONVEX_CLOUD_URL: "http://127.0.0.1:3210",
-      VRDEX_ENABLE_E2E_HELPERS: "true",
-      VRDEX_E2E_CONVEX_SECRET: "test-secret",
-      NODE_ENV: "production",
-      VERCEL_ENV: "development",
-    });
+    Object.assign(process.env, localTimelineEnvironment());
     const t = convexTest({ schema, modules });
     const args = {
       secret: "test-secret",
@@ -173,13 +178,7 @@ it("only changes owned event state and saved reads drop hidden content", async (
 it("the bounded prefetch scenario authors earlier and long ongoing events under normal public reads", async () => {
   const original = { ...process.env };
   try {
-    Object.assign(process.env, {
-      CONVEX_CLOUD_URL: "http://127.0.0.1:3210",
-      VRDEX_ENABLE_E2E_HELPERS: "true",
-      VRDEX_E2E_CONVEX_SECRET: "test-secret",
-      NODE_ENV: "production",
-      VERCEL_ENV: "development",
-    });
+    Object.assign(process.env, localTimelineEnvironment());
     const t = convexTest({ schema, modules }),
       startAt = Date.UTC(2026, 9, 26);
     const fixture = await t.mutation(api.e2eHomeTimeline.create, {
@@ -239,13 +238,7 @@ it(`${scenario} owns and exactly cleans dense slots, hidden person and untimed l
 it("short-set fixtures author exact 30/15-minute intervals and preserve owned cleanup counts", async () => {
   const original = { ...process.env };
   try {
-    Object.assign(process.env, {
-      CONVEX_CLOUD_URL: "http://127.0.0.1:3210",
-      VRDEX_ENABLE_E2E_HELPERS: "true",
-      VRDEX_E2E_CONVEX_SECRET: "test-secret",
-      NODE_ENV: "production",
-      VERCEL_ENV: "development",
-    });
+    Object.assign(process.env, localTimelineEnvironment());
     const t = convexTest({ schema, modules });
     const startAt = Date.UTC(2026, 9, 26, 21);
     const args = {

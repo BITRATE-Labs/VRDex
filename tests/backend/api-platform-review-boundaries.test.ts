@@ -8,9 +8,10 @@ function source(path: string) {
 
 describe("API platform review boundaries", () => {
   it("limits developer credentials only after applying owner and status indexes", () => {
-    const schema = source("convex/schema.ts");
+    const schema = source("convex/schema.access.ts");
+    assert.match(source("convex/schema.ts"), /\.\.\.accessTables\b/);
     const apiTokens = source("convex/apiTokens.ts");
-    const oauthApps = source("convex/oauthApps.ts");
+    const oauthApps = source("convex/oauthApps.ownership.ts");
 
     assert.match(schema, /by_ownerKind_ownerUserId_createdAt/);
     assert.match(schema, /by_ownerKind_ownerUserId_status_createdAt/);
@@ -23,46 +24,54 @@ describe("API platform review boundaries", () => {
   });
 
   it("attributes every client-credentials outcome to the OAuth token route class", () => {
-    const oauthApps = source("convex/oauthApps.ts");
-    const handler = oauthApps.slice(
-      oauthApps.indexOf("async function issueClientCredentialsAccessTokenRecord"),
-      oauthApps.indexOf("export const issueClientCredentialsAccessToken"),
-    );
+    const oauthApps = source("convex/oauthApps.credentials.ts");
+    const start = oauthApps.indexOf("export async function issueClientCredentialsAccessTokenRecord");
+    const end = oauthApps.indexOf("export async function validateAccessTokenRecord");
+    assert.ok(start >= 0 && end > start);
+    const handler = oauthApps.slice(start, end);
 
     assert.equal(handler.match(/routeClass: "oauth_token"/g)?.length, 4);
   });
 
   it("preserves omitted event PATCH fields and relation rows", () => {
-    const events = source("convex/events.ts");
+    const inputs = source("convex/events.inputs.ts");
+    const owner = source("convex/events.owner.ts");
+    const updates = source("convex/events.updates.ts");
 
-    assert.match(events, /const eventDraftUpdateArgs = \{[\s\S]*title: v\.optional\(v\.string\(\)\)[\s\S]*startAt: v\.optional\(v\.number\(\)\)/);
-    assert.match(events, /summary: v\.optional\(v\.union\(v\.string\(\), v\.null\(\)\)\)/);
-    assert.match(events, /const updateFields = suppliedEventDraftFields\(args\)/);
-    assert.match(events, /const normalizedUpdate = normalizeEventDraftUpdateInput\(args\)/);
-    assert.match(events, /preserveOmittedEventDraftFields\(normalizedUpdate, \{/);
-    assert.match(events, /communitySlug: currentCommunity\.slug/);
-    assert.match(events, /shouldUpdate\("watchSurfaceEnabled"\)/);
-    assert.match(events, /shouldUpdate\("mediaLinks"\)/);
-    assert.match(events, /const replaceWorld = shouldUpdate\("worldSlug"\)/);
+    assert.match(inputs, /const eventDraftUpdateArgs = \{[\s\S]*title: v\.optional\(v\.string\(\)\)[\s\S]*startAt: v\.optional\(v\.number\(\)\)/);
+    assert.match(inputs, /summary: v\.optional\(v\.union\(v\.string\(\), v\.null\(\)\)\)/);
+    assert.match(owner, /const updateFields = suppliedEventDraftFields\(args\)/);
+    assert.match(owner, /const normalizedUpdate = normalizeEventDraftUpdateInput\(args\)/);
+    assert.match(owner, /preserveOmittedEventDraftFields\(normalizedUpdate, \{/);
+    assert.match(owner, /communitySlug: currentCommunity\.slug/);
+    assert.match(updates, /shouldUpdate\("watchSurfaceEnabled"\)/);
+    assert.match(updates, /shouldUpdate\("mediaLinks"\)/);
+    assert.match(updates, /const replaceWorld = shouldUpdate\("worldSlug"\)/);
     // Association preservation and canonical replacement are exercised by the
     // real mutation tests in event-api-ownership and event-corrections.
-    assert.match(events, /syncPreservedEventAssociations/);
+    assert.match(updates, /syncPreservedEventAssociations/);
   });
 
   it("authorizes normal event sessions through durable profile ownership", () => {
-    const events = source("convex/events.ts");
+    const events = source("convex/events.access.ts");
     const broadcastAuthority = source("convex/_eventBroadcastAuthority.ts");
 
-    assert.match(events, /canUpdateEvent\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
-    assert.match(events, /import\s*\{[^}]*\bcanManageEventMedia\b[^}]*\}\s*from\s*"\.\/_eventBroadcastAuthority"/);
-    assert.match(broadcastAuthority, /canManageEventMedia\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
+    assert.match(events, /import\s*\{[^}]*\bcanManageEventMedia\b[^}]*\bhasEventManagementAccess\b[^}]*\}\s*from\s*"\.\/_eventBroadcastAuthority"/);
+    assert.match(events, /canUpdateEvent\([^)]*\)\s*(?::\s*Promise<boolean>\s*)?\{\s*return hasEventManagementAccess\(db, event, subject, userId, adminMode, "manage_events"\)/);
+    assert.match(broadcastAuthority, /canManageEventMedia\([^)]*\)\s*(?::\s*Promise<boolean>\s*)?\{\s*return hasEventManagementAccess\(db, event, subject, userId, adminMode, "manage_event_media"\)/);
+    const access = broadcastAuthority.slice(
+      broadcastAuthority.indexOf("function hasEventManagementAccess("),
+      broadcastAuthority.indexOf("function canManageEventMedia("),
+    );
+    assert.match(access, /userOwnsProfile\(db, event\.communityProfileId, userId\)\)\) \{\s*return true/);
+    assert.match(access, /adminMode \|\| subjectHasCommunityCapability\(db, event\.communityProfileId, subject, capability\)/);
     assert.match(events, /canManageEventMedia\(ctx\.db, event, subject, userId, Boolean\(await getBrowserAdminMode\(ctx, userId\)\)\)/);
     assert.match(events, /canViewEventOperations\([\s\S]*userOwnsProfile\(db, event\.communityProfileId, userId\)/);
     assert.match(events, /canUpdateEvent\(ctx\.db, event, subject, userId, Boolean\(await getBrowserAdminMode\(ctx, userId\)\)\)/);
   });
 
   it("creates and returns refresh tokens only for clients that allow refresh", () => {
-    const oauthApps = source("convex/oauthApps.ts");
+    const oauthApps = source("convex/oauthApps.authorization.ts");
     const oauthToken = source("apps/web/src/lib/server/oauth-token.ts");
 
     assert.match(oauthApps, /const refreshTokenIssued =/);
@@ -80,7 +89,7 @@ describe("API platform review boundaries", () => {
   });
 
   it("keeps owned OAuth apps out of the client metadata URL namespace", () => {
-    const oauthApps = source("convex/oauthApps.ts");
+    const oauthApps = source("convex/oauthApps.applications.ts");
     const createOwnedApplication = oauthApps.slice(
       oauthApps.indexOf("async function createOwnedApplication"),
       oauthApps.indexOf("export const createPersonalApplication"),

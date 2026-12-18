@@ -1,3 +1,4 @@
+import { bytesToHex, randomHex } from "./hex";
 import { apiScopes, type ApiScope } from "./auth";
 
 const tokenLookupHexLength = 24;
@@ -9,19 +10,6 @@ export type ApiTokenParts = {
   tokenValue: string;
   verifier: string;
 };
-
-function randomHex(byteLength: number) {
-  const bytes = new Uint8Array(byteLength);
-  crypto.getRandomValues(bytes);
-
-  return bytesToHex(bytes);
-}
-
-function bytesToHex(bytes: Uint8Array | ArrayBuffer) {
-  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-
-  return [...view].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export function createApiTokenValue(): ApiTokenParts {
   const lookup = randomHex(12);
@@ -99,4 +87,17 @@ export function normalizeApiTokenScopes(scopes: readonly string[] | undefined): 
   }
 
   return uniqueScopes as ApiScope[];
+}
+
+export function normalizeApiTokenExpiry(expiresAt: number | undefined, now = Date.now()) {
+  if (expiresAt === undefined) {
+    return undefined;
+  }
+
+  const timestamp = Number.isFinite(expiresAt) ? Math.floor(expiresAt) : undefined;
+  if (timestamp === undefined || timestamp <= now) {
+    throw new Error("API token expiry must be a future timestamp.");
+  }
+
+  return timestamp;
 }

@@ -10,6 +10,21 @@ import { performance } from 'node:perf_hooks';
 export const OUTPUT_QUEUE_BYTES = 512 * 1024;
 export const OUTPUT_QUEUE_MS = 2000;
 
+function validateOutputEndpoint(destination, url) {
+    if (!['vrcdn', 'twitch', 'custom'].includes(destination) ||
+        !['rtmp:', 'rtmps:'].includes(url.protocol)) throw Error();
+    if (destination !== 'custom') {
+        const domain = destination === 'vrcdn'
+            ? /^(?:[a-z0-9-]+\.)?ingest\.vrcdn\.live$/
+            : /^(?:[a-z0-9-]+\.)*live\.twitch\.tv$/;
+        if (!domain.test(url.hostname)) throw Error();
+    }
+    if (url.username || url.password || url.search || url.hash ||
+        (url.port && !['1935', '443'].includes(url.port))) throw Error();
+    if (destination !== 'custom' && url.pathname.replace(/\/$/, '') !== (destination === 'vrcdn' ? '/live' : '/app'))
+        throw Error();
+}
+
 export function parseOutputCredential(destination, value) {
     try {
         if (typeof value !== 'string' || value.length > 8192)
@@ -25,8 +40,8 @@ export function parseOutputCredential(destination, value) {
             url = new URL(secret.rtmpUrl);
             key = secret.streamKey;
         }
-        const domain = destination === 'vrcdn' ? /^(?:[a-z0-9-]+\.)?ingest\.vrcdn\.live$/ : /^(?:[a-z0-9-]+\.)*live\.twitch\.tv$/;
-        if (!['vrcdn', 'twitch','custom'].includes(destination) || !['rtmp:', 'rtmps:'].includes(url.protocol) || (destination !== 'custom' && !domain.test(url.hostname)) || url.username || url.password || url.search || url.hash || (url.port && !['1935', '443'].includes(url.port)) || (destination !== 'custom' && url.pathname.replace(/\/$/, '') !== (destination === 'vrcdn' ? '/live' : '/app')) || typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,512}$/.test(key))
+        validateOutputEndpoint(destination, url);
+        if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,512}$/.test(key))
             throw Error();
         return { url: url.href.replace(/\/$/, ''), key };
     }

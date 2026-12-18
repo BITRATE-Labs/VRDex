@@ -5,12 +5,36 @@ import { api } from "@convex-generated-api";
 import { InvitationComposer } from "@/app/account/communities/[slug]/club-invitation-batches";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
-const alice = "usr_11111111-1111-1111-1111-111111111111";
-const bob = "usr_22222222-2222-2222-2222-222222222222";
-type List = FunctionReturnType<
-  typeof api.clubInvitations.lists
->["page"][number];
-function Fixture({ previewFailure = false, instanceOnly = false, mutableCreation = false, expiringInstance = false, omittedInstance = false, mutableClock = false, mutableList = false, mutableEvent = false }: { previewFailure?: boolean; instanceOnly?: boolean; mutableCreation?: boolean; expiringInstance?: boolean; omittedInstance?: boolean; mutableClock?: boolean; mutableList?: boolean; mutableEvent?: boolean }) {
+import { alice, bob, normalizeInvitationRecipients } from "./club-invitation-fixture";
+type List = FunctionReturnType<typeof api.clubInvitations.lists>["page"][number];
+function previewRecipients(recipients: readonly string[]) {
+  if (
+    !recipients.length ||
+    recipients.length > 100 ||
+    recipients.some((id) => !/^usr_[0-9a-f-]{36}$/i.test(id))
+  )
+    throw new Error("Enter valid VRChat user IDs.");
+  return normalizeInvitationRecipients(recipients);
+}
+function Fixture({
+  previewFailure = false,
+  instanceOnly = false,
+  mutableCreation = false,
+  expiringInstance = false,
+  omittedInstance = false,
+  mutableClock = false,
+  mutableList = false,
+  mutableEvent = false,
+}: {
+  previewFailure?: boolean;
+  instanceOnly?: boolean;
+  mutableCreation?: boolean;
+  expiringInstance?: boolean;
+  omittedInstance?: boolean;
+  mutableClock?: boolean;
+  mutableList?: boolean;
+  mutableEvent?: boolean;
+}) {
   const previewAttempts = useRef(0);
   const [lists, setLists] = useState<List[]>([
     {
@@ -27,116 +51,126 @@ function Fixture({ previewFailure = false, instanceOnly = false, mutableCreation
   const [instancePresent, setInstancePresent] = useState(true);
   const [serverNow, setServerNow] = useState(Date.UTC(2026, 8, 14, 20));
   const [eventStartAt, setEventStartAt] = useState(Date.UTC(2030, 8, 20, 22));
+
+  const renderComposer = () => (
+    <InvitationComposer
+      getServerNow={async () => serverNow}
+      lists={lists}
+      canGroup={!instanceOnly}
+      canInstance
+      events={[
+        {
+          id: "event-one" as Id<"events">,
+          title: "Friday Afterhours",
+          startAt: eventStartAt,
+          status: "scheduled",
+          vrchatWorldId: null,
+        },
+      ]}
+      instances={
+        instancePresent
+          ? [
+              {
+                id: "visible-instance",
+                name: "The Observatory",
+                worldId: "wrld_33333333-3333-3333-3333-333333333333",
+                instanceId: "123~group(grp_44444444-4444-4444-4444-444444444444)",
+              },
+            ]
+          : []
+      }
+      instancesFresh={instancesFresh}
+      creations={[
+        {
+          id: "creation-one" as Id<"clubOperations">,
+          revision: creationRevision,
+          payload: {
+            kind: "create_instance",
+            worldId:
+              creationRevision === 7
+                ? "wrld_33333333-3333-3333-3333-333333333333"
+                : "wrld_55555555-5555-5555-5555-555555555555",
+            region: "us",
+            access: "members",
+            ageGated: false,
+          },
+          dueAt: Date.UTC(2030, 8, 20, 21, 30),
+          schedule: { kind: "fixed", dueAt: Date.UTC(2030, 8, 20, 21, 30) },
+          state: "pending",
+          actor: {
+            tokenIdentifier: "fixture|owner",
+            issuer: "fixture",
+            subject: "owner",
+          },
+          batchId: "creation",
+          code: null,
+        },
+      ]}
+      botUrl={`https://vrchat.com/home/user/${alice}`}
+      onPreview={async (recipients) => {
+        document.documentElement.dataset.composerPreviews = String(++previewAttempts.current);
+        if (previewFailure && previewAttempts.current === 1)
+          throw new Error("Unable to save invitations.");
+        return previewRecipients(recipients);
+      }}
+      onSaveList={async (input) => {
+        setLists((prior) =>
+          input.listId
+            ? prior.map((list) =>
+                list._id === input.listId
+                  ? {
+                      ...list,
+                      name: input.name,
+                      recipients: input.recipients,
+                      revision: list.revision + 1,
+                    }
+                  : list,
+              )
+            : [
+                ...prior,
+                {
+                  _id: `list-${prior.length + 1}` as Id<"clubRecipientLists">,
+                  name: input.name,
+                  recipients: input.recipients,
+                  revision: 1,
+                },
+              ],
+        );
+      }}
+      onRemoveList={async (id, expectedRevision) => {
+        if (lists.find((list) => list._id === id)?.revision !== expectedRevision)
+          throw new Error("List changed. Reload before saving.");
+        setLists((prior) => prior.filter((list) => list._id !== id));
+      }}
+      onEnqueue={async (review) => {
+        document.documentElement.dataset.composerReviewedIds = JSON.stringify(
+          review.reviewedRecipients,
+        );
+        if (review.destination.kind === "scheduled_instance") {
+          if (review.destination.creationRevision !== creationRevision)
+            throw new Error("Instance creation is unavailable.");
+          if (review.schedule.kind === "immediate")
+            throw new Error("Invitations cannot run before instance creation.");
+          setQueuedRevision(review.destination.creationRevision);
+        }
+        setQueued(
+          `${review.reviewedRecipients.length} recipients · ${review.destination.kind} · ${review.schedule.kind}`,
+        );
+      }}
+    />
+  );
+
+  const renderQueuedReview = () =>
+    queued ? (
+      <p data-testid="queued-review" data-creation-revision={queuedRevision} className="mt-5">
+        {queued}
+      </p>
+    ) : null;
+
   return (
     <main className="mx-auto max-w-3xl p-5">
       <h1 className="mb-6 text-3xl font-semibold">Invitations</h1>
-      <InvitationComposer
-        getServerNow={async () => serverNow}
-        lists={lists}
-        canGroup={!instanceOnly}
-        canInstance
-        events={[
-          {
-            id: "event-one" as Id<"events">,
-            title: "Friday Afterhours",
-            startAt: eventStartAt,
-            status: "scheduled",
-            vrchatWorldId: null,
-          },
-        ]}
-        instances={instancePresent ? [
-          {
-            id: "visible-instance",
-            name: "The Observatory",
-            worldId: "wrld_33333333-3333-3333-3333-333333333333",
-            instanceId: "123~group(grp_44444444-4444-4444-4444-444444444444)",
-          },
-        ] : []}
-        instancesFresh={instancesFresh}
-        creations={[
-          {
-            id: "creation-one" as Id<"clubOperations">,
-            revision: creationRevision,
-            payload: {
-              kind: "create_instance",
-              worldId: creationRevision === 7
-                ? "wrld_33333333-3333-3333-3333-333333333333"
-                : "wrld_55555555-5555-5555-5555-555555555555",
-              region: "us",
-              access: "members",
-              ageGated: false,
-            },
-            dueAt: Date.UTC(2030, 8, 20, 21, 30),
-            schedule: { kind: "fixed", dueAt: Date.UTC(2030, 8, 20, 21, 30) },
-            state: "pending",
-            actor: {
-              tokenIdentifier: "fixture|owner",
-              issuer: "fixture",
-              subject: "owner",
-            },
-            batchId: "creation",
-            code: null,
-          },
-        ]}
-        botUrl={`https://vrchat.com/home/user/${alice}`}
-        onPreview={async (recipients) => {
-          document.documentElement.dataset.composerPreviews = String(++previewAttempts.current);
-          if (previewFailure && previewAttempts.current === 1) throw new Error("Unable to save invitations.");
-          if (
-            !recipients.length ||
-            recipients.length > 100 ||
-            recipients.some((id) => !/^usr_[0-9a-f-]{36}$/i.test(id))
-          )
-            throw new Error("Enter valid VRChat user IDs.");
-          const distinct = [...new Set(recipients.map((recipient) => recipient.toLowerCase()))];
-          return {
-            recipients: distinct,
-            removedDuplicates: recipients.length - distinct.length,
-          };
-        }}
-        onSaveList={async (input) => {
-          setLists((prior) =>
-            input.listId
-              ? prior.map((list) =>
-                  list._id === input.listId
-                    ? {
-                        ...list,
-                        name: input.name,
-                        recipients: input.recipients,
-                        revision: list.revision + 1,
-                      }
-                    : list,
-                )
-              : [
-                  ...prior,
-                  {
-                    _id: `list-${prior.length + 1}` as Id<"clubRecipientLists">,
-                    name: input.name,
-                    recipients: input.recipients,
-                    revision: 1,
-                  },
-                ],
-          );
-        }}
-        onRemoveList={async (id, expectedRevision) => {
-          if (lists.find((list) => list._id === id)?.revision !== expectedRevision)
-            throw new Error("List changed. Reload before saving.");
-          setLists((prior) => prior.filter((list) => list._id !== id));
-        }}
-        onEnqueue={async (review) => {
-          document.documentElement.dataset.composerReviewedIds = JSON.stringify(review.reviewedRecipients);
-          if (review.destination.kind === "scheduled_instance") {
-            if (review.destination.creationRevision !== creationRevision)
-              throw new Error("Instance creation is unavailable.");
-            if (review.schedule.kind === "immediate")
-              throw new Error("Invitations cannot run before instance creation.");
-            setQueuedRevision(review.destination.creationRevision);
-          }
-          setQueued(
-            `${review.reviewedRecipients.length} recipients · ${review.destination.kind} · ${review.schedule.kind}`,
-          );
-        }}
-      />
+      {renderComposer()}
       {mutableCreation ? (
         <button onClick={() => setCreationRevision((revision) => revision + 1)}>
           Change creation
@@ -148,9 +182,17 @@ function Fixture({ previewFailure = false, instanceOnly = false, mutableCreation
         </button>
       ) : null}
       {mutableList ? (
-        <button onClick={() => setLists((prior) => prior.map((list) => ({
-          ...list, revision: list.revision + 1, recipients: [bob],
-        })))}>
+        <button
+          onClick={() =>
+            setLists((prior) =>
+              prior.map((list) => ({
+                ...list,
+                revision: list.revision + 1,
+                recipients: [bob],
+              })),
+            )
+          }
+        >
           Change list from another session
         </button>
       ) : null}
@@ -176,11 +218,7 @@ function Fixture({ previewFailure = false, instanceOnly = false, mutableCreation
           <button onClick={() => setInstancePresent(true)}>Restore instance</button>
         </>
       ) : null}
-      {queued ? (
-        <p data-testid="queued-review" data-creation-revision={queuedRevision} className="mt-5">
-          {queued}
-        </p>
-      ) : null}
+      {renderQueuedReview()}
     </main>
   );
 }

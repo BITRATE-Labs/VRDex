@@ -1,29 +1,27 @@
+import { assertLocalSearchRequest, parseJsonLines, hasNonEmptyResults } from "./lib/mcp-smoke-output";
+import {
+  nonEmpty,
+  envFlag,
+  applySmokeArguments,
+  hostedDataFlags,
+  hostedSearchValues,
+  type HostedSearchType,
+  type HostedSearchArgs,
+  parseHostedSearchType,
+} from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { createSmokeProject, type RunResult, runSmokeProcess, runSmokeCli, removeSmokeProject, writeClientSettings } from "./lib/mcp-smoke-project";
+import { stdioTransport } from "./lib/mcp-session-config";
 
 import { startVrdexMcpApiFixture } from "../packages/vrdex-mcp/tests/api-fixture";
 
 type SmokeMode = "hosted-http" | "local-stdio";
-type HostedSearchType = "all" | "community" | "event" | "person" | "profile" | "world";
-
-type RunResult = {
-  code: number | null;
-  stderr: string;
-  stdout: string;
-};
 
 type CursorAgentOptions = {
   command?: string;
   hostedDataPublicReads: boolean;
-  hostedSearch: {
-    limit: number;
-    query: string;
-    type: HostedSearchType;
-  };
+  hostedSearch: HostedSearchArgs;
   hostedUrl?: string;
   mode: SmokeMode;
   model?: string;
@@ -35,39 +33,6 @@ type CommandProbe = {
   help: RunResult;
   mcpHelp: RunResult;
 };
-
-const hostedSearchTypes = new Set<HostedSearchType>(["all", "community", "event", "person", "profile", "world"]);
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
-function parseHostedSearchType(value: string | undefined): HostedSearchType {
-  const normalized = nonEmpty(value) ?? "all";
-
-  assert(
-    hostedSearchTypes.has(normalized as HostedSearchType),
-    `Hosted search type must be one of ${[...hostedSearchTypes].join(", ")}.`,
-  );
-
-  return normalized as HostedSearchType;
-}
 
 function parseInteger(value: string | undefined, fallback: string, label: string) {
   const parsed = Number.parseInt(nonEmpty(value) ?? fallback, 10);
@@ -92,54 +57,16 @@ function parseArgs(argv: string[]): CursorAgentOptions {
     timeoutMs: parseInteger(process.env.VRDEX_CURSOR_AGENT_TIMEOUT_MS, "180000", "Timeout"),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    const next = argv[index + 1];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--cursor-agent-command":
-        options.command = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--hosted-data":
-      case "--hosted-data-public-reads":
-        options.hostedDataPublicReads = true;
-        break;
-      case "--hosted-limit":
-        options.hostedSearch.limit = parseInteger(takeValue(argv, index, arg), "1", "Hosted search limit");
-        index += 1;
-        break;
-      case "--hosted-query":
-        options.hostedSearch.query = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--hosted-type":
-        options.hostedSearch.type = parseHostedSearchType(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--mode":
-        assert(next === "hosted-http" || next === "local-stdio", "--mode must be hosted-http or local-stdio.");
-        options.mode = next;
-        index += 1;
-        break;
-      case "--model":
-        options.model = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--timeout-ms":
-        options.timeoutMs = parseInteger(takeValue(argv, index, arg), "180000", "Timeout");
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    mode: (mode) => { options.mode = mode; },
+    flags: hostedDataFlags(options),
+    values: {
+      ...hostedSearchValues(options, (value) => parseInteger(value, "1", "Hosted search limit")),
+      "--cursor-agent-command": (value) => { options.command = value.trim(); },
+      "--model": (value) => { options.model = value; },
+      "--timeout-ms": (value) => { options.timeoutMs = parseInteger(value, "180000", "Timeout"); },
+    },
+  });
 
   assert(options.timeoutMs >= 30_000, "Timeout must be at least 30000ms.");
   assert(options.hostedSearch.limit >= 1 && options.hostedSearch.limit <= 50, "Hosted search limit must be between 1 and 50.");
@@ -183,41 +110,16 @@ export function runCursorAgent(
     platform: process.platform,
   });
 
-  return new Promise<RunResult>((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
+  return runSmokeProcess(
+    () => spawn(launch.command, launch.args, {
       cwd,
       detached: process.platform !== "win32",
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-    });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      terminateCursorAgentProcessTree(child);
-      reject(new Error(`${command} timed out after ${timeoutMs}ms.`));
-    }, timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      if (timedOut) {
-        return;
-      }
-      resolve({
-        code,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
+    }),
+    command, timeoutMs, terminateCursorAgentProcessTree,
+  );
 }
 
 function terminateCursorAgentProcessTree(child: ChildProcess) {
@@ -285,34 +187,12 @@ async function resolveCursorAgentCommand(options: CursorAgentOptions, cwd: strin
   return command;
 }
 
-async function writeCursorMcpConfig(projectDir: string, config: unknown) {
-  const cursorDir = path.join(projectDir, ".cursor");
-
-  await mkdir(cursorDir, { recursive: true });
-  await writeFile(path.join(cursorDir, "mcp.json"), `${JSON.stringify(config, null, 2)}\n`, "utf8");
+function writeCursorMcpConfig(projectDir: string, config: unknown) {
+  return writeClientSettings(projectDir, ".cursor", "mcp.json", config);
 }
 
 function localStdioConfig(repoRoot: string, apiBaseUrl: string) {
-  return {
-    mcpServers: {
-      vrdex: {
-        args: [
-          "pnpm",
-          "--silent",
-          "--dir",
-          repoRoot.replaceAll("\\", "/"),
-          "exec",
-          "tsx",
-          "packages/vrdex-mcp/src/stdio.ts",
-        ],
-        command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-        env: {
-          VRDEX_API_BASE_URL: apiBaseUrl,
-          VRDEX_MCP_OUTPUT_MODE: "compact",
-        },
-      },
-    },
-  };
+  return { mcpServers: { vrdex: stdioTransport(repoRoot, apiBaseUrl) } };
 }
 
 function hostedHttpConfig(hostedUrl: string) {
@@ -327,11 +207,7 @@ function hostedHttpConfig(hostedUrl: string) {
 }
 
 export function parseCursorAgentStream(stdout: string) {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as unknown);
+  return parseJsonLines(stdout);
 }
 
 export function redactCursorAgentOutput(text: string) {
@@ -343,37 +219,6 @@ export function redactCursorAgentOutput(text: string) {
   }
 
   return redacted;
-}
-
-function hasNonEmptyResults(value: unknown, depth = 0): boolean {
-  if (depth > 12) {
-    return false;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-
-    if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
-      return false;
-    }
-    try {
-      return hasNonEmptyResults(JSON.parse(trimmed), depth + 1);
-    } catch {
-      return false;
-    }
-  }
-  if (Array.isArray(value)) {
-    return value.some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-
-    if (Array.isArray(record.results) && record.results.length > 0) {
-      return true;
-    }
-    return Object.values(record).some((entry) => hasNonEmptyResults(entry, depth + 1));
-  }
-
-  return false;
 }
 
 function hasExpectedSearchArgs(
@@ -497,12 +342,8 @@ async function smokeLocalStdio(
       marker: "club-night",
       requireNonEmptyResults: true,
     });
-    const searchRequest = fixture.captured.find((request) => request.pathname.endsWith("/api/v0/search"));
+    assertLocalSearchRequest(fixture.captured, "Cursor Agent");
 
-    assert.ok(searchRequest, "Cursor Agent did not call the VRDex search API through the MCP server.");
-    assert.equal(searchRequest.searchParams.get("q"), "club");
-    assert.equal(searchRequest.searchParams.get("type"), "event");
-    assert.equal(searchRequest.searchParams.get("limit"), "1");
     console.log("| Cursor Agent local stdio MCP | pass | completed vrdex_search and fixture captured the expected API request |");
   } finally {
     await fixture.close();
@@ -544,7 +385,7 @@ async function smokeHostedHttp(
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
-  const projectDir = await mkdtemp(path.join(tmpdir(), "vrdex-cursor-agent-mcp-"));
+  const projectDir = await createSmokeProject("vrdex-cursor-agent-mcp-");
 
   try {
     const command = await resolveCursorAgentCommand(options, projectDir);
@@ -562,13 +403,8 @@ async function main() {
       await smokeLocalStdio(command, projectDir, options, repoRoot);
     }
   } finally {
-    await rm(projectDir, { force: true, recursive: true });
+    await removeSmokeProject(projectDir);
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  });
-}
+runSmokeCli(import.meta.url, main);

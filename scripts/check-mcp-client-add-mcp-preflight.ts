@@ -1,3 +1,5 @@
+import { applySmokeArguments, envFlag, nonEmpty } from "./lib/mcp-smoke-options";
+import { hostedDefinition, localStdioDefinition, psSingleQuote } from "./lib/mcp-session-config";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -59,20 +61,6 @@ const clients: Client[] = [
 
 const configIds: ConfigId[] = ["local-stdio", "hosted-anonymous-read", "hosted-token-fallback"];
 
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
 function parseCsvSet<T extends string>(value: string, allowed: readonly T[], label: string) {
   const parsed = new Set<T>();
 
@@ -112,124 +100,24 @@ function parseArgs(argv: string[]): Options {
     requireInstalled: envFlag("VRDEX_MCP_ADD_MCP_REQUIRE_INSTALLED"),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--client":
-        options.clients = addCsvSet(
-          options.clients,
-          takeValue(argv, index, arg),
-          clients.map((client) => client.id),
-          "client",
-        );
-        index += 1;
-        break;
-      case "--config":
-        options.configs = addCsvSet(options.configs, takeValue(argv, index, arg), configIds, "config");
-        index += 1;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--output-dir":
-        options.outputDir = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--repo-root":
-        options.repoRoot = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--require-installed":
-        options.requireInstalled = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: { "--require-installed": () => { options.requireInstalled = true; } },
+    values: {
+      "--client": (value) => {
+        options.clients = addCsvSet(options.clients, value, clients.map((client) => client.id), "client");
+      },
+      "--config": (value) => { options.configs = addCsvSet(options.configs, value, configIds, "config"); },
+      "--hosted-url": (value) => { options.hostedUrl = value; },
+      "--output-dir": (value) => { options.outputDir = value; },
+      "--repo-root": (value) => { options.repoRoot = value; },
+    },
+  });
 
   assert.ok(nonEmpty(options.hostedUrl), "--hosted-url or VRDEX_MCP_SMOKE_URL is required.");
   assert.notEqual(options.outputDir.trim(), "", "--output-dir must not be empty.");
   assert.notEqual(options.repoRoot.trim(), "", "--repo-root must not be empty.");
 
   return options;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function hostedMcpUrl(rawUrl: string) {
-  const url = new URL(rawUrl);
-  const pathname = trimTrailingSlashes(url.pathname);
-
-  url.pathname = pathname.endsWith("/mcp") ? pathname : `${pathname}/mcp`;
-  url.search = "";
-  url.hash = "";
-
-  return url.toString();
-}
-
-function hostedOrigin(rawUrl: string) {
-  const url = new URL(hostedMcpUrl(rawUrl));
-
-  url.pathname = trimTrailingSlashes(url.pathname).replace(/\/mcp$/, "") || "/";
-
-  return url.toString().replace(/\/$/, "");
-}
-
-function trimTrailingSlashes(value: string) {
-  let end = value.length;
-
-  while (end > 0 && value.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-
-  return value.slice(0, end);
-}
-
-function localStdioDefinition(options: Options) {
-  return {
-    args: [
-      "pnpm",
-      "--silent",
-      "--dir",
-      path.resolve(options.repoRoot).replaceAll("\\", "/"),
-      "exec",
-      "tsx",
-      "packages/vrdex-mcp/src/stdio.ts",
-    ],
-    command: process.platform === "win32" ? "corepack.cmd" : "corepack",
-    env: {
-      VRDEX_API_BASE_URL: hostedOrigin(options.hostedUrl!),
-      VRDEX_MCP_OUTPUT_MODE: "compact",
-    },
-    name: "vrdex",
-  };
-}
-
-function hostedDefinition(options: Options, tokenPlaceholder = false) {
-  return {
-    ...(tokenPlaceholder
-      ? {
-          headers: {
-            Authorization: "Bearer <mcp-resource-token>",
-          },
-        }
-      : {}),
-    name: "vrdex",
-    type: "http",
-    url: hostedMcpUrl(options.hostedUrl!),
-  };
-}
-
-function psSingleQuote(value: string) {
-  return `'${value.replaceAll("'", "''")}'`;
 }
 
 function addMcpDefinition(options: Options, configId: ConfigId) {
@@ -239,7 +127,7 @@ function addMcpDefinition(options: Options, configId: ConfigId) {
     case "hosted-token-fallback":
       return hostedDefinition(options, true);
     case "local-stdio":
-      return localStdioDefinition(options);
+      return localStdioDefinition({ ...options, repoRoot: path.resolve(options.repoRoot) });
     default:
       assert.fail(`Unhandled add-MCP config: ${configId satisfies never}`);
   }
@@ -371,6 +259,17 @@ function addMcpInvocation(spec: CommandSpec, config: unknown, userDataDir: strin
   };
 }
 
+function missingClient(client: Client, configId: ConfigId, options: Options): PreflightResult {
+  return {
+    client: client.name,
+    config: configId,
+    details: options.requireInstalled
+      ? `${client.cli} is not installed or not on PATH`
+      : `${client.cli} not found; skipped optional local preflight`,
+    status: options.requireInstalled ? "fail" : "skip",
+  };
+}
+
 async function runAddMcp(client: Client, configId: ConfigId, options: Options): Promise<PreflightResult> {
   const outputDir = path.resolve(options.outputDir);
   const config = addMcpDefinition(options, configId);
@@ -400,14 +299,7 @@ async function runAddMcp(client: Client, configId: ConfigId, options: Options): 
   const combinedOutput = summarizeOutput(result.stdout ?? "", result.stderr ?? "");
 
   if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
-    return {
-      client: client.name,
-      config: configId,
-      details: options.requireInstalled
-        ? `${client.cli} is not installed or not on PATH`
-        : `${client.cli} not found; skipped optional local preflight`,
-      status: options.requireInstalled ? "fail" : "skip",
-    };
+    return missingClient(client, configId, options);
   }
 
   if (result.error !== undefined) {
@@ -421,14 +313,7 @@ async function runAddMcp(client: Client, configId: ConfigId, options: Options): 
 
   if (result.status !== 0) {
     if (process.platform === "win32" && spec.command.toLowerCase().endsWith(".cmd") && isMissingCommandOutput(combinedOutput)) {
-      return {
-        client: client.name,
-        config: configId,
-        details: options.requireInstalled
-          ? `${client.cli} is not installed or not on PATH`
-          : `${client.cli} not found; skipped optional local preflight`,
-        status: options.requireInstalled ? "fail" : "skip",
-      };
+      return missingClient(client, configId, options);
     }
 
     return {

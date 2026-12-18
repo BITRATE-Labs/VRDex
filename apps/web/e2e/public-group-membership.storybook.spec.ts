@@ -40,7 +40,10 @@ test("count and graph switches stay independent @storybook-visual", async ({ pag
   }
 });
 
-test("the narrow chart skips years without observations and labels the measured range @storybook-visual", async ({ page, isMobile }, testInfo) => {
+test("the narrow chart skips years without observations and labels the measured range @storybook-visual", async ({
+  page,
+  isMobile,
+}, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(story("graph-only"));
   if (isMobile) await historyToggle(page).tap();
@@ -49,10 +52,12 @@ test("the narrow chart skips years without observations and labels the measured 
   const labels = chart.locator(".recharts-xAxis-tick-labels text");
   await expect(labels).toHaveText(["Sep 24, 2026", "Sep 28, 2026"]);
   await expect(chart.locator('path[stroke-dasharray="3 4"]')).toHaveCount(0);
-  const bounds = await labels.evaluateAll(elements => elements.map(element => {
-    const { left, right } = element.getBoundingClientRect();
-    return { left, right };
-  }));
+  const bounds = await labels.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return { left, right };
+    }),
+  );
   expect(bounds[0].right).toBeLessThan(bounds[1].left);
   await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
   const dots = chart.locator(".recharts-line-dots circle");
@@ -64,7 +69,10 @@ test("the narrow chart skips years without observations and labels the measured 
   await expect(tooltip.getByText("Group founded", { exact: true })).toBeVisible();
   await expect(tooltip.getByText("Sep 24, 2022", { exact: true })).toBeVisible();
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await testInfo.attach("first-point-tooltip", { body: await chart.screenshot(), contentType: "image/png" });
+    await testInfo.attach("first-point-tooltip", {
+      body: await chart.screenshot(),
+      contentType: "image/png",
+    });
   }
   if (isMobile) await dots.nth(1).tap();
   else await dots.nth(1).hover();
@@ -72,7 +80,9 @@ test("the narrow chart skips years without observations and labels the measured 
   await expect(tooltip.getByText("Group founded", { exact: true })).toHaveCount(0);
 });
 
-test("a single observation and missing creation time remain honest @storybook-visual", async ({ page }, testInfo) => {
+test("a single observation and missing creation time remain honest @storybook-visual", async ({
+  page,
+}, testInfo) => {
   await page.clock.install({ time: new Date("2026-09-29T12:00:00Z") });
   await page.goto(story("single-observation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
@@ -80,21 +90,32 @@ test("a single observation and missing creation time remain honest @storybook-vi
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(0);
   await expect(page.getByTestId("group-today-dot")).toBeVisible();
   await page.getByTestId("group-today-dot").hover();
-  await expect(page.locator(".recharts-tooltip-wrapper").getByText("Today", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".recharts-tooltip-wrapper").getByText("Today", { exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".recharts-tooltip-wrapper").getByText("1,234 members")).toBeVisible();
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await testInfo.attach("single-observation", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await testInfo.attach("single-observation", {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
   }
 
   await page.goto(story("unknown-creation"));
   await expect(page.getByRole("group", { name: "Total group membership" })).toBeVisible();
   await expect(page.locator(".recharts-line")).toHaveCount(1);
   await page.locator(".recharts-line-dots circle").first().hover();
-  await expect(page.locator(".recharts-tooltip-wrapper").getByText("First data point collected", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .locator(".recharts-tooltip-wrapper")
+      .getByText("First data point collected", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Group founded", { exact: true })).toHaveCount(0);
 });
 
-test("Today marker expires after 48 hours without a page reload @storybook-visual", async ({ page }) => {
+test("Today marker expires after 48 hours without a page reload @storybook-visual", async ({
+  page,
+}) => {
   await page.clock.install({ time: new Date("2026-09-29T12:00:00Z") });
   await page.goto(story("single-observation"));
   await expect(page.getByTestId("group-today-dot")).toBeVisible();
@@ -102,17 +123,24 @@ test("Today marker expires after 48 hours without a page reload @storybook-visua
   await expect(page.getByTestId("group-today-dot")).toHaveCount(0);
 });
 
-test("skipped UTC day uses a dotted segment even over 35 hours @storybook-visual", async ({ page }, testInfo) => {
+test("skipped UTC day uses a dotted segment even over 35 hours @storybook-visual", async ({
+  page,
+}, testInfo) => {
   await page.goto(story("missing-days"));
   await expect(page.locator(".recharts-line")).toHaveCount(2);
   await expect(page.locator('.recharts-line-curve[stroke="var(--accent)"]')).toHaveCount(1);
-  const observedPath = await page.locator('.recharts-line-curve[stroke="var(--accent)"]').getAttribute("d");
+  const observedPath = await page
+    .locator('.recharts-line-curve[stroke="var(--accent)"]')
+    .getAttribute("d");
   expect(observedPath?.match(/M/g)).toHaveLength(2);
-  await expect(page.locator('.recharts-line-dots circle')).toHaveCount(3);
+  await expect(page.locator(".recharts-line-dots circle")).toHaveCount(3);
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(1);
   await expect(page.getByText("Unobserved", { exact: true })).toBeVisible();
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await testInfo.attach("membership-missing-days", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await testInfo.attach("membership-missing-days", {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
   }
 
   await page.goto(story("adjacent-long-interval"));
@@ -120,12 +148,16 @@ test("skipped UTC day uses a dotted segment even over 35 hours @storybook-visual
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(0);
 });
 
-test("sampled history has its own connector, while raw missing days remain unobserved @storybook-visual", async ({ page }, testInfo) => {
+test("sampled history has its own connector, while raw missing days remain unobserved @storybook-visual", async ({
+  page,
+}, testInfo) => {
   await page.goto(story("sampled-history"));
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="7 5"]')).toHaveCount(1);
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(0);
   await expect(page.getByText("Unobserved", { exact: true })).toHaveCount(0);
-  const observedPath = await page.locator('.recharts-line-curve[stroke="var(--accent)"]:not([stroke-dasharray])').getAttribute("d");
+  const observedPath = await page
+    .locator('.recharts-line-curve[stroke="var(--accent)"]:not([stroke-dasharray])')
+    .getAttribute("d");
   expect(observedPath?.match(/M/g)).toHaveLength(2);
   await expect(page.locator(".recharts-line-dots circle")).toHaveCount(2);
 
@@ -134,6 +166,9 @@ test("sampled history has its own connector, while raw missing days remain unobs
   await expect(page.locator('.recharts-line-curve[stroke-dasharray="3 4"]')).toHaveCount(1);
   await expect(page.getByText("Unobserved", { exact: true })).toBeVisible();
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await testInfo.attach("sampled-and-missing", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await testInfo.attach("sampled-and-missing", {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
   }
 });

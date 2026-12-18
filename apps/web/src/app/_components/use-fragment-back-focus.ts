@@ -1,9 +1,22 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { isLocalNavigation, isPlainNavigation } from "./navigation-links";
 
 type ReturnFocus = { link: HTMLAnchorElement; scrollY: number };
 type FragmentEntry = { href: string; key?: string; returnFocus?: ReturnFocus };
+
+type FragmentJump = { href: string; managed: boolean; returnFocus?: ReturnFocus };
+
+function isFragmentJump(link: HTMLAnchorElement | null): link is HTMLAnchorElement {
+  return Boolean(
+    link?.hash &&
+    link.hash !== location.hash &&
+    isLocalNavigation(link) &&
+    link.pathname === location.pathname &&
+    link.search === location.search,
+  );
+}
 
 function currentEntry(): FragmentEntry {
   const browser = window as Window & { navigation?: { currentEntry?: { key: string } | null } };
@@ -14,7 +27,9 @@ function sameEntry(saved: FragmentEntry | undefined, current: FragmentEntry) {
   return saved?.href === current.href && saved.key === current.key;
 }
 
-export function useFragmentBackFocus<T extends HTMLElement>({ focusAfterNativeHash = false }: {
+export function useFragmentBackFocus<T extends HTMLElement>({
+  focusAfterNativeHash = false,
+}: {
   focusAfterNativeHash?: boolean;
 } = {}) {
   const scope = useRef<T>(null);
@@ -26,7 +41,7 @@ export function useFragmentBackFocus<T extends HTMLElement>({ focusAfterNativeHa
     let entries = [currentEntry()];
     let index = 0;
     let historyLength = window.history.length;
-    let pending: { href: string; managed: boolean; returnFocus?: ReturnFocus } | undefined;
+    let pending: FragmentJump | undefined;
     let frame = 0;
     let landingFrame = 0;
 
@@ -36,33 +51,20 @@ export function useFragmentBackFocus<T extends HTMLElement>({ focusAfterNativeHa
       pending = undefined;
     };
 
-    const onClick = (event: MouseEvent, managed: boolean) => {
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (Boolean(link?.hasAttribute("data-managed-fragment")) !== managed) return;
-      if (pending?.managed && pending.href === location.href) recordJump(currentEntry());
-      pending = undefined;
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!link?.hash || link.hash === location.hash || link.origin !== location.origin
-        || link.pathname !== location.pathname || link.search !== location.search
-        || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-
-      const entry = currentEntry();
-      if (!sameEntry(entries[index], entry)) {
-        entries = [entry];
-        index = 0;
-      }
-
-      const jump = {
-        href: link.href,
-        managed,
-        returnFocus: event.isTrusted && event.detail === 0 && container.contains(link)
-          ? { link, scrollY: window.scrollY }
-          : undefined,
-      };
-      pending = jump;
-
-      if (focusAfterNativeHash && managed && event.isTrusted && location.hash
-        && history.state === null && container.contains(link)) {
+    const landAfterNativeHash = (
+      event: MouseEvent,
+      jump: FragmentJump,
+      link: HTMLAnchorElement,
+      entry: FragmentEntry,
+    ) => {
+      if (
+        focusAfterNativeHash &&
+        jump.managed &&
+        event.isTrusted &&
+        location.hash &&
+        history.state === null &&
+        container.contains(link)
+      ) {
         // A native hash (such as Skip to content) doesn't update the router's canonical URL.
         // Returning to its last known hash can push the URL without scrolling or focusing.
         const deadline = performance.now() + 750;
@@ -85,12 +87,41 @@ export function useFragmentBackFocus<T extends HTMLElement>({ focusAfterNativeHa
       }
     };
 
+    const onClick = (event: MouseEvent, managed: boolean) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (Boolean(link?.hasAttribute("data-managed-fragment")) !== managed) return;
+      if (pending?.managed && pending.href === location.href) recordJump(currentEntry());
+      pending = undefined;
+      if (!isPlainNavigation(event) || !isFragmentJump(link)) return;
+      const entry = currentEntry();
+      if (!sameEntry(entries[index], entry)) {
+        entries = [entry];
+        index = 0;
+      }
+
+      const jump = {
+        href: link.href,
+        managed,
+        returnFocus:
+          event.isTrusted && event.detail === 0 && container.contains(link)
+            ? { link, scrollY: window.scrollY }
+            : undefined,
+      };
+      pending = jump;
+      landAfterNativeHash(event, jump, link, entry);
+    };
+
     const onManagedClick = (event: MouseEvent) => onClick(event, true);
     const onNativeClick = (event: MouseEvent) => onClick(event, false);
     const onFocusIn = (event: FocusEvent) => {
       // Next's hash-only Link pushes state and focuses the heading without popstate.
-      if (!pending?.managed || pending.href !== location.href || !(event.target instanceof Element)
-        || event.target.id !== location.hash.slice(1)) return;
+      if (
+        !pending?.managed ||
+        pending.href !== location.href ||
+        !(event.target instanceof Element) ||
+        event.target.id !== location.hash.slice(1)
+      )
+        return;
       historyLength = window.history.length;
       recordJump(currentEntry());
     };
