@@ -24,7 +24,7 @@ test('manual jobs use the reviewed main commit and one repository per ECR sessio
     { repository: 'vrdex-group-telemetry', directory: 'workers/group-telemetry', role: 'AWS_GROUP_TELEMETRY_RELEASE_ROLE_ARN' },
   ]);
   assert.deepEqual(workflow.jobs.publish.env, {
-    REPOSITORY: '${{ matrix.repository }}', RELEASE_ROLE: '${{ vars[matrix.role] }}', IMAGE_TAG: 'git-${{ github.sha }}',
+    REPOSITORY: '${{ matrix.repository }}', RELEASE_ROLE: '${{ vars[matrix.role] }}', IMAGE_TAG: 'standalone-${{ github.sha }}',
   });
   assert.equal(target.env.INFRA_ROLE, '${{ vars.AWS_TERRAFORM_ROLE_ARN }}');
   assert.equal(target.env.REQUESTED_SHA, '${{ inputs.source_sha }}');
@@ -76,6 +76,8 @@ aws() {
       if [[ "$CASE" == mutable ]]; then echo MUTABLE; else echo IMMUTABLE; fi ;;
     get-login-password) echo fixture ;;
     batch-get-image)
+      [[ "$3" == --repository-name && "$4" == "$REPOSITORY" ]] || return 9
+      [[ "$5" == --image-ids && "$6" == "imageTag=standalone-$GITHUB_SHA" ]] || return 9
       if [[ "$CASE" == existing || "$CASE" == stale || -e pushed ]]; then echo "$DIGEST None"
       elif [[ "$CASE" == unexpected ]]; then echo 'None InvalidImageTag'
       else echo 'None ImageNotFound'; fi ;;
@@ -124,7 +126,7 @@ function exercise(t, worker, scenario) {
       CHECKOUT: scenario === 'checkout' ? 'b'.repeat(40) : sha,
       REQUESTED_SHA: scenario === 'sha' ? 'c'.repeat(40) : sha,
       GITHUB_SHA: sha, REPOSITORY: repository, DIRECTORY: directory,
-      IMAGE_TAG: 'git-' + sha, REGISTRY: registry, DIGEST: scenario === 'digest' ? 'invalid' : digest,
+      IMAGE_TAG: (scenario === 'managed-tag' ? 'git-' : 'standalone-') + sha, REGISTRY: registry, DIGEST: scenario === 'digest' ? 'invalid' : digest,
     },
   });
   assert.ifError(result.error);
@@ -134,14 +136,16 @@ function exercise(t, worker, scenario) {
 }
 
 for (const worker of strategy.matrix.include) {
-  for (const scenario of ['new', 'existing', 'source', 'stale', 'role', 'checkout', 'sha', 'mutable', 'unexpected', 'platform', 'revision', 'test', 'entry', 'digest', 'after-push']) {
+  for (const scenario of ['new', 'existing', 'source', 'stale', 'role', 'checkout', 'sha', 'managed-tag', 'mutable', 'unexpected', 'platform', 'revision', 'test', 'entry', 'digest', 'after-push']) {
     test(worker.repository + ' image publication, ' + scenario, t => {
       const { status, error, commands, summary, account: output } = exercise(t, worker, scenario);
       const success = ['new', 'existing'].includes(scenario);
       assert.equal(status === 0, success, error);
-      assert.equal(summary.trim(), success ? [worker.repository, 'git-' + sha, digest].join(' ') : '');
-      assert.equal(/^push /m.test(commands), ['new', 'digest', 'after-push'].includes(scenario));
-      if (['checkout', 'role', 'sha', 'mutable'].includes(scenario)) assert.equal(commands, '');
+      assert.equal(summary.trim(), success ? [worker.repository, 'standalone-' + sha, digest].join(' ') : '');
+      const pushes = commands.split('\n').filter(line => line.startsWith('push '));
+      const standalone = 'push ' + registry + '/' + worker.repository + ':standalone-' + sha;
+      assert.deepEqual(pushes, ['new', 'digest', 'after-push'].includes(scenario) ? [standalone] : []);
+      if (['checkout', 'role', 'sha', 'managed-tag', 'mutable'].includes(scenario)) assert.equal(commands, '');
       if (['source', 'stale'].includes(scenario)) {
         assert.match(commands, /^compare /m);
         assert.doesNotMatch(commands, /^run /m);
@@ -156,7 +160,7 @@ for (const worker of strategy.matrix.include) {
       assert.equal(comparisons.length, scenario === 'new' ? 2 : 1);
       assert.equal(comparisons.at(-1), 'compare ' + image);
       if (scenario === 'new') {
-        assert.equal(comparisons[0], 'compare ' + worker.repository + ':git-' + sha);
+        assert.equal(comparisons[0], 'compare ' + worker.repository + ':standalone-' + sha);
       }
       const tests = commands.split('\n').filter(line => line.startsWith('run ') && line.includes('--test '));
       assert.equal(tests.length, scenario === 'new' ? 2 : 1);

@@ -120,7 +120,7 @@ manually grant ownership to conceal a failed check.
 
 Keep the managed service off while the host owns collection. Before replacing the collector, verify that `GROUP_TELEMETRY_RELEASE_ENABLED` is disabled. Obtain approval to pause it if needed. Confirm the effective setting and wait for all queued and running releases to finish. Hold managed releases and manual applies throughout standalone operation, including startup and rollback. Before starting a replacement, confirm the ECS service is absent or its desired, running and pending counts are all zero. Check separately for running and pending collector tasks, including tasks outside the service.
 
-Use the [standalone image workflow](./discord-gateway.md#preparing-standalone-images) to prepare both images. Before replacing the collector, confirm the compatible backend and retain the current digest, release metadata and approved configuration references for rollback. Record references and versions only.
+Use the [standalone image workflow](./discord-gateway.md#preparing-standalone-images) to prepare both images. Use the digest from a successful job for the `standalone-<full SHA>` tag. The managed workflow uses a separate `git-<full SHA>` tag. Before replacing the collector, confirm the compatible backend and retain the current digest, release metadata and approved configuration references for rollback. Record references and versions only.
 
 Supply the [worker environment](https://github.com/BITRATE-Labs/VRDex/blob/main/workers/group-telemetry/README.md) when creating the container.
 

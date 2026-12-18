@@ -36,7 +36,7 @@ jobs:
     env:
       REPOSITORY: ${{ matrix.repository }}
       RELEASE_ROLE: ${{ vars[matrix.role] }}
-      IMAGE_TAG: git-${{ github.sha }}
+      IMAGE_TAG: standalone-${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$IMAGE_TAG" = "standalone-$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           # Pin the destination to the existing infrastructure account without assuming its role.
           [[ "$INFRA_ROLE" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
