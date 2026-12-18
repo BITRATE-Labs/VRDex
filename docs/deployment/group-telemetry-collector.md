@@ -122,6 +122,8 @@ Keep the managed service off while the host owns collection. Before replacing th
 
 Use the [standalone image workflow](./discord-gateway.md#preparing-standalone-images) to prepare both images. Before replacing the collector, confirm the compatible backend and retain the current digest and release metadata for rollback. Use the verified collector digest. Set `VRDEX_GROUP_TELEMETRY_RELEASE_SHA` to the full commit and `VRDEX_GROUP_TELEMETRY_RELEASE_VERSION` to `git-` followed by the first 12 characters.
 
+For each replacement or rollback, record the host inventory and restart policy. Disable automatic restart on the authorized outgoing collector and stop it. Verify that no collector is running or restarting on the host before launching the selected digest. Stop if ownership is unclear or another copy appears.
+
 After startup, repeat both ECS checks and verify exactly one collector on the host at the expected digest. Confirm a new successful `collector_session_check` and check `communityTelemetry:collectorDeploymentReadiness` for the configured account, release SHA and all capabilities in `COLLECTOR_CAPABILITIES` in `workers/group-telemetry/runtime.mjs`. Require a healthy result and a matching heartbeat no older than 120 seconds. Stop if authentication fails. See [normal health](#normal-health) for ongoing checks.
 
 ### Managed ECS releases

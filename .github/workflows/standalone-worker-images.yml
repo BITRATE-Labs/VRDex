@@ -58,6 +58,9 @@ jobs:
           echo "::add-mask::$account"
           echo "account=$account" >> "$GITHUB_OUTPUT"
 
+      - name: Check the source comparison before accessing the registry
+        run: python3 -B -m unittest discover -s tests/scripts -p test_worker_sources.py
+
       - name: Limit the release session to this image repository
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -111,6 +114,7 @@ jobs:
               guard='Error: DISCORD_BOT_TOKEN is required to start the VRDex Discord Gateway service.'
               args=(--import tsx --test 'src/*.test.ts')
             fi
+            python3 -B scripts/verify_worker_sources.py "$DIRECTORY" "$image"
             # The default command must load and reject missing configuration before connecting.
             timeout 30 docker run "${flags[@]}" "$image" > "$RUNNER_TEMP/startup.log" 2>&1 || status=$?
             if [[ "$status" != 1 ]] || ! grep -Fxq "$guard" "$RUNNER_TEMP/startup.log"; then

@@ -32,6 +32,8 @@ test('manual jobs use the reviewed main commit and one repository per ECR sessio
   assert.equal(publish.env.REGISTRY, '${{ steps.target.outputs.account }}.dkr.ecr.us-east-1.amazonaws.com');
   const credentials = steps.find(step => step.uses?.startsWith('aws-actions/configure-aws-credentials@'));
   assert.ok(steps.indexOf(target) < steps.indexOf(credentials) && steps.indexOf(credentials) < steps.indexOf(publish));
+  const comparison = steps.find(step => step.run?.includes('unittest discover -s tests/scripts -p test_worker_sources.py'));
+  assert.ok(comparison && steps.indexOf(comparison) < steps.indexOf(credentials));
   const session = credentials.with;
   assert.equal(session['allowed-account-ids'], '${{ steps.target.outputs.account }}');
   assert.equal(session['role-to-assume'], '${{ env.RELEASE_ROLE }}');
@@ -62,6 +64,11 @@ const doubles = String.raw`
 export RUNNER_TEMP="$PWD" DOCKER_CONFIG="$PWD/docker" GITHUB_STEP_SUMMARY=summary GITHUB_OUTPUT=outputs
 git() { test "$*" = "rev-parse HEAD" && echo "$CHECKOUT"; }
 timeout() { shift; "$@"; }
+python3() {
+  [[ "$1" == -B && "$2" == scripts/verify_worker_sources.py && "$3" == "$DIRECTORY" ]] || return 8
+  echo "compare $4" >> commands
+  [[ "$CASE" != source && "$CASE" != stale ]]
+}
 aws() {
   test "$1" = ecr || return 9
   case "$2" in
@@ -69,7 +76,7 @@ aws() {
       if [[ "$CASE" == mutable ]]; then echo MUTABLE; else echo IMMUTABLE; fi ;;
     get-login-password) echo fixture ;;
     batch-get-image)
-      if [[ "$CASE" == existing || -e pushed ]]; then echo "$DIGEST None"
+      if [[ "$CASE" == existing || "$CASE" == stale || -e pushed ]]; then echo "$DIGEST None"
       elif [[ "$CASE" == unexpected ]]; then echo 'None InvalidImageTag'
       else echo 'None ImageNotFound'; fi ;;
     *) return 9 ;;
@@ -127,7 +134,7 @@ function exercise(t, worker, scenario) {
 }
 
 for (const worker of strategy.matrix.include) {
-  for (const scenario of ['new', 'existing', 'role', 'checkout', 'sha', 'mutable', 'unexpected', 'platform', 'revision', 'test', 'entry', 'digest', 'after-push']) {
+  for (const scenario of ['new', 'existing', 'source', 'stale', 'role', 'checkout', 'sha', 'mutable', 'unexpected', 'platform', 'revision', 'test', 'entry', 'digest', 'after-push']) {
     test(worker.repository + ' image publication, ' + scenario, t => {
       const { status, error, commands, summary, account: output } = exercise(t, worker, scenario);
       const success = ['new', 'existing'].includes(scenario);
@@ -135,11 +142,22 @@ for (const worker of strategy.matrix.include) {
       assert.equal(summary.trim(), success ? [worker.repository, 'git-' + sha, digest].join(' ') : '');
       assert.equal(/^push /m.test(commands), ['new', 'digest', 'after-push'].includes(scenario));
       if (['checkout', 'role', 'sha', 'mutable'].includes(scenario)) assert.equal(commands, '');
+      if (['source', 'stale'].includes(scenario)) {
+        assert.match(commands, /^compare /m);
+        assert.doesNotMatch(commands, /^run /m);
+        assert.equal(/^build /m.test(commands), scenario === 'source');
+      }
       if (!success) return;
       assert.equal(output.trim(), 'account=' + account);
       assert.equal(/^build /m.test(commands), scenario === 'new');
       const image = registry + '/' + worker.repository + '@' + digest;
       assert.ok(commands.includes('pull --platform linux/amd64 ' + image));
+      const comparisons = commands.split('\n').filter(line => line.startsWith('compare '));
+      assert.equal(comparisons.length, scenario === 'new' ? 2 : 1);
+      assert.equal(comparisons.at(-1), 'compare ' + image);
+      if (scenario === 'new') {
+        assert.equal(comparisons[0], 'compare ' + worker.repository + ':git-' + sha);
+      }
       const tests = commands.split('\n').filter(line => line.startsWith('run ') && line.includes('--test '));
       assert.equal(tests.length, scenario === 'new' ? 2 : 1);
       assert.ok(tests.at(-1).includes(image));
