@@ -116,6 +116,29 @@ manually grant ownership to conceal a failed check.
 
 ## Automatic releases and drift detection
 
+### Standalone host
+
+Keep the managed service off while the host owns collection. Before replacing the collector, verify that `GROUP_TELEMETRY_RELEASE_ENABLED` is disabled. Obtain approval to pause it if needed. Confirm the effective setting and wait for all queued and running releases to finish. Hold managed releases and manual applies throughout standalone operation, including startup and rollback. Before starting a replacement, confirm the ECS service is absent or its desired, running and pending counts are all zero. Check separately for running and pending collector tasks, including tasks outside the service.
+
+Use the [standalone image workflow](./discord-gateway.md#preparing-standalone-images) to prepare both images. Use the digest from a successful job for the `standalone-<full SHA>` tag. The managed workflow uses a separate `git-<full SHA>` tag. Before replacing the collector, confirm the compatible backend and retain the current digest, release metadata and approved configuration references for rollback. Record references and versions only.
+
+Supply the [worker environment](https://github.com/BITRATE-Labs/VRDex/blob/main/workers/group-telemetry/README.md) when creating the container.
+
+- Keep the approved `VRDEX_GROUP_TELEMETRY_CONVEX_SITE_URL`, `VRDEX_GROUP_TELEMETRY_COLLECTOR_ACCOUNT_ID` and `VRDEX_GROUP_TELEMETRY_USER_AGENT` for this deployment. Preserve its request budget.
+- Read `VRDEX_GROUP_TELEMETRY_ENABLED` from the assigned SSM startup gate. If it is missing or not `true`, stop and confirm the standalone gate with the owner. Never enable the ECS service or apply the managed stack to change this gate. Keep the managed release flag disabled.
+- Inject `VRDEX_GROUP_TELEMETRY_ACCOUNT_SECRET_JSON` from the assigned account's single Secrets Manager reference. Its `vrchatUserId` must match the registered account. Keep the worker key and session cookies out of images, command arguments, output, logs and handoffs.
+- Use the verified collector digest. Set `VRDEX_GROUP_TELEMETRY_RELEASE_SHA` to the full commit and `VRDEX_GROUP_TELEMETRY_RELEASE_VERSION` to `standalone-` followed by the first 12 characters. Record both values with the digest. On rollback restore the recorded version, including its original prefix.
+
+The private launcher resolves the deployment's references with the authorized operator's credentials and streams the environment over an authenticated encrypted channel. It uses a root-only temporary environment file under `/run` and removes it on exit. Restrict Docker and host access to trusted operators. Docker retains container environment values, so never log a full inspection. A container restart reuses those values. To load a changed secret or startup gate, recreate the container with a fresh authorized read.
+
+For each replacement or rollback, record the host inventory and restart policy. Disable automatic restart on the authorized outgoing collector and stop it. Verify that no collector is running or restarting on the host before launching the selected digest. Stop if ownership is unclear or another copy appears.
+
+After startup, repeat both ECS checks and verify exactly one collector on the host at the expected digest. Confirm a new successful `collector_session_check` and check `communityTelemetry:collectorDeploymentReadiness` for the configured account, release SHA and all capabilities in `COLLECTOR_CAPABILITIES` in `workers/group-telemetry/runtime.mjs`. Require a healthy result and a matching heartbeat no older than 120 seconds. The readiness check matches the commit and capabilities. Verify the version label separately in the startup event and retain both inventory checks to rule out another process. Stop if authentication fails. See [normal health](#normal-health) for ongoing checks.
+
+### Managed ECS releases
+
+Only use the following bootstrap and apply instructions for a separately approved managed deployment. An apply can create a duplicate worker while the standalone host is active.
+
 `.github/workflows/group-telemetry-release.yml` is the only automatic writer
 for routine collector releases. A successful `main` Baseline Checks run builds
 the exact main SHA, publishes an immutable SHA tag, plans against checked-in
@@ -161,11 +184,9 @@ change state but nobody is told.
 The Terraform-managed `${name_prefix}-operations` dashboard combines those
 collector signals with ECS task count, CPU, and a bounded recent-log view.
 
-Steps 1-7 are the bring-up sequence for standing a fleet up, not a description of
-the current state. Production has been through them: BASIC accepted durable
-service-account sessions on 2026-07-27, and the fleet runs enabled.
-
-Apply production with the checked-in run state, not the defaults:
+BASIC accepted durable service-account sessions on 2026-07-27. Confirm current
+ownership from the live inventory before any managed deployment. For an approved
+ECS rollout, use the checked-in run state:
 
 ```bash
 terraform apply -var-file=environments/production.tfvars
@@ -196,14 +217,27 @@ The execution role reads only the assigned account secret and SSM startup gate. 
 - Managed membership audit catch-up advances up to 32 durable steps toward a fixed target per integration lease. While an owner recovery job is active, it yields after one successful durable step so historical repair can use the remaining budget. Deferred attempts do not count as a successful step. Each provider page reserves its own global, account and integration capacity. Membership work and its budget waits use a 90-second slice within the existing four-minute lease deadline, leaving time for the next ownership-proof poll before its two-minute freshness limit. Waits retain heartbeats. Authority older than 30 seconds is refreshed before more work, leaving room for request latency before the hard one-minute submission boundary. Collection stops when caught up, shutdown begins or the slice ends. Collection, verification and finalization still use the existing fixed-window protocol, so partial backfills remain unknown rather than zero.
 - New membership scan windows cover up to the existing 31-day backend limit, bounded by the collection epoch and fixed past cutoff. Existing in-progress windows resume unchanged. Provider pages remain capped at 100 records, and both audit passes must agree before coverage is certified. Larger windows reduce repeated empty scans without increasing request limits or changing publication.
 - A 429 honors `Retry-After` plus jitter. 5xx, network, and timeout failures back off exponentially. A 404 degrades only the affected integration.
-- CloudWatch should have one running task, no sustained CPU alarm, and no raw provider payload or authorization values in logs.
+- For a [standalone host](#standalone-host), expect one host process and zero ECS tasks. For a managed deployment, expect one running ECS task. Check for sustained CPU alarms and keep provider payloads and authorization values out of logs.
 - The private dashboard shows last observation, coverage, account state, and gaps.
 
 ## Stops and recovery
 
-Use the Convex global kill switch to stop all new claims without taking the web app down. Use the account kill switch or `quarantined` state for one account, and the integration kill switch/disconnect for one group. Set ECS desired count to zero for the live infrastructure stop. The SSM deployment gate prevents a disabled revision from starting after a task restart; it is not a dynamic stop for an already running process.
+Use the Convex global kill switch to stop all new claims without taking the web app down. Use the account kill switch or `quarantined` state for one account, and the integration kill switch/disconnect for one group. For a managed deployment, set ECS desired count to zero for an infrastructure stop. On a standalone host, stop the authorized collector container and verify it stays stopped. Scaling ECS alone leaves that container running. ECS resolves its SSM startup gate on each new task. A standalone container keeps its injected values across restarts. Changing SSM alone stops neither process.
 
-Any authenticated provider 401 immediately sets the account and every assigned integration to `auth_required`, releases all leases, and opens degraded coverage. Recover by creating a new session from behind the collector's NAT gateway, never from an operator's own network: VRChat pins a session to the address that created it, and a laptop-born session is refused on the collector's first request. The login host stack in `infra/terraform/group-telemetry-login-host` (its README is the runbook) provides the tunnel; run `pnpm proof:group-telemetry --fresh-login` and then `pnpm ops:vrchat-session:transfer` (`scripts/transfer-vrchat-session-to-aws.mjs`) through it. The transfer validates the session, replaces only the session fields, and mints a fresh worker key; do not manually extract the local vault record. Re-register the account with the printed `workerKeyHash` to increment credential generation, restart the task, then return the account to `ready`. Password-based unattended reauthentication is intentionally absent. Recovery puts integrations into `connecting`; it does not backfill the outage or turn it into zero attendance.
+### Recovering from a provider 401
+
+A rejected session can put a ready account and its integrations in `auth_required`, release the leases and open degraded coverage. Recovery requires separate approval for login, the provider check, credential rotation and restarting collection. If the account kill switch is on, an operator hold applies or the account is quarantined, retiring or retired, stop before rotation or registration. Registration clears the account kill switch.
+
+1. Stop the affected worker under its ownership procedure. For a [standalone host](#standalone-host), keep the managed service off and verify zero remaining workers for this account. Check `communityTelemetry:fleetHealth` for the intended account. Confirm `auth_required` before login or transfer. A worker can log the failure even if the control plane never received its report. If the states differ, reconcile them before continuing. Privately record the approved account identity, secret reference, previous version and digest.
+2. VRChat binds a session to its originating address. Use an approved private tunnel through the active collector's egress. For the standalone host, verify the proxy exits at the host's current public address before login and again before transfer. Stop if the tunnel is missing or the address differs. For managed ECS, follow only the [login host tunnel setup](https://github.com/BITRATE-Labs/VRDex/blob/main/infra/terraform/group-telemetry-login-host/README.md) through its NAT gateway. Continue here for login and rotation. A session made on a laptop's own network will fail on the worker.
+3. In a private operator session, set the [proof inputs](#deployment-gate). Use the approved `VRDEX_VRCHAT_PROOF_ACCOUNT_ALIAS`, registered `VRDEX_VRCHAT_PROOF_USER_ID`, consenting `VRDEX_VRCHAT_PROOF_GROUP_ID`, identifying `VRDEX_GROUP_TELEMETRY_USER_AGENT` and `VRDEX_GROUP_TELEMETRY_PROOF_ENABLED=true`. Set `NODE_USE_ENV_PROXY=1`, `HTTPS_PROXY` and `HTTP_PROXY` for the verified loopback proxy, with loopback callbacks in `NO_PROXY`.
+4. Run `pnpm proof:group-telemetry --fresh-login --duration-minutes=0` without `--allow-join`. Even a zero-minute check reads the group. Confirm the expected account and successful read before continuing. Then run `pnpm ops:vrchat-session:transfer --secret-id <assigned-secret-arn> --expect-user-id <registered-user-id>` with validation enabled. Confirm the transfer succeeded for the same account. Read the new `AWSCURRENT` version ID from Secrets Manager metadata and verify it differs from the previous version. Never extract cookies from the local vault or copy them between machines.
+5. While the worker is stopped, confirm the account remains in `auth_required` with no hold or kill switch. Only then re-register the same account with `communityTelemetry:registerCollectorAccount`. Supply the existing alias and reference, the verified `vrchatUserId` and the new `workerKeyHash` from the successful transfer. Omit unchanged limits. Registration increments the credential generation and normally returns an `auth_required` account to `ready`. Confirm the account ID and state before proceeding. If any step fails, leave collection stopped and reconcile the secret version with the registered generation.
+6. On the host, use the private launcher to read the new version and recreate one collector with the approved digest. On ECS, restore the approved count with a new task that resolves the updated secret. Repeat the [standalone checks](#standalone-host) or the corresponding managed service checks. Confirm a fresh successful session check and [normal health](#normal-health). If the image must be rolled back, use the current registered credentials with the approved older image. Never reuse a retired worker key.
+
+Close the recovery tunnel and clear the temporary proof settings on success or failure. If a dedicated managed login host was started for recovery, return that login host to its previous stopped state. Keep the standalone worker host running.
+
+On recovery, managed integrations return to `connecting` and automatic integrations to `degraded` pending a new poll. Disconnecting and disconnected integrations keep their state. Recovery does not backfill the outage or turn it into zero attendance.
 
 ### Reading production state
 

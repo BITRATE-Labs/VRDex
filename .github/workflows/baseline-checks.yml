@@ -369,6 +369,9 @@ jobs:
       - name: Run temporal inference worker tests
         run: pnpm test:temporal-inference
 
+      - name: Test worker image source verification
+        run: pnpm test:worker-sources
+
   verify-backend-local:
     name: Verify Backend Local
     runs-on: ubuntu-latest

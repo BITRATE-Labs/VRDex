@@ -1,0 +1,142 @@
+name: Standalone worker images
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed commit at the tip of main at dispatch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-worker-images
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'BITRATE-Labs/VRDex' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: vrdex-discord-gateway
+            directory: apps/discord-gateway
+            role: AWS_DISCORD_GATEWAY_RELEASE_ROLE_ARN
+          - repository: vrdex-group-telemetry
+            directory: workers/group-telemetry
+            role: AWS_GROUP_TELEMETRY_RELEASE_ROLE_ARN
+    env:
+      REPOSITORY: ${{ matrix.repository }}
+      RELEASE_ROLE: ${{ vars[matrix.role] }}
+      IMAGE_TAG: standalone-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify the reviewed source and its release role
+        id: target
+        env:
+          INFRA_ROLE: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$IMAGE_TAG" = "standalone-$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Pin the destination to the existing infrastructure account without assuming its role.
+          [[ "$INFRA_ROLE" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account=${BASH_REMATCH[1]}
+          test "$RELEASE_ROLE" = "arn:aws:iam::$account:role/$REPOSITORY-release"
+          echo "::add-mask::$account"
+          echo "account=$account" >> "$GITHUB_OUTPUT"
+
+      - name: Check the source comparison before accessing the registry
+        run: python3 -B -m unittest discover -s tests/scripts -p test_worker_sources.py
+
+      - name: Limit the release session to this image repository
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.RELEASE_ROLE }}
+          role-session-name: worker-image-${{ github.run_id }}
+          aws-region: us-east-1
+          allowed-account-ids: ${{ steps.target.outputs.account }}
+          mask-aws-account-id: true
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":"ecr:GetAuthorizationToken","Resource":"*"},
+              {"Effect":"Allow","Action":[
+                "ecr:DescribeRepositories","ecr:BatchGetImage","ecr:GetDownloadUrlForLayer",
+                "ecr:BatchCheckLayerAvailability","ecr:InitiateLayerUpload","ecr:UploadLayerPart",
+                "ecr:CompleteLayerUpload","ecr:PutImage"
+              ],"Resource":"arn:aws:ecr:us-east-1:${{ steps.target.outputs.account }}:repository/${{ matrix.repository }}"}
+            ]}
+
+      - name: Publish once and check the immutable image
+        id: publish
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+          REGISTRY: ${{ steps.target.outputs.account }}.dkr.ecr.us-east-1.amazonaws.com
+          DOCKER_CONFIG: ${{ runner.temp }}/worker-docker
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$DOCKER_CONFIG"
+          mode=$(aws ecr describe-repositories --repository-names "$REPOSITORY" \
+            --query 'repositories[0].imageTagMutability' --output text)
+          test "$mode" = IMMUTABLE
+          trap 'docker logout "$REGISTRY" >/dev/null' EXIT
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          uri="$REGISTRY/$REPOSITORY"
+          lookup() {
+            local result
+            result=$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids "imageTag=$IMAGE_TAG" \
+              --query '[images[0].imageId.imageDigest, failures[0].failureCode]' --output text)
+            read -r digest failure <<< "$result"
+          }
+          verify_image() {
+            local image=$1 status=0
+            local guard="Error: VRDEX_GROUP_TELEMETRY_ENABLED is required."
+            local flags=(--rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,nosuid,size=48m)
+            local args=(--test 'workers/group-telemetry/*.test.mjs')
+            local metadata
+            metadata=$(docker image inspect "$image" --format \
+              '{{.Os}}/{{.Architecture}} {{.Config.User}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
+            test "$metadata" = "linux/amd64 node $GITHUB_SHA"
+            if [[ "$REPOSITORY" == vrdex-discord-gateway ]]; then
+              guard='Error: DISCORD_BOT_TOKEN is required to start the VRDex Discord Gateway service.'
+              args=(--import tsx --test 'src/*.test.ts')
+            fi
+            python3 -B scripts/verify_worker_sources.py "$DIRECTORY" "$image"
+            # The default command must load and reject missing configuration before connecting.
+            timeout 30 docker run "${flags[@]}" "$image" > "$RUNNER_TEMP/startup.log" 2>&1 || status=$?
+            if [[ "$status" != 1 ]] || ! grep -Fxq "$guard" "$RUNNER_TEMP/startup.log"; then
+              echo "::error::$REPOSITORY did not reject missing configuration as expected"
+              exit 1
+            fi
+            docker run "${flags[@]}" --entrypoint node "$image" "${args[@]}"
+          }
+          lookup
+          if [[ "$digest" == None && "$failure" == ImageNotFound ]]; then
+            docker build --platform linux/amd64 --file "$DIRECTORY/Dockerfile" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$REPOSITORY:$IMAGE_TAG" .
+            verify_image "$REPOSITORY:$IMAGE_TAG"
+            docker tag "$REPOSITORY:$IMAGE_TAG" "$uri:$IMAGE_TAG"
+            docker push "$uri:$IMAGE_TAG"
+            lookup
+          fi
+          test "$failure" = None
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="$uri@$digest"
+          docker pull --platform linux/amd64 "$image"
+          verify_image "$image"
+          printf '%s %s %s\n' "$REPOSITORY" "$IMAGE_TAG" "$digest" >> "$GITHUB_STEP_SUMMARY"
