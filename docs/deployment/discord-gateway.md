@@ -73,6 +73,14 @@ approved managed deployment.
 
 The process relays announcement messages, scheduled event changes, and `/vrdex` commands to Convex. Media controls in the checked-in runtime are ACK/routing-only; they do not enqueue Convex commands or mutate live media.
 
+## Preparing standalone images
+
+Keep the managed services under the production hold. Dispatch **Standalone worker images** on `main` with the full reviewed commit in `source_sha`. The workflow checks the dispatch commit against the checkout and builds the gateway and [collector](./group-telemetry-collector.md#automatic-releases-and-drift-detection) separately. Each job uses its existing release role with an ECR-only session policy for that repository.
+
+The job runs offline tests and checks that the default command rejects missing configuration before publishing a new immutable `git-<full SHA>` tag. It pulls by digest and repeats those checks. A retry reuses an existing tag. If verification fails, investigate before preparing a new commit. Do not replace an existing tag.
+
+Record both successful job summaries and the previous digests for rollback. Publishing an image leaves the host untouched. Confirm the compatible production backend and follow the [replacement procedure](#before-replacing-a-gateway) before starting a gateway.
+
 ## Runtime
 
 `apps/discord-gateway` is a dedicated long-running Discord Gateway adapter for VRDex media controls and Discord announcement intake. It uses `discord.js` v14 on Node 24 and requests the `Guilds`, `GuildMessages`, `MessageContent`, and `GuildScheduledEvents` intents. `MessageContent` is privileged, and BASIC approved it for this design. Verification is not needed under 100 servers.

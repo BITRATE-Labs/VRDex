@@ -116,6 +116,16 @@ manually grant ownership to conceal a failed check.
 
 ## Automatic releases and drift detection
 
+### Standalone host
+
+Keep the managed service off while the host owns collection. Use the [standalone image workflow](./discord-gateway.md#preparing-standalone-images) to prepare both images. Before replacing the collector, confirm the compatible backend and retain the current digest and release metadata for rollback. Use the verified collector digest. Set `VRDEX_GROUP_TELEMETRY_RELEASE_SHA` to the full commit and `VRDEX_GROUP_TELEMETRY_RELEASE_VERSION` to `git-` followed by the first 12 characters.
+
+Check for zero running or pending collector tasks in ECS and exactly one collector on the host at the expected digest. Confirm a new successful `collector_session_check` and check `communityTelemetry:collectorDeploymentReadiness` for the configured account, release SHA and all capabilities in `COLLECTOR_CAPABILITIES` in `workers/group-telemetry/runtime.mjs`. Require a healthy result and a matching heartbeat no older than 120 seconds. Stop if authentication fails. See [normal health](#normal-health) for ongoing checks.
+
+### Managed ECS releases
+
+Only use the following bootstrap and apply instructions for a separately approved managed deployment. An apply can create a duplicate worker while the standalone host is active.
+
 `.github/workflows/group-telemetry-release.yml` is the only automatic writer
 for routine collector releases. A successful `main` Baseline Checks run builds
 the exact main SHA, publishes an immutable SHA tag, plans against checked-in
@@ -161,11 +171,9 @@ change state but nobody is told.
 The Terraform-managed `${name_prefix}-operations` dashboard combines those
 collector signals with ECS task count, CPU, and a bounded recent-log view.
 
-Steps 1-7 are the bring-up sequence for standing a fleet up, not a description of
-the current state. Production has been through them: BASIC accepted durable
-service-account sessions on 2026-07-27, and the fleet runs enabled.
-
-Apply production with the checked-in run state, not the defaults:
+BASIC accepted durable service-account sessions on 2026-07-27. Confirm current
+ownership from the live inventory before any managed deployment. For an approved
+ECS rollout, use the checked-in run state:
 
 ```bash
 terraform apply -var-file=environments/production.tfvars
@@ -196,7 +204,7 @@ The execution role reads only the assigned account secret and SSM startup gate. 
 - Managed membership audit catch-up advances up to 32 durable steps toward a fixed target per integration lease. While an owner recovery job is active, it yields after one successful durable step so historical repair can use the remaining budget. Deferred attempts do not count as a successful step. Each provider page reserves its own global, account and integration capacity. Membership work and its budget waits use a 90-second slice within the existing four-minute lease deadline, leaving time for the next ownership-proof poll before its two-minute freshness limit. Waits retain heartbeats. Authority older than 30 seconds is refreshed before more work, leaving room for request latency before the hard one-minute submission boundary. Collection stops when caught up, shutdown begins or the slice ends. Collection, verification and finalization still use the existing fixed-window protocol, so partial backfills remain unknown rather than zero.
 - New membership scan windows cover up to the existing 31-day backend limit, bounded by the collection epoch and fixed past cutoff. Existing in-progress windows resume unchanged. Provider pages remain capped at 100 records, and both audit passes must agree before coverage is certified. Larger windows reduce repeated empty scans without increasing request limits or changing publication.
 - A 429 honors `Retry-After` plus jitter. 5xx, network, and timeout failures back off exponentially. A 404 degrades only the affected integration.
-- CloudWatch should have one running task, no sustained CPU alarm, and no raw provider payload or authorization values in logs.
+- For a [standalone host](#standalone-host), expect one host process and zero ECS tasks. For a managed deployment, expect one running ECS task. Check for sustained CPU alarms and keep provider payloads and authorization values out of logs.
 - The private dashboard shows last observation, coverage, account state, and gaps.
 
 ## Stops and recovery
