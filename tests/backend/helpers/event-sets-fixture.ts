@@ -1,19 +1,27 @@
 import { convexTest } from "convex-test";
 import type { Doc, Id, TableNames } from "../../../convex/_generated/dataModel";
-import { api } from "../../../convex/_generated/api";
+import * as generated from "../../../convex/_generated/api";
+import * as profiles from "../../../convex/profiles";
+import * as eventSets from "../../../convex/eventSets";
+import * as eventSetRooms from "../../../convex/eventSetRooms";
+import * as worldDisplays from "../../../convex/worldDisplays";
+import * as eventCorrections from "../../../convex/eventCorrections";
+import * as events from "../../../convex/events";
 import schemaModule from "../../../convex/schema";
 import { bindVrcdnTestAccount } from "../_eventOutputAccountFixture";
 import { newClerkUserId, clerkTestIdentity } from "../_clerkTestIdentity";
 
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
+const { api } = generated;
+// Keep Convex imports under the same loader as the fixture in Playwright and Node.
 const modules = {
-  "../../../convex/_generated/api.ts": () => import("../../../convex/_generated/api"),
-  "../../../convex/profiles.ts": () => import("../../../convex/profiles"),
-  "../../../convex/eventSets.ts": () => import("../../../convex/eventSets"),
-  "../../../convex/eventSetRooms.ts": () => import("../../../convex/eventSetRooms"),
-  "../../../convex/worldDisplays.ts": () => import("../../../convex/worldDisplays"),
-  "../../../convex/eventCorrections.ts": () => import("../../../convex/eventCorrections"),
-  "../../../convex/events.ts": () => import("../../../convex/events"),
+  "../../../convex/_generated/api.ts": async () => generated,
+  "../../../convex/profiles.ts": async () => profiles,
+  "../../../convex/eventSets.ts": async () => eventSets,
+  "../../../convex/eventSetRooms.ts": async () => eventSetRooms,
+  "../../../convex/worldDisplays.ts": async () => worldDisplays,
+  "../../../convex/eventCorrections.ts": async () => eventCorrections,
+  "../../../convex/events.ts": async () => events,
 };
 
 export const slug = "night-shift";

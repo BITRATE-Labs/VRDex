@@ -1,15 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { makeFunctionReference as ref } from "convex/server";
-import { tsImport } from "tsx/esm/api";
+import { require as tsxRequire } from "tsx/cjs/api";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { recording } from "../../../packages/api-contracts/tests/fixtures/event-sets";
 
 const { timeline, url } = recording;
 
+// Use one CommonJS transform for the fixture, Convex schema and ESM contract sources.
+const loadFixture = (): typeof import("../../../tests/backend/helpers/event-sets-fixture") =>
+  tsxRequire("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+
 test("Selecta shows a current listing and leaves the lineup intact on withdrawal @flow @fixture", async ({ page }, info) => {
   test.setTimeout(100_000);
-  const { fixture, slug } = await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+  const { fixture, slug } = loadFixture();
   const f = await fixture({ bindOutput: false });
   const endAt = f.now + 180_000;
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
@@ -84,9 +88,7 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
 
 test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
   test.setTimeout(100_000);
-  // Load the backend with its own TS module loader, scoped to this test.
-  const { fixture, slug }: typeof import("../../../tests/backend/helpers/event-sets-fixture") =
-    await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+  const { fixture, slug } = loadFixture();
   const f = await fixture({ bindOutput: false });
   await f.patch(f.eventId, { watchSurfaceEnabled: false, endAt: f.now - 1_000 });
   const artist = f.as(f.noa);
