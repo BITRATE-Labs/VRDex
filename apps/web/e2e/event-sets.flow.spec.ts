@@ -30,7 +30,9 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
     if (type === "snapshot") return reply({ staffPublic });
     if (name === "eventSetRooms:forLineup") {
       const controls = linked ? { ref: "link", removalRef: "link", editors: [] }
-        : { expectedSlotUpdatedAt: f.now, editors: [{ artistId: f.noa.id, label: "Noa" }] };
+        : { expectedSlotUpdatedAt: f.now, editors: [
+          { artistId: f.noa.id, label: "Noa" }, { artistId: f.ellis.id, label: "Ellis" },
+        ] };
       return reply({ eventId: f.eventId, endAt, rows: [
         { setId: f.duoId, startAt: f.now - 1_000, endAt, ...controls },
       ] });
@@ -57,6 +59,16 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
     await expect.poll(() => row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await info.attach(`selecta-${name}-${width}`, { body: await row.screenshot({ scale: "css" }), contentType: "image/png" });
   };
+  // A manager must be able to tell the two credits apart before opening the picker.
+  await page.setViewportSize({ width: 320, height: 860 });
+  const largeText = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const buttons = row.getByRole("button", { name: /^Link Selecta room for / });
+  await expect(buttons).toHaveText(["Link Selecta · Noa", "Link Selecta · Ellis"]);
+  await expect.poll(() => buttons.evaluateAll(items => items.every(button =>
+    [button, ...button.querySelectorAll("span")].every(el => el.scrollWidth <= el.clientWidth + 1),
+  ))).toBe(true);
+  await capture("credits", 320);
+  await largeText.evaluate(el => { el.parentNode?.removeChild(el); });
   await add.click();
   await expect(row.getByRole("alert")).toHaveText("Room unavailable");
   await expect(row.getByText("No public rooms")).toHaveCount(0);

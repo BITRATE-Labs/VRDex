@@ -145,7 +145,8 @@ function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
   if (!choices) return (
     <Button type="button" id={triggerId} size="sm" className="min-h-11 max-w-full gap-2" disabled={busy}
       aria-label={"Link Selecta room for " + label} onClick={open}>
-      <Plus className="size-4 shrink-0" aria-hidden="true" /><span className="truncate">{busy ? "Loading" : "Link Selecta"} · {label}</span>
+      <Plus className="size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 text-balance whitespace-normal [overflow-wrap:anywhere]">{busy ? "Loading" : "Link Selecta"} · {label}</span>
     </Button>
   );
   return (
