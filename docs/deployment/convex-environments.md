@@ -138,9 +138,11 @@ there. Use only the public list for both attachment and display.
 
 Convex checks the directory on every attach. Picker and attach requests share
 limits of 10 attempts per account and 45 reads per deployment per fixed
-one-minute window. A full deployment budget still costs an authorized account
-one attempt. Exhausted accounts stop before lineup projection. Failed reads
-count. Each action allows 2.5 seconds for the read.
+one-minute window. A verified account spends an attempt even if the credit
+check fails, the slot has changed or the deployment budget is full. Exhausted
+accounts stop before lineup projection. Only authorized requests spend the
+deployment budget, including failed reads. The disabled switch creates no
+counters. Each action allows 2.5 seconds for the read.
 Display allows 800 ms. Each warm web process shares one sanitized directory
 read for four seconds across events and viewers, including empty results and
 failures. It never reuses an expired result. The relay budget is 180 requests
@@ -157,10 +159,13 @@ fresh Convex check of the grant, slot, time window and exact attachment.
 
 The website polls every ten seconds. Its `event_live_display` bucket allows
 120 requests per minute per IP, separate from `/api/v0` quotas. That covers
-20 tabs at six polls per minute before any extra refreshes. Verify trusted
-client IP forwarding and shared-network capacity before rollout. Without a
-trusted address, all viewers share one bucket. The browser clears the link
-on HTTP 429 and respects `Retry-After` across set transitions.
+20 tabs at six polls per minute before any extra refreshes. Verify
+[trusted client IP forwarding](../developers/api-rate-limits.md#trusted-client-ip)
+and shared-network capacity before rollout. Without a valid address from the
+trusted header, the website status route returns no rooms before reading the
+rate-limit store, Convex or Selecta. The public set API keeps its own quotas.
+The browser clears the link on HTTP 429 and respects `Retry-After` across set
+transitions.
 
 Before enabling, check a real listing in both set routes during its set.
 Open the listener link with multiple rooms listed. Verify Selecta selects

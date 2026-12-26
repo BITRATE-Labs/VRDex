@@ -12,6 +12,7 @@ test("the set API serves the public response, strips expired observations and ne
     const slug = catalog.slug;
     const setId = selected.set.id;
     const url = "https://example.test/api/v0/events/" + slug + "/sets";
+    const trusted = { "x-vercel-forwarded-for": "192.0.2.20" };
     const reads = [];
     let result, listings, requests = 0;
     const room = { id: "fe12ab".padEnd(64, "0"), code: "B12TQ8" };
@@ -30,7 +31,7 @@ test("the set API serves the public response, strips expired observations and ne
       return Response.json({ status: "success", value: result, logLines: [] });
     };
     async function read(id, expectedStatus = 200, query = "") {
-      const request = new Request(url + (id ? "/" + id : "") + query);
+      const request = new Request(url + (id ? "/" + id : "") + query, { headers: trusted });
       const response = id ? await detail(request, { params: Promise.resolve({ slug, setId: id }) })
         : await list(request, { params: Promise.resolve({ slug }) });
       assert.equal(response.status, expectedStatus);
@@ -54,15 +55,32 @@ test("the set API serves the public response, strips expired observations and ne
     assert.deepEqual(await read(setId), selected);
     assert.deepEqual(reads.at(-1), { path: "eventSets:getPublic", args: [{ slug, setId }] });
     const match = { setId, ref: "attachment", index: 0, endAt: now + 14_000 };
-    const statusRequest = (query = "", headers = {}, event = slug) => status(
+    const statusRequest = (query = "", headers = trusted, event = slug) => status(
       new Request("https://example.test/api/event-live/" + event + "/selecta" + query, { headers }),
       { params: Promise.resolve({ slug: event }) });
     assert.equal((await statusRequest("?access_token=bad")).status, 400);
     assert.equal((await statusRequest("", { authorization: "Bearer synthetic" })).status, 400);
+    listings = [match];
+    const before = reads.length;
+    for (const headers of [{}, { "x-forwarded-for": "192.0.2.20" }, { "x-vercel-forwarded-for": "invalid" },
+      { "x-vercel-forwarded-for": "192.0.2.20,192.0.2.21" }]) {
+      const response = await statusRequest("", headers);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.deepEqual(await response.json(), []);
+    }
+    process.env.VERCEL = "";
+    assert.deepEqual(await (await statusRequest()).json(), []);
+    assert.equal(reads.length, before);
+    assert.equal(requests, 0);
+    process.env.VRDEX_TRUSTED_PROXY_CLIENT_IP_HEADER = "x-verified-client";
     listings = [];
-    assert.deepEqual(await (await statusRequest("", {}, "unlinked")).json(), []);
+    assert.deepEqual(await (await statusRequest("", { "x-verified-client": "192.0.2.20" }, "unlinked")).json(), []);
+    assert.equal(reads.length, before + 1);
     assert.equal(requests, 0);
     listings = [match];
+    assert.equal((await (await statusRequest("", { "x-verified-client": "192.0.2.21" })).json())[0].id, room.id);
+    process.env.VERCEL = "1";
     const response = await statusRequest();
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     assert.deepEqual(await response.json(), [{ setId, ref: match.ref, id: room.id, listeners: 3, expiresAt: match.endAt }]);
@@ -93,7 +111,9 @@ test("the set API serves the public response, strips expired observations and ne
     await read(setId, 404);
     result = { ...catalog, unexpected: "private" };
     assert.doesNotMatch(JSON.stringify(await read(null, 503)), /private/);
-    const identity = { kind: "ip", value: clientIpForRequest(new Request(url)) };
+    const identity = { kind: "ip", value: clientIpForRequest(new Request(url, { headers: trusted })) };
+    const untrusted = await checkApiRateLimit({ routeClass: "event_live_display", identity: { kind: "ip", value: "unknown" }, increment: false });
+    assert.equal(untrusted.remaining, 119);
     const budget = routeClass => checkApiRateLimit({ routeClass, identity, increment: false });
     const api = await budget("anonymous_public_read");
     const remaining = await budget("event_live_display");
@@ -104,13 +124,14 @@ test("the set API serves the public response, strips expired observations and ne
     assert.equal(limited.status, 429);
     assert.equal(limited.headers.get("Cache-Control"), "no-store");
     assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+    assert.equal((await statusRequest("", { "x-vercel-forwarded-for": "192.0.2.21" })).status, 200);
     assert.equal((await budget("anonymous_public_read")).remaining, api.remaining);
     result = selected;
     assert.deepEqual(await read(setId), selected);
   `], {
     env: { ...process.env, CONVEX_URL: "http://127.0.0.1:3210", VRDEX_RATE_LIMIT_STORE: "memory",
       CONVEX_ADMIN_TOKEN: "test-only", CONVEX_DEPLOY_KEY: "", CONVEX_SELF_HOSTED_ADMIN_KEY: "",
-      TSX_TSCONFIG_PATH: "apps/web/tsconfig.json" },
+      VERCEL: "1", VRDEX_TRUSTED_PROXY_CLIENT_IP_HEADER: "", TSX_TSCONFIG_PATH: "apps/web/tsconfig.json" },
     encoding: "utf8",
   });
 });

@@ -14,8 +14,11 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
   }
   if (request.headers.has("authorization")) return Response.json([], { status: 400, headers });
   try {
+    const ip = clientIpForRequest(request);
+    // Without trusted forwarding, every viewer would compete for one polling bucket.
+    if (ip === "unknown") return Response.json([], { headers });
     const budget = await checkApiRateLimit({
-      identity: { kind: "ip", value: clientIpForRequest(request) }, routeClass: "event_live_display",
+      identity: { kind: "ip", value: ip }, routeClass: "event_live_display",
     });
     if (!budget.allowed) return Response.json([], { status: 429, headers: { ...headers, ...apiRateLimitResponseHeaders(budget) } });
   } catch {

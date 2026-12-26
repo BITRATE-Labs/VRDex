@@ -116,14 +116,14 @@ async function attachTarget(ctx: QueryCtx, args: Credit, actor: Actor) {
   const source = event && roomsEnabled(event) ? await projectEventSets(ctx.db, event) : null;
   const row = source?.rows.find(r => r.slot._id === args.setId);
   if (!event || !row || roomWindow(event, row).endAt <= Date.now() || row.slot.updatedAt !== args.expectedSlotUpdatedAt ||
-    !row.summary.artists.some(a => a.profile?.id === args.artistId)) throw Error("Set unavailable or changed.");
+    !row.summary.artists.some(a => a.profile?.id === args.artistId)) return null;
   const owner = await artistOwner(ctx.db, args.artistId);
-  if (!owner) throw Error("Room access required.");
+  if (!owner) return null;
   const self = owner.userId === actor.userId;
   const staff = self ? null : await manager(ctx, event, actor);
-  if (!self && !staff) throw Error("Room access required.");
+  if (!self && !staff) return null;
   // A revoked grant hides the link. It never gives a co-artist permission to replace it.
-  if (await slotRooms(ctx.db, event._id, args.setId).first()) throw Error("Room already attached.");
+  if (await slotRooms(ctx.db, event._id, args.setId).first()) return null;
   return { event, ownershipId: owner._id, staff };
 }
 
@@ -155,11 +155,13 @@ export const prepare = internalMutation({
   args: credit,
   handler: async (ctx, args) => {
     const actor = await requireVerifiedActiveBrowserSession(ctx);
-    // Stop exhausted accounts before projecting the lineup. Failed authority
-    // checks roll back this reservation, but a full deployment budget must not.
+    if (process.env.VRDEX_SELECTA_ROOMS_ENABLED !== "true") return null;
+    // Return denials rather than throwing so the actor's attempt commits.
+    // Only authorized reads spend the shared directory budget.
     if (!await reserveRead(ctx, 10, actor.userId)) return null;
-    const { ownershipId } = await attachTarget(ctx, args, actor);
-    return await reserveRead(ctx, 45) ? ownershipId : null;
+    const target = await attachTarget(ctx, args, actor);
+    if (!target || !await reserveRead(ctx, 45)) return null;
+    return target.ownershipId;
   },
 });
 
@@ -189,7 +191,9 @@ export const save = internalMutation({
   args: { ...credit, ownershipId: v.id("profileOwners"), roomId: v.string() },
   handler: async (ctx, args) => {
     // Recheck the credit, actor and grant in the write transaction after the network round trip.
-    const { event, ownershipId, staff } = await attachTarget(ctx, args, await requireVerifiedActiveBrowserSession(ctx));
+    const target = await attachTarget(ctx, args, await requireVerifiedActiveBrowserSession(ctx));
+    if (!target) throw Error("Room unavailable.");
+    const { event, ownershipId, staff } = target;
     if (ownershipId !== args.ownershipId) throw Error("Artist ownership changed.");
     const eventId = event._id;
     if (!await roomLinks(ctx.db, eventId).first()) {

@@ -67,7 +67,9 @@ test("a B2B partner cannot use a different credit, overwrite or remove the first
     await assert.rejects(visitor.action(api.eventSetRooms.attach, f.args));
   }
   assert.equal(f.relay.mock.callCount(), 0);
-  assert.deepEqual(await f.limits(), []);
+  const counters = await f.limits();
+  assert.equal(counters.length, 2);
+  for (const actor of [f.ellis, f.solo]) assert.equal(counters.find(c => c.userId === actor.userId)?.attempts, 2);
   await f.attach();
   const [link] = await f.saved();
   await assert.rejects(partner.action(api.eventSetRooms.attach, { ...f.args, artistId: f.ellis.id }));
@@ -87,7 +89,7 @@ test("revocation hides a room but a co-artist still needs the manager to remove 
   assert.equal((await f.list())?.roomRefs, undefined);
   assert.equal((await f.detail())?.roomRefs, undefined);
   assert.deepEqual((await partner.query(api.eventSetRooms.forLineup, { slug }))?.rows, []);
-  await assert.rejects(partner.action(api.eventSetRooms.attach, replacement), /already attached/);
+  await assert.rejects(partner.action(api.eventSetRooms.attach, replacement), /Room unavailable/);
   await assert.rejects(f.artist.mutation(api.eventSetRooms.remove, { ref: link._id }));
   await assert.rejects(partner.mutation(api.eventSetRooms.remove, { ref: link._id }));
   assert.deepEqual(await f.saved(), [link]);
@@ -156,6 +158,32 @@ test("only active grants or event management let verified viewers open the picke
   assert.deepEqual(staff?.rows.flatMap(row => row.editors.map(editor => editor.label)), ["Ellis", "Solo"]);
 });
 
+test("denied picker and attach attempts exhaust only the verified caller's window", async ctx => {
+  const f = await setup(ctx);
+  const solo = f.as(f.solo);
+  const own = { ...f.target, artistId: f.solo.id, setId: f.soloId };
+  const refresh = () => solo.action(api.eventSetRooms.choices, own);
+  process.env.VRDEX_SELECTA_ROOMS_ENABLED = "false";
+  await assert.rejects(refresh(), /Room unavailable/);
+  assert.deepEqual(await f.limits(), []);
+  process.env.VRDEX_SELECTA_ROOMS_ENABLED = "true";
+  for (let i = 0; i < 5; i++) {
+    await assert.rejects(solo.action(api.eventSetRooms.choices, f.target), /Room unavailable/);
+    await assert.rejects(solo.action(api.eventSetRooms.attach, { ...f.args, ...own, expectedSlotUpdatedAt: f.now - 1 }), /Room unavailable/);
+  }
+  await assert.rejects(refresh(), /Room unavailable/);
+  assert.deepEqual((await f.limits()).map(({ userId, attempts }) => [userId, attempts]), [[f.solo.userId, 10]]);
+  assert.equal(f.relay.mock.callCount(), 0);
+  assert.deepEqual(await f.saved(), []);
+  await f.attach();
+  assert.equal(f.relay.mock.callCount(), 1);
+  ctx.mock.timers.tick(60_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.deepEqual(await f.limits(), []);
+  await refresh();
+  assert.equal(f.relay.mock.callCount(), 2);
+});
+
 test("refresh and attach spend the same actor and deployment quotas, including failed reads", async ctx => {
   const f = await setup(ctx);
   await f.patch(f.duoId, { endAt: f.now + 120_000 });
@@ -186,6 +214,20 @@ test("refresh and attach spend the same actor and deployment quotas, including f
   assert.deepEqual(await f.limits(), []);
   await manager();
   assert.equal(f.relay.mock.callCount(), 12);
+});
+
+test("late cleanup of expired counters cannot charge or erase a replacement window", async ctx => {
+  const f = await setup(ctx);
+  const prior = await f.t.run(async ({ db }) => [
+    await db.insert("eventRoomReadLimits", { userId: f.noa.userId, attempts: 10, expiresAt: f.now }),
+    await db.insert("eventRoomReadLimits", { attempts: 45, expiresAt: f.now - 1 }),
+  ]);
+  await f.artist.action(api.eventSetRooms.choices, f.target);
+  for (const id of prior) await f.t.mutation(internal.eventSetRooms.expireReadLimit, { id });
+  const counters = await f.limits();
+  assert.equal(counters.length, 2);
+  assert.ok(counters.every(c => !prior.includes(c._id) && c.attempts === 1 && c.expiresAt === f.now + 60_000));
+  assert.equal(f.relay.mock.callCount(), 1);
 });
 
 test("accept the full 100-room directory but never truncate a possible collision beyond it", async ctx => {
@@ -378,7 +420,7 @@ test("duplicate attachments cannot block a lineup edit or leave a link on a repl
   await f.attach();
   const [{ _id, _creationTime, ...fields }] = await f.saved();
   await f.t.run(({ db }) => db.insert("eventSetRooms", { ...fields, roomId: rotated.room }));
-  await assert.rejects(f.attach(), /already attached/);
+  await assert.rejects(f.attach(), /Room unavailable/);
   assert.deepEqual(await f.live(), []);
   await f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
     ...f.owner, currentSlug: slug, sharedLineup: true,
@@ -436,7 +478,7 @@ test("a future attachment only appears within the set and event windows, even at
   assert.deepEqual(await f.live(), []);
   assert.equal((await f.saved()).length, 1);
   await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
-  await assert.rejects(f.attach(), /Set unavailable/);
+  await assert.rejects(f.attach(), /Room unavailable/);
 });
 
 test("cancelling and restoring an event never restores the old listing", async ctx => {

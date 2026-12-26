@@ -339,9 +339,10 @@ Visitors can use **Report event** to flag a wrong link for review. Reports
 never grant removal rights. Both public set routes omit the count.
 
 VRDex stores no listener key, name or listener count. The separate
-`eventRoomReadLimits` table holds one-minute request counts by user ID and
-for the deployment. These counters have no event, set, artist or room data.
-A scheduled mutation deletes each counter when its window ends.
+`eventRoomReadLimits` table counts verified account attempts, including denied
+credit checks, separately from authorized directory reads for the deployment.
+These counters have no event, set, artist or room data. A scheduled mutation
+deletes each counter after one minute. Expired counters never block a new window.
 A visible page refreshes every ten seconds. Each link expires independently
 at its set end or after fifteen seconds, whichever comes first. A failed read
 clears all links. This does not change `onAir`, broadcasts, recordings or Live now.
