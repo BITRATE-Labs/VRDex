@@ -18,6 +18,7 @@ async function seedInventory() {
     modules: {
       "../../../convex/_generated/api.ts": () => import("../../../convex/_generated/api"),
       "../../../convex/eventSets.ts": () => import("../../../convex/eventSets"),
+      "../../../convex/eventSetRooms.ts": () => import("../../../convex/eventSetRooms"),
       "../../../convex/events.ts": () => import("../../../convex/events"),
       "../../../convex/eventInventory.ts": () => import("../../../convex/eventInventory"),
       "../../../convex/eventIntake.ts": () => import("../../../convex/eventIntake"),

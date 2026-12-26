@@ -17,6 +17,19 @@ test("the on-air set can run past its scheduled end and retains both profile ref
   }
 });
 
+test("both set responses allow only a public room ID and its matching short label", () => {
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD" };
+  const valid = (value: unknown) => [
+    PublicEventSetSchema.safeParse({ ...detail, set: { ...detail.set, room: value } }).success,
+    PublicEventSetsSchema.safeParse({ ...catalog, sets: [{ ...catalog.sets[0], room: value }] }).success,
+  ];
+  assert.deepEqual(valid(room), [true, true]);
+  for (const extra of [{ key: "private" }, { listeners: 0 }, { code: "123456" }, { code: "ab12cd" },
+    { id: room.id.toUpperCase() }, { id: "ab12cd" }, { code: "private" }]) {
+    assert.deepEqual(valid({ ...room, ...extra }), [false, false]);
+  }
+});
+
 test("overlapping and returning tracks keep exact frame boundaries after a trim", () => {
   assert.deepEqual(trimSetTimeline(timeline.entries, { start: 0, end: timeline.frames }), timeline);
   assert.deepEqual(trimSetTimeline(timeline.entries, { start: 2_118_621, end: 2_913_104 }), {

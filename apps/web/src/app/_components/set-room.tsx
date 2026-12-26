@@ -1,0 +1,196 @@
+"use client";
+
+import { useAction, useMutation, useQueries } from "convex/react";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { ExternalLink, Headphones, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { api } from "@convex-generated-api";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { useCurrentTimestamp } from "./event-watch-surface";
+import styles from "./event-public-page.module.css";
+
+type Lineup = FunctionReturnType<typeof api.eventSetRooms.forLineup>;
+type Listings = FunctionReturnType<typeof api.eventSetRooms.live>;
+type Choices = FunctionReturnType<typeof api.eventSetRooms.choices>;
+type Credit = FunctionArgs<typeof api.eventSetRooms.choices>;
+export type RoomProps = {
+  eventId: Credit["eventId"];
+  row: NonNullable<Lineup>["rows"][number];
+  listing?: Listings[number];
+};
+
+function useListings(slug: string | undefined, refs: string) {
+  const read = useAction(api.eventSetRooms.live);
+  const scope = useMemo(() => ({ slug, refs }), [slug, refs]);
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
+  useEffect(() => {
+    if (!scope.slug || !scope.refs) return;
+    let sequence = 0;
+    let refresh: number, expiry: number;
+    function clear() {
+      sequence++;
+      clearTimeout(refresh);
+      clearTimeout(expiry);
+      setSnapshot(undefined);
+    }
+    async function poll() {
+      if (!scope.slug || document.hidden || !navigator.onLine) return;
+      const request = ++sequence;
+      const deadline = Date.now() + 15_000;
+      const rooms = await read({ slug: scope.slug }).catch(() => []);
+      if (request !== sequence) return;
+      clearTimeout(expiry);
+      const now = Date.now();
+      const items = rooms.filter(room => Math.min(room.expiresAt, deadline) > now);
+      setSnapshot({ scope, items });
+      if (items.length) {
+        const end = Math.min(deadline, ...items.map(r => r.expiresAt));
+        expiry = window.setTimeout(() => setSnapshot(undefined), end - now);
+      }
+      refresh = window.setTimeout(poll, 10_000);
+    }
+    function resume() {
+      clear();
+      void poll();
+    }
+    void poll();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("offline", clear);
+    window.addEventListener("online", resume);
+    return () => {
+      sequence++;
+      clearTimeout(refresh);
+      clearTimeout(expiry);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("offline", clear);
+      window.removeEventListener("online", resume);
+    };
+  }, [read, scope]);
+  return snapshot?.scope === scope ? snapshot.items : [];
+}
+
+export function useSetRooms(eventId: string, slug?: string) {
+  const queries = useMemo((): Parameters<typeof useQueries>[0] => slug
+    ? { rooms: { query: api.eventSetRooms.forLineup, args: { slug } } } : {}, [slug]);
+  const { rooms } = useQueries(queries) as { rooms?: Lineup | Error };
+  const lineup = rooms && !(rooms instanceof Error) && rooms.eventId === eventId ? rooms : null;
+  const now = useCurrentTimestamp([lineup?.endAt ?? Infinity]);
+  const active = lineup && now !== null && now < lineup.endAt ? lineup : null;
+  const refs = active?.rows.flatMap(row => row.ref ? [row.ref] : []).join(",") ?? "";
+  const live = useListings(slug, refs);
+  const bySet = new Map<string, RoomProps>();
+  if (!active) return bySet;
+  for (const row of active.rows) {
+    const listing = live.find(item => item.ref === row.ref && item.setId === row.setId);
+    bySet.set(row.setId, { eventId: active.eventId, row, listing });
+  }
+  return bySet;
+}
+
+function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
+  const load = useAction(api.eventSetRooms.choices);
+  const attach = useAction(api.eventSetRooms.attach);
+  const [choices, setChoices] = useState<Choices>();
+  const [code, setCode] = useState("");
+  const [state, setState] = useState<"loading" | "saving" | "failed">();
+  const listId = useId();
+  const triggerId = useId();
+  const match = choices?.find(room => room.code === code.trim().toUpperCase());
+  const busy = state === "loading" || state === "saving";
+  async function open() {
+    setState("loading");
+    const result = await load(credit).catch(() => []);
+    if (!result.some(room => room.id === match?.id)) setCode("");
+    setChoices(result);
+    setState(undefined);
+  }
+  if (!choices) return (
+    <Button type="button" id={triggerId} size="sm" className="min-h-11 max-w-full gap-2" disabled={busy}
+      aria-label={"Link Selecta room for " + label} onClick={open}>
+      <Plus className="size-4 shrink-0" aria-hidden="true" /><span className="truncate">{busy ? "Loading" : "Link Selecta"} · {label}</span>
+    </Button>
+  );
+  return (
+    <form className="grid min-w-0 basis-full gap-2" onSubmit={async event => {
+      event.preventDefault();
+      if (!match || busy) return;
+      setState("saving");
+      try {
+        await attach({ ...credit, code: match.code, expectedId: match.id });
+        setChoices(undefined);
+      } catch {
+        setState("failed");
+      }
+    }}>
+      {choices.length ? (
+        <Field>Public room · {label}
+          <Input autoFocus autoComplete="off" spellCheck={false} list={listId} value={code} disabled={busy}
+            placeholder="ABC123" onChange={event => {
+              const value = event.target.value.trim();
+              setCode(/^[a-f0-9]{0,6}$/i.test(value) ? value : "");
+            }} />
+          <datalist id={listId}>
+            {choices.map(room => <option key={room.id} value={room.code}>{roomLabel(room)}</option>)}
+          </datalist>
+        </Field>
+      ) : <span role="status">No public rooms</span>}
+      {match ? <span>{roomLabel(match)}</span> : null}
+      {state === "failed" ? <span role="alert">Room unavailable</span> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" variant="primary" disabled={!match || busy}>Link room</Button>
+        <Button type="button" size="sm" disabled={busy} onClick={open}>Refresh</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => {
+          setChoices(undefined);
+          setCode("");
+          requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
+        }}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function roomLabel(room: Choices[number]) {
+  return room.dj ? room.name + " · " + room.dj : room.name;
+}
+
+function RemoveRoom({ attachment }: { attachment: Listings[number]["ref"] }) {
+  const remove = useMutation(api.eventSetRooms.remove);
+  const [state, setState] = useState<"removing" | "failed">();
+  return (
+    <Button type="button" size="sm" variant="dangerGhost" className="min-h-11 gap-2" disabled={state === "removing"}
+      aria-label="Remove Selecta room" onClick={async event => {
+        const parent = event.currentTarget.closest<HTMLElement>("[data-lineup-row]");
+        setState("removing");
+        try {
+          await remove({ ref: attachment });
+          parent?.focus({ preventScroll: true });
+        } catch {
+          setState("failed");
+        }
+      }}>
+      <Trash2 className="size-4 shrink-0" aria-hidden="true" />{state === "failed" ? "Retry" : "Remove room"}
+    </Button>
+  );
+}
+
+export function SetRoom({ eventId, row, listing }: RoomProps) {
+  if (!listing && !row.remove && !row.editors.length) return null;
+  return (
+    <div className={`${styles.recordings} flex flex-wrap items-center gap-2 pb-3 text-sm [overflow-wrap:anywhere]`}>
+      {listing ? (
+        <a href="https://selecta.basicbit.net/" rel="noopener noreferrer" target="_blank"
+          className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 font-semibold text-accent-strong hover:underline focus-visible:outline-accent">
+          <Headphones className="size-4 shrink-0" aria-hidden="true" />
+          <span>Listen in Selecta <span className="block text-xs font-normal text-muted">{listing.name} · {listing.listeners} listening</span></span>
+          <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+        </a>
+      ) : null}
+      {row.remove && row.ref ? <RemoveRoom attachment={row.ref} /> : null}
+      {row.editors.map(({ artistId, label }) => (
+        <LinkRoom key={artistId + ":" + row.expectedSlotUpdatedAt} label={label}
+          credit={{ artistId, setId: row.setId, eventId, expectedSlotUpdatedAt: row.expectedSlotUpdatedAt! }} />
+      ))}
+    </div>
+  );
+}

@@ -302,6 +302,22 @@ newest first within each group. It skips timelines and workers. Generic `Session
 rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
+## Selecta rooms
+
+`eventSetRooms` stores one public room ID per event and timed set, bound to a
+credited artist and their active ownership grant. A verified owner or verified
+`manage_events` staff member can attach it. The owner or an event manager can
+remove it even when the directory is down. Removing a slot or changing its
+billing clears the link. A new owner must choose a room again. A scheduled job
+deletes links at the event end, including the six-hour fallback for an unknown
+end. An earlier end advances cleanup. A later end defers it.
+
+`eventSetRooms.live` checks the directory once for all attached sets in the
+event, then rechecks the credits. Display requires the stored full ID to remain
+public. No listener key, name or count is saved. The website refreshes visible
+listings every ten seconds and discards them on failure or expiry. This does
+not change `onAir`, broadcast choices, recordings or Live now.
+
 ## Participant associations
 
 `eventParticipants` links person profiles to events. This keeps profile-facing event views derived from a canonical event record rather than making `appearance` the core object.

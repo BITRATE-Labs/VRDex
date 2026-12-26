@@ -14,6 +14,11 @@ export const SetRecordingSummarySchema = z.strictObject({
   url: z.string().refine(value => listeningPage(value) === value),
   entryCount: z.number().int().min(0).max(MAX_AUDIBLE_SPANS),
 }).meta({ id: "SetRecordingSummary" });
+export const PublicSetRoomSchema = z.strictObject({
+  id: z.string().regex(/^[a-f0-9]{64}$/),
+  code: z.string().regex(/^[A-F0-9]{6}$/),
+}).refine(room => room.code === room.id.slice(0, 6).toUpperCase())
+  .meta({ id: "PublicSetRoom", description: "A currently listed Selecta room. The short public code is not a DJ invite." });
 const summary = z.strictObject({
   id,
   position: z.number().int().nonnegative(),
@@ -23,6 +28,7 @@ const summary = z.strictObject({
   endAt: ms.optional(),
   artists: z.array(artist).max(8),
   recordings: z.array(SetRecordingSummarySchema).max(8),
+  room: PublicSetRoomSchema.optional(),
 }).meta({ id: "PublicSetSummary" });
 const recording = SetRecordingSummarySchema.extend({ timeline: SetTimelineSchema.optional() })
   .refine(item => item.entryCount === (item.timeline?.entries.length ?? 0))

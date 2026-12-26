@@ -22,6 +22,7 @@ import {
 } from "./events.associations";
 import { reconcileEventMediaScheduleChange } from "./events.commands";
 import { deleteEventSlot } from "./_eventSetBilling";
+import { reconcileRoomLifetime } from "./_eventSetRooms";
 import { moveUnusedDraftProgram } from "./events.program";
 import { matchOwnerSlots, replaceEventSlots } from "./events.slots";
 import { ConvexError } from "convex/values";
@@ -179,6 +180,7 @@ async function reconcileUpdatedSchedule(
   if (updatedEvent.startAt !== event.startAt) {
     await reconcileEventMediaScheduleChange(db, event, updatedEvent.startAt, undefined, now);
   }
+  await reconcileRoomLifetime(ctx, event, updatedEvent);
   await refreshInstanceRollup(ctx, event, updatedEvent, now);
   if (event.startAt !== undefined && updatedEvent.startAt === undefined) {
     await retireConfirmedEventInstanceAssociations(db, event._id, now);

@@ -12,7 +12,7 @@ import { EventHostView } from "../../_components/event-host-view";
 export function PublicEventFixture({ event, host = false }: { event: PublicEvent; host?: boolean }) {
   const client = useMemo(() => ({
     watchQuery(query: FunctionReference<"query">, args: { slug: string; communitySlug?: string }) {
-      if (getFunctionName(query) === "eventSets:publicOnAir") return {
+      if (["eventSets:publicOnAir", "eventSetRooms:forLineup"].includes(getFunctionName(query))) return {
         localQueryResult: () => null, onUpdate: () => () => {}, journal: () => undefined,
       };
       if (getFunctionName(query) === "eventSets:forLineup") return {

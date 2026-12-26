@@ -381,6 +381,12 @@ Both set routes are read-only with `Cache-Control: no-store`.
   `artists` in order under one time range. Link a label only with a `profile`.
   Before using a picture, check its profile ID and visibility via
   `GET /api/v0/people/:slug`.
+- Both `sets[]` and the detail `set` may include a Selecta `room` with only
+  `id` and `code`. Match the full 64-character lowercase hex ID, never the
+  display code. VRDex shows the first six hex characters in uppercase when
+  unique in the public directory. This is not a DJ invite. Drop the link
+  when the room is absent or a read fails. Open the [public room list](https://selecta.basicbit.net/)
+  in a new tab. A listing says nothing about the performer or audio output.
 - Match `onAir.setId` to this list. A schedule or pending switch cannot prove
   live output. Both samples must be under 15 seconds old. Clear status and
   links at `expiresAt` (Unix ms), on missing evidence or a failed read

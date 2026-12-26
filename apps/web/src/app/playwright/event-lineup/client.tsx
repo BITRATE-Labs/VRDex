@@ -428,6 +428,7 @@ function fixtureClient() {
     }
   };
   const read = (name: string, args: FixtureArgs) => {
+    if (name === "eventSetRooms:forLineup") return null;
     if (name === "eventSets:forLineup") return [];
     if (name === "eventSets:publicOnAir") {
       if (observation === "error") throw new Error("Fixture observation unavailable");

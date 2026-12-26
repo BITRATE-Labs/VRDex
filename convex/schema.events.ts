@@ -589,6 +589,13 @@ export const eventTables = {
       "eventStatus",
       "eventEndAt",
     ]),
+  eventSetRooms: defineTable({
+    eventId: v.id("events"),
+    slotId: v.id("eventSlots"),
+    artistId: v.id("profiles"),
+    ownershipId: v.id("profileOwners"),
+    roomId: v.string(),
+  }).index("by_event_slot", ["eventId", "slotId"]),
   eventSetRecordings: defineTable({
     eventId: v.id("events"),
     slotId: v.id("eventSlots"),

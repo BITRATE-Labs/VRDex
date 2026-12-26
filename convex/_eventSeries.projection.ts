@@ -4,6 +4,7 @@ import { eventContributionFingerprint } from "./_eventContributionPreflight";
 import { createEventSortTitle, sanitizeEventDraftInput } from "./_eventInputs";
 import { eventDateForInstant, normalizeEventSchedule } from "./_eventSchedule";
 import { occurrenceTimes } from "./_eventSeries.calendar";
+import { reconcileRoomLifetime } from "./_eventSetRooms";
 import { SERIES_OWNED_EVENT_FIELDS, type SeriesOwnedEventField } from "./_eventSeriesModel";
 import type { Doc } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter, MutationCtx } from "./_generated/server";
@@ -237,6 +238,7 @@ export async function applySeriesFields(
 
   await db.patch(event._id, seriesEventPatch(series, event, changed, fromSeries, timePatch, now));
   const updated = (await db.get(event._id))!;
+  await reconcileRoomLifetime(ctx, event, updated);
 
   if (updated.startAt !== event.startAt) {
     await shiftEventSlots(ctx, series, event, updated, now);

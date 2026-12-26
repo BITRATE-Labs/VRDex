@@ -7,6 +7,61 @@ import { recording } from "../../../packages/api-contracts/tests/fixtures/event-
 
 const { timeline, url } = recording;
 
+test("Selecta shows a current listing and leaves the lineup intact on withdrawal @fixture", async ({ page }) => {
+  const { fixture, slug } = await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+  const f = await fixture({ bindOutput: false });
+  await f.patch(f.eventId, { watchSurfaceEnabled: false });
+  const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Noa", listeners: 0 };
+  const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
+  let linked = false, available = true;
+  await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
+    const reply = (result: unknown) => ({ ok: true, result });
+    if (type === "snapshot") return reply({ staffPublic });
+    if (name === "eventSetRooms:forLineup") {
+      const controls = linked ? { ref: "link", remove: true, editors: [] }
+        : { expectedSlotUpdatedAt: f.now, editors: [{ artistId: f.noa.id, label: "Noa" }] };
+      return reply({ eventId: f.eventId, endAt: f.now + 60_000, rows: [{ setId: f.duoId, ...controls }] });
+    }
+    if (name === "eventSetRooms:choices") return reply([room]);
+    if (name === "eventSetRooms:attach") {
+      expect(args).toEqual({ ...credit, code: room.code, expectedId: room.id });
+      linked = true;
+      return reply(null);
+    }
+    if (name === "eventSetRooms:live") return reply(available ? [
+      { ...room, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
+    ] : []);
+    if (name === "eventSetRooms:remove") {
+      expect(args).toEqual({ ref: "link" });
+      linked = false;
+      return reply(null);
+    }
+    return reply(await f.t.query(ref<"query">(name), args));
+  });
+  await page.goto("/playwright/event-workspace?view=staff-public");
+  const row = page.locator("#set-" + f.duoId);
+  const add = row.getByRole("button", { name: "Link Selecta room for Noa" });
+  const listen = row.getByRole("link", { name: /Listen in Selecta/ });
+  await add.click();
+  const input = row.getByLabel(/Public room/);
+  await input.fill("AB12CD".padEnd(20, "0"));
+  await expect(input).toHaveValue("");
+  const save = row.getByRole("button", { name: "Link room", exact: true });
+  await expect(save).toBeDisabled();
+  await input.fill("ab12cd");
+  await save.click();
+  await expect(listen).toHaveAttribute("target", "_blank");
+  await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/");
+  await expect(listen).toContainText("0 listening");
+  available = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(listen).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "Noa", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Remove Selecta room" }).click();
+  await expect(add).toBeVisible();
+});
+
 test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
   test.setTimeout(100_000);
   // Load the backend with its own TS module loader, scoped to this test.
@@ -19,7 +74,7 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
   const published: unknown[] = [];
   let visitor = false;
   let detailGate: Promise<void> | undefined;
-  const queries = new Set(["eventSets:forLineup", "eventSets:getPublic", "eventSets:publicOnAir", "events:getPublicBySlug",
+  const queries = new Set(["eventSetRooms:forLineup", "eventSets:forLineup", "eventSets:getPublic", "eventSets:publicOnAir", "events:getPublicBySlug",
     "events:getHostAccess", "eventCorrections:getEventContributionAccess", "eventCorrections:getEventReportAccess"]);
   const mutations = new Set(["eventSets:publish", "eventSets:remove", "eventSets:allow"]);
   async function connect(tab: Page, viewer: typeof artist) {

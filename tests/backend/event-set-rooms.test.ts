@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { api, internal } from "../../convex/_generated/api";
+import { clerkTestIdentity } from "./_clerkTestIdentity";
+import { fixture, slug } from "./helpers/event-sets-fixture";
+
+const id = "ab12cd".padEnd(64, "0");
+const code = "AB12CD";
+const listed = { room: id, key: "f".repeat(64), name: "Open decks", dj: "Noa", listeners: 0 };
+const rotated = { ...listed, room: "ab12cd".padEnd(64, "1") };
+
+async function setup(ctx: TestContext) {
+  ctx.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const previous = process.env.VRDEX_SELECTA_ROOMS_ENABLED;
+  process.env.VRDEX_SELECTA_ROOMS_ENABLED = "true";
+  ctx.after(() => {
+    if (previous === undefined) delete process.env.VRDEX_SELECTA_ROOMS_ENABLED;
+    else process.env.VRDEX_SELECTA_ROOMS_ENABLED = previous;
+  });
+  const f = await fixture();
+  const artist = f.as(f.noa);
+  const target = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
+  const args = { ...target, code, expectedId: id };
+  const relay = ctx.mock.method(globalThis, "fetch", async () => Response.json({ rooms: [listed] }));
+  return {
+    ...f, artist, args, target, relay,
+    attach: () => artist.action(api.eventSetRooms.attach, args),
+    live: () => f.t.action(api.eventSetRooms.live, { slug }),
+    saved: () => f.t.run(({ db }) => db.query("eventSetRooms").collect()),
+    lineup: () => f.t.query(api.eventSetRooms.forLineup, { slug }),
+  };
+}
+
+test("a credited owner can link a public room without publishing listener secrets or persisting directory data", async ctx => {
+  const f = await setup(ctx);
+  const controls = await f.artist.query(api.eventSetRooms.forLineup, { slug });
+  assert.deepEqual(controls?.rows[0].editors, [{ artistId: f.noa.id, label: "Noa" }]);
+  const [choice] = await f.artist.action(api.eventSetRooms.choices, f.target);
+  assert.deepEqual(choice, { id, code, name: listed.name, dj: listed.dj, listeners: 0 });
+  await f.attach();
+  const [link] = await f.saved();
+  const { _id: ref, _creationTime, ...fields } = link;
+  assert.deepEqual(fields, { eventId: f.eventId, slotId: f.duoId, artistId: f.noa.id, ownershipId: f.noa.ownershipId, roomId: id });
+  const [room] = await f.live();
+  assert.deepEqual(room, { ...choice, ref, setId: f.duoId, expiresAt: f.now + 15_000 });
+  assert.equal(f.relay.mock.calls[0].arguments[0], "https://selecta-rooms.basicbit.net/v1/rooms");
+  assert.deepEqual((await f.list())?.roomRefs, [ref]);
+  assert.deepEqual((await f.detail())?.roomRefs, [ref]);
+  assert.equal((await f.detail(f.soloId))?.roomRefs, undefined);
+  assert.equal((await f.lineup())?.rows[0].remove, false);
+  await f.as(f.noa, false).mutation(api.eventSetRooms.remove, { ref });
+  assert.deepEqual(await f.saved(), []);
+});
+
+test("a B2B partner cannot use a different credit, overwrite or remove the first artist's room", async ctx => {
+  const f = await setup(ctx);
+  const partner = f.as(f.ellis);
+  for (const visitor of [f.t, partner, f.as(f.solo), f.as(f.noa, false)]) {
+    await assert.rejects(visitor.action(api.eventSetRooms.choices, f.target));
+    await assert.rejects(visitor.action(api.eventSetRooms.attach, f.args));
+  }
+  assert.equal(f.relay.mock.callCount(), 0);
+  await f.attach();
+  const [link] = await f.saved();
+  await assert.rejects(partner.action(api.eventSetRooms.attach, { ...f.args, artistId: f.ellis.id }));
+  await assert.rejects(partner.mutation(api.eventSetRooms.remove, { ref: link._id }));
+  await f.as(f.club).mutation(api.eventSetRooms.remove, { ref: link._id });
+  assert.deepEqual(await f.live(), []);
+});
+
+test("manage_events staff can attach on behalf of a claimed credit, host-only staff cannot", async ctx => {
+  const f = await setup(ctx);
+  const subject = clerkTestIdentity(f.solo.subject);
+  const authority = await f.t.run(({ db }) => db.insert("communityAuthorities", {
+    communityProfileId: f.club.id, subjectTokenIdentifier: subject.tokenIdentifier, state: "active",
+    subject: { subject: subject.subject, issuer: subject.issuer, tokenIdentifier: subject.tokenIdentifier },
+    capabilities: ["host_events"], grantedAt: f.now, updatedAt: f.now,
+  }));
+  const staff = f.as(f.solo);
+  await assert.rejects(staff.action(api.eventSetRooms.attach, f.args));
+  await f.patch(authority, { capabilities: ["manage_events"] });
+  await staff.action(api.eventSetRooms.attach, f.args);
+  const [link] = await f.saved();
+  assert.equal(link.ownershipId, f.noa.ownershipId);
+  await f.patch(authority, { state: "revoked" });
+  await assert.rejects(staff.mutation(api.eventSetRooms.remove, { ref: link._id }));
+  await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
+});
+
+test("reject unsupported codes, private, malformed, ambiguous, or rotated directory entries", async ctx => {
+  const f = await setup(ctx);
+  for (const bad of ["ABCDE", "AB12CD0", "ABC/12", "z".repeat(20)]) {
+    await assert.rejects(f.artist.action(api.eventSetRooms.attach, { ...f.args, code: bad }));
+  }
+  assert.equal(f.relay.mock.callCount(), 0);
+  for (const rooms of [[], [rotated], [listed, rotated], [{ ...listed, listeners: -1 }], [{ ...listed, room: code }],
+    [listed, { ...rotated, listeners: 0.5 }], [{ ...listed, name: listed.key }], [{ ...listed, dj: "\n" }]]) {
+    f.relay.mock.mockImplementation(async () => Response.json({ rooms }));
+    await assert.rejects(f.attach());
+  }
+  assert.deepEqual(await f.saved(), []);
+});
+
+test("one fresh directory read serves both sets and no ID survives an outage, unlisting or ID rotation", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  await f.as(f.solo).action(api.eventSetRooms.attach, { ...f.args, setId: f.soloId, artistId: f.solo.id });
+  f.relay.mock.resetCalls();
+  assert.equal((await f.live()).length, 2);
+  assert.equal(f.relay.mock.callCount(), 1);
+  for (const outage of [async () => Response.json({ rooms: [] }), async () => Response.json({ rooms: [rotated] }),
+    async () => new Response("", { status: 429 }), async () => { throw Error("offline"); }]) {
+    f.relay.mock.mockImplementation(outage);
+    assert.deepEqual(await f.live(), []);
+    const publicData = JSON.stringify([await f.list(), await f.detail(), await f.lineup()]);
+    for (const secret of [id, listed.key, f.noa.ownershipId]) assert.ok(!publicData.includes(secret));
+  }
+  assert.equal((await f.saved()).length, 2);
+  const [link] = await f.saved();
+  await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
+  await assert.rejects(f.attach(), /Room unavailable/);
+});
+
+test("credit and artist ownership are rechecked after the directory read and on every display", async ctx => {
+  const f = await setup(ctx);
+  const uncredit = () => f.patch(f.duoId, { performers: [{ label: "Ellis", personProfileId: f.ellis.id }] });
+  f.relay.mock.mockImplementationOnce(async () => {
+    await uncredit();
+    return Response.json({ rooms: [listed] });
+  });
+  await assert.rejects(f.attach());
+  assert.deepEqual(await f.saved(), []);
+  await f.patch(f.duoId, { performers: undefined });
+  await f.attach();
+  await uncredit();
+  assert.deepEqual(await f.live(), []);
+  await f.patch(f.duoId, { performers: undefined });
+  await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+  assert.deepEqual(await f.live(), []);
+  await assert.rejects(f.attach());
+});
+
+test("replacing and restoring a billed artist never brings the attachment back", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  for (const personSlug of ["solo", "noa"]) {
+    await f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
+      ...f.owner, currentSlug: slug, sharedLineup: true,
+      lineup: [{ clientKey: f.duoId, position: 0, startAt: f.now, performerLabel: "Set", personSlug }],
+    });
+    assert.deepEqual(await f.saved(), []);
+  }
+});
+
+test("a transfer during attachment cannot silently bind an earlier choice to the new owner", async ctx => {
+  const f = await setup(ctx);
+  const staff = f.as(f.club);
+  f.relay.mock.mockImplementationOnce(async () => {
+    await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+    await f.t.run(({ db }) => db.insert("profileOwners", {
+      profileId: f.noa.id, userId: f.solo.userId, roleKey: "owner", state: "active", grantedAt: f.now, updatedAt: f.now,
+    }));
+    return Response.json({ rooms: [listed] });
+  });
+  await assert.rejects(staff.action(api.eventSetRooms.attach, f.args), /ownership changed/);
+  assert.deepEqual(await f.saved(), []);
+  await f.as(f.solo).action(api.eventSetRooms.attach, f.args);
+  const [link] = await f.saved();
+  await assert.rejects(f.artist.mutation(api.eventSetRooms.remove, { ref: link._id }));
+});
+
+test("a withdrawn attachment cannot reappear through an in-flight listing read", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  const [link] = await f.saved();
+  f.relay.mock.mockImplementationOnce(async () => {
+    await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
+    return Response.json({ rooms: [listed] });
+  });
+  assert.deepEqual(await f.live(), []);
+  assert.equal((await f.list())?.roomRefs, undefined);
+});
+
+test("a shortened event deletes the link at the earlier end and rejects later attempts", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  await f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
+    ...f.owner, currentSlug: slug, endAt: f.now + 60_000,
+  });
+  ctx.mock.timers.tick(59_000);
+  assert.equal((await f.live())[0].expiresAt, f.now + 60_000);
+  ctx.mock.timers.tick(1_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.deepEqual(await f.saved(), []);
+  await assert.rejects(f.attach());
+});
+
+test("an extended event defers deletion until the new end, including while the switch is off", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  await f.patch(f.eventId, { endAt: f.now + 3_600_000 });
+  ctx.mock.timers.tick(2_700_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.equal((await f.saved()).length, 1);
+  process.env.VRDEX_SELECTA_ROOMS_ENABLED = "false";
+  assert.deepEqual(await f.live(), []);
+  assert.equal(await f.lineup(), null);
+  ctx.mock.timers.tick(900_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.deepEqual(await f.saved(), []);
+});

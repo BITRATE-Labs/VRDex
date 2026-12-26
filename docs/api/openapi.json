@@ -18613,6 +18613,9 @@
             "items": {
               "$ref": "#/components/schemas/SetRecordingSummary"
             }
+          },
+          "room": {
+            "$ref": "#/components/schemas/PublicSetRoom"
           }
         },
         "required": [
@@ -18684,6 +18687,25 @@
           "entryCount"
         ],
         "additionalProperties": false
+      },
+      "PublicSetRoom": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-F0-9]{6}$"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "additionalProperties": false,
+        "description": "A currently listed Selecta room. The short public code is not a DJ invite."
       },
       "PublicSetObservation": {
         "type": "object",
@@ -18811,6 +18833,9 @@
             "items": {
               "$ref": "#/components/schemas/PublicSetRecording"
             }
+          },
+          "room": {
+            "$ref": "#/components/schemas/PublicSetRoom"
           }
         },
         "required": [

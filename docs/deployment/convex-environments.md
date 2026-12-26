@@ -119,6 +119,16 @@ shutdown. None of these deployment steps was executed by the local checkpoint.
 See [source controls](../backend/event-intake-sources.md) and
 [verification evidence](../testing/event-intake-checkpoint.md).
 
+## Selecta set rooms
+
+`VRDEX_SELECTA_ROOMS_ENABLED=true` on the Convex deployment enables optional
+[event set rooms](../backend/event-schema.md#selecta-rooms). BASIC owns this
+switch. It defaults off. The only outbound request is an anonymous server GET
+to `https://selecta-rooms.basicbit.net/v1/rooms`. No credential is required.
+Check that a listed test room appears in both set routes and that unlisting
+removes the link without hiding the set. Disable the switch to stop new links
+and public listings. Removal and end-of-event cleanup continue.
+
 ## Event connectors
 
 `VRDEX_EVENT_CONNECTORS_ENABLED` turns event connectors on when set to `true`.
