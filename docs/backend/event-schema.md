@@ -312,7 +312,14 @@ An event manager must remove it before a new owner or co-artist can link
 another room. Cancelling the event, removing a slot or changing its billing
 clears the link. A scheduled job deletes links at the event end, including the
 six-hour fallback for an unknown end. An earlier end advances cleanup. A later
-end defers it.
+end defers it. If duplicate attachments exist, display hides them and a
+lineup change that removes or recasts the set clears all of them.
+
+When staff act for another credit, `communityActionLog` records
+`set_room_attached` or `set_room_removed`, the actor, event, slot, attachment
+reference and any admin activation. The log never includes the Selecta room ID,
+name, listener key or count. Owners acting on their own grant do not generate
+staff actions.
 
 Artists can attach before their set. Display requires both the event and the
 set to be current. `eventSetRooms.linked` rechecks the credit and matches the
@@ -322,7 +329,9 @@ matching index leaves Convex, never an unlisted room ID.
 The rate-limited website route `/api/event-live/:slug/selecta` returns the
 room name, current listener count, opaque references and expiry. The count
 belongs to the public Selecta room. It is not VRDex attendance or an artist
-metric. The two public set routes omit the count. No listener key, name or
+metric. Selecta does not verify the room operator against the credited artist.
+A matching DJ name would not prove ownership. The two public set routes omit
+the count. No listener key, name or
 count is persisted. A visible page refreshes every ten seconds and drops the
 link on a failed read, at the set end or after fifteen seconds, whichever
 comes first. This does not change `onAir`, broadcasts, recordings or Live now.

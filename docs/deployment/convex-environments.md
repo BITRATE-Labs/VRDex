@@ -129,11 +129,17 @@ bindings the web routes omit the listing. Do not add admin access to previews.
 
 The Selecta directory accepts an anonymous server GET to
 `https://selecta-rooms.basicbit.net/v1/rooms`. Convex checks the directory
-on every attach. For display, each warm web process shares one sanitized read
-for four seconds across events and viewers. This includes empty results and
-failures. No shared store or stale fallback is used. The relay budget is 180
-requests per minute per IP, shared with room sockets. Check aggregate traffic
-across web instances before enabling the switch.
+on every attach. The picker and attach action allow 2.5 seconds for a read.
+Display allows 800 ms. Each warm web process shares one sanitized directory
+read for four seconds across events and viewers, including empty results and
+failures. It never reuses an expired result. The relay budget is 180 requests
+per minute per IP, shared with room sockets. Check aggregate traffic across
+web instances before enabling the switch.
+
+The website polls every ten seconds. Its `event_live_display` bucket allows
+600 requests per minute per IP, separate from `/api/v0` quotas. Verify trusted
+client IP forwarding before rollout. Without it, all viewers share one bucket.
+The browser clears the link on HTTP 429 and respects `Retry-After`.
 
 Check that a listed test room appears in both set routes during its set and
 that unlisting removes the link without hiding the set. Disable the switch to

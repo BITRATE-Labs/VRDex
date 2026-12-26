@@ -11,16 +11,16 @@ export function setBilling(slot: Billing) {
   ).sort());
 }
 
-export function slotRoom(db: DatabaseReader, eventId: Id<"events">, slotId: Id<"eventSlots">) {
+export function slotRooms(db: DatabaseReader, eventId: Id<"events">, slotId: Id<"eventSlots">) {
   return db.query("eventSetRooms").withIndex("by_event_slot", q =>
-    q.eq("eventId", eventId).eq("slotId", slotId)).unique();
+    q.eq("eventId", eventId).eq("slotId", slotId));
 }
 
 /** A set that was removed or re-cast must stay unlinked if a former artist comes back. */
 export async function dropReplacedRecordings(db: DatabaseWriter, slot: Doc<"eventSlots">, next?: Billing) {
   if (next && setBilling(slot) === setBilling(next)) return;
-  const room = await slotRoom(db, slot.eventId, slot._id);
-  if (room) await db.delete(room._id);
+  const rooms = await slotRooms(db, slot.eventId, slot._id).collect();
+  for (const room of rooms) await db.delete(room._id);
   const links = await slotRecordings(db, slot);
   for (const link of links) {
     if (link.timelineId) await db.delete(link.timelineId);

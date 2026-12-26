@@ -29,6 +29,7 @@ async function setup(ctx: TestContext) {
     attach: () => artist.action(api.eventSetRooms.attach, args),
     live: (read = createListingReader()) => read(publicIds => f.t.query(internal.eventSetRooms.linked, { slug, publicIds })),
     saved: () => f.t.run(({ db }) => db.query("eventSetRooms").collect()),
+    actions: () => f.t.run(({ db }) => db.query("communityActionLog").collect()),
     lineup: () => f.t.query(api.eventSetRooms.forLineup, { slug }),
   };
 }
@@ -53,6 +54,7 @@ test("a credited owner can link a public room without publishing listener secret
   assert.equal((await f.artist.query(api.eventSetRooms.forLineup, { slug }))?.rows[0].removalRef, ref);
   await f.as(f.noa, false).mutation(api.eventSetRooms.remove, { ref });
   assert.deepEqual(await f.saved(), []);
+  assert.deepEqual(await f.actions(), []);
 });
 
 test("a B2B partner cannot use a different credit, overwrite or remove the first artist's room", async ctx => {
@@ -111,6 +113,34 @@ test("manage_events staff can attach on behalf of a claimed credit, host-only st
   await f.patch(authority, { state: "revoked" });
   await assert.rejects(staff.mutation(api.eventSetRooms.remove, { ref: link._id }));
   await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
+  const actions = await f.actions();
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, "set_room_attached");
+  assert.equal(actions[0].actorSubject.subject, f.solo.subject);
+  assert.equal(actions[0].communityProfileId, f.club.id);
+  assert.deepEqual(actions[0].details, { targetId: link._id, slotId: f.duoId, eventId: f.eventId, adminModeActivationId: null });
+});
+
+test("staff room changes log the acting admin session but no Selecta data", async ctx => {
+  const f = await setup(ctx);
+  const userId = f.solo.userId, sessionId = "sess_room";
+  const activationId = await f.t.run(async ({ db }) => {
+    const grantId = await db.insert("accountFeatureGrants", {
+      userId, feature: "super_admin", state: "active", grantedAt: f.now, updatedAt: f.now,
+      grantedBy: { issuer: "test", subject: "operator", tokenIdentifier: "test|operator" },
+    });
+    return db.insert("adminModeActivations", { userId, sessionId, grantId, startedAt: f.now, expiresAt: f.now + 60_000 });
+  });
+  const admin = f.t.withIdentity({ ...clerkTestIdentity(f.solo.subject), sid: sessionId });
+  await admin.action(api.eventSetRooms.attach, f.args);
+  const [link] = await f.saved();
+  await admin.mutation(api.eventSetRooms.remove, { ref: link._id });
+  const actions = await f.actions();
+  assert.deepEqual(actions.map(entry => entry.action), ["set_room_attached", "set_room_removed"]);
+  for (const entry of actions) {
+    assert.equal(entry.actorSubject.subject, f.solo.subject);
+    assert.deepEqual(entry.details, { targetId: link._id, slotId: f.duoId, eventId: f.eventId, adminModeActivationId: activationId });
+  }
 });
 
 test("reject unsupported codes, private, malformed, ambiguous, or rotated directory entries", async ctx => {
@@ -154,6 +184,25 @@ test("concurrent viewers share the directory but never the grant or a stale fall
   assert.equal((await f.live(read))[0].id, id);
   await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
   assert.deepEqual(await f.live(read), []);
+});
+
+test("a stalled directory body drops the optional listing after 800 ms", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  let reading!: () => void;
+  const started = new Promise<void>(resolve => { reading = resolve; });
+  f.relay.mock.mockImplementationOnce(async (_url: unknown, init: RequestInit) => {
+    const response = Response.json({});
+    response.json = () => new Promise((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(Error("timeout")));
+      reading();
+    });
+    return response;
+  });
+  const live = f.live();
+  await started;
+  ctx.mock.timers.tick(800);
+  assert.deepEqual(await live, []);
 });
 
 test("one fresh directory read serves both sets and no ID survives an outage, unlisting or ID rotation", async ctx => {
@@ -205,6 +254,20 @@ test("replacing and restoring a billed artist never brings the attachment back",
     });
     assert.deepEqual(await f.saved(), []);
   }
+});
+
+test("duplicate attachments cannot block a lineup edit or leave a link on a replacement", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  const [{ _id, _creationTime, ...fields }] = await f.saved();
+  await f.t.run(({ db }) => db.insert("eventSetRooms", { ...fields, roomId: rotated.room }));
+  await assert.rejects(f.attach(), /already attached/);
+  assert.deepEqual(await f.live(), []);
+  await f.t.mutation(internal.events.updateCommunityEventForApiOwner, {
+    ...f.owner, currentSlug: slug, sharedLineup: true,
+    lineup: [{ clientKey: f.duoId, position: 0, startAt: f.now, performerLabel: "Set", personSlug: "solo" }],
+  });
+  assert.deepEqual(await f.saved(), []);
 });
 
 test("a transfer during attachment cannot silently bind an earlier choice to the new owner", async ctx => {

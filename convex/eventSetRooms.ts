@@ -2,13 +2,13 @@ import { v } from "convex/values";
 import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { requireVerifiedActiveBrowserSession } from "./_claimSession";
 import { EVENT_PARTICIPANT_MAX_COUNT } from "./_eventInputs";
-import { slotRoom } from "./_eventSetBilling";
+import { slotRooms } from "./_eventSetBilling";
 import { clearEventRooms, currentLinks, currentRoomCredit, roomDeadline, roomLinks, roomsEnabled, roomWindow } from "./_eventSetRooms";
 import { artistOwner, findEventSets, projectEventSets, type SetRow } from "./_eventSets";
 import { getEventBySlug } from "./_eventSlugs";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { identityEmailVerified } from "./_identity";
 import { getBrowserAdminMode } from "./adminMode";
 import { canUpdateEvent } from "./events.access";
@@ -17,7 +17,19 @@ import { publicRooms, type ListedRoom } from "./_selecta";
 type Actor = NonNullable<Awaited<ReturnType<typeof activeBrowserSessionSubjectOrNull>>>;
 async function manager(ctx: QueryCtx, event: Doc<"events">, actor: Actor) {
   const activation = await getBrowserAdminMode(ctx, actor.userId);
-  return canUpdateEvent(ctx.db, event, actor.subject, actor.userId, Boolean(activation));
+  if (!await canUpdateEvent(ctx.db, event, actor.subject, actor.userId, Boolean(activation))) return null;
+  return { actorSubject: actor.subject, adminModeActivationId: activation?._id ?? null };
+}
+
+async function logStaffAction(
+  ctx: MutationCtx, staff: Awaited<ReturnType<typeof manager>>, event: Doc<"events"> | null,
+  action: "set_room_attached" | "set_room_removed", targetId: Id<"eventSetRooms">, slotId: Id<"eventSlots">,
+) {
+  if (!staff || !event?.communityProfileId) return;
+  await ctx.db.insert("communityActionLog", {
+    communityProfileId: event.communityProfileId, actorSubject: staff.actorSubject, action, createdAt: Date.now(),
+    details: { targetId, slotId, eventId: event._id, adminModeActivationId: staff.adminModeActivationId },
+  });
 }
 
 async function holdsGrant(ctx: QueryCtx, link: Doc<"eventSetRooms">, userId: Id<"users">) {
@@ -63,7 +75,7 @@ export const forLineup = query({
     const source = await projectEventSets(ctx.db, event);
     if (!source) return null;
     const access = actor ? {
-      userId: actor.userId, manages: await manager(ctx, event, actor),
+      userId: actor.userId, manages: Boolean(await manager(ctx, event, actor)),
       verified: actor.user.email !== undefined && await identityEmailVerified(ctx),
     } : undefined;
     const rows = await Promise.all(source.rows.map(async row => {
@@ -93,10 +105,13 @@ async function attachTarget(ctx: QueryCtx, args: Credit) {
   if (!event || !row || roomWindow(event, row).endAt <= Date.now() || row.slot.updatedAt !== args.expectedSlotUpdatedAt ||
     !row.summary.artists.some(a => a.profile?.id === args.artistId)) throw Error("Set unavailable or changed.");
   const owner = await artistOwner(ctx.db, args.artistId);
-  if (!owner || (owner.userId !== actor.userId && !await manager(ctx, event, actor))) throw Error("Room access required.");
+  if (!owner) throw Error("Room access required.");
+  const self = owner.userId === actor.userId;
+  const staff = self ? null : await manager(ctx, event, actor);
+  if (!self && !staff) throw Error("Room access required.");
   // A revoked grant hides the link. It never gives a co-artist permission to replace it.
-  if (await slotRoom(ctx.db, event._id, args.setId)) throw Error("Room already attached.");
-  return { event, ownershipId: owner._id };
+  if (await slotRooms(ctx.db, event._id, args.setId).first()) throw Error("Room already attached.");
+  return { event, ownershipId: owner._id, staff };
 }
 
 export const prepare = internalQuery({
@@ -127,15 +142,16 @@ export const save = internalMutation({
   args: { ...credit, ownershipId: v.id("profileOwners"), roomId: v.string() },
   handler: async (ctx, args) => {
     // Recheck the credit, actor and grant in the write transaction after the network round trip.
-    const { event, ownershipId } = await attachTarget(ctx, args);
+    const { event, ownershipId, staff } = await attachTarget(ctx, args);
     if (ownershipId !== args.ownershipId) throw Error("Artist ownership changed.");
     const eventId = event._id;
     if (!await roomLinks(ctx.db, eventId).first()) {
       await ctx.scheduler.runAt(roomDeadline(event), internal.eventSetRooms.expire, { eventId });
     }
-    await ctx.db.insert("eventSetRooms", {
+    const ref = await ctx.db.insert("eventSetRooms", {
       eventId, slotId: args.setId, artistId: args.artistId, ownershipId, roomId: args.roomId,
     });
+    await logStaffAction(ctx, staff, event, "set_room_attached", ref, args.setId);
     return null;
   },
 });
@@ -148,8 +164,10 @@ export const remove = mutation({
     if (!link) throw Error("Room unavailable.");
     const self = await holdsGrant(ctx, link, actor.userId);
     const event = await ctx.db.get(link.eventId);
-    if (!self && !(event && await manager(ctx, event, actor))) throw Error("Room unavailable.");
+    const staff = !self && event ? await manager(ctx, event, actor) : null;
+    if (!self && !staff) throw Error("Room unavailable.");
     await ctx.db.delete(ref);
+    await logStaffAction(ctx, staff, event, "set_room_removed", ref, link.slotId);
   },
 });
 

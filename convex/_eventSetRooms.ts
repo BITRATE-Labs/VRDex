@@ -29,9 +29,11 @@ export function roomWindow(event: Doc<"events">, row: SetRow) {
 export async function currentLinks(db: DatabaseReader, event: Doc<"events">, rows: SetRow[]) {
   if (!roomsEnabled(event)) return [];
   const now = Date.now();
-  const links = await roomLinks(db, event._id).take(EVENT_PARTICIPANT_MAX_COUNT);
+  const links = await roomLinks(db, event._id).take(EVENT_PARTICIPANT_MAX_COUNT + 1);
+  if (links.length > EVENT_PARTICIPANT_MAX_COUNT) return [];
   const entries = [];
   for (const link of links) {
+    if (links.some(other => other.slotId === link.slotId && other._id !== link._id)) continue;
     const row = rows.find(row => row.slot._id === link.slotId);
     if (!row) continue;
     const { startAt, endAt } = roomWindow(event, row);

@@ -24,9 +24,9 @@ function publicCode(entry: unknown) {
   return typeof id === "string" && idPattern.test(id) ? id.slice(0, 6).toUpperCase() : null;
 }
 
-export async function publicRooms(): Promise<ListedRoom[]> {
+export async function publicRooms(timeoutMs = 2_500): Promise<ListedRoom[]> {
   try {
-    const { ok, body } = await boundedFetch(directory, { redirect: "error", cache: "no-store" }, 2500);
+    const { ok, body } = await boundedFetch(directory, { redirect: "error", cache: "no-store" }, timeoutMs);
     if (!ok || !body || typeof body !== "object" || !("rooms" in body)) return [];
     const { rooms } = body;
     if (!Array.isArray(rooms) || rooms.length > 100) return [];

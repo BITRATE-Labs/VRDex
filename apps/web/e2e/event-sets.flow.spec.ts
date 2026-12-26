@@ -7,11 +7,13 @@ import { recording } from "../../../packages/api-contracts/tests/fixtures/event-
 
 const { timeline, url } = recording;
 
-test("Selecta shows a current listing and leaves the lineup intact on withdrawal @fixture", async ({ page }) => {
+test("Selecta shows a current listing and leaves the lineup intact on withdrawal @flow @fixture", async ({ page }, info) => {
+  test.setTimeout(100_000);
   const { fixture, slug } = await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
   const f = await fixture({ bindOutput: false });
+  const endAt = f.now + 180_000;
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
-  await f.patch(f.duoId, { endAt: f.now + 60_000 });
+  await f.patch(f.duoId, { endAt });
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
   const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Noa", listeners: 0 };
   const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
@@ -25,8 +27,8 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
     if (name === "eventSetRooms:forLineup") {
       const controls = linked ? { ref: "link", removalRef: "link", editors: [] }
         : { expectedSlotUpdatedAt: f.now, editors: [{ artistId: f.noa.id, label: "Noa" }] };
-      return reply({ eventId: f.eventId, endAt: f.now + 60_000, rows: [
-        { setId: f.duoId, startAt: f.now - 1_000, endAt: f.now + 60_000, ...controls },
+      return reply({ eventId: f.eventId, endAt, rows: [
+        { setId: f.duoId, startAt: f.now - 1_000, endAt, ...controls },
       ] });
     }
     if (name === "eventSetRooms:choices") return reply([room]);
@@ -46,6 +48,11 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   const row = page.locator("#set-" + f.duoId);
   const add = row.getByRole("button", { name: "Link Selecta room for Noa" });
   const listen = row.getByRole("link", { name: /Listen in Selecta/ });
+  const capture = async (name: string, width: number) => {
+    await page.setViewportSize({ width, height: 860 });
+    await expect.poll(() => row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await info.attach(`selecta-${name}-${width}`, { body: await row.screenshot({ scale: "css" }), contentType: "image/png" });
+  };
   await add.click();
   const input = row.getByLabel(/Public room/);
   await input.fill("AB12CD".padEnd(20, "0"));
@@ -53,10 +60,14 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   const save = row.getByRole("button", { name: "Link room", exact: true });
   await expect(save).toBeDisabled();
   await input.fill("ab12cd");
+  await expect(save).toBeEnabled();
+  await capture("picker", 320);
   await save.click();
   await expect(listen).toHaveAttribute("target", "_blank");
   await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/");
-  await expect(listen).toContainText("0 listening");
+  await expect(listen).toContainText("Open decks · 0 listening in this room");
+  await capture("linked", 375);
+  await capture("linked", 840);
   available = false;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(listen).toHaveCount(0);

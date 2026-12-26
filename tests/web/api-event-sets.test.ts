@@ -8,6 +8,7 @@ test("the set API serves the public response, strips expired observations and ne
     import { GET as list } from "./apps/web/src/app/api/v0/events/[slug]/sets/route.ts";
     import { GET as detail } from "./apps/web/src/app/api/v0/events/[slug]/sets/[setId]/route.ts";
     import { GET as status } from "./apps/web/src/app/api/event-live/[slug]/selecta/route.ts";
+    import { checkApiRateLimit, clientIpForRequest } from "./apps/web/src/lib/server/api-rate-limit.ts";
     const slug = catalog.slug;
     const setId = selected.set.id;
     const url = "https://example.test/api/v0/events/" + slug + "/sets";
@@ -53,9 +54,10 @@ test("the set API serves the public response, strips expired observations and ne
     assert.deepEqual(await read(setId), selected);
     assert.deepEqual(reads.at(-1), { path: "eventSets:getPublic", args: [{ slug, setId }] });
     const match = { setId, ref: "attachment", index: 0, endAt: now + 14_000 };
-    const statusRequest = (query = "") => status(new Request("https://example.test/api/event-live/" + slug + "/selecta" + query),
+    const statusRequest = (query = "", headers = {}) => status(new Request("https://example.test/api/event-live/" + slug + "/selecta" + query, { headers }),
       { params: Promise.resolve({ slug }) });
     assert.equal((await statusRequest("?access_token=bad")).status, 400);
+    assert.equal((await statusRequest("", { authorization: "Bearer synthetic" })).status, 400);
     listings = [];
     assert.deepEqual(await (await statusRequest()).json(), []);
     assert.equal(requests, 0);
@@ -90,6 +92,20 @@ test("the set API serves the public response, strips expired observations and ne
     await read(setId, 404);
     result = { ...catalog, unexpected: "private" };
     assert.doesNotMatch(JSON.stringify(await read(null, 503)), /private/);
+    const identity = { kind: "ip", value: clientIpForRequest(new Request(url)) };
+    const budget = routeClass => checkApiRateLimit({ routeClass, identity, increment: false });
+    const api = await budget("anonymous_public_read");
+    const remaining = await budget("event_live_display");
+    assert.equal(remaining.limit, 600);
+    assert.equal(remaining.remaining, 596);
+    for (let i = 0; i <= remaining.remaining; i++) await checkApiRateLimit({ routeClass: "event_live_display", identity });
+    const limited = await statusRequest();
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("Cache-Control"), "no-store");
+    assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+    assert.equal((await budget("anonymous_public_read")).remaining, api.remaining);
+    result = selected;
+    assert.deepEqual(await read(setId), selected);
   `], {
     env: { ...process.env, CONVEX_URL: "http://127.0.0.1:3210", VRDEX_RATE_LIMIT_STORE: "memory",
       CONVEX_ADMIN_TOKEN: "test-only", CONVEX_DEPLOY_KEY: "", CONVEX_SELF_HOSTED_ADMIN_KEY: "",

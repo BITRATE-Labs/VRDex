@@ -15,7 +15,8 @@ export function createListingReader() {
   function directory() {
     const started = Date.now();
     if (pending && started >= pending.started && started - pending.started < 4_000) return pending;
-    const request = { started, rooms: publicRooms() };
+    // Display is optional. A slow directory must not hold up the public set API.
+    const request = { started, rooms: publicRooms(800) };
     pending = request;
     setTimeout(() => { if (pending === request) pending = undefined; }, 4_000).unref();
     return request;
@@ -40,9 +41,9 @@ export function createListingReader() {
 
 const readListings = createListingReader();
 export async function liveSetRooms(slug: string, refs?: string[]) {
-  const server = optionalConvexAdminHttpClient();
-  if (!server) return [];
   try {
+    const server = optionalConvexAdminHttpClient();
+    if (!server) return [];
     return await readListings(publicIds => server.query(internal.eventSetRooms.linked, { slug, publicIds }), refs);
   } catch {
     return [];

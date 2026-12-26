@@ -21,13 +21,16 @@ export type RoomProps = {
   listing?: Listings[number];
 };
 
-async function readListings(slug: string): Promise<Listings> {
+async function readListings(slug: string): Promise<{ rooms: Listings; retryAt: number }> {
   const response = await fetch(`/api/event-live/${encodeURIComponent(slug)}/selecta`, {
     cache: "no-store", signal: AbortSignal.timeout(5_000),
   });
-  if (!response.ok) return [];
-  const rooms = await response.json();
-  return Array.isArray(rooms) ? rooms : [];
+  if (response.status === 429) {
+    const seconds = Number(response.headers.get("Retry-After")) || 10;
+    return { rooms: [], retryAt: Date.now() + Math.min(60, Math.max(10, seconds)) * 1_000 };
+  }
+  const rooms = response.ok ? await response.json() : [];
+  return { rooms: Array.isArray(rooms) ? rooms : [], retryAt: 0 };
 }
 
 function useListings(slug: string | undefined, refs: string) {
@@ -35,7 +38,7 @@ function useListings(slug: string | undefined, refs: string) {
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
   useEffect(() => {
     if (!scope.slug || !scope.refs) return;
-    let sequence = 0;
+    let sequence = 0, blockedUntil = 0;
     let refresh: number, expiry: number;
     function clear() {
       sequence++;
@@ -45,10 +48,15 @@ function useListings(slug: string | undefined, refs: string) {
     }
     async function poll() {
       if (!scope.slug || document.hidden || !navigator.onLine) return;
+      if (blockedUntil > Date.now()) {
+        refresh = window.setTimeout(poll, blockedUntil - Date.now());
+        return;
+      }
       const request = ++sequence;
       const deadline = Date.now() + 15_000;
-      const rooms = await readListings(scope.slug).catch(() => []);
+      const { rooms, retryAt } = await readListings(scope.slug).catch(() => ({ rooms: [], retryAt: 0 }));
       if (request !== sequence) return;
+      blockedUntil = retryAt;
       clearTimeout(expiry);
       const now = Date.now();
       const items = rooms.filter(room => Math.min(room.expiresAt, deadline) > now);
@@ -57,7 +65,7 @@ function useListings(slug: string | undefined, refs: string) {
         const end = Math.min(deadline, ...items.map(r => r.expiresAt));
         expiry = window.setTimeout(() => setSnapshot(undefined), end - now);
       }
-      refresh = window.setTimeout(poll, 10_000);
+      refresh = window.setTimeout(poll, Math.max(10_000, blockedUntil - now));
     }
     function resume() {
       clear();
@@ -196,7 +204,7 @@ export function SetRoom({ eventId, row, listing }: RoomProps) {
         <a href="https://selecta.basicbit.net/" rel="noopener noreferrer" target="_blank"
           className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 font-semibold text-accent-strong hover:underline focus-visible:outline-accent">
           <Headphones className="size-4 shrink-0" aria-hidden="true" />
-          <span>Listen in Selecta <span className="block text-xs font-normal text-muted">{listing.name} · {listing.listeners} listening</span></span>
+          <span>Listen in Selecta <span className="block text-xs font-normal text-muted"><bdi>{listing.name}</bdi> · {listing.listeners} listening in this room</span></span>
           <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
         </a>
       ) : null}
