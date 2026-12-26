@@ -3,7 +3,8 @@
 import { useAction, useMutation, useQueries } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { ExternalLink, Headphones, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { selectaRoomIdPattern } from "../../../../../packages/api-contracts/src/selecta-room";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
@@ -29,43 +30,56 @@ async function readListings(slug: string): Promise<{ rooms: Listings; retryAt: n
     const seconds = Number(response.headers.get("Retry-After")) || 10;
     return { rooms: [], retryAt: Date.now() + Math.min(60, Math.max(10, seconds)) * 1_000 };
   }
-  const rooms = response.ok ? await response.json() : [];
-  return { rooms: Array.isArray(rooms) ? rooms : [], retryAt: 0 };
+  const body = response.ok ? await response.json() : [];
+  const rooms = Array.isArray(body) ? body.filter(room => typeof room?.id === "string" && selectaRoomIdPattern.test(room.id)
+    && Number.isFinite(room.expiresAt) && Number.isInteger(room.listeners) && room.listeners >= 0) : [];
+  return { rooms, retryAt: 0 };
+}
+
+function roomKey(row: RoomProps["row"]) {
+  return [row.ref, row.startAt, row.endAt].join(":");
 }
 
 function useListings(slug: string | undefined, refs: string) {
-  const scope = useMemo(() => ({ slug, refs }), [slug, refs]);
+  const scope = useMemo(() => ({ slug, keys: new Set(refs.split(",").filter(Boolean)) }), [slug, refs]);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
+  const blockedUntil = useRef(0);
+  // A sibling set ending can restart polling. Keep the other rooms' deadlines
+  // running independently, including while the replacement request is pending.
   useEffect(() => {
-    if (!scope.slug || !scope.refs) return;
-    let sequence = 0, blockedUntil = 0;
-    let refresh: number, expiry: number;
+    if (!snapshot?.items.length) return;
+    const end = Math.min(...snapshot.items.map(room => room.expiresAt));
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      const items = snapshot.items.filter(room => room.expiresAt > now);
+      setSnapshot(current => current === snapshot ? { ...snapshot, items } : current);
+    }, Math.max(0, end - Date.now()));
+    return () => clearTimeout(timer);
+  }, [snapshot]);
+  useEffect(() => {
+    if (!scope.slug || !scope.keys.size) return;
+    let sequence = 0, refresh: number;
     function clear() {
       sequence++;
       clearTimeout(refresh);
-      clearTimeout(expiry);
       setSnapshot(undefined);
     }
     async function poll() {
       if (!scope.slug || document.hidden || !navigator.onLine) return;
-      if (blockedUntil > Date.now()) {
-        refresh = window.setTimeout(poll, blockedUntil - Date.now());
+      if (blockedUntil.current > Date.now()) {
+        refresh = window.setTimeout(poll, blockedUntil.current - Date.now());
         return;
       }
       const request = ++sequence;
       const deadline = Date.now() + 15_000;
       const { rooms, retryAt } = await readListings(scope.slug).catch(() => ({ rooms: [], retryAt: 0 }));
       if (request !== sequence) return;
-      blockedUntil = retryAt;
-      clearTimeout(expiry);
+      blockedUntil.current = retryAt;
       const now = Date.now();
-      const items = rooms.filter(room => Math.min(room.expiresAt, deadline) > now);
+      const items = rooms.map(room => ({ ...room, expiresAt: Math.min(room.expiresAt, deadline) }))
+        .filter(room => room.expiresAt > now);
       setSnapshot({ scope, items });
-      if (items.length) {
-        const end = Math.min(deadline, ...items.map(r => r.expiresAt));
-        expiry = window.setTimeout(() => setSnapshot(undefined), end - now);
-      }
-      refresh = window.setTimeout(poll, Math.max(10_000, blockedUntil - now));
+      refresh = window.setTimeout(poll, Math.max(10_000, retryAt - now));
     }
     function resume() {
       clear();
@@ -78,13 +92,16 @@ function useListings(slug: string | undefined, refs: string) {
     return () => {
       sequence++;
       clearTimeout(refresh);
-      clearTimeout(expiry);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("offline", clear);
       window.removeEventListener("online", resume);
     };
   }, [scope]);
-  return snapshot?.scope === scope ? snapshot.items : [];
+  return (row: RoomProps["row"]) => {
+    const key = roomKey(row);
+    if (!snapshot || snapshot.scope.slug !== slug || !scope.keys.has(key) || !snapshot.scope.keys.has(key)) return;
+    return snapshot.items.find(item => item.ref === row.ref && item.setId === row.setId);
+  };
 }
 
 function useRoomLineup(eventId: string, slug?: string) {
@@ -98,14 +115,12 @@ export function useSetRooms(eventId: string, slug?: string) {
   const lineup = useRoomLineup(eventId, slug);
   const now = useCurrentTimestamp(lineup ? [lineup.endAt, ...lineup.rows.flatMap(row => [row.startAt, row.endAt])] : []);
   const current = lineup?.rows.filter(row => row.ref && now !== null && row.startAt <= now && now < row.endAt);
-  const refs = current?.map(row => [row.ref, row.startAt, row.endAt].join(":")).join(",") ?? "";
-  const live = useListings(slug, refs);
+  const listingFor = useListings(slug, current?.map(roomKey).join(",") ?? "");
   const bySet = new Map<string, RoomProps>();
   if (!lineup || now === null || now >= lineup.endAt) return bySet;
   for (const row of lineup.rows) {
     if (now >= row.endAt && !row.removalRef) continue;
-    const listing = live.find(item => item.ref === row.ref && item.setId === row.setId);
-    bySet.set(row.setId, { eventId: lineup.eventId, row, listing });
+    bySet.set(row.setId, { eventId: lineup.eventId, row, listing: listingFor(row) });
   }
   return bySet;
 }
@@ -150,7 +165,7 @@ function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
           <Input autoFocus autoComplete="off" spellCheck={false} list={listId} value={code} disabled={busy}
             placeholder="ABC123" onChange={event => {
               const value = event.target.value.trim();
-              setCode(/^[a-f0-9]{0,6}$/i.test(value) ? value : "");
+              setCode(/^[a-z0-9]{0,6}$/i.test(value) ? value : "");
             }} />
           <datalist id={listId}>
             {choices.map(room => <option key={room.id} value={room.code}>{roomLabel(room)}</option>)}
@@ -201,7 +216,7 @@ export function SetRoom({ eventId, row, listing }: RoomProps) {
   return (
     <div className={`${styles.recordings} ph-no-capture flex flex-wrap items-center gap-2 pb-3 text-sm [overflow-wrap:anywhere]`}>
       {listing ? (
-        <a href="https://selecta.basicbit.net/" rel="noopener noreferrer" target="_blank"
+        <a href={"https://selecta.basicbit.net/#listen=" + listing.id} rel="noopener noreferrer" target="_blank"
           className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 font-semibold text-accent-strong hover:underline focus-visible:outline-accent">
           <Headphones className="size-4 shrink-0" aria-hidden="true" />
           <span>Listen in Selecta <span className="block text-xs font-normal text-muted">{listing.listeners} listening in this room</span></span>

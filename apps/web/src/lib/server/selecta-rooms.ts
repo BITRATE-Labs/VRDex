@@ -7,7 +7,7 @@ type Targets = FunctionReturnType<typeof internal.eventSetRooms.linked>;
 type Lookup = (publicIds: string[]) => Promise<Targets>;
 type DisplayRoom = Pick<ListedRoom, "id" | "code" | "listeners">;
 type Listing = DisplayRoom & Pick<Targets[number], "ref" | "setId"> & { expiresAt: number };
-export type RoomStatus = Pick<Listing, "ref" | "setId" | "listeners" | "expiresAt">;
+export type RoomStatus = Pick<Listing, "ref" | "setId" | "id" | "listeners" | "expiresAt">;
 
 // Keys can come from anonymous requests. Bound both retained entries and timers.
 function sharedReads<T>(capacity: number) {

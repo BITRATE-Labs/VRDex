@@ -409,7 +409,7 @@ export async function checkApiRateLimit(args: {
   trackRouteClassRequest?: boolean;
 }) {
   const basePolicy = args.routeClass === "event_live_display"
-    ? { limit: 600, windowMs: 60_000 }
+    ? { limit: 120, windowMs: 60_000 }
     : apiRateLimitPolicyForRouteClass(args.routeClass, args.quotaTier);
   const limitMultiplier = args.limitMultiplier ?? 1;
 

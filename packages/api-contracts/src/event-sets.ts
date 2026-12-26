@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PublicEventMediaLinkSchema } from "./schemas";
+import { selectaRoomCode, selectaRoomIdPattern } from "./selecta-room";
 import { MAX_AUDIBLE_SPANS, SetTimelineSchema, listeningPage } from "./set-timeline";
 
 const id = z.string().min(1).max(128).meta({ id: "PublicEntityId" });
@@ -15,10 +16,10 @@ export const SetRecordingSummarySchema = z.strictObject({
   entryCount: z.number().int().min(0).max(MAX_AUDIBLE_SPANS),
 }).meta({ id: "SetRecordingSummary" });
 export const PublicSetRoomSchema = z.strictObject({
-  id: z.string().regex(/^[a-f0-9]{64}$/),
-  code: z.string().regex(/^[A-F0-9]{6}$/),
-}).refine(room => room.code === room.id.slice(0, 6).toUpperCase())
-  .meta({ id: "PublicSetRoom", description: "Off by default. A public room during this set. Use the full ID. The six-character code is for display only and cannot be resolved by Selecta." });
+  id: z.string().regex(selectaRoomIdPattern),
+  code: z.string().regex(/^[A-Z0-9]{6}$/),
+}).refine(room => room.code === selectaRoomCode(room.id))
+  .meta({ id: "PublicSetRoom", description: "Off by default. A listed Selecta room during this set. Use the full ID for matching and listener links. The six-character Selecta code can collide." });
 const summary = z.strictObject({
   id,
   position: z.number().int().nonnegative(),

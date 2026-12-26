@@ -18697,7 +18697,7 @@
           },
           "code": {
             "type": "string",
-            "pattern": "^[A-F0-9]{6}$"
+            "pattern": "^[A-Z0-9]{6}$"
           }
         },
         "required": [
@@ -18705,7 +18705,7 @@
           "code"
         ],
         "additionalProperties": false,
-        "description": "Off by default. A public room during this set. Use the full ID. The six-character code is for display only and cannot be resolved by Selecta."
+        "description": "Off by default. A listed Selecta room during this set. Use the full ID for matching and listener links. The six-character Selecta code can collide."
       },
       "PublicSetObservation": {
         "type": "object",

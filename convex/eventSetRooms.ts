@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { selectaRoomCode } from "../packages/api-contracts/src/selecta-room";
 import { activeBrowserSessionSubjectOrNull, requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import { requireVerifiedActiveBrowserSession } from "./_claimSession";
 import { EVENT_PARTICIPANT_MAX_COUNT } from "./_eventInputs";
@@ -110,8 +111,7 @@ type Credit = {
   eventId: Id<"events">; setId: Id<"eventSlots">; artistId: Id<"profiles">; expectedSlotUpdatedAt: number;
 };
 
-async function attachTarget(ctx: QueryCtx, args: Credit) {
-  const actor = await requireVerifiedActiveBrowserSession(ctx);
+async function attachTarget(ctx: QueryCtx, args: Credit, actor: Actor) {
   const event = await ctx.db.get(args.eventId);
   const source = event && roomsEnabled(event) ? await projectEventSets(ctx.db, event) : null;
   const row = source?.rows.find(r => r.slot._id === args.setId);
@@ -124,20 +124,22 @@ async function attachTarget(ctx: QueryCtx, args: Credit) {
   if (!self && !staff) throw Error("Room access required.");
   // A revoked grant hides the link. It never gives a co-artist permission to replace it.
   if (await slotRooms(ctx.db, event._id, args.setId).first()) throw Error("Room already attached.");
-  return { event, ownershipId: owner._id, staff, userId: actor.userId };
+  return { event, ownershipId: owner._id, staff };
 }
 
 async function reserveRead(ctx: MutationCtx, limit: number, userId?: Id<"users">) {
   const prior = await ctx.db.query("eventRoomReadLimits").withIndex("by_user", q => q.eq("userId", userId)).unique();
   const now = Date.now();
   if (prior && prior.expiresAt > now) {
-    if (prior.attempts >= limit) throw Error("Room unavailable.");
-    return ctx.db.patch(prior._id, { attempts: prior.attempts + 1 });
+    if (prior.attempts >= limit) return false;
+    await ctx.db.patch(prior._id, { attempts: prior.attempts + 1 });
+    return true;
   }
   if (prior) await ctx.db.delete(prior._id);
   const expiresAt = now + 60_000;
   const id = await ctx.db.insert("eventRoomReadLimits", { userId, attempts: 1, expiresAt });
   await ctx.scheduler.runAt(expiresAt, internal.eventSetRooms.expireReadLimit, { id });
+  return true;
 }
 
 export const expireReadLimit = internalMutation({
@@ -152,17 +154,19 @@ export const expireReadLimit = internalMutation({
 export const prepare = internalMutation({
   args: credit,
   handler: async (ctx, args) => {
-    const { userId, ownershipId } = await attachTarget(ctx, args);
-    await reserveRead(ctx, 10, userId);
-    await reserveRead(ctx, 45);
-    return ownershipId;
+    const actor = await requireVerifiedActiveBrowserSession(ctx);
+    // Stop exhausted accounts before projecting the lineup. Failed authority
+    // checks roll back this reservation, but a full deployment budget must not.
+    if (!await reserveRead(ctx, 10, actor.userId)) return null;
+    const { ownershipId } = await attachTarget(ctx, args, actor);
+    return await reserveRead(ctx, 45) ? ownershipId : null;
   },
 });
 
 export const choices = action({
   args: credit,
   handler: async (ctx, args): Promise<Omit<ListedRoom, "listeners">[]> => {
-    await ctx.runMutation(internal.eventSetRooms.prepare, args);
+    if (!await ctx.runMutation(internal.eventSetRooms.prepare, args)) throw Error("Room unavailable.");
     const rooms = await publicRooms();
     if (!rooms) throw Error("Room unavailable.");
     return rooms.map(({ id, code, name, dj }) => ({ id, code, name, dj }));
@@ -172,10 +176,11 @@ export const choices = action({
 export const attach = action({
   args: { ...credit, code: v.string(), expectedId: v.string() },
   handler: async (ctx, { code, expectedId, ...target }): Promise<null> => {
-    if (!/^[A-F0-9]{6}$/i.test(code) || !/^[a-f0-9]{64}$/.test(expectedId)) throw Error("Invalid room.");
+    if (!/^[A-Z0-9]{6}$/i.test(code) || selectaRoomCode(expectedId) !== code.toUpperCase()) throw Error("Invalid room.");
     const ownershipId = await ctx.runMutation(internal.eventSetRooms.prepare, target);
-    const room = (await publicRooms())?.find(r => r.code === code.toUpperCase());
-    if (!room || room.id !== expectedId) throw Error("Room unavailable.");
+    if (!ownershipId) throw Error("Room unavailable.");
+    const room = (await publicRooms())?.find(r => r.id === expectedId);
+    if (!room) throw Error("Room unavailable.");
     return ctx.runMutation(internal.eventSetRooms.save, { ...target, ownershipId, roomId: room.id });
   },
 });
@@ -184,7 +189,7 @@ export const save = internalMutation({
   args: { ...credit, ownershipId: v.id("profileOwners"), roomId: v.string() },
   handler: async (ctx, args) => {
     // Recheck the credit, actor and grant in the write transaction after the network round trip.
-    const { event, ownershipId, staff } = await attachTarget(ctx, args);
+    const { event, ownershipId, staff } = await attachTarget(ctx, args, await requireVerifiedActiveBrowserSession(ctx));
     if (ownershipId !== args.ownershipId) throw Error("Artist ownership changed.");
     const eventId = event._id;
     if (!await roomLinks(ctx.db, eventId).first()) {

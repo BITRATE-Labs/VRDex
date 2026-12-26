@@ -132,11 +132,15 @@ The Selecta directory accepts an anonymous server GET to
 of 100 public rooms in `Rooms/worker.mjs` via `LISTED`. If the provider raises
 that ceiling, update `SELECTA_DIRECTORY_LIMIT` and its boundary test first.
 VRDex treats larger responses as unavailable rather than truncating them and
-missing a duplicate six-character label.
+missing a duplicate six-character code. Never use the short-code lookup
+endpoint as a visibility check. Selecta 0.8.0 can resolve unlisted rooms
+there. Use only the public list for both attachment and display.
 
 Convex checks the directory on every attach. Picker and attach requests share
-limits of 10 reads per account and 45 per deployment per fixed one-minute
-window. Failed reads count. Each action allows 2.5 seconds for the read.
+limits of 10 attempts per account and 45 reads per deployment per fixed
+one-minute window. A full deployment budget still costs an authorized account
+one attempt. Exhausted accounts stop before lineup projection. Failed reads
+count. Each action allows 2.5 seconds for the read.
 Display allows 800 ms. Each warm web process shares one sanitized directory
 read for four seconds across events and viewers, including empty results and
 failures. It never reuses an expired result. The relay budget is 180 requests
@@ -152,13 +156,17 @@ fresh references instead. Every response that shows a room still needs a
 fresh Convex check of the grant, slot, time window and exact attachment.
 
 The website polls every ten seconds. Its `event_live_display` bucket allows
-600 requests per minute per IP, separate from `/api/v0` quotas. Verify trusted
-client IP forwarding before rollout. Without it, all viewers share one bucket.
-The browser clears the link on HTTP 429 and respects `Retry-After`.
+120 requests per minute per IP, separate from `/api/v0` quotas. That covers
+20 tabs at six polls per minute before any extra refreshes. Verify trusted
+client IP forwarding and shared-network capacity before rollout. Without a
+trusted address, all viewers share one bucket. The browser clears the link
+on HTTP 429 and respects `Retry-After` across set transitions.
 
-Check that a listed test room appears in both set routes during its set and
-that unlisting removes the link without hiding the set. Disable the switch to
-stop new links and public listings. Removal and end-of-event cleanup continue.
+Before enabling, check a real listing in both set routes during its set.
+Open the listener link with multiple rooms listed. Verify Selecta selects
+the exact ID, and that rotating or unlisting it never redirects listeners
+to another room. The set stays visible when its link disappears. Disable the
+switch to stop new links and public listings. Removal and cleanup continue.
 
 ## Event connectors
 

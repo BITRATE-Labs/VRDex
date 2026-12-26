@@ -326,10 +326,13 @@ set to be current. `eventSetRooms.linked` rechecks the credit and matches the
 stored full ID against the listed IDs supplied by the web server. Only the
 matching index leaves Convex, never an unlisted room ID.
 
-The authorized picker shows the current room and DJ names, not listener
-counts. An operator can rename the room after attachment. Neither name reaches
-the public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
-That route returns the current listener count, opaque references and expiry.
+The authorized picker shows Selecta's six-character code and current room
+and DJ names, not listener counts. It skips ambiguous codes. The server
+requires the same full ID on recheck, even if a new room has the same code.
+An operator can rename the room after attachment. Neither name reaches the
+public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
+That route returns the ID from the current public listing for the exact
+`#listen=` link, the listener count, opaque references and expiry.
 The count belongs to the public Selecta room. It is not VRDex attendance or an
 artist metric. Selecta does not verify the operator against the credited artist.
 Visitors can use **Report event** to flag a wrong link for review. Reports
@@ -339,9 +342,9 @@ VRDex stores no listener key, name or listener count. The separate
 `eventRoomReadLimits` table holds one-minute request counts by user ID and
 for the deployment. These counters have no event, set, artist or room data.
 A scheduled mutation deletes each counter when its window ends.
-A visible page refreshes every ten seconds and drops the
-link on a failed read, at the set end or after fifteen seconds, whichever
-comes first. This does not change `onAir`, broadcasts, recordings or Live now.
+A visible page refreshes every ten seconds. Each link expires independently
+at its set end or after fifteen seconds, whichever comes first. A failed read
+clears all links. This does not change `onAir`, broadcasts, recordings or Live now.
 
 ## Participant associations
 

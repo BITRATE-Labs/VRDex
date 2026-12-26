@@ -14,7 +14,7 @@ test("the set API serves the public response, strips expired observations and ne
     const url = "https://example.test/api/v0/events/" + slug + "/sets";
     const reads = [];
     let result, listings, requests = 0;
-    const room = { id: "fe12ab".padEnd(64, "0"), code: "FE12AB" };
+    const room = { id: "fe12ab".padEnd(64, "0"), code: "B12TQ8" };
     globalThis.fetch = async (url, init) => {
       if (url === "https://selecta-rooms.basicbit.net/v1/rooms") {
         requests++;
@@ -65,7 +65,7 @@ test("the set API serves the public response, strips expired observations and ne
     listings = [match];
     const response = await statusRequest();
     assert.equal(response.headers.get("Cache-Control"), "no-store");
-    assert.deepEqual(await response.json(), [{ setId, ref: match.ref, listeners: 3, expiresAt: match.endAt }]);
+    assert.deepEqual(await response.json(), [{ setId, ref: match.ref, id: room.id, listeners: 3, expiresAt: match.endAt }]);
     for (const detail of [false, true]) {
       const id = detail ? setId : null;
       const { onAir, ...lineup } = catalog;
@@ -97,8 +97,8 @@ test("the set API serves the public response, strips expired observations and ne
     const budget = routeClass => checkApiRateLimit({ routeClass, identity, increment: false });
     const api = await budget("anonymous_public_read");
     const remaining = await budget("event_live_display");
-    assert.equal(remaining.limit, 600);
-    assert.equal(remaining.remaining, 596);
+    assert.equal(remaining.limit, 120);
+    assert.equal(remaining.remaining, 116);
     for (let i = 0; i <= remaining.remaining; i++) await checkApiRateLimit({ routeClass: "event_live_display", identity });
     const limited = await statusRequest();
     assert.equal(limited.status, 429);

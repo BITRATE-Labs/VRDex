@@ -6,9 +6,10 @@ import { clerkTestIdentity } from "./_clerkTestIdentity";
 import { fixture, slug } from "./helpers/event-sets-fixture";
 
 const id = "ab12cd".padEnd(64, "0");
-const code = "AB12CD";
+const code = "JI2134";
 const listed = { room: id, key: "f".repeat(64), name: "Open decks", dj: "Noa", listeners: 0 };
-const rotated = { ...listed, room: "ab12cd".padEnd(64, "1") };
+// A different first 40 bits can still produce the same Selecta code.
+const rotated = { ...listed, room: "ab948c1000".padEnd(64, "1") };
 
 async function setup(ctx: TestContext) {
   ctx.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
@@ -172,9 +173,14 @@ test("refresh and attach spend the same actor and deployment quotas, including f
   const shared = counters.find(row => !row.userId)!;
   assert.equal(shared.attempts, 11);
   await f.patch(shared._id, { attempts: 45 });
-  await assert.rejects(manager(), /Room unavailable/);
+  for (let i = 1; i < 10; i++) await assert.rejects(manager(), /Room unavailable/);
+  const saturated = await f.limits();
+  assert.equal(saturated.find(row => row.userId === f.club.userId)?.attempts, 10);
+  assert.equal(saturated.find(row => !row.userId)?.attempts, 45);
+  await f.patch(shared._id, { attempts: 44 });
+  await assert.rejects(f.as(f.club).action(api.eventSetRooms.attach, f.args), /Room unavailable/);
   assert.equal(f.relay.mock.callCount(), 11);
-  assert.equal((await f.limits()).find(row => row.userId === f.club.userId)?.attempts, 1);
+  assert.equal((await f.limits()).find(row => !row.userId)?.attempts, 44);
   ctx.mock.timers.tick(60_000);
   await f.t.finishInProgressScheduledFunctions();
   assert.deepEqual(await f.limits(), []);
@@ -211,6 +217,26 @@ test("reject unsupported codes, private, malformed, ambiguous, or rotated direct
     await assert.rejects(f.attach());
   }
   assert.deepEqual(await f.saved(), []);
+});
+
+test("the picker uses Selecta codes and never resolves a private code or substitutes a colliding ID", async ctx => {
+  const f = await setup(ctx);
+  const other = { ...listed, room: "ab12cd1111".padEnd(64, "0") };
+  let rooms = [other, listed];
+  f.relay.mock.mockImplementation(async () => Response.json({ rooms }));
+  const choices = () => f.artist.action(api.eventSetRooms.choices, f.target);
+  assert.deepEqual((await choices()).map(r => r.code), ["JI24GH", code]);
+  await assert.rejects(f.artist.action(api.eventSetRooms.attach, { ...f.args, code: "AB12CD" }));
+  rooms = [listed, rotated, other];
+  assert.deepEqual((await choices()).map(r => r.id), [other.room]);
+  await assert.rejects(f.attach());
+  rooms = [rotated];
+  await assert.rejects(f.attach());
+  assert.deepEqual(await f.saved(), []);
+  rooms = [listed];
+  await f.artist.action(api.eventSetRooms.attach, { ...f.args, code: code.toLowerCase() });
+  assert.equal((await f.saved())[0].roomId, id);
+  assert.ok(f.relay.mock.calls.every(call => call.arguments[0] === "https://selecta-rooms.basicbit.net/v1/rooms"));
 });
 
 test("an unrelated malformed room does not hide valid listings or bypass a code collision", async ctx => {

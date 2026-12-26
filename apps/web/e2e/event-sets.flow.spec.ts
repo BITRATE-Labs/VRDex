@@ -19,11 +19,11 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
   await f.patch(f.duoId, { endAt });
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
-  const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Room operator" };
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "JI2134", name: "Open decks", dj: "Room operator" };
   const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
   let linked = false, available = true, pickerReady = false;
   await page.route(`**/api/event-live/${slug}/selecta`, route => route.fulfill({ json: available ? [
-    { listeners: 0, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
+    { id: room.id, listeners: 0, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
   ] : [] }));
   await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
     const reply = (result: unknown) => ({ ok: true, result });
@@ -68,11 +68,14 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   const save = row.getByRole("button", { name: "Link room", exact: true });
   await expect(save).toBeDisabled();
   await input.fill("ab12cd");
+  await expect(save).toBeDisabled();
+  await input.fill("ji2134");
   await expect(save).toBeEnabled();
   await capture("picker", 320);
   await save.click();
   await expect(listen).toHaveAttribute("target", "_blank");
-  await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/");
+  await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/#listen=" + room.id);
+  await expect(listen).toHaveAttribute("rel", "noopener noreferrer");
   await expect(listen).toHaveAccessibleName("Listen in Selecta 0 listening in this room");
   await expect(row).not.toContainText(room.name);
   await expect(row).not.toContainText(room.dj);
@@ -84,6 +87,50 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await expect(row.getByRole("link", { name: "Noa", exact: true })).toBeVisible();
   await row.getByRole("button", { name: "Remove Selecta room" }).click();
   await expect(add).toBeVisible();
+});
+
+test("Selecta expires overlapping rooms separately while the next read is pending @flow @fixture", async ({ page }) => {
+  const { fixture, slug } = loadFixture();
+  const f = await fixture({ bindOutput: false });
+  await f.patch(f.eventId, { watchSurfaceEnabled: false });
+  const startAt = f.now + 60_000, endAt = startAt + 120_000;
+  const rows = [
+    { setId: f.duoId, ref: "first", editors: [], startAt, endAt: startAt + 6_000 },
+    { setId: f.soloId, ref: "second", editors: [], startAt, endAt },
+  ];
+  const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
+  await page.clock.install({ time: f.now });
+  await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
+    if (type === "snapshot") return { ok: true, result: { staffPublic } };
+    if (name === "eventSetRooms:forLineup") return { ok: true, result: { eventId: f.eventId, rows, endAt } };
+    return { ok: true, result: await f.t.query(ref<"query">(name), args) };
+  });
+  const gate = Promise.withResolvers<void>();
+  let supplied = false;
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    if (supplied) await gate.promise;
+    supplied = true;
+    await route.fulfill({ json: rows.map(({ ref, setId }, i) => ({
+      ref, setId, id: String(i).repeat(64), listeners: i, expiresAt: startAt + (i ? 12_000 : 5_000),
+    })) });
+  });
+  const link = (setId: string) => page.locator("#set-" + setId).getByRole("link", { name: /Listen in Selecta/ });
+  await page.goto("/playwright/event-workspace?view=staff-public");
+  await expect(page.locator("#set-" + f.duoId)).toBeVisible();
+  await page.clock.pauseAt(startAt + 100);
+  try {
+    await expect(link(f.duoId)).toBeVisible();
+    await expect(link(f.soloId)).toBeVisible();
+    await page.clock.fastForward(5_000);
+    await expect(link(f.duoId)).toHaveCount(0);
+    await expect(link(f.soloId)).toBeVisible();
+    await page.clock.fastForward(1_000);
+    await expect(link(f.soloId)).toBeVisible();
+    await page.clock.fastForward(6_000);
+    await expect(link(f.soloId)).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
 });
 
 test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
