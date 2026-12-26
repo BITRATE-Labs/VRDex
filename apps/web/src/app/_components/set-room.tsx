@@ -28,7 +28,7 @@ async function readListings(slug: string): Promise<{ rooms: Listings; retryAt: n
   });
   if (response.status === 429) {
     const seconds = Number(response.headers.get("Retry-After")) || 10;
-    return { rooms: [], retryAt: Date.now() + Math.min(60, Math.max(10, seconds)) * 1_000 };
+    return { rooms: [], retryAt: performance.now() + Math.min(60, Math.max(10, seconds)) * 1_000 };
   }
   const body = response.ok ? await response.json() : [];
   const rooms = Array.isArray(body) ? body.filter(room => typeof room?.id === "string" && selectaRoomIdPattern.test(room.id)
@@ -43,18 +43,24 @@ function roomKey(row: RoomProps["row"]) {
 function useListings(slug: string | undefined, refs: string) {
   const scope = useMemo(() => ({ slug, keys: new Set(refs.split(",").filter(Boolean)) }), [slug, refs]);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
-  const blockedUntil = useRef(0);
+  const nextPollAt = useRef(0);
   // A sibling set ending can restart polling. Keep the other rooms' deadlines
   // running independently, including while the replacement request is pending.
   useEffect(() => {
     if (!snapshot?.items.length) return;
     const end = Math.min(...snapshot.items.map(room => room.expiresAt));
-    const timer = window.setTimeout(() => {
+    const expire = () => {
       const now = Date.now();
       const items = snapshot.items.filter(room => room.expiresAt > now);
       setSnapshot(current => current === snapshot ? { ...snapshot, items } : current);
-    }, Math.max(0, end - Date.now()));
-    return () => clearTimeout(timer);
+    };
+    const timer = window.setTimeout(expire, Math.max(0, end - Date.now()));
+    // Background tabs can pause timers. Recheck expiry when the tab returns.
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expire);
+    };
   }, [snapshot]);
   useEffect(() => {
     if (!scope.slug || !scope.keys.size) return;
@@ -64,37 +70,38 @@ function useListings(slug: string | undefined, refs: string) {
       clearTimeout(refresh);
       setSnapshot(undefined);
     }
-    async function poll() {
+    function schedule() {
+      clearTimeout(refresh);
       if (!scope.slug || document.hidden || !navigator.onLine) return;
-      if (blockedUntil.current > Date.now()) {
-        refresh = window.setTimeout(poll, blockedUntil.current - Date.now());
-        return;
-      }
+      const wait = nextPollAt.current - performance.now();
+      if (wait > 0) refresh = window.setTimeout(schedule, Math.ceil(wait));
+      else void poll(scope.slug);
+    }
+    async function poll(eventSlug: string) {
+      // Reserve the interval before fetching so tab switches, reconnects and
+      // set changes cannot start a second request while the first is pending.
+      nextPollAt.current = performance.now() + 10_000;
       const request = ++sequence;
       const deadline = Date.now() + 15_000;
-      const { rooms, retryAt } = await readListings(scope.slug).catch(() => ({ rooms: [], retryAt: 0 }));
+      const { rooms, retryAt } = await readListings(eventSlug).catch(() => ({ rooms: [], retryAt: 0 }));
+      nextPollAt.current = Math.max(nextPollAt.current, retryAt);
       if (request !== sequence) return;
-      blockedUntil.current = retryAt;
       const now = Date.now();
       const items = rooms.map(room => ({ ...room, expiresAt: Math.min(room.expiresAt, deadline) }))
         .filter(room => room.expiresAt > now);
       setSnapshot({ scope, items });
-      refresh = window.setTimeout(poll, Math.max(10_000, retryAt - now));
+      schedule();
     }
-    function resume() {
-      clear();
-      void poll();
-    }
-    void poll();
-    document.addEventListener("visibilitychange", resume);
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
     window.addEventListener("offline", clear);
-    window.addEventListener("online", resume);
+    window.addEventListener("online", schedule);
     return () => {
       sequence++;
       clearTimeout(refresh);
-      document.removeEventListener("visibilitychange", resume);
+      document.removeEventListener("visibilitychange", schedule);
       window.removeEventListener("offline", clear);
-      window.removeEventListener("online", resume);
+      window.removeEventListener("online", schedule);
     };
   }, [scope]);
   return (row: RoomProps["row"]) => {
@@ -156,6 +163,8 @@ function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
       setState("saving");
       try {
         await attach({ ...credit, code: match.code, expectedId: match.id });
+        setState(undefined);
+        setCode("");
         setChoices(undefined);
       } catch {
         setState("failed");

@@ -152,14 +152,18 @@ window boundaries. Also measure rate-limit store calls and Convex load.
 
 Status requests for the same event share an initial lookup for four seconds
 per warm process. This holds up to 128 slugs. Extra slugs bypass the cache.
-Events without attachments skip lineup projection and directory reads.
+For events without attachments, this lookup skips lineup projection and
+access to the directory. The separate `eventSetRooms.forLineup` subscription
+can still project sets for verified event managers and viewers with any
+active ownership grant. Include those viewers in the Convex load check.
 A new attachment may miss one poll. Both public set routes use their own
 fresh references instead. Every response that shows a room still needs a
 fresh Convex check of the grant, slot, time window and exact attachment.
 
-The website polls every ten seconds. Its `event_live_display` bucket allows
-120 requests per minute per IP, separate from `/api/v0` quotas. That covers
-20 tabs at six polls per minute before any extra refreshes. Verify
+A visible, online event page starts polls at least ten seconds apart, even
+across tab switches, reconnects and set changes. The `event_live_display`
+bucket allows 120 requests per minute per IP, separate from `/api/v0` quotas.
+That covers 20 tabs at six polls per minute before any page reloads. Verify
 [trusted client IP forwarding](../developers/api-rate-limits.md#trusted-client-ip)
 and shared-network capacity before rollout. Without a valid address from the
 trusted header, the website status route returns no rooms before reading the

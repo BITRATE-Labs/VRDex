@@ -21,15 +21,19 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
   const room = { id: "ab12cd".padEnd(64, "0"), code: "JI2134", name: "Open decks", dj: "Room operator" };
   const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
-  let linked = false, available = true, pickerReady = false;
-  await page.route(`**/api/event-live/${slug}/selecta`, route => route.fulfill({ json: available ? [
-    { id: room.id, listeners: 0, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
-  ] : [] }));
+  let linked = false, available = true, pickerReady = false, delayed = false;
+  await page.clock.install({ time: f.now });
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    const now = await page.evaluate(() => Date.now());
+    await route.fulfill({ json: available ? [
+      { id: room.id, listeners: 0, ref: "link", setId: f.duoId, expiresAt: now + 15_000 },
+    ] : [] });
+  });
   await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
     const reply = (result: unknown) => ({ ok: true, result });
     if (type === "snapshot") return reply({ staffPublic });
     if (name === "eventSetRooms:forLineup") {
-      const controls = linked ? { ref: "link", removalRef: "link", editors: [] }
+      const controls = linked && !delayed ? { ref: "link", removalRef: "link", editors: [] }
         : { expectedSlotUpdatedAt: f.now, editors: [
           { artistId: f.noa.id, label: "Noa" }, { artistId: f.ellis.id, label: "Ellis" },
         ] };
@@ -94,11 +98,20 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await capture("linked", 375);
   await capture("linked", 840);
   available = false;
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.clock.fastForward(10_000);
   await expect(listen).toHaveCount(0);
   await expect(row.getByRole("link", { name: "Noa", exact: true })).toBeVisible();
   await row.getByRole("button", { name: "Remove Selecta room" }).click();
-  await expect(add).toBeVisible();
+  await expect(add).toBeEnabled();
+
+  // The action can finish before the lineup subscription catches up.
+  delayed = true;
+  await add.click();
+  await input.fill(room.code);
+  await save.click();
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveText("Link Selecta · Noa");
+  expect(linked).toBe(true);
 });
 
 test("Selecta expires overlapping rooms separately while the next read is pending @flow @fixture", async ({ page }) => {
@@ -118,10 +131,9 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
     return { ok: true, result: await f.t.query(ref<"query">(name), args) };
   });
   const gate = Promise.withResolvers<void>();
-  let supplied = false;
+  let requests = 0;
   await page.route(`**/api/event-live/${slug}/selecta`, async route => {
-    if (supplied) await gate.promise;
-    supplied = true;
+    if (++requests > 1) await gate.promise;
     await route.fulfill({ json: rows.map(({ ref, setId }, i) => ({
       ref, setId, id: String(i).repeat(64), listeners: i, expiresAt: startAt + (i ? 12_000 : 5_000),
     })) });
@@ -133,12 +145,22 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
   try {
     await expect(link(f.duoId)).toBeVisible();
     await expect(link(f.soloId)).toBeVisible();
+    await page.evaluate(() => {
+      for (let i = 0; i < 5; i++) {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("online"));
+      }
+    });
     await page.clock.fastForward(5_000);
     await expect(link(f.duoId)).toHaveCount(0);
     await expect(link(f.soloId)).toBeVisible();
     await page.clock.fastForward(1_000);
     await expect(link(f.soloId)).toBeVisible();
-    await page.clock.fastForward(6_000);
+    expect(requests).toBe(1);
+    await page.clock.fastForward(4_000);
+    await expect.poll(() => requests).toBe(2);
+    await expect(link(f.soloId)).toBeVisible();
+    await page.clock.fastForward(2_000);
     await expect(link(f.soloId)).toHaveCount(0);
   } finally {
     gate.resolve();
