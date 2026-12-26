@@ -29,8 +29,8 @@ export const nowPlaying = "https://example.test/public";
 export const hiddenInput = "private_dj_feed";
 export const ref = "event-media/vrcdn/test-output";
 
-export async function fixture({ bindOutput = true } = {}) {
-  const t = convexTest({ schema, modules });
+export async function fixture({ bindOutput = true, documentsRead }: { bindOutput?: boolean; documentsRead?: number } = {}) {
+  const t = convexTest({ schema, modules, transactionLimits: documentsRead === undefined ? false : { documentsRead } });
   const now = Date.now();
   const keys = await t.run(async ({ db }) => {
     const artist = async (name: string, club = false) => {

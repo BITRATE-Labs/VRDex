@@ -43,17 +43,19 @@ async function lineupAccess(ctx: QueryCtx, event: Doc<"events">, actor: Actor) {
   const manages = Boolean(await manager(ctx, event, actor));
   const verified = actor.user.email !== undefined && await identityEmailVerified(ctx);
   const grants = verified && !manages ? await ctx.db.query("profileOwners")
-    .withIndex("by_userId_state", q => q.eq("userId", userId).eq("state", "active")).collect() : [];
-  const candidates = new Set(grants.map(grant => grant.profileId));
+    .withIndex("by_userId_state", q => q.eq("userId", userId).eq("state", "active")).take(101) : [];
+  // Only a complete inventory can rule out a credit. For larger accounts
+  // check each distinct artist on this lineup instead of scanning more grants.
+  const candidates = manages || grants.length > 100 ? null : new Set(grants.map(grant => grant.profileId));
   const owners = new Map<Id<"profiles">, ReturnType<typeof artistOwner>>();
   async function canEdit(id: Id<"profiles">) {
-    if (!verified || (!manages && !candidates.has(id))) return false;
+    if (!verified || (candidates && !candidates.has(id))) return false;
     const pending = owners.get(id) ?? artistOwner(ctx.db, id);
     owners.set(id, pending);
     const owner = await pending;
     return owner && (manages || owner.userId === userId);
   }
-  return { userId, manages, canEdit, hasCandidates: verified && (manages || candidates.size > 0) };
+  return { userId, manages, canEdit, hasCandidates: verified && (manages || grants.length > 0) };
 }
 
 type Access = Awaited<ReturnType<typeof lineupAccess>>;

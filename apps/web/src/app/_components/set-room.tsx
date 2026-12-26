@@ -3,7 +3,7 @@
 import { useAction, useMutation, useQueries } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { ExternalLink, Headphones, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { selectaRoomIdPattern } from "../../../../../packages/api-contracts/src/selecta-room";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
@@ -44,8 +44,10 @@ function useListings(slug: string | undefined, refs: string) {
   const scope = useMemo(() => ({ slug, keys: new Set(refs.split(",").filter(Boolean)) }), [slug, refs]);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
   const nextPollAt = useRef(0);
-  // A sibling set ending can restart polling. Keep the other rooms' deadlines
-  // running independently, including while the replacement request is pending.
+  // A poll covers the event. A sibling set ending must not discard a pending
+  // withdrawal or rate limit for the remaining sets. Capture keys per request.
+  const activeSlug = scope.keys.size ? slug : undefined;
+  const currentScope = useEffectEvent(() => scope);
   useEffect(() => {
     if (!snapshot?.items.length) return;
     const end = Math.min(...snapshot.items.map(room => room.expiresAt));
@@ -63,7 +65,7 @@ function useListings(slug: string | undefined, refs: string) {
     };
   }, [snapshot]);
   useEffect(() => {
-    if (!scope.slug || !scope.keys.size) return;
+    if (!activeSlug) return;
     let sequence = 0, refresh: number;
     function clear() {
       sequence++;
@@ -72,16 +74,17 @@ function useListings(slug: string | undefined, refs: string) {
     }
     function schedule() {
       clearTimeout(refresh);
-      if (!scope.slug || document.hidden || !navigator.onLine) return;
+      if (!activeSlug || document.hidden || !navigator.onLine) return;
       const wait = nextPollAt.current - performance.now();
       if (wait > 0) refresh = window.setTimeout(schedule, Math.ceil(wait));
-      else void poll(scope.slug);
+      else void poll(activeSlug);
     }
     async function poll(eventSlug: string) {
       // Reserve the interval before fetching so tab switches, reconnects and
       // set changes cannot start a second request while the first is pending.
       nextPollAt.current = performance.now() + 10_000;
       const request = ++sequence;
+      const requested = currentScope();
       const deadline = Date.now() + 15_000;
       const { rooms, retryAt } = await readListings(eventSlug).catch(() => ({ rooms: [], retryAt: 0 }));
       nextPollAt.current = Math.max(nextPollAt.current, retryAt);
@@ -89,7 +92,7 @@ function useListings(slug: string | undefined, refs: string) {
       const now = Date.now();
       const items = rooms.map(room => ({ ...room, expiresAt: Math.min(room.expiresAt, deadline) }))
         .filter(room => room.expiresAt > now);
-      setSnapshot({ scope, items });
+      setSnapshot({ scope: requested, items });
       schedule();
     }
     schedule();
@@ -103,7 +106,7 @@ function useListings(slug: string | undefined, refs: string) {
       window.removeEventListener("offline", clear);
       window.removeEventListener("online", schedule);
     };
-  }, [scope]);
+  }, [activeSlug]);
   return (row: RoomProps["row"]) => {
     const key = roomKey(row);
     if (!snapshot || snapshot.scope.slug !== slug || !scope.keys.has(key) || !snapshot.scope.keys.has(key)) return;

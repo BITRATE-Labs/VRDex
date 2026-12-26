@@ -11,7 +11,7 @@ const listed = { room: id, key: "f".repeat(64), name: "Open decks", dj: "Noa", l
 // A different first 40 bits can still produce the same Selecta code.
 const rotated = { ...listed, room: "ab948c1000".padEnd(64, "1") };
 
-async function setup(ctx: TestContext) {
+async function setup(ctx: TestContext, documentsRead?: number) {
   ctx.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const previous = process.env.VRDEX_SELECTA_ROOMS_ENABLED;
   process.env.VRDEX_SELECTA_ROOMS_ENABLED = "true";
@@ -19,7 +19,7 @@ async function setup(ctx: TestContext) {
     if (previous === undefined) delete process.env.VRDEX_SELECTA_ROOMS_ENABLED;
     else process.env.VRDEX_SELECTA_ROOMS_ENABLED = previous;
   });
-  const f = await fixture();
+  const f = await fixture({ documentsRead });
   await f.patch(f.duoId, { endAt: f.now + 60_000 });
   const artist = f.as(f.noa);
   const target = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
@@ -156,6 +156,28 @@ test("only active grants or event management let verified viewers open the picke
   assert.equal(await controls(), null);
   const staff = await f.as(f.club).query(api.eventSetRooms.forLineup, { slug });
   assert.deepEqual(staff?.rows.flatMap(row => row.editors.map(editor => editor.label)), ["Ellis", "Solo"]);
+});
+
+test("large accounts keep only their own lineup controls even when the credited grant comes last", async ctx => {
+  // The whole query has less budget than the viewer's inventory of grants.
+  const f = await setup(ctx, 140);
+  await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+  const grant = await f.t.run(async ({ db }) => {
+    const { _id, _creationTime, ...profile } = (await db.get(f.noa.id))!;
+    const owner = { userId: f.noa.userId, roleKey: "owner", state: "active", grantedAt: f.now, updatedAt: f.now } as const;
+    for (let i = 0; i < 160; i++) {
+      const profileId = await db.insert("profiles", { ...profile, slug: `other-${i}` });
+      await db.insert("profileOwners", { ...owner, profileId });
+    }
+    return db.insert("profileOwners", { ...owner, profileId: f.noa.id });
+  });
+  const controls = () => f.artist.query(api.eventSetRooms.forLineup, { slug });
+  assert.deepEqual((await controls())?.rows.flatMap(row => row.editors), [{ artistId: f.noa.id, label: "Noa" }]);
+  await f.attach();
+  const [link] = await f.saved();
+  assert.equal((await controls())?.rows[0].removalRef, link._id);
+  await f.patch(grant, { state: "revoked", revokedAt: f.now });
+  assert.deepEqual((await controls())?.rows, []);
 });
 
 test("denied picker and attach attempts exhaust only the verified caller's window", async ctx => {

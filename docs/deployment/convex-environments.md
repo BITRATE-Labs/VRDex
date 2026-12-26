@@ -155,7 +155,11 @@ per warm process. This holds up to 128 slugs. Extra slugs bypass the cache.
 For events without attachments, this lookup skips lineup projection and
 access to the directory. The separate `eventSetRooms.forLineup` subscription
 can still project sets for verified event managers and viewers with any
-active ownership grant. Include those viewers in the Convex load check.
+active ownership grant. The subscription reads up to 101 active grants per
+viewer. For accounts with more than 100, it checks each distinct eligible
+artist on the lineup instead of reading more grants. Include those accounts
+and managers in the Convex load check.
+
 A new attachment may miss one poll. Both public set routes use their own
 fresh references instead. Every response that shows a room still needs a
 fresh Convex check of the grant, slot, time window and exact attachment.

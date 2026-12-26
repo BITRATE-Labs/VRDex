@@ -538,6 +538,7 @@ Deploy-time migrations use `@convex-dev/migrations` and are run by `migrations:r
 - `by_creationSource_claimState`: moderation and community-submitted/unclaimed review flows
 - `by_profileType_sortName`: deterministic profile listing by type
 - `profileOwners.by_profileId_roleKey_state`: active owner singleton enforcement
+- `profileOwners.by_profileId_state`: check a user's ownership of one profile without scanning all their grants
 - `profileOwners.by_userId_state`: account profile ownership lookup
 - `profileClaimRequests.by_profileId_state`: profile claim review lookup
 - `profileVerificationAttempts.by_state_expiresAt`: pending proof attempt expiry scans

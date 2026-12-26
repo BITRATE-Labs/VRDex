@@ -114,13 +114,13 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   expect(linked).toBe(true);
 });
 
-test("Selecta expires overlapping rooms separately while the next read is pending @flow @fixture", async ({ page }) => {
+async function overlappingRooms(page: Page, firstDuration: number) {
   const { fixture, slug } = loadFixture();
   const f = await fixture({ bindOutput: false });
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
   const startAt = f.now + 60_000, endAt = startAt + 120_000;
   const rows = [
-    { setId: f.duoId, ref: "first", editors: [], startAt, endAt: startAt + 6_000 },
+    { setId: f.duoId, ref: "first", editors: [], startAt, endAt: startAt + firstDuration },
     { setId: f.soloId, ref: "second", editors: [], startAt, endAt },
   ];
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
@@ -130,6 +130,19 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
     if (name === "eventSetRooms:forLineup") return { ok: true, result: { eventId: f.eventId, rows, endAt } };
     return { ok: true, result: await f.t.query(ref<"query">(name), args) };
   });
+  const link = (setId: string) => page.locator("#set-" + setId).getByRole("link", { name: /Listen in Selecta/ });
+  const open = async () => {
+    await page.goto("/playwright/event-workspace?view=staff-public");
+    await expect(page.locator("#set-" + f.duoId)).toBeVisible();
+    await page.clock.pauseAt(startAt + 100);
+    await expect(link(f.duoId)).toBeVisible();
+    await expect(link(f.soloId)).toBeVisible();
+  };
+  return { slug, rows, startAt, open, first: link(f.duoId), second: link(f.soloId) };
+}
+
+test("Selecta expires overlapping rooms separately while the next read is pending @flow @fixture", async ({ page }) => {
+  const { slug, rows, startAt, open, first, second } = await overlappingRooms(page, 6_000);
   const gate = Promise.withResolvers<void>();
   let requests = 0;
   await page.route(`**/api/event-live/${slug}/selecta`, async route => {
@@ -138,13 +151,8 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
       ref, setId, id: String(i).repeat(64), listeners: i, expiresAt: startAt + (i ? 12_000 : 5_000),
     })) });
   });
-  const link = (setId: string) => page.locator("#set-" + setId).getByRole("link", { name: /Listen in Selecta/ });
-  await page.goto("/playwright/event-workspace?view=staff-public");
-  await expect(page.locator("#set-" + f.duoId)).toBeVisible();
-  await page.clock.pauseAt(startAt + 100);
   try {
-    await expect(link(f.duoId)).toBeVisible();
-    await expect(link(f.soloId)).toBeVisible();
+    await open();
     await page.evaluate(() => {
       for (let i = 0; i < 5; i++) {
         document.dispatchEvent(new Event("visibilitychange"));
@@ -152,19 +160,51 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
       }
     });
     await page.clock.fastForward(5_000);
-    await expect(link(f.duoId)).toHaveCount(0);
-    await expect(link(f.soloId)).toBeVisible();
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
     await page.clock.fastForward(1_000);
-    await expect(link(f.soloId)).toBeVisible();
+    await expect(second).toBeVisible();
     expect(requests).toBe(1);
     await page.clock.fastForward(4_000);
     await expect.poll(() => requests).toBe(2);
-    await expect(link(f.soloId)).toBeVisible();
+    await expect(second).toBeVisible();
     await page.clock.fastForward(2_000);
-    await expect(link(f.soloId)).toHaveCount(0);
+    await expect(second).toHaveCount(0);
   } finally {
     gate.resolve();
   }
+});
+
+test("Selecta honors a pending rate limit when an overlapping set ends @flow @fixture", async ({ page }) => {
+  const { slug, rows, open, first, second } = await overlappingRooms(page, 11_000);
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    if (++requests === 2) {
+      await gate.promise;
+      return route.fulfill({ status: 429, headers: { "Retry-After": "35" }, json: [] });
+    }
+    const now = await page.evaluate(() => Date.now());
+    await route.fulfill({ json: rows.filter(row => row.endAt > now).map(({ ref, setId, endAt }) => ({
+      ref, setId, id: "a".repeat(64), listeners: 0, expiresAt: Math.min(endAt, now + 15_000),
+    })) });
+  });
+  try {
+    await open();
+    await page.clock.fastForward(10_000);
+    await expect.poll(() => requests).toBe(2);
+    await page.clock.fastForward(1_000);
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  await expect(second).toHaveCount(0);
+  await page.clock.fastForward(34_000);
+  expect(requests).toBe(2);
+  await page.clock.fastForward(1_000);
+  await expect(second).toBeVisible();
+  expect(requests).toBe(3);
 });
 
 test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
