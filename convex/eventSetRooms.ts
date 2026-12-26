@@ -4,8 +4,8 @@ import { requireVerifiedActiveBrowserSession } from "./_claimSession";
 import { EVENT_PARTICIPANT_MAX_COUNT } from "./_eventInputs";
 import { slotRooms } from "./_eventSetBilling";
 import { clearEventRooms, currentLinks, currentRoomCredit, roomDeadline, roomLinks, roomsEnabled, roomWindow } from "./_eventSetRooms";
-import { artistOwner, findEventSets, projectEventSets, type SetRow } from "./_eventSets";
-import { getEventBySlug } from "./_eventSlugs";
+import { artistOwner, projectEventSets, type SetRow } from "./_eventSets";
+import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -230,9 +230,13 @@ export const linked = internalQuery({
   args: { slug: v.string(), publicIds: v.array(v.string()) },
   handler: async ({ db }, { slug, publicIds }) => {
     if (process.env.VRDEX_SELECTA_ROOMS_ENABLED !== "true" || publicIds.length > SELECTA_DIRECTORY_LIMIT) return [];
-    const source = await findEventSets(db, slug);
+    const valid = validateEventSlug(slug);
+    const event = valid.ok ? await getEventBySlug(db, valid.slug) : null;
+    // Anonymous status checks on unlinked events only need indexed reads.
+    if (!event || !roomsEnabled(event) || !await roomLinks(db, event._id).first()) return [];
+    const source = await projectEventSets(db, event);
     if (!source) return [];
-    const links = await currentLinks(db, source.event, source.rows);
+    const links = await currentLinks(db, event, source.rows);
     return links.map(({ ref, setId, roomId, endAt }) => ({ ref, setId, endAt, index: publicIds.indexOf(roomId) }));
   },
 });

@@ -27,7 +27,7 @@ async function setup(ctx: TestContext) {
   return {
     ...f, artist, args, target, relay,
     attach: () => artist.action(api.eventSetRooms.attach, args),
-    live: (read = createListingReader()) => read(publicIds => f.t.query(internal.eventSetRooms.linked, { slug, publicIds })),
+    live: (read = createListingReader()) => read(slug, publicIds => f.t.query(internal.eventSetRooms.linked, { slug, publicIds })),
     saved: () => f.t.run(({ db }) => db.query("eventSetRooms").collect()),
     actions: () => f.t.run(({ db }) => db.query("communityActionLog").collect()),
     limits: () => f.t.run(({ db }) => db.query("eventRoomReadLimits").collect()),
@@ -223,13 +223,48 @@ test("an unrelated malformed room does not hide valid listings or bypass a code 
   assert.deepEqual(await f.live(), []);
 });
 
+test("unlinked status polls share a bounded per-event check without delaying the public set API", async ctx => {
+  const f = await setup(ctx);
+  const read = createListingReader();
+  const lookup = ctx.mock.fn((publicIds: string[]) => f.t.query(internal.eventSetRooms.linked, { slug, publicIds }));
+  const empty = await Promise.all(Array.from({ length: 10 }, () => read(slug, lookup)));
+  assert.ok(empty.every(rows => rows.length === 0));
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(f.relay.mock.callCount(), 0);
+  await f.attach();
+  const refs = (await f.list())?.roomRefs;
+  assert.equal((await read(slug, lookup, refs))[0].id, id);
+  assert.deepEqual(await read(slug, lookup), []);
+  ctx.mock.timers.tick(4_000);
+  assert.equal((await read(slug, lookup))[0].id, id);
+});
+
+test("status hints never cross events or retain more than 128 slugs", async ctx => {
+  await setup(ctx);
+  const read = createListingReader();
+  const lookup = ctx.mock.fn(async () => []);
+  for (let i = 0; i < 128; i++) await read(`event-${i}`, lookup);
+  await read("event-0", lookup);
+  assert.equal(lookup.mock.callCount(), 128);
+  await read("overflow", lookup);
+  await read("overflow", lookup);
+  assert.equal(lookup.mock.callCount(), 130);
+  ctx.mock.timers.tick(4_000);
+  await read("overflow", lookup);
+  await read("overflow", lookup);
+  assert.equal(lookup.mock.callCount(), 131);
+});
+
 test("concurrent viewers share the directory but never the grant or a stale fallback", async ctx => {
   const f = await setup(ctx);
   await f.attach();
   const read = createListingReader();
+  const lookup = ctx.mock.fn((publicIds: string[]) => f.t.query(internal.eventSetRooms.linked, { slug, publicIds }));
   f.relay.mock.resetCalls();
-  const visitors = await Promise.all(Array.from({ length: 10 }, () => f.live(read)));
+  const visitors = await Promise.all(Array.from({ length: 10 }, () => read(slug, lookup)));
   assert.ok(visitors.every(rooms => rooms[0]?.id === id));
+  assert.equal(lookup.mock.calls.filter(call => !call.arguments[0].length).length, 1);
+  assert.equal(lookup.mock.calls.filter(call => call.arguments[0][0] === id).length, 10);
   assert.equal(f.relay.mock.callCount(), 1);
   ctx.mock.timers.tick(4_001);
   f.relay.mock.mockImplementationOnce(async () => new Response("", { status: 429 }));

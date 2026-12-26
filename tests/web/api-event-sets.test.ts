@@ -54,12 +54,13 @@ test("the set API serves the public response, strips expired observations and ne
     assert.deepEqual(await read(setId), selected);
     assert.deepEqual(reads.at(-1), { path: "eventSets:getPublic", args: [{ slug, setId }] });
     const match = { setId, ref: "attachment", index: 0, endAt: now + 14_000 };
-    const statusRequest = (query = "", headers = {}) => status(new Request("https://example.test/api/event-live/" + slug + "/selecta" + query, { headers }),
-      { params: Promise.resolve({ slug }) });
+    const statusRequest = (query = "", headers = {}, event = slug) => status(
+      new Request("https://example.test/api/event-live/" + event + "/selecta" + query, { headers }),
+      { params: Promise.resolve({ slug: event }) });
     assert.equal((await statusRequest("?access_token=bad")).status, 400);
     assert.equal((await statusRequest("", { authorization: "Bearer synthetic" })).status, 400);
     listings = [];
-    assert.deepEqual(await (await statusRequest()).json(), []);
+    assert.deepEqual(await (await statusRequest("", {}, "unlinked")).json(), []);
     assert.equal(requests, 0);
     listings = [match];
     const response = await statusRequest();

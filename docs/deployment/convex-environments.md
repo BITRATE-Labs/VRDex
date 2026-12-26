@@ -142,8 +142,14 @@ read for four seconds across events and viewers, including empty results and
 failures. It never reuses an expired result. The relay budget is 180 requests
 per minute per IP, shared with room sockets. Check aggregate traffic across
 web instances and Convex before enabling the switch. Allow for bursts at
-window boundaries. Also measure rate-limit store calls and Convex load. A
-poll can make two internal queries even when viewers share a directory read.
+window boundaries. Also measure rate-limit store calls and Convex load.
+
+Status requests for the same event share an initial lookup for four seconds
+per warm process. This holds up to 128 slugs. Extra slugs bypass the cache.
+Events without attachments skip lineup projection and directory reads.
+A new attachment may miss one poll. Both public set routes use their own
+fresh references instead. Every response that shows a room still needs a
+fresh Convex check of the grant, slot, time window and exact attachment.
 
 The website polls every ten seconds. Its `event_live_display` bucket allows
 600 requests per minute per IP, separate from `/api/v0` quotas. Verify trusted
