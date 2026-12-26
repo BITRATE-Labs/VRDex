@@ -23,7 +23,7 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
   }
   const validation = validateEventSlug((await context.params).slug);
   const rooms = validation.ok ? await liveSetRooms(validation.slug) : [];
-  const status: RoomStatus[] = rooms.map(({ ref, setId, name, listeners, expiresAt }) =>
-    ({ ref, setId, name, listeners, expiresAt }));
+  const status: RoomStatus[] = rooms.map(({ ref, setId, listeners, expiresAt }) =>
+    ({ ref, setId, listeners, expiresAt }));
   return Response.json(status, { headers });
 }

@@ -12,7 +12,7 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import { identityEmailVerified } from "./_identity";
 import { getBrowserAdminMode } from "./adminMode";
 import { canUpdateEvent } from "./events.access";
-import { publicRooms, type ListedRoom } from "./_selecta";
+import { publicRooms, SELECTA_DIRECTORY_LIMIT, type ListedRoom } from "./_selecta";
 
 type Actor = NonNullable<Awaited<ReturnType<typeof activeBrowserSessionSubjectOrNull>>>;
 async function manager(ctx: QueryCtx, event: Doc<"events">, actor: Actor) {
@@ -37,7 +37,25 @@ async function holdsGrant(ctx: QueryCtx, link: Doc<"eventSetRooms">, userId: Id<
   return owner?.state === "active" && owner.profileId === link.artistId && owner.userId === userId;
 }
 
-type Access = { userId: Id<"users">; manages: boolean; verified: boolean };
+async function lineupAccess(ctx: QueryCtx, event: Doc<"events">, actor: Actor) {
+  const { userId } = actor;
+  const manages = Boolean(await manager(ctx, event, actor));
+  const verified = actor.user.email !== undefined && await identityEmailVerified(ctx);
+  const grants = verified && !manages ? await ctx.db.query("profileOwners")
+    .withIndex("by_userId_state", q => q.eq("userId", userId).eq("state", "active")).collect() : [];
+  const candidates = new Set(grants.map(grant => grant.profileId));
+  const owners = new Map<Id<"profiles">, ReturnType<typeof artistOwner>>();
+  async function canEdit(id: Id<"profiles">) {
+    if (!verified || (!manages && !candidates.has(id))) return false;
+    const pending = owners.get(id) ?? artistOwner(ctx.db, id);
+    owners.set(id, pending);
+    const owner = await pending;
+    return owner && (manages || owner.userId === userId);
+  }
+  return { userId, manages, canEdit, hasCandidates: verified && (manages || candidates.size > 0) };
+}
+
+type Access = Awaited<ReturnType<typeof lineupAccess>>;
 type RoomControls = {
   ref?: Id<"eventSetRooms">;
   removalRef?: Id<"eventSetRooms">;
@@ -52,13 +70,11 @@ async function linkedControls(ctx: QueryCtx, row: SetRow, link: Doc<"eventSetRoo
   return { ref: current ? link._id : undefined, removalRef: remove ? link._id : undefined, editors: [] };
 }
 
-async function roomEditors(ctx: QueryCtx, row: SetRow, access?: Access) {
-  if (!access?.verified) return;
+async function roomEditors(row: SetRow, access?: Access) {
+  if (!access?.hasCandidates) return;
   const editors = [];
   for (const { profile, label } of row.summary.artists) {
-    if (!profile) continue;
-    const owner = await artistOwner(ctx.db, profile.id);
-    if (owner && (access.manages || owner.userId === access.userId)) editors.push({ artistId: profile.id, label });
+    if (profile && await access.canEdit(profile.id)) editors.push({ artistId: profile.id, label });
   }
   if (editors.length) return { editors, expectedSlotUpdatedAt: row.slot.updatedAt };
 }
@@ -71,18 +87,15 @@ export const forLineup = query({
     if (!event || !roomsEnabled(event)) return null;
     const actor = await activeBrowserSessionSubjectOrNull(ctx);
     const links = await roomLinks(ctx.db, event._id).take(EVENT_PARTICIPANT_MAX_COUNT);
-    if (!actor && !links.length) return null;
+    const access = actor ? await lineupAccess(ctx, event, actor) : undefined;
+    if (!access?.hasCandidates && !links.length) return null;
     const source = await projectEventSets(ctx.db, event);
     if (!source) return null;
-    const access = actor ? {
-      userId: actor.userId, manages: Boolean(await manager(ctx, event, actor)),
-      verified: actor.user.email !== undefined && await identityEmailVerified(ctx),
-    } : undefined;
     const rows = await Promise.all(source.rows.map(async row => {
       const setId = row.slot._id;
       const link = links.find(link => link.slotId === setId);
       const controls: RoomControls | undefined = link
-        ? await linkedControls(ctx, row, link, access) : await roomEditors(ctx, row, access);
+        ? await linkedControls(ctx, row, link, access) : await roomEditors(row, access);
       return controls ? { setId, ...roomWindow(event, row), ...controls } : null;
     }));
     return { eventId: event._id, endAt: roomDeadline(event), rows: rows.filter(row => row !== null) };
@@ -111,19 +124,48 @@ async function attachTarget(ctx: QueryCtx, args: Credit) {
   if (!self && !staff) throw Error("Room access required.");
   // A revoked grant hides the link. It never gives a co-artist permission to replace it.
   if (await slotRooms(ctx.db, event._id, args.setId).first()) throw Error("Room already attached.");
-  return { event, ownershipId: owner._id, staff };
+  return { event, ownershipId: owner._id, staff, userId: actor.userId };
 }
 
-export const prepare = internalQuery({
+async function reserveRead(ctx: MutationCtx, limit: number, userId?: Id<"users">) {
+  const prior = await ctx.db.query("eventRoomReadLimits").withIndex("by_user", q => q.eq("userId", userId)).unique();
+  const now = Date.now();
+  if (prior && prior.expiresAt > now) {
+    if (prior.attempts >= limit) throw Error("Room unavailable.");
+    return ctx.db.patch(prior._id, { attempts: prior.attempts + 1 });
+  }
+  if (prior) await ctx.db.delete(prior._id);
+  const expiresAt = now + 60_000;
+  const id = await ctx.db.insert("eventRoomReadLimits", { userId, attempts: 1, expiresAt });
+  await ctx.scheduler.runAt(expiresAt, internal.eventSetRooms.expireReadLimit, { id });
+}
+
+export const expireReadLimit = internalMutation({
+  args: { id: v.id("eventRoomReadLimits") },
+  handler: async (ctx, { id }) => {
+    const limit = await ctx.db.get(id);
+    if (limit && limit.expiresAt <= Date.now()) await ctx.db.delete(id);
+  },
+});
+
+// Charge both actions before fetch. Even provider failures spend relay quota.
+export const prepare = internalMutation({
   args: credit,
-  handler: async (ctx, args) => (await attachTarget(ctx, args)).ownershipId,
+  handler: async (ctx, args) => {
+    const { userId, ownershipId } = await attachTarget(ctx, args);
+    await reserveRead(ctx, 10, userId);
+    await reserveRead(ctx, 45);
+    return ownershipId;
+  },
 });
 
 export const choices = action({
   args: credit,
-  handler: async (ctx, args): Promise<ListedRoom[]> => {
-    await ctx.runQuery(internal.eventSetRooms.prepare, args);
-    return publicRooms();
+  handler: async (ctx, args): Promise<Omit<ListedRoom, "listeners">[]> => {
+    await ctx.runMutation(internal.eventSetRooms.prepare, args);
+    const rooms = await publicRooms();
+    if (!rooms) throw Error("Room unavailable.");
+    return rooms.map(({ id, code, name, dj }) => ({ id, code, name, dj }));
   },
 });
 
@@ -131,8 +173,8 @@ export const attach = action({
   args: { ...credit, code: v.string(), expectedId: v.string() },
   handler: async (ctx, { code, expectedId, ...target }): Promise<null> => {
     if (!/^[A-F0-9]{6}$/i.test(code) || !/^[a-f0-9]{64}$/.test(expectedId)) throw Error("Invalid room.");
-    const ownershipId = await ctx.runQuery(internal.eventSetRooms.prepare, target);
-    const room = (await publicRooms()).find(r => r.code === code.toUpperCase());
+    const ownershipId = await ctx.runMutation(internal.eventSetRooms.prepare, target);
+    const room = (await publicRooms())?.find(r => r.code === code.toUpperCase());
     if (!room || room.id !== expectedId) throw Error("Room unavailable.");
     return ctx.runMutation(internal.eventSetRooms.save, { ...target, ownershipId, roomId: room.id });
   },
@@ -187,7 +229,7 @@ export const expire = internalMutation({
 export const linked = internalQuery({
   args: { slug: v.string(), publicIds: v.array(v.string()) },
   handler: async ({ db }, { slug, publicIds }) => {
-    if (process.env.VRDEX_SELECTA_ROOMS_ENABLED !== "true" || publicIds.length > 100) return [];
+    if (process.env.VRDEX_SELECTA_ROOMS_ENABLED !== "true" || publicIds.length > SELECTA_DIRECTORY_LIMIT) return [];
     const source = await findEventSets(db, slug);
     if (!source) return [];
     const links = await currentLinks(db, source.event, source.rows);

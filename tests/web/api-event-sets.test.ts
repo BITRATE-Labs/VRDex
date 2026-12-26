@@ -64,7 +64,7 @@ test("the set API serves the public response, strips expired observations and ne
     listings = [match];
     const response = await statusRequest();
     assert.equal(response.headers.get("Cache-Control"), "no-store");
-    assert.deepEqual(await response.json(), [{ setId, ref: match.ref, name: "Open decks", listeners: 3, expiresAt: match.endAt }]);
+    assert.deepEqual(await response.json(), [{ setId, ref: match.ref, listeners: 3, expiresAt: match.endAt }]);
     for (const detail of [false, true]) {
       const id = detail ? setId : null;
       const { onAir, ...lineup } = catalog;

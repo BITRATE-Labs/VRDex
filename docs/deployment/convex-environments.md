@@ -128,13 +128,22 @@ switch. It defaults off. Display uses the existing server-only Convex client
 bindings the web routes omit the listing. Do not add admin access to previews.
 
 The Selecta directory accepts an anonymous server GET to
-`https://selecta-rooms.basicbit.net/v1/rooms`. Convex checks the directory
-on every attach. The picker and attach action allow 2.5 seconds for a read.
+`https://selecta-rooms.basicbit.net/v1/rooms`. The relay enforces a maximum
+of 100 public rooms in `Rooms/worker.mjs` via `LISTED`. If the provider raises
+that ceiling, update `SELECTA_DIRECTORY_LIMIT` and its boundary test first.
+VRDex treats larger responses as unavailable rather than truncating them and
+missing a duplicate six-character label.
+
+Convex checks the directory on every attach. Picker and attach requests share
+limits of 10 reads per account and 45 per deployment per fixed one-minute
+window. Failed reads count. Each action allows 2.5 seconds for the read.
 Display allows 800 ms. Each warm web process shares one sanitized directory
 read for four seconds across events and viewers, including empty results and
 failures. It never reuses an expired result. The relay budget is 180 requests
 per minute per IP, shared with room sockets. Check aggregate traffic across
-web instances before enabling the switch.
+web instances and Convex before enabling the switch. Allow for bursts at
+window boundaries. Also measure rate-limit store calls and Convex load. A
+poll can make two internal queries even when viewers share a directory read.
 
 The website polls every ten seconds. Its `event_live_display` bucket allows
 600 requests per minute per IP, separate from `/api/v0` quotas. Verify trusted

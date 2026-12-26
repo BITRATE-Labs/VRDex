@@ -30,6 +30,7 @@ async function setup(ctx: TestContext) {
     live: (read = createListingReader()) => read(publicIds => f.t.query(internal.eventSetRooms.linked, { slug, publicIds })),
     saved: () => f.t.run(({ db }) => db.query("eventSetRooms").collect()),
     actions: () => f.t.run(({ db }) => db.query("communityActionLog").collect()),
+    limits: () => f.t.run(({ db }) => db.query("eventRoomReadLimits").collect()),
     lineup: () => f.t.query(api.eventSetRooms.forLineup, { slug }),
   };
 }
@@ -39,13 +40,13 @@ test("a credited owner can link a public room without publishing listener secret
   const controls = await f.artist.query(api.eventSetRooms.forLineup, { slug });
   assert.deepEqual(controls?.rows[0].editors, [{ artistId: f.noa.id, label: "Noa" }]);
   const [choice] = await f.artist.action(api.eventSetRooms.choices, f.target);
-  assert.deepEqual(choice, { id, code, name: listed.name, dj: listed.dj, listeners: 0 });
+  assert.deepEqual(choice, { id, code, name: listed.name, dj: listed.dj });
   await f.attach();
   const [link] = await f.saved();
   const { _id: ref, _creationTime, ...fields } = link;
   assert.deepEqual(fields, { eventId: f.eventId, slotId: f.duoId, artistId: f.noa.id, ownershipId: f.noa.ownershipId, roomId: id });
   const [room] = await f.live();
-  assert.deepEqual(room, { ...choice, ref, setId: f.duoId, expiresAt: f.now + 15_000 });
+  assert.deepEqual(room, { id, code, listeners: 0, ref, setId: f.duoId, expiresAt: f.now + 15_000 });
   assert.equal(f.relay.mock.calls[0].arguments[0], "https://selecta-rooms.basicbit.net/v1/rooms");
   assert.deepEqual((await f.list())?.roomRefs, [ref]);
   assert.deepEqual((await f.detail())?.roomRefs, [ref]);
@@ -65,6 +66,7 @@ test("a B2B partner cannot use a different credit, overwrite or remove the first
     await assert.rejects(visitor.action(api.eventSetRooms.attach, f.args));
   }
   assert.equal(f.relay.mock.callCount(), 0);
+  assert.deepEqual(await f.limits(), []);
   await f.attach();
   const [link] = await f.saved();
   await assert.rejects(partner.action(api.eventSetRooms.attach, { ...f.args, artistId: f.ellis.id }));
@@ -141,6 +143,60 @@ test("staff room changes log the acting admin session but no Selecta data", asyn
     assert.equal(entry.actorSubject.subject, f.solo.subject);
     assert.deepEqual(entry.details, { targetId: link._id, slotId: f.duoId, eventId: f.eventId, adminModeActivationId: activationId });
   }
+});
+
+test("only active grants or event management let verified viewers open the picker", async ctx => {
+  const f = await setup(ctx);
+  const controls = () => f.artist.query(api.eventSetRooms.forLineup, { slug });
+  assert.deepEqual((await controls())?.rows.map(row => row.setId), [f.duoId]);
+  await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+  assert.equal(await controls(), null);
+  const staff = await f.as(f.club).query(api.eventSetRooms.forLineup, { slug });
+  assert.deepEqual(staff?.rows.flatMap(row => row.editors.map(editor => editor.label)), ["Ellis", "Solo"]);
+});
+
+test("refresh and attach spend the same actor and deployment quotas, including failed reads", async ctx => {
+  const f = await setup(ctx);
+  await f.patch(f.duoId, { endAt: f.now + 120_000 });
+  const refresh = () => f.artist.action(api.eventSetRooms.choices, f.target);
+  f.relay.mock.mockImplementationOnce(async () => new Response("", { status: 429 }));
+  await assert.rejects(refresh(), /Room unavailable/);
+  for (let i = 1; i < 10; i++) await refresh();
+  await assert.rejects(refresh(), /Room unavailable/);
+  await assert.rejects(f.attach(), /Room unavailable/);
+  assert.equal(f.relay.mock.callCount(), 10);
+  const manager = () => f.as(f.club).action(api.eventSetRooms.choices, f.target);
+  await manager();
+  const counters = await f.limits();
+  assert.equal(counters.length, 3);
+  const shared = counters.find(row => !row.userId)!;
+  assert.equal(shared.attempts, 11);
+  await f.patch(shared._id, { attempts: 45 });
+  await assert.rejects(manager(), /Room unavailable/);
+  assert.equal(f.relay.mock.callCount(), 11);
+  assert.equal((await f.limits()).find(row => row.userId === f.club.userId)?.attempts, 1);
+  ctx.mock.timers.tick(60_000);
+  await f.t.finishInProgressScheduledFunctions();
+  assert.deepEqual(await f.limits(), []);
+  await manager();
+  assert.equal(f.relay.mock.callCount(), 12);
+});
+
+test("accept the full 100-room directory but never truncate a possible collision beyond it", async ctx => {
+  const f = await setup(ctx);
+  const refresh = () => f.artist.action(api.eventSetRooms.choices, f.target);
+  const rooms = Array.from({ length: 99 }, (_, n) => ({ ...listed, room: n.toString(16).padStart(6, "0").padEnd(64, "f") }));
+  f.relay.mock.mockImplementation(async () => Response.json({ rooms }));
+  rooms.push(listed);
+  assert.equal((await refresh()).length, 100);
+  rooms.push(rotated);
+  await assert.rejects(refresh(), /Room unavailable/);
+  await assert.rejects(f.attach(), /Room unavailable/);
+  rooms.pop();
+  await f.attach();
+  assert.equal((await f.live())[0].id, id);
+  rooms.push(rotated);
+  assert.deepEqual(await f.live(), []);
 });
 
 test("reject unsupported codes, private, malformed, ambiguous, or rotated directory entries", async ctx => {

@@ -122,10 +122,10 @@ function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
   const busy = state === "loading" || state === "saving";
   async function open() {
     setState("loading");
-    const result = await load(credit).catch(() => []);
-    if (!result.some(room => room.id === match?.id)) setCode("");
-    setChoices(result);
-    setState(undefined);
+    const result = await load(credit).catch(() => null);
+    if (!result?.some(room => room.id === match?.id)) setCode("");
+    setChoices(result ?? []);
+    setState(result ? undefined : "failed");
   }
   if (!choices) return (
     <Button type="button" id={triggerId} size="sm" className="min-h-11 max-w-full gap-2" disabled={busy}
@@ -156,7 +156,7 @@ function LinkRoom({ credit, label }: { credit: Credit; label: string }) {
             {choices.map(room => <option key={room.id} value={room.code}>{roomLabel(room)}</option>)}
           </datalist>
         </Field>
-      ) : <span role="status">No public rooms</span>}
+      ) : state ? null : <span role="status">No public rooms</span>}
       {match ? <span>{roomLabel(match)}</span> : null}
       {state === "failed" ? <span role="alert">Room unavailable</span> : null}
       <div className="flex flex-wrap gap-2">
@@ -199,12 +199,12 @@ function RemoveRoom({ attachment }: { attachment: Listings[number]["ref"] }) {
 export function SetRoom({ eventId, row, listing }: RoomProps) {
   if (!listing && !row.removalRef && !row.editors.length) return null;
   return (
-    <div className={`${styles.recordings} flex flex-wrap items-center gap-2 pb-3 text-sm [overflow-wrap:anywhere]`}>
+    <div className={`${styles.recordings} ph-no-capture flex flex-wrap items-center gap-2 pb-3 text-sm [overflow-wrap:anywhere]`}>
       {listing ? (
         <a href="https://selecta.basicbit.net/" rel="noopener noreferrer" target="_blank"
           className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 font-semibold text-accent-strong hover:underline focus-visible:outline-accent">
           <Headphones className="size-4 shrink-0" aria-hidden="true" />
-          <span>Listen in Selecta <span className="block text-xs font-normal text-muted"><bdi>{listing.name}</bdi> · {listing.listeners} listening in this room</span></span>
+          <span>Listen in Selecta <span className="block text-xs font-normal text-muted">{listing.listeners} listening in this room</span></span>
           <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
         </a>
       ) : null}

@@ -15,11 +15,11 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
   await f.patch(f.duoId, { endAt });
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
-  const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Noa", listeners: 0 };
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Room operator" };
   const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
-  let linked = false, available = true;
+  let linked = false, available = true, pickerReady = false;
   await page.route(`**/api/event-live/${slug}/selecta`, route => route.fulfill({ json: available ? [
-    { name: room.name, listeners: room.listeners, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
+    { listeners: 0, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
   ] : [] }));
   await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
     const reply = (result: unknown) => ({ ok: true, result });
@@ -31,7 +31,7 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
         { setId: f.duoId, startAt: f.now - 1_000, endAt, ...controls },
       ] });
     }
-    if (name === "eventSetRooms:choices") return reply([room]);
+    if (name === "eventSetRooms:choices") return pickerReady ? reply([room]) : { ok: false, error: { message: "Unavailable" } };
     if (name === "eventSetRooms:attach") {
       expect(args).toEqual({ ...credit, code: room.code, expectedId: room.id });
       linked = true;
@@ -54,6 +54,10 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
     await info.attach(`selecta-${name}-${width}`, { body: await row.screenshot({ scale: "css" }), contentType: "image/png" });
   };
   await add.click();
+  await expect(row.getByRole("alert")).toHaveText("Room unavailable");
+  await expect(row.getByText("No public rooms")).toHaveCount(0);
+  pickerReady = true;
+  await row.getByRole("button", { name: "Refresh" }).click();
   const input = row.getByLabel(/Public room/);
   await input.fill("AB12CD".padEnd(20, "0"));
   await expect(input).toHaveValue("");
@@ -65,7 +69,9 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await save.click();
   await expect(listen).toHaveAttribute("target", "_blank");
   await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/");
-  await expect(listen).toContainText("Open decks · 0 listening in this room");
+  await expect(listen).toHaveAccessibleName("Listen in Selecta 0 listening in this room");
+  await expect(row).not.toContainText(room.name);
+  await expect(row).not.toContainText(room.dj);
   await capture("linked", 375);
   await capture("linked", 840);
   available = false;

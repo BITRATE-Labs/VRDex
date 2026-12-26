@@ -5,18 +5,21 @@ import { optionalConvexAdminHttpClient } from "./convex-http";
 
 type Targets = FunctionReturnType<typeof internal.eventSetRooms.linked>;
 type Lookup = (publicIds: string[]) => Promise<Targets>;
-type Listing = ListedRoom & Pick<Targets[number], "ref" | "setId"> & { expiresAt: number };
-export type RoomStatus = Pick<Listing, "ref" | "setId" | "name" | "listeners" | "expiresAt">;
+type DisplayRoom = Pick<ListedRoom, "id" | "code" | "listeners">;
+type Listing = DisplayRoom & Pick<Targets[number], "ref" | "setId"> & { expiresAt: number };
+export type RoomStatus = Pick<Listing, "ref" | "setId" | "listeners" | "expiresAt">;
 
 // Share the sanitized directory for four seconds in this web process. Never
 // cache authorization, keep the raw response or reuse an expired success.
 export function createListingReader() {
-  let pending: { started: number; rooms: Promise<ListedRoom[]> } | undefined;
+  let pending: { started: number; rooms: Promise<DisplayRoom[]> } | undefined;
   function directory() {
     const started = Date.now();
     if (pending && started >= pending.started && started - pending.started < 4_000) return pending;
     // Display is optional. A slow directory must not hold up the public set API.
-    const request = { started, rooms: publicRooms(800) };
+    // Room operators may rename their rooms at any time. Keep their text out of public rows.
+    const rooms = publicRooms(800).then(result => result?.map(({ id, code, listeners }) => ({ id, code, listeners })) ?? []);
+    const request = { started, rooms };
     pending = request;
     setTimeout(() => { if (pending === request) pending = undefined; }, 4_000).unref();
     return request;

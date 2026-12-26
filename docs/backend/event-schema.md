@@ -326,13 +326,20 @@ set to be current. `eventSetRooms.linked` rechecks the credit and matches the
 stored full ID against the listed IDs supplied by the web server. Only the
 matching index leaves Convex, never an unlisted room ID.
 
-The rate-limited website route `/api/event-live/:slug/selecta` returns the
-room name, current listener count, opaque references and expiry. The count
-belongs to the public Selecta room. It is not VRDex attendance or an artist
-metric. Selecta does not verify the room operator against the credited artist.
-A matching DJ name would not prove ownership. The two public set routes omit
-the count. No listener key, name or
-count is persisted. A visible page refreshes every ten seconds and drops the
+The authorized picker shows the current room and DJ names, not listener
+counts. An operator can rename the room after attachment. Neither name reaches
+the public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
+That route returns the current listener count, opaque references and expiry.
+The count belongs to the public Selecta room. It is not VRDex attendance or an
+artist metric. Selecta does not verify the operator against the credited artist.
+Visitors can use **Report event** to flag a wrong link for review. Reports
+never grant removal rights. Both public set routes omit the count.
+
+VRDex stores no listener key, name or listener count. The separate
+`eventRoomReadLimits` table holds one-minute request counts by user ID and
+for the deployment. These counters have no event, set, artist or room data.
+A scheduled mutation deletes each counter when its window ends.
+A visible page refreshes every ten seconds and drops the
 link on a failed read, at the set end or after fifteen seconds, whichever
 comes first. This does not change `onAir`, broadcasts, recordings or Live now.
 

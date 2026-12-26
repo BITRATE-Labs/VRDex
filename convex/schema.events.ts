@@ -589,6 +589,13 @@ export const eventTables = {
       "eventStatus",
       "eventEndAt",
     ]),
+  // One-minute request counters, independent of any event, room or artist.
+  // No userId denotes the deployment-wide allowance.
+  eventRoomReadLimits: defineTable({
+    userId: v.optional(v.id("users")),
+    attempts: v.number(),
+    expiresAt: v.number(),
+  }).index("by_user", ["userId"]),
   eventSetRooms: defineTable({
     eventId: v.id("events"),
     slotId: v.id("eventSlots"),

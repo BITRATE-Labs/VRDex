@@ -148,6 +148,7 @@ async function main() {
   }
 
   const queries = new Set([
+    "eventSetRooms:forLineup",
     "eventSets:forLineup",
     "events:getHostAccess",
     "events:getPublicBySlug",

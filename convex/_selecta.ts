@@ -2,6 +2,9 @@ import { boundedFetch } from "./_boundedFetch";
 
 const directory = "https://selecta-rooms.basicbit.net/v1/rooms";
 const idPattern = /^[a-f0-9]{64}$/;
+// Selecta Rooms/worker.mjs enforces LISTED on admission. Never truncate:
+// a later ID could make an earlier six-character label ambiguous.
+export const SELECTA_DIRECTORY_LIMIT = 100;
 export type ListedRoom = { id: string; code: string; name: string; dj: string; listeners: number };
 
 function validLabel(value: unknown, max: number): value is string {
@@ -24,18 +27,19 @@ function publicCode(entry: unknown) {
   return typeof id === "string" && idPattern.test(id) ? id.slice(0, 6).toUpperCase() : null;
 }
 
-export async function publicRooms(timeoutMs = 2_500): Promise<ListedRoom[]> {
+// null means the directory could not be checked. An empty array is a successful read.
+export async function publicRooms(timeoutMs = 2_500): Promise<ListedRoom[] | null> {
   try {
     const { ok, body } = await boundedFetch(directory, { redirect: "error", cache: "no-store" }, timeoutMs);
-    if (!ok || !body || typeof body !== "object" || !("rooms" in body)) return [];
+    if (!ok || !body || typeof body !== "object" || !("rooms" in body)) return null;
     const { rooms } = body;
-    if (!Array.isArray(rooms) || rooms.length > 100) return [];
+    if (!Array.isArray(rooms) || rooms.length > SELECTA_DIRECTORY_LIMIT) return null;
     // A malformed label or count must not hide a prefix collision, or prevent
     // an unrelated public room from appearing. Never guess between matches.
     const codes = rooms.map(publicCode);
     return rooms.map(listed).filter((room): room is ListedRoom =>
       room !== null && codes.indexOf(room.code) === codes.lastIndexOf(room.code));
   } catch {
-    return [];
+    return null;
   }
 }
