@@ -123,11 +123,21 @@ See [source controls](../backend/event-intake-sources.md) and
 
 `VRDEX_SELECTA_ROOMS_ENABLED=true` on the Convex deployment enables optional
 [event set rooms](../backend/event-schema.md#selecta-rooms). BASIC owns this
-switch. It defaults off. The only outbound request is an anonymous server GET
-to `https://selecta-rooms.basicbit.net/v1/rooms`. No credential is required.
-Check that a listed test room appears in both set routes and that unlisting
-removes the link without hiding the set. Disable the switch to stop new links
-and public listings. Removal and end-of-event cleanup continue.
+switch. It defaults off. Display uses the existing server-only Convex client
+[described above](#event-intake-adapter-configuration). Without those existing
+bindings the web routes omit the listing. Do not add admin access to previews.
+
+The Selecta directory accepts an anonymous server GET to
+`https://selecta-rooms.basicbit.net/v1/rooms`. Convex checks the directory
+on every attach. For display, each warm web process shares one sanitized read
+for four seconds across events and viewers. This includes empty results and
+failures. No shared store or stale fallback is used. The relay budget is 180
+requests per minute per IP, shared with room sockets. Check aggregate traffic
+across web instances before enabling the switch.
+
+Check that a listed test room appears in both set routes during its set and
+that unlisting removes the link without hiding the set. Disable the switch to
+stop new links and public listings. Removal and end-of-event cleanup continue.
 
 ## Event connectors
 

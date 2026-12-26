@@ -18705,7 +18705,7 @@
           "code"
         ],
         "additionalProperties": false,
-        "description": "A currently listed Selecta room. The short public code is not a DJ invite."
+        "description": "Off by default. A public room during this set. Use the full ID. The six-character code is for display only and cannot be resolved by Selecta."
       },
       "PublicSetObservation": {
         "type": "object",

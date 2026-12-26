@@ -307,16 +307,25 @@ Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 `eventSetRooms` stores one public room ID per event and timed set, bound to a
 credited artist and their active ownership grant. A verified owner or verified
 `manage_events` staff member can attach it. The owner or an event manager can
-remove it even when the directory is down. Removing a slot or changing its
-billing clears the link. A new owner must choose a room again. A scheduled job
-deletes links at the event end, including the six-hour fallback for an unknown
-end. An earlier end advances cleanup. A later end defers it.
+remove it even when the directory is down. Revoking the grant hides the link.
+An event manager must remove it before a new owner or co-artist can link
+another room. Cancelling the event, removing a slot or changing its billing
+clears the link. A scheduled job deletes links at the event end, including the
+six-hour fallback for an unknown end. An earlier end advances cleanup. A later
+end defers it.
 
-`eventSetRooms.live` checks the directory once for all attached sets in the
-event, then rechecks the credits. Display requires the stored full ID to remain
-public. No listener key, name or count is saved. The website refreshes visible
-listings every ten seconds and discards them on failure or expiry. This does
-not change `onAir`, broadcast choices, recordings or Live now.
+Artists can attach before their set. Display requires both the event and the
+set to be current. `eventSetRooms.linked` rechecks the credit and matches the
+stored full ID against the listed IDs supplied by the web server. Only the
+matching index leaves Convex, never an unlisted room ID.
+
+The rate-limited website route `/api/event-live/:slug/selecta` returns the
+room name, current listener count, opaque references and expiry. The count
+belongs to the public Selecta room. It is not VRDex attendance or an artist
+metric. The two public set routes omit the count. No listener key, name or
+count is persisted. A visible page refreshes every ten seconds and drops the
+link on a failed read, at the set end or after fifteen seconds, whichever
+comes first. This does not change `onAir`, broadcasts, recordings or Live now.
 
 ## Participant associations
 

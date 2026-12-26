@@ -7,16 +7,23 @@ test("the set API serves the public response, strips expired observations and ne
     import { catalog, detail as selected } from "./packages/api-contracts/tests/fixtures/event-sets.ts";
     import { GET as list } from "./apps/web/src/app/api/v0/events/[slug]/sets/route.ts";
     import { GET as detail } from "./apps/web/src/app/api/v0/events/[slug]/sets/[setId]/route.ts";
+    import { GET as status } from "./apps/web/src/app/api/event-live/[slug]/selecta/route.ts";
     const slug = catalog.slug;
     const setId = selected.set.id;
     const url = "https://example.test/api/v0/events/" + slug + "/sets";
     const reads = [];
-    let result, listings;
+    let result, listings, requests = 0;
+    const room = { id: "fe12ab".padEnd(64, "0"), code: "FE12AB" };
     globalThis.fetch = async (url, init) => {
+      if (url === "https://selecta-rooms.basicbit.net/v1/rooms") {
+        requests++;
+        return Response.json({ rooms: [{ room: room.id, name: "Open decks", listeners: 3, dj: "Noa", key: "f".repeat(64) }] });
+      }
       const { path, args } = JSON.parse(init.body);
       reads.push({ path, args });
-      if (path === "eventSetRooms:live") {
-        if (!listings) throw Error("directory unavailable");
+      if (path === "eventSetRooms:linked") {
+        assert.ok([[], [room.id]].some(ids => JSON.stringify(ids) === JSON.stringify(args[0].publicIds)));
+        if (!listings) throw Error("lookup unavailable");
         return Response.json({ status: "success", value: listings, logLines: [] });
       }
       return Response.json({ status: "success", value: result, logLines: [] });
@@ -45,8 +52,17 @@ test("the set API serves the public response, strips expired observations and ne
     result = selected;
     assert.deepEqual(await read(setId), selected);
     assert.deepEqual(reads.at(-1), { path: "eventSets:getPublic", args: [{ slug, setId }] });
-    const room = { id: "fe12ab".padEnd(64, "0"), code: "FE12AB" };
-    const match = { ...room, setId, ref: "attachment", listeners: 3, key: "no", expiresAt: now + 14_000 };
+    const match = { setId, ref: "attachment", index: 0, endAt: now + 14_000 };
+    const statusRequest = (query = "") => status(new Request("https://example.test/api/event-live/" + slug + "/selecta" + query),
+      { params: Promise.resolve({ slug }) });
+    assert.equal((await statusRequest("?access_token=bad")).status, 400);
+    listings = [];
+    assert.deepEqual(await (await statusRequest()).json(), []);
+    assert.equal(requests, 0);
+    listings = [match];
+    const response = await statusRequest();
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(await response.json(), [{ setId, ref: match.ref, name: "Open decks", listeners: 3, expiresAt: match.endAt }]);
     for (const detail of [false, true]) {
       const id = detail ? setId : null;
       const { onAir, ...lineup } = catalog;
@@ -58,11 +74,16 @@ test("the set API serves the public response, strips expired observations and ne
       assert.equal(data.roomRefs, undefined);
       if (!detail) assert.equal(data.sets[1].room, undefined);
       for (const unavailable of [[], undefined, [{ ...match, ref: "replaced" }],
-        [{ ...match, id: "private" }], [{ ...match, expiresAt: now - 1 }]]) {
+        [{ ...match, index: -1 }], [{ ...match, endAt: now - 1 }]]) {
         listings = unavailable;
         assert.deepEqual(await read(id), expected);
       }
     }
+    assert.equal(requests, 1);
+    delete process.env.CONVEX_ADMIN_TOKEN;
+    listings = [match];
+    assert.deepEqual(await (await statusRequest()).json(), []);
+    assert.deepEqual(await read(setId), selected);
     await read("other", 404);
     result = null;
     await read(null, 404);
@@ -71,6 +92,7 @@ test("the set API serves the public response, strips expired observations and ne
     assert.doesNotMatch(JSON.stringify(await read(null, 503)), /private/);
   `], {
     env: { ...process.env, CONVEX_URL: "http://127.0.0.1:3210", VRDEX_RATE_LIMIT_STORE: "memory",
+      CONVEX_ADMIN_TOKEN: "test-only", CONVEX_DEPLOY_KEY: "", CONVEX_SELF_HOSTED_ADMIN_KEY: "",
       TSX_TSCONFIG_PATH: "apps/web/tsconfig.json" },
     encoding: "utf8",
   });

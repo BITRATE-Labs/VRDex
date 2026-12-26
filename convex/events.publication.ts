@@ -2,6 +2,7 @@ import type { Doc } from "./_generated/dataModel";
 import { syncClubEventOperations } from "./_clubOperationEvents";
 import { contributorStaffLock } from "./_eventContributorLock";
 import { enqueueEventSync } from "./_eventSync";
+import { clearEventRooms } from "./_eventSetRooms";
 import { mutation, type DatabaseReader } from "./_generated/server";
 import { canReadProfile } from "./_profilePermissions";
 
@@ -83,6 +84,7 @@ export const setCommunityEventCancelled = mutation({
     await ctx.db.patch(event._id, { eventStatus, updatedAt: now, ...contributorStaffLock(event, now) });
     await syncClubEventOperations(ctx, event._id, args.cancelled);
     if (args.cancelled) {
+      await clearEventRooms(ctx, event._id);
       await settleEventMediaForCancellation(ctx.db, event, subject, now);
     }
     await syncEventPublication(ctx.db, event._id, now);

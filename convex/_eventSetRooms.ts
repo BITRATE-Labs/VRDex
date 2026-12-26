@@ -18,13 +18,33 @@ export function roomLinks(db: DatabaseReader, eventId: Id<"events">) {
   return db.query("eventSetRooms").withIndex("by_event_slot", q => q.eq("eventId", eventId));
 }
 
-// Public queries only expose opaque attachment references. A saved room ID
-// might have become private since attachment. Only an action can recheck it.
+export function roomWindow(event: Doc<"events">, row: SetRow) {
+  const deadline = roomDeadline(event);
+  return {
+    startAt: Math.max(event.doorsOpenAt ?? event.startAt ?? Infinity, row.summary.startAt),
+    endAt: Math.min(deadline, row.summary.endAt ?? deadline),
+  };
+}
+
+export async function currentLinks(db: DatabaseReader, event: Doc<"events">, rows: SetRow[]) {
+  if (!roomsEnabled(event)) return [];
+  const now = Date.now();
+  const links = await roomLinks(db, event._id).take(EVENT_PARTICIPANT_MAX_COUNT);
+  const entries = [];
+  for (const link of links) {
+    const row = rows.find(row => row.slot._id === link.slotId);
+    if (!row) continue;
+    const { startAt, endAt } = roomWindow(event, row);
+    if (now < startAt || now >= endAt || !await currentRoomCredit(db, row, link)) continue;
+    entries.push({ ref: link._id, setId: link.slotId, roomId: link.roomId, endAt });
+  }
+  return entries;
+}
+
+// Public queries only expose opaque references. A saved room may have gone private.
 export type RoomHints = { roomRefs?: Id<"eventSetRooms">[] };
 export async function roomHints(db: DatabaseReader, event: Doc<"events">, rows: SetRow[]): Promise<RoomHints> {
-  if (!roomsEnabled(event)) return {};
-  const links = await roomLinks(db, event._id).take(EVENT_PARTICIPANT_MAX_COUNT);
-  const roomRefs = links.filter(link => rows.some(row => row.slot._id === link.slotId)).map(link => link._id);
+  const roomRefs = (await currentLinks(db, event, rows)).map(link => link.ref);
   return roomRefs.length ? { roomRefs } : {};
 }
 

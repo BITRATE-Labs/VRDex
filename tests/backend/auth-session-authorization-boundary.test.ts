@@ -151,11 +151,10 @@ describe("browser auth-session authorization boundary", () => {
         ],
       ],
       [
-        // Only live is anonymous. Choices and attach must check the credited
-        // owner or event manager before reading Selecta. Save checks again.
+        // Only choices and attach fetch Selecta here. Both check the owner or
+        // manager before that request. Display uses a rate-limited web route.
         "convex/eventSetRooms.ts",
-        ["internal.eventSetRooms.prepare", "requireVerifiedActiveBrowserSession(ctx)",
-          "internal.eventSetRooms.save", "internal.eventSetRooms.linked"],
+        ["internal.eventSetRooms.prepare", "requireVerifiedActiveBrowserSession(ctx)", "internal.eventSetRooms.save"],
       ],
       [
         "convex/eventIntake.ts",

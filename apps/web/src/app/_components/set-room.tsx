@@ -7,11 +7,12 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
+import type { RoomStatus } from "@/lib/server/selecta-rooms";
 import { useCurrentTimestamp } from "./event-watch-surface";
 import styles from "./event-public-page.module.css";
 
 type Lineup = FunctionReturnType<typeof api.eventSetRooms.forLineup>;
-type Listings = FunctionReturnType<typeof api.eventSetRooms.live>;
+type Listings = RoomStatus[];
 type Choices = FunctionReturnType<typeof api.eventSetRooms.choices>;
 type Credit = FunctionArgs<typeof api.eventSetRooms.choices>;
 export type RoomProps = {
@@ -20,8 +21,16 @@ export type RoomProps = {
   listing?: Listings[number];
 };
 
+async function readListings(slug: string): Promise<Listings> {
+  const response = await fetch(`/api/event-live/${encodeURIComponent(slug)}/selecta`, {
+    cache: "no-store", signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) return [];
+  const rooms = await response.json();
+  return Array.isArray(rooms) ? rooms : [];
+}
+
 function useListings(slug: string | undefined, refs: string) {
-  const read = useAction(api.eventSetRooms.live);
   const scope = useMemo(() => ({ slug, refs }), [slug, refs]);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: Listings }>();
   useEffect(() => {
@@ -38,7 +47,7 @@ function useListings(slug: string | undefined, refs: string) {
       if (!scope.slug || document.hidden || !navigator.onLine) return;
       const request = ++sequence;
       const deadline = Date.now() + 15_000;
-      const rooms = await read({ slug: scope.slug }).catch(() => []);
+      const rooms = await readListings(scope.slug).catch(() => []);
       if (request !== sequence) return;
       clearTimeout(expiry);
       const now = Date.now();
@@ -66,24 +75,29 @@ function useListings(slug: string | undefined, refs: string) {
       window.removeEventListener("offline", clear);
       window.removeEventListener("online", resume);
     };
-  }, [read, scope]);
+  }, [scope]);
   return snapshot?.scope === scope ? snapshot.items : [];
 }
 
-export function useSetRooms(eventId: string, slug?: string) {
+function useRoomLineup(eventId: string, slug?: string) {
   const queries = useMemo((): Parameters<typeof useQueries>[0] => slug
     ? { rooms: { query: api.eventSetRooms.forLineup, args: { slug } } } : {}, [slug]);
   const { rooms } = useQueries(queries) as { rooms?: Lineup | Error };
-  const lineup = rooms && !(rooms instanceof Error) && rooms.eventId === eventId ? rooms : null;
-  const now = useCurrentTimestamp([lineup?.endAt ?? Infinity]);
-  const active = lineup && now !== null && now < lineup.endAt ? lineup : null;
-  const refs = active?.rows.flatMap(row => row.ref ? [row.ref] : []).join(",") ?? "";
+  return rooms && !(rooms instanceof Error) && rooms.eventId === eventId ? rooms : null;
+}
+
+export function useSetRooms(eventId: string, slug?: string) {
+  const lineup = useRoomLineup(eventId, slug);
+  const now = useCurrentTimestamp(lineup ? [lineup.endAt, ...lineup.rows.flatMap(row => [row.startAt, row.endAt])] : []);
+  const current = lineup?.rows.filter(row => row.ref && now !== null && row.startAt <= now && now < row.endAt);
+  const refs = current?.map(row => [row.ref, row.startAt, row.endAt].join(":")).join(",") ?? "";
   const live = useListings(slug, refs);
   const bySet = new Map<string, RoomProps>();
-  if (!active) return bySet;
-  for (const row of active.rows) {
+  if (!lineup || now === null || now >= lineup.endAt) return bySet;
+  for (const row of lineup.rows) {
+    if (now >= row.endAt && !row.removalRef) continue;
     const listing = live.find(item => item.ref === row.ref && item.setId === row.setId);
-    bySet.set(row.setId, { eventId: active.eventId, row, listing });
+    bySet.set(row.setId, { eventId: lineup.eventId, row, listing });
   }
   return bySet;
 }
@@ -175,7 +189,7 @@ function RemoveRoom({ attachment }: { attachment: Listings[number]["ref"] }) {
 }
 
 export function SetRoom({ eventId, row, listing }: RoomProps) {
-  if (!listing && !row.remove && !row.editors.length) return null;
+  if (!listing && !row.removalRef && !row.editors.length) return null;
   return (
     <div className={`${styles.recordings} flex flex-wrap items-center gap-2 pb-3 text-sm [overflow-wrap:anywhere]`}>
       {listing ? (
@@ -186,7 +200,7 @@ export function SetRoom({ eventId, row, listing }: RoomProps) {
           <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
         </a>
       ) : null}
-      {row.remove && row.ref ? <RemoveRoom attachment={row.ref} /> : null}
+      {row.removalRef ? <RemoveRoom attachment={row.removalRef} /> : null}
       {row.editors.map(({ artistId, label }) => (
         <LinkRoom key={artistId + ":" + row.expectedSlotUpdatedAt} label={label}
           credit={{ artistId, setId: row.setId, eventId, expectedSlotUpdatedAt: row.expectedSlotUpdatedAt! }} />

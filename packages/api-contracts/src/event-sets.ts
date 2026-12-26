@@ -18,7 +18,7 @@ export const PublicSetRoomSchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   code: z.string().regex(/^[A-F0-9]{6}$/),
 }).refine(room => room.code === room.id.slice(0, 6).toUpperCase())
-  .meta({ id: "PublicSetRoom", description: "A currently listed Selecta room. The short public code is not a DJ invite." });
+  .meta({ id: "PublicSetRoom", description: "Off by default. A public room during this set. Use the full ID. The six-character code is for display only and cannot be resolved by Selecta." });
 const summary = z.strictObject({
   id,
   position: z.number().int().nonnegative(),

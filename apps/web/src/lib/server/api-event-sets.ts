@@ -5,6 +5,7 @@ import {
   rejectBearerTokenQuery, rejectInvalidOrRateLimitedPublicApiRequest,
 } from "./api-v0";
 import { convexHttpClient } from "./convex-http";
+import { liveSetRooms } from "./selecta-rooms";
 
 function uncached(response: Response) {
   response.headers.set("Cache-Control", "no-store");
@@ -14,14 +15,9 @@ function uncached(response: Response) {
 async function listedRooms(slug: string, refs?: string[]) {
   const rooms = new Map<string, NonNullable<PublicEventSet["set"]["room"]>>();
   if (!refs?.length) return rooms;
-  try {
-    const result = await convexHttpClient().action(api.eventSetRooms.live, { slug });
-    for (const { ref, setId, id, code, expiresAt } of result) {
-      const room = PublicSetRoomSchema.safeParse({ id, code });
-      if (room.success && refs.includes(ref) && expiresAt > Date.now()) rooms.set(setId, room.data);
-    }
-  } catch {
-    rooms.clear();
+  for (const { setId, id, code, expiresAt } of await liveSetRooms(slug, refs)) {
+    const room = PublicSetRoomSchema.safeParse({ id, code });
+    if (room.success && expiresAt > Date.now()) rooms.set(setId, room.data);
   }
   return rooms;
 }

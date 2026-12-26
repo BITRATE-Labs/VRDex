@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { createListingReader } from "../../apps/web/src/lib/server/selecta-rooms";
 import { api, internal } from "../../convex/_generated/api";
 import { clerkTestIdentity } from "./_clerkTestIdentity";
 import { fixture, slug } from "./helpers/event-sets-fixture";
@@ -18,6 +19,7 @@ async function setup(ctx: TestContext) {
     else process.env.VRDEX_SELECTA_ROOMS_ENABLED = previous;
   });
   const f = await fixture();
+  await f.patch(f.duoId, { endAt: f.now + 60_000 });
   const artist = f.as(f.noa);
   const target = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
   const args = { ...target, code, expectedId: id };
@@ -25,7 +27,7 @@ async function setup(ctx: TestContext) {
   return {
     ...f, artist, args, target, relay,
     attach: () => artist.action(api.eventSetRooms.attach, args),
-    live: () => f.t.action(api.eventSetRooms.live, { slug }),
+    live: (read = createListingReader()) => read(publicIds => f.t.query(internal.eventSetRooms.linked, { slug, publicIds })),
     saved: () => f.t.run(({ db }) => db.query("eventSetRooms").collect()),
     lineup: () => f.t.query(api.eventSetRooms.forLineup, { slug }),
   };
@@ -47,7 +49,8 @@ test("a credited owner can link a public room without publishing listener secret
   assert.deepEqual((await f.list())?.roomRefs, [ref]);
   assert.deepEqual((await f.detail())?.roomRefs, [ref]);
   assert.equal((await f.detail(f.soloId))?.roomRefs, undefined);
-  assert.equal((await f.lineup())?.rows[0].remove, false);
+  assert.equal((await f.lineup())?.rows[0].removalRef, undefined);
+  assert.equal((await f.artist.query(api.eventSetRooms.forLineup, { slug }))?.rows[0].removalRef, ref);
   await f.as(f.noa, false).mutation(api.eventSetRooms.remove, { ref });
   assert.deepEqual(await f.saved(), []);
 });
@@ -66,6 +69,29 @@ test("a B2B partner cannot use a different credit, overwrite or remove the first
   await assert.rejects(partner.mutation(api.eventSetRooms.remove, { ref: link._id }));
   await f.as(f.club).mutation(api.eventSetRooms.remove, { ref: link._id });
   assert.deepEqual(await f.live(), []);
+});
+
+test("revocation hides a room but a co-artist still needs the manager to remove it before relinking", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  const [link] = await f.saved();
+  await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+  const partner = f.as(f.ellis), manager = f.as(f.club);
+  const replacement = { ...f.args, artistId: f.ellis.id };
+  assert.deepEqual(await f.live(), []);
+  assert.equal((await f.list())?.roomRefs, undefined);
+  assert.equal((await f.detail())?.roomRefs, undefined);
+  assert.deepEqual((await partner.query(api.eventSetRooms.forLineup, { slug }))?.rows, []);
+  await assert.rejects(partner.action(api.eventSetRooms.attach, replacement), /already attached/);
+  await assert.rejects(f.artist.mutation(api.eventSetRooms.remove, { ref: link._id }));
+  await assert.rejects(partner.mutation(api.eventSetRooms.remove, { ref: link._id }));
+  assert.deepEqual(await f.saved(), [link]);
+  const row = (await manager.query(api.eventSetRooms.forLineup, { slug }))?.rows[0];
+  assert.equal(row?.ref, undefined);
+  assert.equal(row?.removalRef, link._id);
+  await manager.mutation(api.eventSetRooms.remove, { ref: link._id });
+  await partner.action(api.eventSetRooms.attach, replacement);
+  assert.equal((await f.saved())[0].ownershipId, f.ellis.ownershipId);
 });
 
 test("manage_events staff can attach on behalf of a claimed credit, host-only staff cannot", async ctx => {
@@ -99,6 +125,35 @@ test("reject unsupported codes, private, malformed, ambiguous, or rotated direct
     await assert.rejects(f.attach());
   }
   assert.deepEqual(await f.saved(), []);
+});
+
+test("an unrelated malformed room does not hide valid listings or bypass a code collision", async ctx => {
+  const f = await setup(ctx);
+  const unrelated = { ...listed, room: "c".repeat(64), listeners: -1 };
+  f.relay.mock.mockImplementation(async () => Response.json({ rooms: [unrelated, listed] }));
+  await f.attach();
+  assert.equal((await f.live())[0].id, id);
+  f.relay.mock.mockImplementation(async () => Response.json({ rooms: [{ ...unrelated, room: rotated.room }, listed] }));
+  assert.deepEqual(await f.live(), []);
+});
+
+test("concurrent viewers share the directory but never the grant or a stale fallback", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  const read = createListingReader();
+  f.relay.mock.resetCalls();
+  const visitors = await Promise.all(Array.from({ length: 10 }, () => f.live(read)));
+  assert.ok(visitors.every(rooms => rooms[0]?.id === id));
+  assert.equal(f.relay.mock.callCount(), 1);
+  ctx.mock.timers.tick(4_001);
+  f.relay.mock.mockImplementationOnce(async () => new Response("", { status: 429 }));
+  assert.deepEqual(await f.live(read), []);
+  assert.deepEqual(await f.live(read), []);
+  assert.equal(f.relay.mock.callCount(), 2);
+  ctx.mock.timers.tick(4_001);
+  assert.equal((await f.live(read))[0].id, id);
+  await f.patch(f.noa.ownershipId, { state: "revoked", revokedAt: f.now });
+  assert.deepEqual(await f.live(read), []);
 });
 
 test("one fresh directory read serves both sets and no ID survives an outage, unlisting or ID rotation", async ctx => {
@@ -179,6 +234,38 @@ test("a withdrawn attachment cannot reappear through an in-flight listing read",
   });
   assert.deepEqual(await f.live(), []);
   assert.equal((await f.list())?.roomRefs, undefined);
+});
+
+test("a future attachment only appears within the set and event windows, even at the exact boundaries", async ctx => {
+  const f = await setup(ctx);
+  await f.patch(f.eventId, { startAt: f.now + 10_000 });
+  await f.patch(f.duoId, { startAt: f.now + 15_000, endAt: f.now + 20_000 });
+  await f.attach();
+  const [link] = await f.saved();
+  f.relay.mock.resetCalls();
+  assert.equal((await f.list())?.roomRefs, undefined);
+  assert.deepEqual(await f.live(), []);
+  ctx.mock.timers.tick(10_000);
+  assert.deepEqual(await f.live(), []);
+  assert.equal(f.relay.mock.callCount(), 0);
+  ctx.mock.timers.tick(5_000);
+  assert.deepEqual((await f.detail())?.roomRefs, [link._id]);
+  assert.equal((await f.live())[0].expiresAt, f.now + 20_000);
+  ctx.mock.timers.tick(5_000);
+  assert.equal((await f.detail())?.roomRefs, undefined);
+  assert.deepEqual(await f.live(), []);
+  assert.equal((await f.saved()).length, 1);
+  await f.artist.mutation(api.eventSetRooms.remove, { ref: link._id });
+  await assert.rejects(f.attach(), /Set unavailable/);
+});
+
+test("cancelling and restoring an event never restores the old listing", async ctx => {
+  const f = await setup(ctx);
+  await f.attach();
+  for (const cancelled of [true, false]) {
+    await f.as(f.club).mutation(api.events.setCommunityEventCancelled, { currentSlug: slug, cancelled, reason: "Storm" });
+    assert.deepEqual(await f.saved(), []);
+  }
 });
 
 test("a shortened event deletes the link at the earlier end and rejects later attempts", async ctx => {

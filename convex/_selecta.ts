@@ -19,16 +19,22 @@ function listed(entry: unknown): ListedRoom | null {
   return { id: room, code: room.slice(0, 6).toUpperCase(), name, dj, listeners };
 }
 
+function publicCode(entry: unknown) {
+  const id = entry && typeof entry === "object" && "room" in entry ? entry.room : null;
+  return typeof id === "string" && idPattern.test(id) ? id.slice(0, 6).toUpperCase() : null;
+}
+
 export async function publicRooms(): Promise<ListedRoom[]> {
   try {
     const { ok, body } = await boundedFetch(directory, { redirect: "error", cache: "no-store" }, 2500);
     if (!ok || !body || typeof body !== "object" || !("rooms" in body)) return [];
     const { rooms } = body;
     if (!Array.isArray(rooms) || rooms.length > 100) return [];
-    const entries = rooms.map(listed);
-    // A malformed entry could hide a second match for a short code.
-    if (!entries.every(room => room !== null)) return [];
-    return entries.filter(room => entries.filter(other => other.code === room.code).length === 1);
+    // A malformed label or count must not hide a prefix collision, or prevent
+    // an unrelated public room from appearing. Never guess between matches.
+    const codes = rooms.map(publicCode);
+    return rooms.map(listed).filter((room): room is ListedRoom =>
+      room !== null && codes.indexOf(room.code) === codes.lastIndexOf(room.code));
   } catch {
     return [];
   }

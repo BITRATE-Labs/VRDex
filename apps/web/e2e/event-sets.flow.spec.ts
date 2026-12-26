@@ -11,17 +11,23 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   const { fixture, slug } = await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
   const f = await fixture({ bindOutput: false });
   await f.patch(f.eventId, { watchSurfaceEnabled: false });
+  await f.patch(f.duoId, { endAt: f.now + 60_000 });
   const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
   const room = { id: "ab12cd".padEnd(64, "0"), code: "AB12CD", name: "Open decks", dj: "Noa", listeners: 0 };
   const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
   let linked = false, available = true;
+  await page.route(`**/api/event-live/${slug}/selecta`, route => route.fulfill({ json: available ? [
+    { name: room.name, listeners: room.listeners, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
+  ] : [] }));
   await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
     const reply = (result: unknown) => ({ ok: true, result });
     if (type === "snapshot") return reply({ staffPublic });
     if (name === "eventSetRooms:forLineup") {
-      const controls = linked ? { ref: "link", remove: true, editors: [] }
+      const controls = linked ? { ref: "link", removalRef: "link", editors: [] }
         : { expectedSlotUpdatedAt: f.now, editors: [{ artistId: f.noa.id, label: "Noa" }] };
-      return reply({ eventId: f.eventId, endAt: f.now + 60_000, rows: [{ setId: f.duoId, ...controls }] });
+      return reply({ eventId: f.eventId, endAt: f.now + 60_000, rows: [
+        { setId: f.duoId, startAt: f.now - 1_000, endAt: f.now + 60_000, ...controls },
+      ] });
     }
     if (name === "eventSetRooms:choices") return reply([room]);
     if (name === "eventSetRooms:attach") {
@@ -29,9 +35,6 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
       linked = true;
       return reply(null);
     }
-    if (name === "eventSetRooms:live") return reply(available ? [
-      { ...room, ref: "link", setId: f.duoId, expiresAt: Date.now() + 15_000 },
-    ] : []);
     if (name === "eventSetRooms:remove") {
       expect(args).toEqual({ ref: "link" });
       linked = false;
