@@ -32,7 +32,7 @@ async function readListings(slug: string): Promise<{ rooms: Listings; retryAt: n
   }
   const body = response.ok ? await response.json() : [];
   const rooms = Array.isArray(body) ? body.filter(room => typeof room?.id === "string" && selectaRoomIdPattern.test(room.id)
-    && Number.isFinite(room.expiresAt) && Number.isInteger(room.listeners) && room.listeners >= 0) : [];
+    && Number.isFinite(room.expiresAt)) : [];
   return { rooms, retryAt: 0 };
 }
 
@@ -232,7 +232,7 @@ export function SetRoom({ eventId, row, listing }: RoomProps) {
         <a href={"https://selecta.basicbit.net/#listen=" + listing.id} rel="noopener noreferrer" target="_blank"
           className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 font-semibold text-accent-strong hover:underline focus-visible:outline-accent">
           <Headphones className="size-4 shrink-0" aria-hidden="true" />
-          <span>Listen in Selecta <span className="block text-xs font-normal text-muted">{listing.listeners} listening in this room</span></span>
+          <span>Listen in Selecta</span>
           <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
         </a>
       ) : null}

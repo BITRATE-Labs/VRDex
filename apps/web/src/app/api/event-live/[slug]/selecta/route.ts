@@ -27,7 +27,6 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
   const validation = validateEventSlug((await context.params).slug);
   const rooms = validation.ok ? await liveSetRooms(validation.slug) : [];
   // id comes from the current public directory, not the saved attachment.
-  const status: RoomStatus[] = rooms.map(({ ref, setId, id, listeners, expiresAt }) =>
-    ({ ref, setId, id, listeners, expiresAt }));
+  const status: RoomStatus[] = rooms.map(({ ref, setId, id, expiresAt }) => ({ ref, setId, id, expiresAt }));
   return Response.json(status, { headers });
 }

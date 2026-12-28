@@ -6,7 +6,7 @@ const directory = "https://selecta-rooms.basicbit.net/v1/rooms";
 // Selecta Rooms/worker.mjs enforces LISTED on admission. Never truncate:
 // a later ID could make an earlier six-character label ambiguous.
 export const SELECTA_DIRECTORY_LIMIT = 100;
-export type ListedRoom = { id: string; code: string; name: string; dj: string; listeners: number };
+export type ListedRoom = { id: string; code: string; name: string; dj: string };
 
 function validLabel(value: unknown, max: number): value is string {
   return typeof value === "string" && value.trim() === value && [...value].length <= max &&
@@ -21,7 +21,7 @@ function listed(entry: unknown): ListedRoom | null {
   const code = selectaRoomCode(room);
   if (typeof room !== "string" || !code || !validLabel(name, 40) || !name || !validLabel(dj, 28) ||
     typeof listeners !== "number" || !Number.isInteger(listeners) || listeners < 0 || listeners > 999) return null;
-  return { id: room, code, name, dj, listeners };
+  return { id: room, code, name, dj };
 }
 
 function publicCode(entry: unknown) {
