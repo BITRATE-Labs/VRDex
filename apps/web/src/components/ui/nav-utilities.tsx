@@ -30,7 +30,7 @@ const convexEnabled = Boolean(process.env.NEXT_PUBLIC_CONVEX_URL);
  * the nav border and every route below it once auth settled. Sizing by content
  * is what let that happen, so these are sized by the row instead.
  */
-const NAV_CONTROL_HEIGHT = "h-11 py-0 sm:h-10";
+const NAV_CONTROL_HEIGHT = "h-(--bl-target-touch) min-h-0 py-0 sm:pointer-fine:h-(--bl-control-md)";
 const mobileAccountClass = cn(styles.accountControl, "max-sm:w-20");
 type HeaderPanel = "search" | "menu";
 
@@ -70,7 +70,7 @@ function NavSearchPanel({ id, onClose }: { id: string; onClose: (restoreFocus?: 
         aria-expanded={suggestions.length > 0}
         aria-label="Search VRDex"
         autoFocus
-        className="h-11 w-full min-w-0 rounded-control border border-border bg-surface px-3 text-sm text-foreground opacity-100 outline-none placeholder:text-muted focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/20 sm:h-10 sm:w-64 sm:transition-[width,opacity] sm:duration-200 sm:starting:w-0 sm:starting:opacity-0"
+        className="control-focus h-(--bl-target-touch) w-full min-w-0 rounded-control border-(length:--bl-control-border-width) border-field-border bg-surface px-(--bl-field-padding-x) text-sm text-foreground opacity-100 placeholder:text-muted focus:border-accent sm:pointer-fine:h-(--bl-control-md) sm:w-64 sm:transition-[width,opacity] sm:duration-(--bl-duration-fast) motion-reduce:transition-none sm:starting:w-0 sm:starting:opacity-0"
         enterKeyHint="search"
         name="q"
         placeholder="Search..."
@@ -113,7 +113,7 @@ function NavSearchPanel({ id, onClose }: { id: string; onClose: (restoreFocus?: 
             <button
               aria-selected={activeIndex === index}
               className={cn(
-                "grid min-h-11 gap-1 px-4 py-3 text-left hover:bg-surface-elevated",
+                "grid min-h-(--bl-control-lg) gap-1 px-(--bl-control-padding-x) py-3 text-left hover:bg-surface-elevated",
                 activeIndex === index && "bg-surface-elevated",
               )}
               id={`${listboxId}-${index}`}
@@ -167,14 +167,14 @@ function NavSearch({ isOpen, onOpen, onClose }: { isOpen: boolean; onOpen: () =>
         aria-controls={isOpen ? panelId : undefined}
         aria-expanded={isOpen}
         aria-label="Search"
-        className={cn(buttonVariants({ variant: "ghost" }), "size-11 shrink-0 p-0 sm:size-10", styles.searchToggle)}
+        className={cn(buttonVariants({ variant: "ghost" }), "size-(--bl-target-touch) min-h-0 shrink-0 p-0 sm:pointer-fine:size-(--bl-control-md)", styles.searchToggle)}
         ref={toggleRef}
         title="Search"
         type="button"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => isOpen ? close(true) : onOpen()}
       >
-        <Search aria-hidden="true" className="size-4" />
+        <Search aria-hidden="true" className="size-(--bl-icon-sm)" />
       </button>
       {isOpen ? <NavSearchPanel id={panelId} onClose={close} /> : null}
     </div>
@@ -211,7 +211,7 @@ function ConnectedAccountControl({ showMyEvents }: { showMyEvents: boolean }) {
     <>
     <AdminModeControl placement="header" />
     <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden gap-2 md:inline-flex")} href="/account/communities">
-      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      <UsersRound aria-hidden="true" className="size-(--bl-icon-sm) shrink-0" />
       My clubs
     </Link>
     {showMyEvents ? <Link className={cn(buttonVariants({ variant: "ghost" }), NAV_CONTROL_HEIGHT, "hidden sm:inline-flex")} href="/account/events">My events</Link> : null}
@@ -231,7 +231,7 @@ function AccountControl({ mode, showMyEvents }: { mode: "auto" | "signed-out"; s
   return mode === "auto" && convexEnabled ? <ConnectedAccountControl showMyEvents={showMyEvents} /> : <SignedOutControl />;
 }
 
-const menuItem = cn(buttonVariants({ variant: "ghost" }), "min-h-11 w-full justify-start whitespace-normal text-left");
+const menuItem = cn(buttonVariants({ variant: "ghost" }), "w-full justify-start whitespace-normal text-left");
 
 function MobileAccountLinks({ onNavigate, showMyEvents }: { onNavigate: (href: string) => void; showMyEvents: boolean }) {
   const { isAuthenticated } = useConvexAuth();
@@ -239,7 +239,7 @@ function MobileAccountLinks({ onNavigate, showMyEvents }: { onNavigate: (href: s
 
   return <>
     <Link className={cn(menuItem, "gap-2")} href="/account/communities" onNavigate={() => onNavigate("/account/communities")}>
-      <UsersRound aria-hidden="true" className="size-4 shrink-0" />
+      <UsersRound aria-hidden="true" className="size-(--bl-icon-sm) shrink-0" />
       My clubs
     </Link>
     {showMyEvents ? <Link className={menuItem} href="/account/events" onNavigate={() => onNavigate("/account/events")}>My events</Link> : null}
@@ -286,7 +286,7 @@ function HeaderControls({ accountMode, pathname, showMyEvents }: { accountMode: 
         onClose={() => setPanel((current) => current === "search" ? null : current)}
       />
       <div className="flex shrink-0 items-center gap-1">
-        <ThemeToggle className="hidden size-10 p-0 sm:inline-flex" />
+        <ThemeToggle className="hidden size-(--bl-target-touch) min-h-0 p-0 sm:inline-flex sm:pointer-fine:size-(--bl-control-md)" />
         <AccountControl mode={accountMode} showMyEvents={showMyEvents} />
       </div>
       <div
@@ -315,7 +315,7 @@ function HeaderControls({ accountMode, pathname, showMyEvents }: { accountMode: 
         <button
           aria-controls={panel === "menu" ? menuId : undefined}
           aria-expanded={panel === "menu"}
-          className={cn(buttonVariants({ variant: "ghost" }), "size-11 p-0", styles.menuToggle)}
+          className={cn(buttonVariants({ variant: "ghost" }), "size-(--bl-target-touch) min-h-0 p-0", styles.menuToggle)}
           ref={menuToggleRef}
           type="button"
           onClick={(event) => {
@@ -334,7 +334,7 @@ function HeaderControls({ accountMode, pathname, showMyEvents }: { accountMode: 
             <Link className={menuItem} href="/discovery" onNavigate={() => navigateFromMenu("/discovery")}>Discovery</Link>
             <Link className={menuItem} href="/submit" onNavigate={() => navigateFromMenu("/submit")}>Add profile</Link>
             {accountMode === "auto" && convexEnabled ? <MobileAccountLinks onNavigate={navigateFromMenu} showMyEvents={showMyEvents} /> : null}
-            <ThemeToggle className="min-h-11 min-w-11 justify-start gap-2 px-4 after:content-['Theme']" />
+            <ThemeToggle className="min-w-(--bl-target-touch) justify-start after:content-['Theme']" />
           </div>
         ) : null}
       </div>

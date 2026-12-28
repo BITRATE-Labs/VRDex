@@ -245,7 +245,7 @@ function tile(
         swap(dragging.index, i);
       }}
       className={cn(
-        "group flex min-h-[44px] @max-[15.5rem]:flex-row @max-[15.5rem]:gap-2 min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-control text-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "group flex min-h-(--bl-target-touch) @max-[15.5rem]:flex-row @max-[15.5rem]:gap-2 min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-control text-sm text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         highlighted && "text-accent",
       )}
     >

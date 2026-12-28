@@ -22,8 +22,38 @@ calm, data-forward VRDex identity. It should make common surfaces boring to
 implement: page shells, calm cards, clear actions, compact labels, readable
 forms, status displays, and schedule rows.
 
+## Shared controls and themes
+
+VRDex imports `@bitrate-labs/design-system/foundations.css` and
+`@bitrate-labs/design-system/palettes/vrdex.css` once in `globals.css`.
+Tailwind and the component styles use the same text, spacing, shadow, motion
+and control scales. The shared package also supplies the search result
+`ItemGroup`. VRDex owns its React primitives, route behavior and theme switch.
+
+Use `Button` or `buttonVariants` for actions and the field primitives for forms.
+Default buttons and single-line fields share the 2.75rem minimum. Dense
+buttons use 2.25rem. On touchscreens, including those with a trackpad, they
+keep a 44px minimum. Labels can wrap. The header and schedule keep their
+compact desktop layout. Event bars reserve space for inline shortcuts.
+
+Map shared palette roles in the theme layer. VRDex uses `muted` for secondary
+text and `accent` for actions. Use `border-field-border` for input edges and
+`border-border` for dividers. Invitations keep the shared light palette even
+in dark mode. The `success` and `danger` roles work as small text on the
+light page and card backgrounds. For informational text on the page, use
+`info-strong`. Notices pair their own foreground and fill. Check those pairs
+and the invitation completion label when updating the palette.
+
+The `control-focus` class supplies the keyboard outline, including forced
+colors. Keep the outline inset when the parent clips overflow.
+
+The club post Storybook tests exercise a live token change, keyboard focus
+and the 320px layout at 200% text. The Home rail and public search tests
+cover the linked and touch controls in their own layouts.
+
 ## Source Files
 
+- `apps/web/src/app/basic-brand.css`: input, notice and search palette mappings.
 - `apps/web/src/app/globals.css`: semantic color, type, spacing, layout, density, radius, focus, and elevation tokens.
 - `apps/web/src/components/ui/button.tsx`: action variants and shared sizing.
 - `apps/web/src/components/ui/card.tsx`: panels, section headings, and eyebrow labels.
@@ -53,7 +83,9 @@ forms, status displays, and schedule rows.
   recipes as separate layers. Feature code consumes semantic roles only.
 - Keep provider brand colors and owner-authored entity media narrowly scoped;
   do not promote them into generic accent or status roles.
-- Use named radius tokens: `rounded-control`, `rounded-card`, `rounded-panel`, and `rounded-hero`.
+- Use `rounded-control` and `rounded-card` for controls and cards (0.5rem),
+  and `rounded-panel` and `rounded-hero` for panels and heroes (0.75rem).
+  Keep all four names so each role can evolve independently.
 - Use `shadow-panel` and `shadow-hero` instead of ad hoc arbitrary shadow values.
 - Keep `rounded-full` for intentionally pill-shaped badges only.
 - Keep new styling easy to promote into a primitive when a pattern repeats.

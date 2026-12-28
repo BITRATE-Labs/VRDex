@@ -225,7 +225,7 @@ function ReportEventDialog({ state }: { state: ContributionActions }) {
         </h2>
         <Button
           variant="secondary"
-          className="border-border-strong outline-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:ring-0"
+          className="border-border-strong"
           onClick={closeReport}
         >
           Close

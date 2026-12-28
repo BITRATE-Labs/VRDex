@@ -30,7 +30,7 @@ dialog.panel:not([open]) {
 }
 .fullPage,
 .close {
-  min-height: 44px;
+  min-height: var(--bl-target-touch);
 }
 .close {
   margin-inline-start: auto;
@@ -69,22 +69,22 @@ dialog.panel:not([open]) {
   display: flex;
   gap: 0.15rem;
   align-items: center;
-  font-size: 0.875rem;
+  font-size: var(--bl-text-sm);
 }
 .identity button,
 .lineup .actions button {
-  min-inline-size: 44px;
-  min-block-size: 44px;
+  min-inline-size: var(--bl-target-touch);
+  min-block-size: var(--bl-target-touch);
 }
 .time {
-  font-size: 0.875rem;
+  font-size: var(--bl-text-sm);
   font-weight: 600;
 }
 .time time {
   white-space: nowrap;
 }
 .meta {
-  font-size: 0.75rem;
+  font-size: var(--bl-text-xs);
   color: color-mix(in srgb, var(--foreground) 38%, var(--muted));
 }
 .description {
@@ -99,19 +99,19 @@ dialog.panel:not([open]) {
   align-items: center;
 }
 .actions button:has(.interestLabel) {
-  min-height: 44px;
+  min-height: var(--bl-target-touch);
   gap: 0.45rem;
   padding-inline: 0.7rem;
   border-color: var(--border);
   background: color-mix(in srgb, var(--interest) 9%, var(--surface-strong));
 }
 .interestLabel {
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-control-weight);
 }
 .lineupHeading {
   padding-bottom: 0.4rem;
-  font-size: 0.875rem;
+  font-size: var(--bl-text-sm);
   font-weight: 650;
 }
 .lineup {
@@ -171,8 +171,8 @@ button[data-state="saved"]:has(.setInterestLabel) {
   background: color-mix(in srgb, var(--foreground) 6%, var(--surface-strong));
 }
 .setInterestLabel {
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-control-weight);
   line-height: 1.2;
   text-align: start;
 }
@@ -182,11 +182,6 @@ button[data-state="saved"]:has(.setInterestLabel) {
   gap: 0.5rem;
   align-items: center;
   font-size: 0.8rem;
-}
-@media (max-width: 999px) and (forced-colors: none) {
-  .close {
-    --focus: var(--accent);
-  }
 }
 @media (max-width: 999px) {
   .panel {

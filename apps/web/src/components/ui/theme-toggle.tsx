@@ -77,8 +77,8 @@ export function ThemeToggle({ className }: { className?: string }) {
         transitionToTheme(nextTheme);
       }}
     >
-      <Sun aria-hidden="true" className="theme-toggle__sun size-4" />
-      <Moon aria-hidden="true" className="theme-toggle__moon size-4" />
+      <Sun aria-hidden="true" className="theme-toggle__sun size-(--bl-icon-sm)" />
+      <Moon aria-hidden="true" className="theme-toggle__moon size-(--bl-icon-sm)" />
     </Button>
   );
 }

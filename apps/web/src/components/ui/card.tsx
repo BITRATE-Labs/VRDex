@@ -19,9 +19,9 @@ export const cardVariants = cva("rounded-panel border", {
     // its own, leaving the content itself about two thirds of the screen.
     padding: {
       none: "",
-      sm: "px-4 py-4",
-      md: "px-4 py-5 sm:px-6 sm:py-6",
-      lg: "px-4 py-6 sm:px-8 sm:py-8",
+      sm: "px-[min(1rem,5vw)] py-4",
+      md: "px-[min(1rem,5vw)] py-5 sm:px-6 sm:py-6",
+      lg: "px-[min(1rem,5vw)] py-6 sm:px-8 sm:py-8",
     },
   },
   defaultVariants: {

@@ -198,7 +198,7 @@ export function PosterPicker({
           aria-label="Close"
           onClick={close}
           variant="ghost"
-          className="min-h-[44px] min-w-[44px] shrink-0 p-1"
+          className="min-h-(--bl-target-touch) min-w-(--bl-target-touch) shrink-0 p-1"
         >
           <X size={20} aria-hidden />
         </Button>

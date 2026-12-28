@@ -40,7 +40,7 @@ export function PublicSearchControl(props: PublicSearchControlProps) {
 export function EditPublicSearchLink({ inputId }: { inputId: string }) {
   return (
     <a
-      className={cn(buttonVariants({ size: "sm", variant: "primary" }), "mt-1 min-h-11")}
+      className={cn(buttonVariants({ size: "sm", variant: "primary" }), "mt-1 min-h-(--bl-control-lg)")}
       href={`#${inputId}`}
       onClick={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -77,14 +77,14 @@ type SearchStyle = Pick<PublicSearchControlProps, "inputId" | "compact" | "iconS
 
 function fieldClass({ inputId, compact, isInverse }: SearchStyle) {
   return cn(
-    "w-full rounded-control border pr-12 pl-5 text-base outline-none focus-visible:ring-2",
+    "control-focus w-full rounded-control border-(length:--bl-control-border-width) pr-(--bl-control-xl) pl-5 text-base",
     inputId && "scroll-mt-24",
-    compact === true ? "min-h-11 py-2" : "min-h-14 py-3",
-    compact === "mobile" && "max-sm:min-h-11 max-sm:py-2",
-    compact && "max-sm:pr-11 max-sm:pl-3",
+    compact === true ? "min-h-(--bl-control-lg) py-2" : "min-h-14 py-3",
+    compact === "mobile" && "max-sm:min-h-(--bl-control-lg) max-sm:py-2",
+    compact && "max-sm:pr-(--bl-control-lg) max-sm:pl-(--bl-field-padding-x)",
     isInverse
-      ? "border-white/25 bg-white/16 text-white placeholder:text-white/62 focus:border-white/70 focus-visible:ring-white/25"
-      : "border-border bg-surface text-foreground placeholder:text-muted focus:border-accent focus-visible:ring-accent/20",
+      ? "border-white/25 bg-white/16 text-white placeholder:text-white/62 focus:border-white/70 focus-visible:outline-white"
+      : "border-field-border bg-surface text-foreground placeholder:text-muted focus:border-accent",
   );
 }
 
@@ -98,16 +98,16 @@ function searchButtonClass({
     compact === true
       ? cn(
           buttonVariants({ size: "sm", variant: hasPendingQuery ? "primary" : "surface" }),
-          "min-h-11 shrink-0",
+          "min-h-(--bl-control-lg) shrink-0",
           hasPendingQuery && "border border-transparent",
-          iconSubmit ? "w-11 p-0" : "max-sm:w-11 max-sm:p-0 sm:px-4",
+          iconSubmit ? "w-(--bl-control-lg) p-0" : "max-sm:w-(--bl-control-lg) max-sm:p-0 sm:px-(--bl-control-padding-x)",
         )
       : cn(
           buttonVariants({ size: "lg", variant: isInverse ? "inversePrimary" : "primary" }),
           "min-h-14 font-semibold",
           iconSubmit ? "w-14 shrink-0 p-0" : "px-6",
         ),
-    compact === "mobile" && "max-sm:min-h-11 max-sm:w-11 max-sm:shrink-0 max-sm:p-0",
+    compact === "mobile" && "max-sm:min-h-(--bl-control-lg) max-sm:w-(--bl-control-lg) max-sm:shrink-0 max-sm:p-0",
   );
 }
 
@@ -136,7 +136,7 @@ function submitButton({
       type="submit"
     >
       {compact || iconSubmit ? (
-        <Search aria-hidden="true" className={cn("size-5", !iconSubmit && "sm:hidden")} />
+        <Search aria-hidden="true" className={cn("size-(--bl-icon-lg)", !iconSubmit && "sm:hidden")} />
       ) : null}
       <span className={iconSubmit ? "sr-only" : compact ? "max-sm:sr-only" : undefined}>
         {isEntrySearch ? "Search" : "Search VRDex"}
@@ -415,13 +415,13 @@ function SearchControl({
             <button
               aria-label="Clear search"
               className={cn(
-                "absolute top-1/2 right-0 flex size-11 -translate-y-1/2 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-focus",
-                isInverse ? "text-white/70 hover:text-white" : "text-muted hover:text-foreground",
+                "control-focus absolute top-1/2 right-0 flex size-(--bl-control-lg) -translate-y-1/2 cursor-pointer items-center justify-center rounded-control",
+                isInverse ? "text-white/70 hover:text-white focus-visible:outline-white" : "text-muted hover:text-foreground",
               )}
               type="button"
               onClick={clearQuery}
             >
-              <X aria-hidden="true" className="size-4" />
+              <X aria-hidden="true" className="size-(--bl-icon-sm)" />
             </button>
           ) : null}
         </div>
@@ -440,7 +440,7 @@ function SearchControl({
               )}
             </div>
             <Link
-              className="block border-t border-border px-4 py-3 text-sm font-medium text-foreground underline underline-offset-4 hover:bg-surface-elevated focus-visible:ring-2 focus-visible:ring-focus"
+              className="control-focus block border-t border-border px-(--bl-control-padding-x) py-3 text-sm font-medium text-foreground underline underline-offset-4 hover:bg-surface-elevated focus-visible:-outline-offset-(--bl-focus-offset)"
               href={resultHref(query)}
               onMouseDown={(event) => {
                 // Keep the input focused until the link receives its click.

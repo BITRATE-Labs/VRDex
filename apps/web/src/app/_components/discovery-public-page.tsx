@@ -49,10 +49,10 @@ type DiscoveryStatus = "live" | "missing-url" | "error";
 function AddEventLink() {
   return (
     <Link
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-control text-sm font-medium text-accent-strong hover:underline focus-visible:outline-2 focus-visible:outline-accent-strong"
+      className="inline-flex min-h-(--bl-control-lg) items-center gap-1.5 rounded-control text-sm font-medium text-accent-strong hover:underline control-focus"
       href="/events/new"
     >
-      <Plus aria-hidden="true" className="size-4 shrink-0" />
+      <Plus aria-hidden="true" className="size-(--bl-icon-sm) shrink-0" />
       Add event
     </Link>
   );
@@ -136,7 +136,7 @@ function DiscoverySection({
             styles.sectionTitle,
             "wrap-anywhere",
             headingId &&
-              "scroll-mt-24 focus-visible:rounded-control focus-visible:outline-2 focus-visible:outline-accent",
+              "control-focus scroll-mt-24 focus-visible:rounded-control focus-visible:outline-accent",
           )}
           id={headingId}
           tabIndex={headingId ? -1 : undefined}
@@ -167,7 +167,7 @@ function DiscoveryRetryLink() {
   return (
     // eslint-disable-next-line @next/next/no-html-link-for-pages -- Retry needs a fresh document request for the same URL.
     <a
-      className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-11 shrink-0")}
+      className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-(--bl-control-lg) shrink-0")}
       href="/discovery"
     >
       Retry
@@ -370,7 +370,7 @@ export function DiscoveryLandingPage(props: LandingProps) {
               <Link
                 className={cn(
                   buttonVariants({ size: "sm", variant: "ghost" }),
-                  "min-h-11 underline decoration-border-strong underline-offset-4 hover:decoration-current",
+                  "min-h-(--bl-control-lg) underline decoration-border-strong underline-offset-4 hover:decoration-current",
                 )}
                 href={`#${headingId}`}
                 data-discovery-category
@@ -402,7 +402,7 @@ export function DiscoveryLandingPage(props: LandingProps) {
         {status === "live" && upcomingCount === 0 ? (
           <section className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border pt-3">
             <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
-              <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              <CalendarDays aria-hidden="true" className="size-(--bl-icon-sm) shrink-0 text-muted" />
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <h2 id="discovery-events" tabIndex={-1} className="text-base font-semibold wrap-anywhere">Upcoming events</h2>
                 <p className="text-sm text-muted">No events</p>
@@ -449,7 +449,7 @@ function searchFilters(activeFilter: SearchResultFilter, query: string) {
             className={cn(
               buttonVariants({ size: "sm", variant: "ghost" }),
               styles.searchFilter,
-              "min-h-11 min-w-11 rounded-none border-b-2 border-transparent px-1 max-sm:text-xs sm:px-3",
+              "min-h-(--bl-control-lg) min-w-(--bl-control-lg) rounded-none border-b-2 border-transparent px-1 max-sm:text-xs sm:px-3",
               active ? "border-accent-strong !text-accent-strong" : "!text-muted hover:!text-foreground",
             )}
             href={searchHref({ filter, query })}
@@ -474,7 +474,7 @@ function unavailableSearch(status: DiscoveryStatus, activeFilter: SearchResultFi
       {status === "error" ? (
         // Retry needs a fresh request for the same URL.
         <a
-          className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-11")}
+          className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-(--bl-control-lg)")}
           href={searchHref({ filter: activeFilter, query })}
         >
           Retry
@@ -544,7 +544,7 @@ export function SearchResultsPage({
                 <>
                   <p className="font-semibold">No {filterLabel(activeFilter).toLowerCase()}</p>
                   <Link
-                    className={cn(buttonVariants({ size: "sm", variant: "primary" }), "min-h-11")}
+                    className={cn(buttonVariants({ size: "sm", variant: "primary" }), "min-h-(--bl-control-lg)")}
                     href={searchHref({ filter: "all", query })}
                   >
                     Search all
@@ -572,7 +572,7 @@ export function SearchResultsPage({
       ) : null}
       {activeFilter === "event" ? (
         <Link
-          className="inline-flex min-h-11 w-fit items-center rounded-control text-sm font-medium text-muted underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent-strong"
+          className="inline-flex min-h-(--bl-control-lg) w-fit items-center rounded-control text-sm font-medium text-muted underline underline-offset-4 hover:text-foreground control-focus"
           href="/events/new"
         >
           Add event

@@ -10,6 +10,22 @@ async function intake(page: Page, extra = {}) {
   await page.addInitScript(extra => sessionStorage.setItem("event-intake-fixture", JSON.stringify({ communitySlug: "playwright-afterglow-social", title: "Slot night", eventDate: "2027-10-15", timezone: "UTC", start: { time: "20:00" }, end: { time: "00:00", dayOffset: 1 }, ...extra })), extra);
   await page.goto("/playwright/event-intake");
 }
+test("chooses a manual performer by pointer without linking a matching profile @fixture", async ({ page, hasTouch }) => {
+  await intake(page);
+  await nav(page, "Lineup");
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  const row = page.locator("[data-lineup-row]").first();
+  await row.getByRole("combobox", { name: "Performer", exact: true }).fill("Aurora");
+  await expect(row.getByRole("option").first()).toBeVisible();
+  const manual = row.getByRole("button", { name: "Add manual entry", exact: true });
+  if (hasTouch) await manual.tap();
+  else await manual.click();
+  const performer = row.getByRole("textbox", { name: "Performer", exact: true });
+  await expect(row.getByText("Unlinked", { exact: true })).toBeVisible();
+  await expect(performer).toHaveValue("Aurora");
+  await expect(row.getByTestId("selected-identity")).toHaveCount(0);
+});
+
 for (const editor of ["staff", "intake"]) {
   test(`${editor} generates, inserts, commits duration once and resets @fixture`, async ({ page }, testInfo) => {
     if (editor === "staff") {

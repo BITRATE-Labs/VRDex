@@ -364,6 +364,7 @@ function IdentityChoices({ props, picker }: PickerViewProps) {
         <button
           type="button"
           className="w-full border-t border-border px-3 py-3 text-left text-sm hover:bg-surface-strong"
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             manualAction.onChoose(text);
             setQuery("");

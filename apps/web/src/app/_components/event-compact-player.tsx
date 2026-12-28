@@ -416,7 +416,7 @@ function PlaybackLinks({ owner, request, state }: PlaybackProps) {
       <Link
         aria-label={`Return to ${request.title}`}
         href={request.href}
-        className="flex min-w-0 flex-1 items-center gap-2 py-2 text-sm font-medium hover:underline"
+        className="event-retained-return flex min-w-0 flex-1 items-center gap-2 py-2 text-sm font-medium hover:underline"
       >
         <span className="min-w-0 truncate">
           {request.title}
@@ -439,10 +439,10 @@ function PlaybackLinks({ owner, request, state }: PlaybackProps) {
 function PerformerControls({ owner, request, state }: PlaybackProps) {
   if (request.kind !== "performer_sequence" || !state.lineup) return null;
   return (
-    <div className="flex min-h-14 shrink-0 items-center gap-2 border-t border-white/10 px-3 py-2 text-xs">
+    <div className="event-retained-lineup shrink-0 border-t border-white/10 text-xs">
       <select
         aria-label="Performer"
-        className="h-10 min-w-0 flex-1 rounded-control border border-white/20 bg-media px-2"
+        className="rounded-control border-(length:--bl-control-border-width) border-white/20 bg-media"
         value={state.lineup?.current ?? ""}
         onChange={(event) => owner.manual(event.target.value)}
       >

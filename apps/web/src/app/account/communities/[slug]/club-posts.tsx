@@ -22,6 +22,8 @@ const blank: Content = {
   sendNotification: false,
 };
 
+const postActionLayout = "@container/actions flex flex-wrap gap-3 @max-[11rem]/actions:[&>button]:grow";
+
 function postPreview(content: Content) {
   return (
     <article className="border-t border-border pt-5" aria-label="Post preview">
@@ -109,7 +111,7 @@ export function PostEditor({
             {reviewed.content.visibility === "group" ? "Group" : "Public"}
           </p>
         </article>
-        <div className="mt-3 flex gap-3">
+        <div className={`mt-3 ${postActionLayout}`}>
           <Button
             variant="primary"
             disabled={busy}
@@ -137,13 +139,13 @@ export function PostEditor({
   }
   return (
     <Card padding="lg">
-      <div className="flex justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>{content.providerPostId ? "Edit post" : "New post"}</SectionTitle>
         <Button size="sm" onClick={onClose} disabled={busy}>
           Close
         </Button>
       </div>
-      <div className="mt-5 grid gap-4">
+      <div className="mt-5 grid grid-cols-1 gap-4">
         <Field>
           Title
           <Input
@@ -217,7 +219,7 @@ export function PostEditor({
         >
           Notify group members
         </CheckboxField>
-        <div className="flex flex-wrap gap-3">
+        <div className={postActionLayout}>
           <Button onClick={() => setPreview(!preview)}>{preview ? "Hide preview" : "Preview"}</Button>
           <Button disabled={busy} onClick={() => action(() => onSave(content))}>
             Save draft

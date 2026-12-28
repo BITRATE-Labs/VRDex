@@ -9,13 +9,13 @@ export function SiteHeader() {
   return (
     <header className={`${styles.header} sticky top-0 z-40 border-b border-border bg-surface-strong px-4 sm:px-6 lg:px-12`} data-site-header>
       <a
-        className={buttonVariants({ className: "mt-2 min-h-11 w-fit not-focus:sr-only focus:flex", variant: "primary" })}
+        className={buttonVariants({ className: "mt-2 w-fit not-focus:sr-only focus:flex", variant: "primary" })}
         href="#main-content"
       >
         Skip to content
       </a>
       <nav aria-label="Primary navigation" className={`${styles.navigation} relative mx-auto flex min-h-16 max-w-none flex-wrap items-center gap-x-1.5 gap-y-3 py-2 min-[360px]:gap-x-3 text-sm`}>
-        <Link className={`${styles.homeLink} inline-flex min-h-11 shrink-0 items-center rounded-control py-1 sm:min-h-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent`} href="/">
+        <Link className={`${styles.homeLink} control-focus inline-flex min-h-(--bl-target-touch) shrink-0 items-center rounded-control py-1 sm:min-h-0 focus-visible:outline-offset-4`} href="/">
           <Image alt="VRDex" className={`${styles.dark} ${styles.wordmark} h-auto w-24 min-[360px]:w-32`} height={132} priority src="/brand/vrdex-wordmark.svg" unoptimized width={469} />
           <Image alt="VRDex" className={`${styles.light} ${styles.wordmark} h-auto w-24 min-[360px]:w-32`} height={132} priority src="/brand/vrdex-wordmark-light.svg" unoptimized width={469} />
         </Link>

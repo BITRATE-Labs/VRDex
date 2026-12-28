@@ -1,10 +1,36 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
+import { contrastRatio } from "./helpers/contrast";
 import { prepareVisualPage } from "./public-routes";
 
 test.beforeEach(async ({ page }) => {
   await prepareVisualPage(page);
 });
+
+async function expectLightPrimary(action: Locator) {
+  await expect(action).toHaveCSS("background-color", "rgb(36, 96, 229)");
+  await expect(action).toHaveCSS("color", "rgb(248, 250, 252)");
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`handoff keeps light actions and keyboard focus in the ${theme} site theme @flow @fixture`, async ({ page, isMobile }) => {
+    await page.addInitScript((value) => localStorage.setItem("vrdex-theme", value), theme);
+    await page.goto("/handoff/playwright-ready");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const action = page.getByRole("button", { name: "Take ownership", exact: true });
+    await expectLightPrimary(action);
+    await page.keyboard.press("Tab");
+    await action.focus();
+    await expect(action).toBeFocused();
+    await expect(action).toHaveCSS("outline-width", "2px");
+    await expect(action).toHaveCSS("outline-color", "rgb(29, 78, 216)");
+    if (!isMobile) {
+      await action.hover();
+      await expect(action).toHaveCSS("background-color", "rgb(29, 78, 216)");
+      await expect(action).toHaveCSS("color", "rgb(248, 250, 252)");
+    }
+  });
+}
 
 test("handoff invitations are excluded from indexing @flow @fixture", async ({ page }) => {
   await page.goto("/handoff/playwright-ready");
@@ -38,14 +64,18 @@ for (const state of [
     const recovery = actions.getByRole("link", { name: "Return to VRDex", exact: true });
     await expect(recovery).toBeVisible();
     await expect(recovery).toHaveAttribute("href", "/");
-    await expect(recovery).toHaveCSS("color", "rgb(255, 255, 255)");
-    await expect(recovery).toHaveCSS("background-color", "rgb(16, 92, 88)");
+    await expectLightPrimary(recovery);
   });
 }
 
 test("handoff shows the accepted state and owner destination @flow @fixture", async ({ page }) => {
   await page.goto("/handoff/playwright-accepted");
   await expect(page.getByRole("heading", { name: "Invitation already accepted" })).toBeVisible();
+  const status = page.getByText("Handoff complete", { exact: true });
+  await expect(status).toBeVisible();
+  const color = await status.evaluate((element) => getComputedStyle(element).color);
+  const backdrop = await page.getByRole("main").evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(contrastRatio(color, backdrop)).toBeGreaterThanOrEqual(4.5);
   await expect(page.getByRole("link", { name: "Open account" })).toHaveAttribute(
     "href",
     "/account/privacy?profileId=playwright-profile",
@@ -70,7 +100,7 @@ test("an invitation without optional details keeps its light notice in dark mode
   const notice = page.getByText("No optional details were included with this invitation.", { exact: true });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveCSS("background-color", "rgba(248, 250, 252, 0.86)");
-  await expect(notice).toHaveCSS("color", "rgb(90, 107, 112)");
+  await expect(notice).toHaveCSS("color", "rgb(71, 85, 105)");
 });
 
 test("handoff blocks acceptance until email is verified @flow @fixture", async ({ page }) => {

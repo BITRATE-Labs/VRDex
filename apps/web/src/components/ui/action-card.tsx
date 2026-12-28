@@ -4,16 +4,16 @@ import type { ComponentPropsWithoutRef } from "react";
 
 import { cn } from "@/lib/cn";
 
-export const actionCardVariants = cva("group rounded-control border px-4 py-3 text-sm transition", {
+export const actionCardVariants = cva("group control-focus rounded-control border-(length:--bl-control-border-width) text-sm transition-colors duration-(--bl-duration-fast) ease-(--bl-ease-standard) motion-reduce:transition-none", {
   variants: {
     variant: {
       accent: "border-accent/35 bg-accent/10 hover:border-accent hover:bg-accent/15",
       surface: "border-border bg-surface-strong hover:border-accent",
     },
     padding: {
-      sm: "px-3 py-2",
-      md: "px-4 py-3",
-      lg: "px-4 py-4",
+      sm: "px-(--bl-field-padding-x) py-2",
+      md: "px-(--bl-control-padding-x) py-3",
+      lg: "px-(--bl-control-padding-x) py-4",
     },
   },
   defaultVariants: {

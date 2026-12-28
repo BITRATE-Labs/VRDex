@@ -5,6 +5,7 @@ import { useConvex } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { api } from "@convex-generated-api";
+import { Button } from "@/components/ui/button";
 import type { LiveEntry } from "../../../../../convex/eventLive";
 import type { PublicEvent } from "./event-public-page";
 import { eventLiveSource } from "../../../../../convex/_eventLive";
@@ -109,17 +110,18 @@ export function LiveNowEntries({
       <div className="home-live-entries">
         {fresh.map((entry) => {
           const { active, playing, performerSlug, performerLabel } = livePerformer(state, entry);
+          const PlaybackIcon = playing ? Pause : Play;
 
           return (
             <article key={entry.eventId} className="home-live-entry" data-active={active || undefined}>
               {entry.imageUrl && <LiveArtwork key={entry.imageUrl} src={entry.imageUrl} />}
               <div className="home-live-identity">
-                <Link className="home-live-title" href={entry.href}>
+                <Link className="home-live-title control-focus" href={entry.href}>
                   {entry.title}
                 </Link>
                 {performerLabel &&
                   (performerSlug ? (
-                    <Link className="home-live-performer" href={`/${performerSlug}`}>
+                    <Link className="home-live-performer control-focus" href={`/${performerSlug}`}>
                       {performerLabel}
                     </Link>
                   ) : (
@@ -129,9 +131,10 @@ export function LiveNowEntries({
                   <span className="home-live-host">{entry.host?.displayName ?? entry.hostName}</span>
                 )}
               </div>
-              <button
+              <Button
                 type="button"
-                className="home-live-play"
+                variant="surface"
+                className="size-(--bl-target-touch) min-h-(--bl-target-touch) shrink-0 bg-surface-muted p-0"
                 disabled={pending === entry.eventId}
                 aria-label={`${playing ? "Pause" : "Play"} ${entry.title}`}
                 onClick={async () => {
@@ -176,12 +179,8 @@ export function LiveNowEntries({
                   }
                 }}
               >
-                {playing ? (
-                  <Pause aria-hidden="true" size={17} fill="currentColor" />
-                ) : (
-                  <Play aria-hidden="true" size={17} fill="currentColor" />
-                )}
-              </button>
+                <PlaybackIcon aria-hidden="true" className="size-[min(var(--bl-icon-md),50%)]" fill="currentColor" />
+              </Button>
             </article>
           );
         })}

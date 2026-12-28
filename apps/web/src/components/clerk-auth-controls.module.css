@@ -1,23 +1,23 @@
 /* Clerk draws these boundaries with a shadow. Use the provider's own
    foreground color to keep them visible in both themes. */
 .input[data-variant="default"]:not(:focus, :disabled, [aria-disabled="true"], [aria-invalid="true"], [data-feedback="error"]) {
-  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 50%, transparent);
+  box-shadow: 0 0 0 var(--bl-control-border-width) color-mix(in srgb, currentColor 50%, transparent);
 }
 
 .socialButton[data-variant="outline"]:not(:focus, :disabled, [aria-disabled="true"]) {
-  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 78%, transparent);
+  box-shadow: 0 0 0 var(--bl-control-border-width) color-mix(in srgb, currentColor 78%, transparent);
 }
 
 .input:focus-visible,
 .socialButton:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid currentColor;
+  outline-offset: var(--focus-ring-offset);
 }
 
 @media (forced-colors: active) {
   .input:not(:focus),
   .socialButton:not(:focus) {
-    outline: 1px solid ButtonText;
+    outline: var(--bl-control-border-width) solid ButtonText;
   }
 }
 
@@ -43,7 +43,7 @@
 }
 
 .journeyTarget {
-  min-height: 44px;
+  min-height: var(--bl-target-touch);
 }
 
 @media (min-width: 640px) {
@@ -58,8 +58,8 @@
 
 .suggestionFooterLink {
   display: inline-flex;
-  min-block-size: 44px;
-  min-inline-size: 44px;
+  min-block-size: var(--bl-target-touch);
+  min-inline-size: var(--bl-target-touch);
   align-items: center;
   justify-content: center;
 }
@@ -67,12 +67,12 @@
 .suggestionPasswordToggle {
   inset-block: 0;
   inset-inline-end: 0;
-  width: 44px;
-  height: 44px;
+  width: var(--bl-target-touch);
+  height: var(--bl-target-touch);
 }
 
 .suggestionCard :global(.cl-formFieldInput__password) {
-  padding-inline-end: 52px;
+  padding-inline-end: calc(var(--bl-target-touch) + 8px);
 }
 
 @media (max-width: 639px) {

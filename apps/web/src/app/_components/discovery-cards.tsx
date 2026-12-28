@@ -183,7 +183,7 @@ export function DiscoveryCard({
     <TrackedDiscoveryLink
       className={cn(
         styles.directoryCard,
-        "group flex min-w-0 items-center gap-3 transition-colors hover:bg-surface-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong sm:gap-x-4",
+        "group flex min-w-0 items-center gap-3 transition-colors hover:bg-surface-strong control-focus focus-visible:-outline-offset-(--bl-focus-offset) sm:gap-x-4",
       )}
       data-discovery-result={`${surface}:${result.routePath}`}
       eventName={result.entityType === "event" ? "event_card_clicked" : "search_result_clicked"}
@@ -221,7 +221,7 @@ export function DiscoveryCard({
       </span>
       <ChevronRight
         aria-hidden="true"
-        className="size-4 shrink-0 self-center text-muted group-hover:text-accent-strong"
+        className="size-(--bl-icon-sm) shrink-0 self-center text-muted group-hover:text-accent-strong"
       />
     </TrackedDiscoveryLink>
   );
@@ -351,7 +351,7 @@ export function SearchResultCard({
       <TrackedDiscoveryLink
         className={cn(
           styles.standardResultLink,
-          "group flex min-h-11 items-start gap-3 p-3 sm:p-4",
+          "group flex min-h-(--bl-control-lg) items-start gap-3 p-3 sm:p-4",
           spreadSummary &&
             "grid grid-cols-[auto_minmax(0,1fr)] gap-y-1 [&>*:first-child]:row-span-2 [@media(max-width:360px)]:[&>*:first-child]:row-span-1 [@media(max-width:360px)]:py-2.5",
           (result.person?.genres.length || result.person?.outboundLinks.length) && "pb-1 sm:pb-2",

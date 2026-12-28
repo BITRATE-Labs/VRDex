@@ -26,6 +26,36 @@ test("Live now starts no media before Play, retains one player while browsing @f
   await expect(page).toHaveURL(/home-live-now$/);
   expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true);
   expect(requests).toBe(1);
+
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const player = page.getByRole("region", { name: "Event playback" });
+  const performer = player.getByRole("combobox", { name: "Performer", exact: true });
+  await expect(performer).toHaveValue("current");
+  await expect(performer.locator("option:checked")).toHaveText("Aurora");
+  await expect.poll(() => performer.evaluate((field: HTMLSelectElement) => {
+    const style = getComputedStyle(field);
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = style.font;
+    const label = context.measureText(field.selectedOptions[0].text).width;
+    // Leave room for the native arrow after padding and the selected label.
+    return field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - label;
+  })).toBeGreaterThanOrEqual(24);
+  expect((await performer.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(player).toBeInViewport({ ratio: 1 });
+  for (const label of ["Full screen", "Close event playback"]) {
+    const button = player.getByRole("button", { name: label, exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.boundingBox()).toMatchObject({ width: 44, height: 44 });
+  }
+  await performer.selectOption("current");
+  const follow = player.getByRole("button", { name: "Return to live", exact: true });
+  await expect(follow).toBeInViewport({ ratio: 1 });
+  expect((await follow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await follow.click();
+  await expect(player.getByText("Following lineup", { exact: true })).toBeVisible();
+  expect(await video.evaluate((node, prior) => node === prior, original)).toBe(true);
+  expect(requests).toBe(1);
   await page.getByRole("button", { name: "Close event playback", exact: true }).click();
   await expect(video).toHaveCount(0);
 });
@@ -72,6 +102,28 @@ test("several live events stay in one compact scrolling row @fixture", async ({ 
   expect(await row.evaluate(node => node.getBoundingClientRect().height)).toBeLessThan(210);
   expect(await row.getByRole("article").first().evaluate(node => node.parentElement!.scrollWidth > node.parentElement!.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.locator("video,iframe")).toHaveCount(0);
+});
+
+test("Live now keeps the complete entry and Play in view at 320px with doubled text @fixture", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/playwright/home-live-now");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const row = page.getByRole("region", { name: "Live now", exact: true });
+  const title = row.getByRole("link", { name: "Harbor Sessions", exact: true });
+  const play = row.getByRole("button", { name: "Play Harbor Sessions", exact: true });
+  await expect(title).toHaveCSS("font-size", "28px");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(await title.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+  expect(await row.getByRole("article").evaluate((card) => card.parentElement!.scrollWidth - card.parentElement!.clientWidth)).toBe(0);
+  const target = await play.boundingBox();
+  expect(target!.width).toBeGreaterThanOrEqual(44);
+  expect(target!.height).toBeGreaterThanOrEqual(44);
+
+  await page.getByLabel("Fixture state").selectOption("removed");
+  await play.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-live-lookups", "1");
+  await expect(play).toBeEnabled();
   await expect(page.locator("video,iframe")).toHaveCount(0);
 });
 

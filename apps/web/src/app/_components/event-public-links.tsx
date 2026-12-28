@@ -47,7 +47,7 @@ export function eventLocations(
 ) {
   const locationLinkClassName = cn(
     actionCardVariants({ padding: "sm" }),
-    "min-h-11 min-w-0 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-sm:flex-1 max-sm:basis-32 max-sm:px-2 max-sm:py-1.5 max-sm:leading-4",
+    "min-h-(--bl-control-lg) min-w-0 [overflow-wrap:anywhere] max-sm:flex-1 max-sm:basis-32 max-sm:px-2 max-sm:py-1.5 max-sm:leading-4",
   );
   return hasLocationLinks ? (
     <div className={cn(styles.locationLinks, "flex flex-wrap gap-2")}>
@@ -106,7 +106,7 @@ export function eventLinks({ publicLinks, linksHeading }: EventLinkPresentation)
   return linksHeading ? (
     <Card aria-labelledby="event-links" surface="white">
       <h2
-        className="w-fit scroll-mt-24 text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current max-sm:scroll-mt-[4.5rem]"
+        className="control-focus w-fit scroll-mt-24 text-xl font-semibold tracking-tight focus-visible:outline-offset-4 focus-visible:outline-current max-sm:scroll-mt-[4.5rem]"
         id="event-links"
         tabIndex={-1}
       >

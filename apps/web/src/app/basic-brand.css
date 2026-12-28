@@ -1,34 +1,55 @@
-/* BASIC Design System a5430261 · VRDex adapter (MIT).
-   Reuse matching app roles, never redefine --muted (text) or --accent (action). */
+/* The theme switch animates these colors on the root. The values come from
+   the palette below. Transparent is only the registration fallback. */
+@property --basic-input { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-success-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-warning-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-info-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-soft { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-soft-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --basic-destructive-line { syntax: "<color>"; inherits: true; initial-value: transparent; }
 
-/* Resolve the shared roles against the invitation's light palette even on dark pages. */
+/* Keep VRDex muted text and action colors distinct from the similarly named
+   fill roles. Invitations use the light palette in either site theme. */
 :root,
 .handoff-shell {
   --basic-card: var(--surface-strong);
-  --basic-input: var(--border-strong);
+  --basic-input: var(--bl-dark-input);
   --basic-ring: var(--accent);
   --basic-primary: var(--accent);
   --basic-border: var(--border);
-
-  --notice-fill: 19%;
-  --notice-line: 47%;
-  --basic-success-soft-foreground: var(--success);
-  --basic-warning-soft-foreground: var(--warning);
-  --basic-info-soft-foreground: var(--info);
-  --basic-destructive-soft-foreground: var(--danger);
-  --basic-success-soft: color-mix(in srgb, var(--success) var(--notice-fill), var(--surface-strong));
-  --basic-success-line: color-mix(in srgb, var(--success) var(--notice-line), var(--surface-strong));
-  --basic-warning-soft: color-mix(in srgb, var(--warning) var(--notice-fill), var(--surface-strong));
-  --basic-warning-line: color-mix(in srgb, var(--warning) var(--notice-line), var(--surface-strong));
-  --basic-info-soft: color-mix(in srgb, var(--info) var(--notice-fill), var(--surface-strong));
-  --basic-info-line: color-mix(in srgb, var(--info) var(--notice-line), var(--surface-strong));
-  --basic-destructive-soft: color-mix(in srgb, var(--danger) var(--notice-fill), var(--surface-strong));
-  --basic-destructive-line: color-mix(in srgb, var(--danger) var(--notice-line), var(--surface-strong));
+  --basic-success-soft: var(--bl-dark-success-soft);
+  --basic-success-soft-foreground: var(--bl-dark-success-soft-foreground);
+  --basic-success-line: var(--bl-dark-success-line);
+  --basic-warning-soft: var(--bl-dark-warning-soft);
+  --basic-warning-soft-foreground: var(--bl-dark-warning-soft-foreground);
+  --basic-warning-line: var(--bl-dark-warning-line);
+  --basic-info-soft: var(--bl-dark-info-soft);
+  --basic-info-soft-foreground: var(--bl-dark-info-soft-foreground);
+  --basic-info-line: var(--bl-dark-info-line);
+  --basic-destructive-soft: var(--bl-dark-destructive-soft);
+  --basic-destructive-soft-foreground: var(--bl-dark-destructive-soft-foreground);
+  --basic-destructive-line: var(--bl-dark-destructive-line);
 }
 
 :root[data-theme="light"],
 .handoff-shell {
-  --notice-fill: 13%;
-  --notice-line: 75%;
-  --basic-info-soft-foreground: color-mix(in srgb, var(--info) 65%, var(--info-strong));
+  --basic-input: var(--bl-light-input);
+  --basic-success-soft: var(--bl-light-success-soft);
+  --basic-success-soft-foreground: var(--bl-light-success-soft-foreground);
+  --basic-success-line: var(--bl-light-success-line);
+  --basic-warning-soft: var(--bl-light-warning-soft);
+  --basic-warning-soft-foreground: var(--bl-light-warning-soft-foreground);
+  --basic-warning-line: var(--bl-light-warning-line);
+  --basic-info-soft: var(--bl-light-info-soft);
+  --basic-info-soft-foreground: var(--bl-light-info-soft-foreground);
+  --basic-info-line: var(--bl-light-info-line);
+  --basic-destructive-soft: var(--bl-light-destructive-soft);
+  --basic-destructive-soft-foreground: var(--bl-light-destructive-soft-foreground);
+  --basic-destructive-line: var(--bl-light-destructive-line);
 }

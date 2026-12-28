@@ -474,7 +474,7 @@ function EventPublicLineup({
           className={cn(
             styles.watchReturn,
             buttonVariants({ variant: "secondary", size: "sm" }),
-            "min-h-11 min-w-11 shrink-0 gap-1.5 border-border-strong py-0 sm:min-h-7",
+            "min-h-(--bl-control-lg) min-w-(--bl-control-lg) shrink-0 gap-1.5 border-border-strong py-0 sm:min-h-7",
           )}
           href="#event-watch"
           data-managed-fragment
@@ -564,7 +564,7 @@ function eventHost(event: PublicEvent, standaloneHost: boolean, showHostBeforePo
         "flex items-center gap-3",
         showHostBeforePoster && "max-sm:border-accent/50",
         standaloneHost &&
-          "max-w-full justify-self-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+          "max-w-full justify-self-start",
       )}
       href={`/${event.communitySlug}`}
     >
@@ -615,7 +615,7 @@ function eventMedia(
           aria-label="Watch"
           className={cn(
             styles.watch,
-            "scroll-mt-24 focus-visible:rounded-card focus-visible:outline-2 focus-visible:outline-accent max-sm:scroll-mt-[4.5rem]",
+            "control-focus scroll-mt-24 focus-visible:rounded-card focus-visible:outline-accent max-sm:scroll-mt-[4.5rem]",
           )}
           id="event-watch"
           role="region"

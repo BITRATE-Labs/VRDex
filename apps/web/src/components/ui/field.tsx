@@ -2,22 +2,19 @@ import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/cn";
 
-// `pl-3.5` rather than `pl-4`: 16px sat far enough off the border to read as an
-// indent. Shared by all three controls so a select and the input beside it still
-// line up.
 // `w-full min-w-0` is load-bearing, not decoration. A grid item defaults to
 // `min-width: auto`, so a control wide enough at its intrinsic minimum — a
 // select is as wide as its longest option, and these have sentence-length ones —
 // sizes its track past the container instead of shrinking. On a phone that ran
 // every field off the right edge of its card and under the edge of the screen.
 const fieldControlClassName =
-  "w-full min-w-0 rounded-control border border-border-strong bg-surface-strong pl-3.5 pr-4 py-3 font-normal transition-colors motion-reduce:transition-none placeholder:text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  "control-focus w-full min-h-(--bl-control-lg) min-w-0 rounded-control border-(length:--bl-control-border-width) border-field-border bg-surface-strong px-[min(var(--bl-field-padding-x),4vw)] py-2.5 font-normal transition-colors duration-(--bl-duration-fast) ease-(--bl-ease-standard) motion-reduce:transition-none placeholder:text-muted focus:border-accent disabled:cursor-not-allowed disabled:opacity-(--bl-control-disabled-opacity)";
 
 export function Field({ children, className }: { children: ReactNode; className?: string }) {
   // Same reason: the label is itself the grid item in most of these layouts, so
   // it has to be allowed to shrink before the control inside it can.
   return (
-    <label className={cn("grid min-w-0 gap-2 text-sm font-medium", className)}>{children}</label>
+    <label className={cn("grid min-w-0 gap-(--bl-control-gap) text-sm font-medium", className)}>{children}</label>
   );
 }
 
@@ -35,17 +32,9 @@ export function Input({ className, ...props }: ComponentPropsWithoutRef<"input">
 // one so focus can be moved to it when the profile it names disappears.
 export function Select({
   className,
-  style,
   ...props
 }: ComponentPropsWithoutRef<"select"> & { ref?: Ref<HTMLSelectElement> }) {
-  return <select className={cn(fieldControlClassName, "pr-10", className)} style={{
-    appearance: "none",
-    backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238795a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
-    backgroundPosition: "right 12px center",
-    backgroundSize: "16px 16px",
-    backgroundRepeat: "no-repeat",
-    ...style,
-  }} {...props} />;
+  return <select className={cn(fieldControlClassName, "control-select pr-10", className)} {...props} />;
 }
 
 export function Textarea({ className, ...props }: ComponentPropsWithoutRef<"textarea">) {
@@ -66,12 +55,12 @@ export function CheckboxField({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-center gap-2 rounded-control border border-border-strong bg-surface-strong px-3 py-2 text-sm font-normal transition-colors hover:border-accent has-checked:border-accent",
+        "flex min-h-(--bl-control-lg) min-w-0 cursor-pointer items-center gap-(--bl-control-gap) rounded-control border-(length:--bl-control-border-width) border-field-border bg-surface-strong px-[min(var(--bl-field-padding-x),4vw)] py-2 text-sm font-normal transition-colors duration-(--bl-duration-fast) ease-(--bl-ease-standard) motion-reduce:transition-none hover:border-accent has-checked:border-accent has-disabled:cursor-not-allowed has-disabled:opacity-(--bl-control-disabled-opacity)",
         className,
       )}
     >
       <input
-        className="size-4 accent-accent focus-visible:ring-2 focus-visible:ring-focus"
+        className="control-focus size-(--bl-icon-sm) shrink-0 accent-accent"
         type="checkbox"
         {...props}
       />

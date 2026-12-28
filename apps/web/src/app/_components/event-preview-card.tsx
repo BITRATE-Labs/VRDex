@@ -152,11 +152,11 @@ function previewLink({
   return eventPath ? (
     <Link
       className={cn(
-        "rounded-sm underline decoration-1 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current",
+        "control-focus rounded-sm underline decoration-1 hover:decoration-2 focus-visible:outline-offset-4 focus-visible:outline-current",
         compactWithoutArtwork ? "underline-offset-[6px]" : "underline-offset-4",
         variant === "default" && "sm:block",
         !isSeries &&
-          "max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:[overflow-wrap:anywhere]",
+          "max-sm:flex max-sm:min-h-(--bl-control-lg) max-sm:min-w-(--bl-control-lg) max-sm:items-center max-sm:[overflow-wrap:anywhere]",
       )}
       href={eventPath}
       data-profile-event={variant === "community" || undefined}
@@ -216,9 +216,9 @@ function previewDetails({
         {sourceUrl ? (
           <a
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 font-medium text-accent-strong underline decoration-accent/35 underline-offset-4 [overflow-wrap:anywhere]",
+              "control-focus inline-flex min-w-0 items-center gap-1 font-medium text-accent-strong underline decoration-accent/35 underline-offset-4 [overflow-wrap:anywhere]",
               compactWithoutArtwork && "min-h-6 text-sm",
-              variant === "community" && "max-sm:min-h-11 max-sm:min-w-11",
+              variant === "community" && "max-sm:min-h-(--bl-control-lg) max-sm:min-w-(--bl-control-lg)",
             )}
             href={sourceUrl}
             rel="noreferrer"
