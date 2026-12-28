@@ -5,9 +5,9 @@ import { optionalConvexAdminHttpClient } from "./convex-http";
 
 type Targets = FunctionReturnType<typeof internal.eventSetRooms.linked>;
 type Lookup = (publicIds: string[]) => Promise<Targets>;
-type DisplayRoom = Pick<ListedRoom, "id" | "code" | "listeners">;
+type DisplayRoom = Pick<ListedRoom, "id" | "code">;
 type Listing = DisplayRoom & Pick<Targets[number], "ref" | "setId"> & { expiresAt: number };
-export type RoomStatus = Pick<Listing, "ref" | "setId" | "id" | "listeners" | "expiresAt">;
+export type RoomStatus = Pick<Listing, "ref" | "setId" | "id" | "expiresAt">;
 
 // Keys can come from anonymous requests. Bound both retained entries and timers.
 function sharedReads<T>(capacity: number) {
@@ -28,7 +28,7 @@ function sharedReads<T>(capacity: number) {
 async function displayRooms(): Promise<DisplayRoom[]> {
   // Display is optional. Exclude operator text before sharing the directory.
   const rooms = await publicRooms(800);
-  return rooms?.map(({ id, code, listeners }) => ({ id, code, listeners })) ?? [];
+  return rooms?.map(({ id, code }) => ({ id, code })) ?? [];
 }
 
 export function createListingReader() {

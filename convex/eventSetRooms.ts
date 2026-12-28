@@ -169,7 +169,7 @@ export const prepare = internalMutation({
 
 export const choices = action({
   args: credit,
-  handler: async (ctx, args): Promise<Omit<ListedRoom, "listeners">[]> => {
+  handler: async (ctx, args): Promise<ListedRoom[]> => {
     if (!await ctx.runMutation(internal.eventSetRooms.prepare, args)) throw Error("Room unavailable.");
     const rooms = await publicRooms();
     if (!rooms) throw Error("Room unavailable.");

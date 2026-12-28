@@ -26,7 +26,7 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await page.route(`**/api/event-live/${slug}/selecta`, async route => {
     const now = await page.evaluate(() => Date.now());
     await route.fulfill({ json: available ? [
-      { id: room.id, listeners: 0, ref: "link", setId: f.duoId, expiresAt: now + 15_000 },
+      { id: room.id, ref: "link", setId: f.duoId, expiresAt: now + 15_000 },
     ] : [] });
   });
   await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
@@ -92,7 +92,8 @@ test("Selecta shows a current listing and leaves the lineup intact on withdrawal
   await expect(listen).toHaveAttribute("target", "_blank");
   await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/#listen=" + room.id);
   await expect(listen).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(listen).toHaveAccessibleName("Listen in Selecta 0 listening in this room");
+  await expect(listen).toHaveAccessibleName("Listen in Selecta");
+  await expect(listen).toHaveText("Listen in Selecta");
   await expect(row).not.toContainText(room.name);
   await expect(row).not.toContainText(room.dj);
   await capture("linked", 375);
@@ -148,7 +149,7 @@ test("Selecta expires overlapping rooms separately while the next read is pendin
   await page.route(`**/api/event-live/${slug}/selecta`, async route => {
     if (++requests > 1) await gate.promise;
     await route.fulfill({ json: rows.map(({ ref, setId }, i) => ({
-      ref, setId, id: String(i).repeat(64), listeners: i, expiresAt: startAt + (i ? 12_000 : 5_000),
+      ref, setId, id: String(i).repeat(64), expiresAt: startAt + (i ? 12_000 : 5_000),
     })) });
   });
   try {
@@ -186,7 +187,7 @@ test("Selecta honors a pending rate limit when an overlapping set ends @flow @fi
     }
     const now = await page.evaluate(() => Date.now());
     await route.fulfill({ json: rows.filter(row => row.endAt > now).map(({ ref, setId, endAt }) => ({
-      ref, setId, id: "a".repeat(64), listeners: 0, expiresAt: Math.min(endAt, now + 15_000),
+      ref, setId, id: "a".repeat(64), expiresAt: Math.min(endAt, now + 15_000),
     })) });
   });
   try {

@@ -47,7 +47,7 @@ test("a credited owner can link a public room without publishing listener secret
   const { _id: ref, _creationTime, ...fields } = link;
   assert.deepEqual(fields, { eventId: f.eventId, slotId: f.duoId, artistId: f.noa.id, ownershipId: f.noa.ownershipId, roomId: id });
   const [room] = await f.live();
-  assert.deepEqual(room, { id, code, listeners: 0, ref, setId: f.duoId, expiresAt: f.now + 15_000 });
+  assert.deepEqual(room, { id, code, ref, setId: f.duoId, expiresAt: f.now + 15_000 });
   assert.equal(f.relay.mock.calls[0].arguments[0], "https://selecta-rooms.basicbit.net/v1/rooms");
   assert.deepEqual((await f.list())?.roomRefs, [ref]);
   assert.deepEqual((await f.detail())?.roomRefs, [ref]);

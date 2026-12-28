@@ -331,12 +331,12 @@ and DJ names, not listener counts. It skips ambiguous codes. The server
 requires the same full ID on recheck, even if a new room has the same code.
 An operator can rename the room after attachment. Neither name reaches the
 public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
-That route returns the ID from the current public listing for the exact
-`#listen=` link, the listener count, opaque references and expiry.
-The count belongs to the public Selecta room. It is not VRDex attendance or an
-artist metric. Selecta does not verify the operator against the credited artist.
-Visitors can use **Report event** to flag a wrong link for review. Reports
-never grant removal rights. Both public set routes omit the count.
+That route returns only the current public room ID, set and attachment
+references, and expiry. The lineup shows **Listen in Selecta** with the exact
+`#listen=` link. VRDex checks the directory response and discards the listener
+count before caching or returning any room data. Selecta does not verify the
+operator against the credited artist. Visitors can use **Report event** to flag
+a wrong link for review. Reports never grant removal rights.
 
 VRDex stores no listener key, name or listener count. The separate
 `eventRoomReadLimits` table counts verified account attempts, including denied
