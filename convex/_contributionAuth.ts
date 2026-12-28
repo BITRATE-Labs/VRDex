@@ -37,17 +37,44 @@ export async function assertLiveContributionToken(
     !token.scopes.includes("assets:contribute")
   )
     throw new ConvexError({ code: "CONTRIBUTION_DELEGATION_DENIED" });
-  if (
-    token.applicationId &&
-    (await ctx.db.get(token.applicationId))?.status !== "active"
-  )
+  if (token.applicationId && (await ctx.db.get(token.applicationId))?.status !== "active")
     throw new ConvexError({ code: "CONTRIBUTION_DELEGATION_DENIED" });
-  if (
-    token.dynamicClientId &&
-    (await ctx.db.get(token.dynamicClientId))?.status !== "active"
-  )
+  if (token.dynamicClientId && (await ctx.db.get(token.dynamicClientId))?.status !== "active")
     throw new ConvexError({ code: "CONTRIBUTION_DELEGATION_DENIED" });
 }
+export async function contributionDelegation(
+  ctx: QueryCtx | MutationCtx,
+  args: ContributionAuthority,
+  write: boolean,
+  code: "BATCH_DELEGATION_DENIED" | "UPLOAD_DELEGATION_DENIED",
+) {
+  const token = await ctx.db
+    .query("oauthAccessTokens")
+    .withIndex("by_tokenId", (q) => q.eq("tokenId", args.oauthTokenId))
+    .unique();
+  if (
+    !token ||
+    token.subjectType !== "user" ||
+    token.userId !== args.actorUserId ||
+    token.clientId !== args.oauthClientId ||
+    token.status !== "active" ||
+    token.expiresAt <= Date.now() ||
+    !token.scopes.includes(write ? "mcp:write" : "mcp:read")
+  )
+    throw new ConvexError({ code });
+  return token;
+}
+export async function requireActiveClient(
+  ctx: QueryCtx | MutationCtx,
+  token: Awaited<ReturnType<typeof contributionDelegation>>,
+  code: "BATCH_DELEGATION_DENIED" | "UPLOAD_DELEGATION_DENIED",
+) {
+  if (token.applicationId && (await ctx.db.get(token.applicationId))?.status !== "active")
+    throw new ConvexError({ code });
+  if (token.dynamicClientId && (await ctx.db.get(token.dynamicClientId))?.status !== "active")
+    throw new ConvexError({ code });
+}
+
 export async function authorizeContribution(
   ctx: QueryCtx | MutationCtx,
   args: ContributionAuthority,
@@ -67,39 +94,14 @@ export async function authorizeContribution(
     !(await ctx.db.get(args.actorUserId))
   )
     throw new ConvexError({ code: "BATCH_ACTOR_DENIED" });
-  const token = await ctx.db
-    .query("oauthAccessTokens")
-    .withIndex("by_tokenId", (q) => q.eq("tokenId", args.oauthTokenId))
-    .unique();
-  if (
-    !token ||
-    token.subjectType !== "user" ||
-    token.userId !== args.actorUserId ||
-    token.clientId !== args.oauthClientId ||
-    token.status !== "active" ||
-    token.expiresAt <= Date.now() ||
-    !token.scopes.includes(write ? "mcp:write" : "mcp:read")
-  )
-    throw new ConvexError({ code: "BATCH_DELEGATION_DENIED" });
+  const token = await contributionDelegation(ctx, args, write, "BATCH_DELEGATION_DENIED");
   if (
     !token.scopes.some(
-      (s) =>
-        s === "profile:contribute" ||
-        s === "assets:contribute" ||
-        (!write && s === "assets:review:read"),
+      (s) => s === "profile:contribute" || s === "assets:contribute" || (!write && s === "assets:review:read"),
     )
   )
     throw new ConvexError({ code: "BATCH_DELEGATION_DENIED" });
-  if (
-    token.applicationId &&
-    (await ctx.db.get(token.applicationId))?.status !== "active"
-  )
-    throw new ConvexError({ code: "BATCH_DELEGATION_DENIED" });
-  if (
-    token.dynamicClientId &&
-    (await ctx.db.get(token.dynamicClientId))?.status !== "active"
-  )
-    throw new ConvexError({ code: "BATCH_DELEGATION_DENIED" });
+  await requireActiveClient(ctx, token, "BATCH_DELEGATION_DENIED");
   if (scope && !token.scopes.includes(scope))
     throw new ConvexError({ code: "BATCH_DELEGATION_DENIED", requiredScope: scope });
   return token;

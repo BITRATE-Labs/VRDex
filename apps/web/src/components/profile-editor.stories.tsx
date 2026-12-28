@@ -59,13 +59,18 @@ export const TwitchProfile: Story = {
   }} /></ConvexProviderWithAuth>,
 };
 
-export const PublicInstanceHistory: Story = {
+export const RecentClubEvents: Story = {
   render: () => <ConvexProviderWithAuth client={previewClient} useAuth={usePreviewAuth}>
-    <ProfilePublicPage embedded mediaKitGalleryEnabled={true} profile={{
+    <ProfilePublicPage mediaKitGalleryEnabled={true} profile={{
       profileType: "community", slug: "afterglow", displayName: "Afterglow Social",
       aliases: [], tags: [], genres: [], trustLabel: "claimed_verified",
       community: { categoryTags: [] }, outboundLinks: [], worldCredits: [],
       upcomingEvents: [], hostedEvents: [],
+      recentEvents: [{
+        title: "Harbor Sessions", slug: "harb0r1", communitySlug: "afterglow", communityName: "Afterglow Social",
+        startAt: Date.UTC(2026, 8, 27, 22), source: { sourceType: "manual", label: "Afterglow" },
+        slotCount: 0, participantCount: 0, worlds: [],
+      }],
       telemetry: { freshness: "stale", instanceHistory: [
         { world: { slug: "neon-harbor", displayName: "Neon Harbor" }, openedAt: Date.UTC(2026, 8, 27, 22), lastObservedAt: Date.UTC(2026, 8, 27, 23) },
         { world: null, openedAt: Date.UTC(2026, 8, 26, 22), lastObservedAt: Date.UTC(2026, 8, 26, 23), closedAt: Date.UTC(2026, 8, 26, 23) },

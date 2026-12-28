@@ -92,6 +92,54 @@ function EditPanel({ children, title }: { children: ReactNode; title: string }) 
   );
 }
 
+type EditableProfile = NonNullable<
+  import("convex/server").FunctionReturnType<typeof api.profiles.editableProfile>
+>;
+function profileDefaults(profile: EditableProfile) {
+  return {
+    displayName: profile.displayName,
+    aliases: profile.aliases,
+    tags: profile.tags,
+    headline: profile.headline ?? "",
+    bio: profile.bio ?? "",
+    region: profile.region ?? "",
+    timezone: profile.timezone ?? "",
+    roleTags: profile.person?.roleTags ?? [],
+    pronouns: profile.person?.pronouns ?? "",
+    subtype: profile.community?.subtype ?? "",
+    categoryTags: profile.community?.categoryTags ?? [],
+    links: profile.outboundLinks,
+    primaryGroupUrl: profile.primaryGroupUrl,
+    primaryGroupSelectionDisabled: profile.primaryGroupSelectionDisabled,
+  };
+}
+
+function editFields(payload: ReturnType<typeof profileFieldsPayload>) {
+  // `profileType` is the form's own discriminator, not an updatable field.
+  const fields = Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "profileType")) as Omit<
+    typeof payload,
+    "profileType"
+  >;
+
+  // Spread as-is. The payload already carries only the fields the form
+  // rendered, and the update path reads every key it receives as an
+  // instruction -- so naming the rest here would clear fields this writer
+  // was never shown. An emptied narrative field becomes `null`, which is how
+  // that path spells "clear this" rather than "leave it alone".
+  return {
+    ...fields,
+    // Emptied means cleared, same as the narrative fields, and `person` is
+    // only present when the form rendered that group at all.
+    ...(payload.profileType !== "person" || payload.person === undefined
+      ? {}
+      : { person: { ...payload.person, pronouns: payload.person.pronouns || null } }),
+    ...(fields.headline === undefined ? {} : { headline: fields.headline || null }),
+    ...(fields.bio === undefined ? {} : { bio: fields.bio || null }),
+    ...(fields.region === undefined ? {} : { region: fields.region || null }),
+    ...(fields.timezone === undefined ? {} : { timezone: fields.timezone || null }),
+  };
+}
+
 function ConnectedProfileEditForm({
   mediaContributionFocus,
   mediaContributionsEnabled,
@@ -151,29 +199,12 @@ function ConnectedProfileEditForm({
     setStatus({ kind: "saving" });
 
     try {
-      // `profileType` is the form's own discriminator, not an updatable field.
-      const fields = Object.fromEntries(
-        Object.entries(payload).filter(([key]) => key !== "profileType"),
-      ) as Omit<typeof payload, "profileType">;
+      const fields = editFields(payload);
 
-      // Spread as-is. The payload already carries only the fields the form
-      // rendered, and the update path reads every key it receives as an
-      // instruction -- so naming the rest here would clear fields this writer
-      // was never shown. An emptied narrative field becomes `null`, which is how
-      // that path spells "clear this" rather than "leave it alone".
       const saved = await updateProfile({
         slug,
         expectedUpdatedAt: loadedUpdatedAt.current ?? profile.updatedAt,
         ...fields,
-        // Emptied means cleared, same as the narrative fields, and `person` is
-        // only present when the form rendered that group at all.
-        ...(payload.profileType !== "person" || payload.person === undefined
-          ? {}
-          : { person: { ...payload.person, pronouns: payload.person.pronouns || null } }),
-        ...(fields.headline === undefined ? {} : { headline: fields.headline || null }),
-        ...(fields.bio === undefined ? {} : { bio: fields.bio || null }),
-        ...(fields.region === undefined ? {} : { region: fields.region || null }),
-        ...(fields.timezone === undefined ? {} : { timezone: fields.timezone || null }),
       });
 
       // Moved to the version this save produced. The pin exists so a form cannot
@@ -215,28 +246,13 @@ function ConnectedProfileEditForm({
       <form className="grid gap-5 ph-no-capture" data-ph-no-capture onSubmit={onSubmit}>
         {profile.subject === "community_submitter" ? (
           <Notice variant="info">
-            Nobody has claimed this profile. Your edits go live right away, and may be reviewed
-            later by platform staff.
+            Nobody has claimed this profile. Your edits go live right away, and may be reviewed later by
+            platform staff.
           </Notice>
         ) : null}
 
         <ProfileFields
-          defaults={{
-            displayName: profile.displayName,
-            aliases: profile.aliases,
-            tags: profile.tags,
-            headline: profile.headline ?? "",
-            bio: profile.bio ?? "",
-            region: profile.region ?? "",
-            timezone: profile.timezone ?? "",
-            roleTags: profile.person?.roleTags ?? [],
-            pronouns: profile.person?.pronouns ?? "",
-            subtype: profile.community?.subtype ?? "",
-            categoryTags: profile.community?.categoryTags ?? [],
-            links: profile.outboundLinks,
-            primaryGroupUrl: profile.primaryGroupUrl,
-            primaryGroupSelectionDisabled: profile.primaryGroupSelectionDisabled,
-          }}
+          defaults={profileDefaults(profile)}
           editableFields={profile.editableFields}
           profileType={profile.profileType}
           showNarrativeFields
@@ -246,14 +262,20 @@ function ConnectedProfileEditForm({
           <Button className="sm:min-w-40" disabled={isSaving} size="lg" type="submit" variant="primary">
             {isSaving ? "Saving..." : "Save changes"}
           </Button>
-          <Button disabled={previewLoading || isSaving} size="lg" type="button" variant="secondary"
+          <Button
+            disabled={previewLoading || isSaving}
+            size="lg"
+            type="button"
+            variant="secondary"
             onClick={async (event) => {
               const form = event.currentTarget.form;
               setPreview(null);
               setStatus({ kind: "idle" });
               if (!form || !form.reportValidity()) return;
               const payload = profileFieldsPayload(new FormData(form), profile.profileType);
-              const fields = Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "profileType"));
+              const fields = Object.fromEntries(
+                Object.entries(payload).filter(([key]) => key !== "profileType"),
+              );
               setPreviewLoading(true);
               try {
                 const result = await convex.query(api.profiles.previewProfileFromBrowser, {
@@ -267,7 +289,8 @@ function ConnectedProfileEditForm({
               } finally {
                 setPreviewLoading(false);
               }
-            }}>
+            }}
+          >
             Preview
           </Button>
           {/*
@@ -299,7 +322,9 @@ function ConnectedProfileEditForm({
         <section aria-label="Preview" className="mt-8 border border-border ph-no-capture" data-ph-no-capture>
           <div className="flex items-center justify-between p-4">
             <h2 className="text-lg font-semibold">Preview</h2>
-            <Button type="button" variant="secondary" onClick={() => setPreview(null)}>Close preview</Button>
+            <Button type="button" variant="secondary" onClick={() => setPreview(null)}>
+              Close preview
+            </Button>
           </div>
           <ProfilePublicPage embedded profile={preview} mediaKitGalleryEnabled={mediaKitGalleryEnabled} />
         </section>

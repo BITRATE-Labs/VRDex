@@ -1,12 +1,13 @@
 import { v } from "convex/values";
 
 import type { Doc } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getAccountFeatureAccess } from "./_accountFeatures";
 import { getCurrentUser, requireCurrentUser } from "./accounts";
 import { requireUser } from "./_identity";
 import {
+  personalCredentialListArgs,
+  credentialListLimit,
   apiRouteClassValidator,
   apiScopeValidator,
   apiTokenValidationEventMetadata,
@@ -20,14 +21,6 @@ import {
   normalizeApiTokenVerifierHash,
   validateApiTokenRecord,
 } from "./_apiTokens";
-
-function boundedLimit(value: number | undefined, fallback: number, max: number) {
-  if (value === undefined || !Number.isFinite(value)) {
-    return fallback;
-  }
-
-  return Math.max(1, Math.min(Math.floor(value), max));
-}
 
 function toTokenSummary(token: Doc<"apiTokens">) {
   return {
@@ -58,7 +51,7 @@ async function listUserOwnedTokenSummaries(
     ownerUserId: Doc<"users">["_id"];
   },
 ) {
-  const limit = boundedLimit(args.limit, 50, 100);
+  const limit = credentialListLimit(args.limit);
   const tokens =
     args.includeRevoked === true
       ? await ctx.db
@@ -76,8 +69,7 @@ async function listUserOwnedTokenSummaries(
           .order("desc")
           .take(limit);
 
-  return tokens
-    .map(toTokenSummary);
+  return tokens.map(toTokenSummary);
 }
 
 async function recordApiTokenEvent(
@@ -236,10 +228,7 @@ async function createUserOwnedToken(
 }
 
 export const listPersonalTokens = query({
-  args: {
-    includeRevoked: v.optional(v.boolean()),
-    limit: v.optional(v.number()),
-  },
+  args: personalCredentialListArgs,
   handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
 

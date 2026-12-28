@@ -1,3 +1,5 @@
+import { createAssignmentCollector } from "./assignment-collection.mjs";
+import { RequestBudget } from "./runtime.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VrchatClient, VrchatProviderError } from "./vrchat-client.mjs";
@@ -31,18 +33,14 @@ test("inspection rejection prevents writes and collection",async()=>{const h=fix
 test("revoked grant only inspects",async()=>{const h=fixture("invited","invite");await h.client.connectGroup("grp_test",{...h.options,revoked:true});assert.equal(h.calls.includes("POST"),false);});
 test("explicit uncached metadata ignores a previous invitation",async()=>{const h=fixture("invited","invite");h.client.groupCache.set("grp_test",{cachedAt:Date.now(),group:{membershipStatus:"member"}});await h.client.connectGroup("grp_test",h.options);assert.equal(h.calls.filter(x=>x==="POST").length,1);});
 
-import {readFileSync} from "node:fs";
-import {runInNewContext} from "node:vm";
-import {RequestBudget,failureDisposition} from "./runtime.mjs";
-const source=readFileSync(new URL("./worker.mjs",import.meta.url),"utf8").replaceAll("\r\n","\n");
-const collectSource=source.slice(source.indexOf("async function collect(assignment)"),source.indexOf("/**\n * Hands back",source.indexOf("async function collect(assignment)")));
 function workerHarness({ revoked = false, membership = "member", leaveAllowed = true, leaveLost = false } = {}) {
   const calls = [];
   const sandbox = {
-    Date, RequestBudget, failureDisposition, stopping: false,
+    stopping: false, clock: () => Date.now(), shouldStop: () => sandbox.stopping,
+    stopAccount: () => { sandbox.stopping = true; },
     integrationBudgets: new Map(), attempts: new Map(), accountBudget: new RequestBudget(100),
-    COLLECTOR_PROTOCOL_VERSION: "test", randomPollDelayMs: () => 60000, pollId: () => "poll",
-    logEvent: () => {}, collectorAuthRequiredEvent: () => ({}),
+    collectorVersion: "test", randomPollDelayMs: () => 60000, pollId: () => "poll",
+    logEvent: () => {},
     control: { send: async (op, args) => {
       calls.push({ op, args });
       if (op === "budget") return { granted: args.automaticRequest !== "leave" || leaveAllowed };
@@ -65,10 +63,10 @@ function workerHarness({ revoked = false, membership = "member", leaveAllowed = 
       },
     },
   };
-  runInNewContext(`${collectSource};globalThis.collect=collect;`, sandbox);
+  const collect = createAssignmentCollector(sandbox);
   return {
     calls, attempts: sandbox.attempts, provider: sandbox.provider,
-    run: () => sandbox.collect({
+    run: () => collect({
       integrationId: "integration", vrchatGroupId: "grp_test", fencingToken: 2, requestsPerMinute: 100,
       collectionMode: "automatic", state: revoked ? "disconnecting" : "connecting",
       statisticsAdmission: { admissionAt: 1, joinPolicy: "request", revoked },

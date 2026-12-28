@@ -6,11 +6,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 
-export const claimAnalyticsEntrySource = v.union(
-  v.literal("account"),
-  v.literal("profile"),
-  v.literal("search"),
-);
+export const claimAnalyticsEntrySource = v.union(v.literal("account"), v.literal("profile"), v.literal("search"));
 
 export type ClaimAnalyticsEntrySource = "account" | "profile" | "search";
 export type ClaimAnalyticsMethod = "discord" | "vrchat" | "vrclinking";
@@ -61,9 +57,7 @@ export function claimAnalyticsContext(
   };
 }
 
-export function claimAnalyticsMethodForRequest(
-  method: Doc<"profileClaimRequests">["method"],
-): ClaimAnalyticsMethod {
+export function claimAnalyticsMethodForRequest(method: Doc<"profileClaimRequests">["method"]): ClaimAnalyticsMethod {
   return method === "vrclinking_attestation"
     ? "vrclinking"
     : method === "vrchat_user_proof" || method === "vrchat_group_proof"
@@ -92,6 +86,34 @@ export function timeToResolutionBucket(milliseconds: number): ClaimAnalyticsMile
   return "over_1h";
 }
 
+function allowsAnalytics(
+  analytics: ClaimAnalyticsContext,
+  first: Doc<"claimAnalyticsOutbox"> | null,
+  revision: number,
+) {
+  if (analytics.browserRestriction === "off") return false;
+  return first
+    ? first.preferenceRevision === revision && first.state !== "suppressed"
+    : analytics.browserRestriction === "on";
+}
+async function analyticsOwner(
+  ctx: MutationCtx,
+  analytics: ClaimAnalyticsContext,
+  first: Doc<"claimAnalyticsOutbox"> | null,
+) {
+  const caller = await currentUserOrNull(ctx);
+  const ownerUserId = analytics.ownerUserId ?? caller?._id;
+  if (!ownerUserId || (caller && caller._id !== ownerUserId) || (first && first.ownerUserId !== ownerUserId)) return;
+  const user = caller ?? (await ctx.db.get(ownerUserId));
+  if (!user || user.analyticsPreference?.choice !== "on" || !user.analyticsId) return;
+  if (!allowsAnalytics(analytics, first, user.analyticsPreference.revision)) return;
+  return {
+    ownerUserId: user._id,
+    preferenceRevision: user.analyticsPreference.revision,
+    analyticsId: user.analyticsId,
+  };
+}
+
 /**
  * Commit one sanitized milestone with the claim transition that produced it.
  * Delivery runs later. A missing PostHog deployment key therefore cannot make
@@ -102,17 +124,12 @@ export async function enqueueClaimAnalyticsEvent(
   analytics: ClaimAnalyticsContext,
   milestone: ClaimAnalyticsMilestone,
 ): Promise<void> {
-  const first = await ctx.db.query("claimAnalyticsOutbox")
-    .withIndex("by_journeyId", (q) => q.eq("journeyId", analytics.journeyId)).first();
-  const caller = await currentUserOrNull(ctx);
-  const ownerUserId = analytics.ownerUserId ?? caller?._id;
-  if (!ownerUserId || (caller && caller._id !== ownerUserId)
-    || (first && first.ownerUserId !== ownerUserId)) return;
-  const user = caller ?? await ctx.db.get(ownerUserId);
-  if (!user || user.analyticsPreference?.choice !== "on" || !user.analyticsId) return;
-  if (analytics.browserRestriction === "off") return;
-  if (first ? first.preferenceRevision !== user.analyticsPreference.revision || first.state === "suppressed"
-    : analytics.browserRestriction !== "on") return;
+  const first = await ctx.db
+    .query("claimAnalyticsOutbox")
+    .withIndex("by_journeyId", (q) => q.eq("journeyId", analytics.journeyId))
+    .first();
+  const owner = await analyticsOwner(ctx, analytics, first);
+  if (!owner) return;
   const category = first?.deploymentCategory ?? analyticsDeploymentCategory();
   if (!category) return;
   const eventKey = `${analytics.journeyId}:${milestone.event}`;
@@ -127,9 +144,7 @@ export async function enqueueClaimAnalyticsEvent(
 
   const now = Date.now();
   await ctx.db.insert("claimAnalyticsOutbox", {
-    ownerUserId: user._id,
-    preferenceRevision: user.analyticsPreference.revision,
-    analyticsId: user.analyticsId,
+    ...owner,
     deploymentCategory: category,
     eventKey,
     journeyId: analytics.journeyId,
@@ -138,9 +153,7 @@ export async function enqueueClaimAnalyticsEvent(
     method: milestone.method,
     entrySource: analytics.entrySource,
     ...(milestone.outcome === undefined ? {} : { outcome: milestone.outcome }),
-    ...(milestone.connectionOnly === undefined
-      ? {}
-      : { connectionOnly: milestone.connectionOnly }),
+    ...(milestone.connectionOnly === undefined ? {} : { connectionOnly: milestone.connectionOnly }),
     ...(milestone.timeToFirstCheckBucket === undefined
       ? {}
       : { timeToFirstCheckBucket: milestone.timeToFirstCheckBucket }),
@@ -184,11 +197,7 @@ export async function enqueueAttemptResolution(
   ctx: MutationCtx,
   attempt: Pick<
     Doc<"profileVerificationAttempts">,
-    | "userId"
-    | "analyticsJourneyId"
-    | "analyticsEntrySource"
-    | "createdAt"
-    | "method"
+    "userId" | "analyticsJourneyId" | "analyticsEntrySource" | "createdAt" | "method"
   >,
   profileType: "person" | "community",
   outcome: ClaimAnalyticsOutcome,
@@ -213,12 +222,7 @@ export async function enqueueRequestResolution(
   ctx: MutationCtx,
   request: Pick<
     Doc<"profileClaimRequests">,
-    | "userId"
-    | "analyticsJourneyId"
-    | "analyticsEntrySource"
-    | "createdAt"
-    | "method"
-    | "profileType"
+    "userId" | "analyticsJourneyId" | "analyticsEntrySource" | "createdAt" | "method" | "profileType"
   >,
   outcome: ClaimAnalyticsOutcome,
   now: number,

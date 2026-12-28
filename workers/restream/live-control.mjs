@@ -114,6 +114,30 @@ export class ZmqCommandClient {
   }
 }
 
+export function recordFfmpegProgress(state, chunk) {
+  state.progressBuffer += chunk;
+  const lines = state.progressBuffer.split(/\r?\n/);
+  state.progressBuffer = lines.pop() ?? "";
+
+  for (const line of lines) {
+    const match = line.match(/^out_time_ms=(\d+)$/);
+
+    if (match) {
+      const outputMs = Number(match[1]) / 1000;
+
+      if (outputMs > state.progressMs) {
+        const wallElapsedMs = performance.now() - state.startedAt;
+        state.progressMs = outputMs;
+        state.progressSamples.push({
+          wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
+          outputMs: Number(outputMs.toFixed(3)),
+          delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
+        });
+      }
+    }
+  }
+}
+
 export class FFmpegProcess {
   constructor(args, options = {}) {
     this.args = args;
@@ -141,27 +165,7 @@ export class FFmpegProcess {
   }
 
   readProgress(chunk) {
-    this.progressBuffer += chunk;
-    const lines = this.progressBuffer.split(/\r?\n/);
-    this.progressBuffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const match = line.match(/^out_time_ms=(\d+)$/);
-
-      if (match) {
-        const outputMs = Number(match[1]) / 1000;
-
-        if (outputMs > this.progressMs) {
-          const wallElapsedMs = performance.now() - this.startedAt;
-          this.progressMs = outputMs;
-          this.progressSamples.push({
-            wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
-            outputMs: Number(outputMs.toFixed(3)),
-            delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
-          });
-        }
-      }
-    }
+    recordFfmpegProgress(this, chunk);
   }
 
   logs() {
@@ -342,6 +346,7 @@ export function buildSyntheticLiveControlFfmpegArgs({
 export class ProgramController {
   constructor(commandClient, options = {}) {
     this.commandClient = commandClient;
+    this.signal = options.signal;
     this.commandLog = options.commandLog ?? [];
     this.preset = { ...DEFAULT_LIVE_CONTROL_PRESET, ...(options.preset ?? {}) };
     this.startedAt = options.startedAt ?? performance.now();
@@ -368,6 +373,7 @@ export class ProgramController {
   async sendFilterCommand({ target, command, value, kind }) {
     const message = `${target} ${command} ${value}`;
     const response = await this.sendZmq(message);
+    this.signal?.throwIfAborted();
     const event = {
       elapsedSeconds: this.elapsedSeconds(),
       kind,
@@ -385,6 +391,7 @@ export class ProgramController {
     let lastError;
 
     for (let attempt = 1; attempt <= retries; attempt += 1) {
+      this.signal?.throwIfAborted();
       try {
         const response = await this.commandClient.send(message);
         const status = Number(response.split(/\s+/)[0]);
@@ -395,6 +402,7 @@ export class ProgramController {
 
         throw new Error(`FFmpeg ZMQ command failed: ${message} -> ${response}`);
       } catch (error) {
+        this.signal?.throwIfAborted();
         lastError = error;
         await sleep(150);
       }

@@ -74,14 +74,10 @@ const MESSAGE_TOO_SHORT = "Tell us a little more about what you need.";
 // Feedback is the one topic that can be answered by nobody, so it is the one
 // that does not ask for a way to answer, or for a profile. Demanding either
 // there only suppresses the feedback. Both are enforced server side too.
-const TOPICS_ABOUT_A_PROFILE: readonly string[] = TOPICS.filter(
-  (topic) => topic.value !== "feedback",
-).map((topic) => topic.value);
-const TOPICS_REQUIRING_CONTACT: readonly string[] = [
-  "ownership_dispute",
-  "transfer",
-  "recovery",
-];
+const TOPICS_ABOUT_A_PROFILE: readonly string[] = TOPICS.filter((topic) => topic.value !== "feedback").map(
+  (topic) => topic.value,
+);
+const TOPICS_REQUIRING_CONTACT: readonly string[] = ["ownership_dispute", "transfer", "recovery"];
 
 type Status =
   | { kind: "idle" }
@@ -175,6 +171,70 @@ export function SupportRequestForm() {
   return <ConnectedSupportRequestForm />;
 }
 
+function RequestDetails({
+  topic,
+  messageId,
+  messageError,
+}: {
+  topic: Topic | "";
+  messageId: string;
+  messageError?: string;
+}) {
+  const selectedTopic = TOPICS.find((entry) => entry.value === topic);
+  const contactRequired = TOPICS_REQUIRING_CONTACT.includes(topic);
+  return (
+    <>
+      <Field>
+        <span>
+          <span id={messageId}>Message</span>
+          <FieldText aria-hidden="true" className="ml-2 font-normal">
+            Required
+          </FieldText>
+          <FieldText id={`${messageId}-hint`} className="block font-normal">
+            Tell us what happened. Paste links to anything that backs it up.
+          </FieldText>
+        </span>
+        <span className="grid">
+          <Textarea
+            aria-describedby={messageError ? `${messageId}-hint ${messageId}-error` : `${messageId}-hint`}
+            aria-invalid={messageError ? true : undefined}
+            aria-labelledby={messageId}
+            className="min-h-32 aria-invalid:border-danger aria-invalid:focus-visible:ring-danger"
+            maxLength={selectedTopic?.noteLimit ?? 4_000}
+            minLength={10}
+            name="message"
+            required
+          />
+          <FieldText id={`${messageId}-error`} role="alert" className="block text-danger-strong">
+            {messageError ? <span className="mt-2 block">{messageError}</span> : null}
+          </FieldText>
+        </span>
+      </Field>
+
+      <Field>
+        <span>
+          <span id={`${messageId}-contact`}>
+            {contactRequired ? "Contact for follow-up" : "Contact for follow-up, if you want a reply"}
+          </span>
+          {contactRequired ? (
+            <FieldText aria-hidden="true" className="ml-2 font-normal">
+              Required
+            </FieldText>
+          ) : null}
+        </span>
+        <Input
+          className="placeholder:text-muted"
+          maxLength={CONTACT_MAX_LENGTH}
+          name="requesterContact"
+          aria-labelledby={`${messageId}-contact`}
+          placeholder="Email or Discord handle"
+          required={contactRequired}
+        />
+      </Field>
+    </>
+  );
+}
+
 function ConnectedSupportRequestForm() {
   const messageId = useId();
   const searchParams = useSearchParams();
@@ -186,14 +246,11 @@ function ConnectedSupportRequestForm() {
   // to a specific request. That footer offers transfer, recovery, and dispute
   // in one sentence, so defaulting to any of the three silently mislabels the
   // other two.
-  const [topic, setTopic] = useState<Topic | "">(
-    isTopic(requestedTopic) ? requestedTopic : "",
-  );
+  const [topic, setTopic] = useState<Topic | "">(isTopic(requestedTopic) ? requestedTopic : "");
   const [profileKey, setProfileKey] = useState(0);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  const messageError = status.kind === "error" && status.message === MESSAGE_TOO_SHORT
-    ? status.message
-    : undefined;
+  const messageError =
+    status.kind === "error" && status.message === MESSAGE_TOO_SHORT ? status.message : undefined;
   const submitDisabled = status.kind === "submitting" || topic === "";
   const [, startTransition] = useTransition();
   const formRef = useRef<HTMLFormElement>(null);
@@ -223,7 +280,7 @@ function ConnectedSupportRequestForm() {
   // mutation come back and clear the draft that replaced it.
   function startFreshRequest(nextTopic: Topic | "") {
     setTopic(nextTopic);
-    setProfileKey(key => key + 1);
+    setProfileKey((key) => key + 1);
     setStatus({ kind: "idle" });
     submissionGeneration.current += 1;
   }
@@ -239,7 +296,7 @@ function ConnectedSupportRequestForm() {
     // have carried over into the new category, and a success notice from the
     // last one would have sat above an untouched form claiming it was sent.
     formRef.current?.reset();
-    setProfileKey(key => key + 1);
+    setProfileKey((key) => key + 1);
     setStatus({ kind: "idle" });
     submissionGeneration.current += 1;
   }, [requestedTopic]);
@@ -318,11 +375,9 @@ function ConnectedSupportRequestForm() {
       }
 
       form.reset();
-      setProfileKey(key => key + 1);
+      setProfileKey((key) => key + 1);
       setTopic("");
-      startTransition(() =>
-        setStatus({ kind: "success", repliable: Boolean(requesterContact) }),
-      );
+      startTransition(() => setStatus({ kind: "success", repliable: Boolean(requesterContact) }));
     } catch (error) {
       if (generation !== submissionGeneration.current) {
         return;
@@ -334,8 +389,6 @@ function ConnectedSupportRequestForm() {
     }
   }
 
-  const selectedTopic = TOPICS.find((entry) => entry.value === topic);
-  const contactRequired = TOPICS_REQUIRING_CONTACT.includes(topic);
   const aboutAProfile = TOPICS_ABOUT_A_PROFILE.includes(topic);
 
   return (
@@ -357,7 +410,12 @@ function ConnectedSupportRequestForm() {
         ) : null}
       </div>
       <Field>
-        <span><span id={`${messageId}-topic`}>Request type</span><FieldText aria-hidden="true" className="ml-2 font-normal">Required</FieldText></span>
+        <span>
+          <span id={`${messageId}-topic`}>Request type</span>
+          <FieldText aria-hidden="true" className="ml-2 font-normal">
+            Required
+          </FieldText>
+        </span>
         <Select
           // Locked while a request is in flight. Changing it mid-submit started
           // a fresh request, which made the generation guard drop the result of
@@ -381,55 +439,25 @@ function ConnectedSupportRequestForm() {
         </Select>
       </Field>
 
-      {aboutAProfile ? <SupportProfileField key={profileKey} required disabled={status.kind === "submitting"} /> : topic === "feedback" ? <details className="rounded-control border border-border p-4">
-        <summary className="cursor-pointer text-sm font-medium">Related profile (optional)</summary>
-        <div className="mt-4"><SupportProfileField key={profileKey} required={false} disabled={status.kind === "submitting"} /></div>
-      </details> : null}
+      {aboutAProfile ? (
+        <SupportProfileField key={profileKey} required disabled={status.kind === "submitting"} />
+      ) : topic === "feedback" ? (
+        <details className="rounded-control border border-border p-4">
+          <summary className="cursor-pointer text-sm font-medium">Related profile (optional)</summary>
+          <div className="mt-4">
+            <SupportProfileField key={profileKey} required={false} disabled={status.kind === "submitting"} />
+          </div>
+        </details>
+      ) : null}
 
-      <Field>
-        <span>
-          <span id={messageId}>Message</span>
-          <FieldText aria-hidden="true" className="ml-2 font-normal">Required</FieldText>
-          <FieldText id={`${messageId}-hint`} className="block font-normal">
-            Tell us what happened. Paste links to anything that backs it up.
-          </FieldText>
-        </span>
-        <span className="grid">
-          <Textarea
-            aria-describedby={messageError ? `${messageId}-hint ${messageId}-error` : `${messageId}-hint`}
-            aria-invalid={messageError ? true : undefined}
-            aria-labelledby={messageId}
-            className="min-h-32 aria-invalid:border-danger aria-invalid:focus-visible:ring-danger"
-            maxLength={selectedTopic?.noteLimit ?? 4_000}
-            minLength={10}
-            name="message"
-            required
-          />
-          <FieldText id={`${messageId}-error`} role="alert" className="block text-danger-strong">
-            {messageError ? <span className="mt-2 block">{messageError}</span> : null}
-          </FieldText>
-        </span>
-      </Field>
-
-      <Field>
-        <span>
-          <span id={`${messageId}-contact`}>{contactRequired ? "Contact for follow-up" : "Contact for follow-up, if you want a reply"}</span>
-          {contactRequired ? <FieldText aria-hidden="true" className="ml-2 font-normal">Required</FieldText> : null}
-        </span>
-        <Input
-          className="placeholder:text-muted"
-          maxLength={CONTACT_MAX_LENGTH}
-          name="requesterContact"
-          aria-labelledby={`${messageId}-contact`}
-          placeholder="Email or Discord handle"
-          required={contactRequired}
-        />
-      </Field>
+      <RequestDetails topic={topic} messageId={messageId} messageError={messageError} />
 
       <div ref={actionsRef}>
         <div role="alert">
           {status.kind === "error" && !messageError ? (
-            <Notice className="mb-3" variant="error">{status.message}</Notice>
+            <Notice className="mb-3" variant="error">
+              {status.message}
+            </Notice>
           ) : null}
         </div>
         {/* Preserve focus through sending so retry stays in keyboard reach. */}

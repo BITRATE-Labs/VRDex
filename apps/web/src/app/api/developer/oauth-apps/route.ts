@@ -1,9 +1,6 @@
 import { convexAuthToken } from "@/lib/server/auth";
 import { api } from "@convex-generated-api";
 import {
-  createOAuthClientId,
-  createOAuthClientSecretValue,
-  hashOAuthClientSecretValue,
   normalizeOAuthApplicationDescription,
   normalizeOAuthApplicationName,
   normalizeOAuthClientType,
@@ -13,7 +10,12 @@ import {
   normalizeOAuthScopes,
 } from "@vrdex/api-contracts";
 
-import { apiProblemResponse } from "@/lib/server/api-v0";
+import {
+  createOAuthAppCredentials,
+  oauthAppCreationProblem,
+  oauthAppProblem,
+} from "@/lib/server/oauth-apps";
+
 import { convexHttpClient } from "@/lib/server/convex-http";
 import {
   unauthenticatedResponse,
@@ -21,44 +23,6 @@ import {
 } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
-
-function oauthClientSecretPepper() {
-  const pepper = process.env.VRDEX_OAUTH_CLIENT_SECRET_PEPPER?.trim();
-
-  if (!pepper) {
-    throw new Error("VRDEX_OAUTH_CLIENT_SECRET_PEPPER is required for OAuth client secret creation.");
-  }
-
-  return pepper;
-}
-
-function problem(status: 400 | 401 | 403 | 404 | 500, title: string, detail: string) {
-  return apiProblemResponse({
-    type: "about:blank",
-    title,
-    status,
-    detail,
-  });
-}
-
-function createFailureResponse(error: unknown) {
-  if (isUnauthenticatedError(error)) {
-    return unauthenticatedResponse("/developers/apps");
-  }
-
-
-  const detail = error instanceof Error ? error.message : "The OAuth app could not be created.";
-
-  if (detail.includes("not found")) {
-    return problem(404, "Community profile not found", detail);
-  }
-
-  if (detail.includes("permission") || detail.includes("Only the community owner")) {
-    return problem(403, "OAuth app owner is not manageable", detail);
-  }
-
-  return problem(400, "Invalid OAuth app request", detail);
-}
 
 function requestBodyValue(body: unknown) {
   return body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
@@ -72,11 +36,34 @@ function optionalString(value: unknown) {
   return typeof value === "string" ? value : undefined;
 }
 
+function normalizeCreateInput(data: Record<string, unknown>) {
+  const clientType = normalizeOAuthClientType(String(data.clientType ?? "public"));
+  const displayName = normalizeOAuthApplicationName(String(data.displayName ?? ""));
+  const description = normalizeOAuthApplicationDescription(optionalString(data.description));
+  const docsUrl = normalizeOAuthOptionalUrl(optionalString(data.docsUrl), "Docs URL");
+  const privacyUrl = normalizeOAuthOptionalUrl(optionalString(data.privacyUrl), "Privacy URL");
+  const ownerCommunitySlug = optionalString(data.ownerCommunitySlug);
+  const redirectUris = normalizeOAuthRedirectUris(stringList(data.redirectUris));
+  const allowedScopes = normalizeOAuthScopes(stringList(data.allowedScopes));
+  const allowedGrants = normalizeOAuthGrantTypes(stringList(data.allowedGrants), clientType);
+  return {
+    clientType,
+    displayName,
+    redirectUris,
+    allowedGrants,
+    allowedScopes,
+    ...(description === undefined ? {} : { description }),
+    ...(docsUrl === undefined ? {} : { docsUrl }),
+    ...(privacyUrl === undefined ? {} : { privacyUrl }),
+    ...(ownerCommunitySlug === undefined ? {} : { ownerCommunitySlug }),
+  };
+}
+
 export async function POST(request: Request) {
   const authToken = await convexAuthToken();
 
   if (authToken === undefined) {
-    return problem(401, "Sign in required", "A signed-in VRDex account is required to create OAuth apps.");
+    return oauthAppProblem(401, "Sign in required", "A signed-in VRDex account is required to create OAuth apps.");
   }
 
   let body: Record<string, unknown>;
@@ -84,53 +71,23 @@ export async function POST(request: Request) {
   try {
     body = requestBodyValue(await request.json());
   } catch {
-    return problem(400, "Invalid JSON", "Send a JSON object when creating an OAuth app.");
+    return oauthAppProblem(400, "Invalid JSON", "Send a JSON object when creating an OAuth app.");
   }
 
-  let clientType: ReturnType<typeof normalizeOAuthClientType>;
-  let displayName: string;
-  let description: string | undefined;
-  let docsUrl: string | undefined;
-  let privacyUrl: string | undefined;
-  let ownerCommunitySlug: string | undefined;
-  let redirectUris: string[];
-  let allowedScopes: ReturnType<typeof normalizeOAuthScopes>;
-  let allowedGrants: ReturnType<typeof normalizeOAuthGrantTypes>;
+  let normalized: ReturnType<typeof normalizeCreateInput>;
 
   try {
-    clientType = normalizeOAuthClientType(String(body.clientType ?? "public"));
-    displayName = normalizeOAuthApplicationName(String(body.displayName ?? ""));
-    description = normalizeOAuthApplicationDescription(optionalString(body.description));
-    docsUrl = normalizeOAuthOptionalUrl(optionalString(body.docsUrl), "Docs URL");
-    privacyUrl = normalizeOAuthOptionalUrl(optionalString(body.privacyUrl), "Privacy URL");
-    ownerCommunitySlug = optionalString(body.ownerCommunitySlug);
-    redirectUris = normalizeOAuthRedirectUris(stringList(body.redirectUris));
-    allowedScopes = normalizeOAuthScopes(stringList(body.allowedScopes));
-    allowedGrants = normalizeOAuthGrantTypes(stringList(body.allowedGrants), clientType);
+    normalized = normalizeCreateInput(body);
   } catch (error) {
-    return problem(
+    return oauthAppProblem(
       400,
       "Invalid OAuth app request",
       error instanceof Error ? error.message : "The OAuth app request is invalid.",
     );
   }
 
-  const clientId = createOAuthClientId();
-  const clientSecret = clientType === "confidential" ? createOAuthClientSecretValue() : undefined;
-  let verifierHash: string | undefined;
-
-  try {
-    verifierHash =
-      clientSecret === undefined
-        ? undefined
-        : await hashOAuthClientSecretValue(clientSecret.secretValue, oauthClientSecretPepper());
-  } catch {
-    return problem(
-      500,
-      "OAuth app creation is unavailable",
-      "The server is not configured to create OAuth client secrets.",
-    );
-  }
+  const credentials = await createOAuthAppCredentials(normalized.clientType);
+  if (credentials instanceof Response) return credentials;
 
   const convex = convexHttpClient();
 
@@ -140,27 +97,19 @@ export async function POST(request: Request) {
 
   try {
     application = await convex.mutation(api.oauthApps.createPersonalApplication, {
-      clientId,
-      clientType,
-      displayName,
-      redirectUris,
-      allowedGrants,
-      allowedScopes,
-      ...(description === undefined ? {} : { description }),
-      ...(docsUrl === undefined ? {} : { docsUrl }),
-      ...(privacyUrl === undefined ? {} : { privacyUrl }),
-      ...(ownerCommunitySlug === undefined ? {} : { ownerCommunitySlug }),
-      ...(clientSecret === undefined ? {} : { clientSecretPrefix: clientSecret.secretPrefix }),
-      ...(verifierHash === undefined ? {} : { verifierHash }),
+      clientId: credentials.clientId,
+      ...normalized,
+      ...credentials.verifierFields,
     });
   } catch (error) {
-    return createFailureResponse(error);
+    if (isUnauthenticatedError(error)) return unauthenticatedResponse("/developers/apps");
+    return oauthAppCreationProblem(error);
   }
 
   return Response.json(
     {
       application,
-      ...(clientSecret === undefined ? {} : { clientSecretValue: clientSecret.secretValue }),
+      ...credentials.secretFields,
     },
     {
       headers: {

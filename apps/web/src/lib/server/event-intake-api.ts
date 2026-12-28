@@ -27,6 +27,38 @@ export function createEventIntakeCommands(deps: { actorUserId: Id<"users">; admi
     if (!event) throw new Error("EVENT_NOT_FOUND");
     return event.id as Id<"events">;
   };
+  async function runPosterCommand(
+    operation: "poster_upload_begin" | "poster_upload_complete" | "artwork_select",
+    raw: unknown,
+  ) {
+    switch (operation) {
+      case "poster_upload_begin": {
+        const input = BeginEventPosterUploadSchema.parse(raw);
+        return posters.beginPosterUpload({ ...input, draftId: draftId(input.draftId) });
+      }
+      case "poster_upload_complete": {
+        const input = CompleteEventPosterUploadSchema.parse(raw);
+        const source = await admin.query(internal.eventIntakeSources.readActorSource, {
+          ...actor,
+          posterAssetId: posterAssetId(input.posterAssetId),
+        });
+        if (source.draftId !== input.draftId) throw new Error("POSTER_DRAFT_MISMATCH");
+        return posters.completePosterUpload({
+          posterAssetId: posterAssetId(input.posterAssetId),
+          expectedVersion: input.expectedVersion,
+        });
+      }
+      case "artwork_select": {
+        const input = SelectEventArtworkSchema.parse(raw);
+        return posters.selectPosterArtwork({
+          ...input,
+          draftId: draftId(input.draftId),
+          posterAssetId: posterAssetId(input.posterAssetId),
+        });
+      }
+    }
+  }
+
   return async (operation: EventIntakeOperation, raw: unknown) => {
     let result: unknown;
     switch (operation) {
@@ -47,23 +79,11 @@ export function createEventIntakeCommands(deps: { actorUserId: Id<"users">; admi
         break;
       }
       case "extract": result = await extract(ExtractEventIntakeSchema.parse(raw)); break;
-      case "poster_upload_begin": {
-        const input = BeginEventPosterUploadSchema.parse(raw);
-        result = await posters.beginPosterUpload({ ...input, draftId: draftId(input.draftId) });
+      case "poster_upload_begin":
+      case "poster_upload_complete":
+      case "artwork_select":
+        result = await runPosterCommand(operation, raw);
         break;
-      }
-      case "poster_upload_complete": {
-        const input = CompleteEventPosterUploadSchema.parse(raw);
-        const source = await admin.query(internal.eventIntakeSources.readActorSource, { ...actor, posterAssetId: posterAssetId(input.posterAssetId) });
-        if (source.draftId !== input.draftId) throw new Error("POSTER_DRAFT_MISMATCH");
-        result = await posters.completePosterUpload({ posterAssetId: posterAssetId(input.posterAssetId), expectedVersion: input.expectedVersion });
-        break;
-      }
-      case "artwork_select": {
-        const input = SelectEventArtworkSchema.parse(raw);
-        result = await posters.selectPosterArtwork({ ...input, draftId: draftId(input.draftId), posterAssetId: posterAssetId(input.posterAssetId) });
-        break;
-      }
       case "event_update": {
         const { slug, ...input } = UpdateEventContributionSchema.parse(raw);
         result = await admin.mutation(internal.eventCorrections.updateActorContributedEvent, { ...input, ...actor, actorSurface: deps.actorSurface ?? "api", eventId: await eventId(slug), duplicateAcknowledgements: input.duplicateAcknowledgements as Id<"events">[] | undefined });

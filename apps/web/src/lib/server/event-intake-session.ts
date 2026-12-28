@@ -18,6 +18,42 @@ async function sessionActor() {
   client.setAuth(token);
   return (await client.query(viewerQuery, {}))?.user.id ?? null;
 }
+async function intakeBody(request: Request) {
+  // Bound bytes while streaming, including requests without Content-Length.
+  const reader = request.body?.getReader();
+  if (!reader) return problem(400);
+  let bytes = 0;
+  const chunks: Uint8Array[] = [];
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > 64_000) {
+      await reader.cancel();
+      return problem(413);
+    }
+    chunks.push(value);
+  }
+  return chunks;
+}
+
+function parseIntakeCommand(chunks: Uint8Array[]) {
+  let command: z.infer<typeof envelope>;
+  let input: unknown;
+  try {
+    command = envelope.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    input =
+      command.operation === "poster_read"
+        ? source.parse(command.input)
+        : command.operation === "discord_source_prepare"
+          ? personalPreparation.parse(command.input)
+          : eventIntakeOperations[command.operation].input.parse(command.input);
+  } catch {
+    return null;
+  }
+  return { command, input };
+}
+
 export function createWebsiteEventIntakeHandler(deps: {
   prepareDiscord?: (actorUserId: Id<"users">, input: PersonalPreparationInput) => Promise<unknown>;
   actor?: typeof sessionActor;
@@ -29,24 +65,11 @@ export function createWebsiteEventIntakeHandler(deps: {
       if (request.headers.get("origin") !== new URL(request.url).origin) return problem(403);
       const actor = await (deps.actor ?? sessionActor)();
       if (!actor) return problem(401);
-      // Bound bytes while streaming, including requests without Content-Length.
-      const reader = request.body?.getReader();
-      if (!reader) return problem(400);
-      let bytes = 0;
-      const chunks: Uint8Array[] = [];
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > 64_000) { await reader.cancel(); return problem(413); }
-        chunks.push(value);
-      }
-      let command: z.infer<typeof envelope>;
-      let input: unknown;
-      try {
-        command = envelope.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-        input = command.operation === "poster_read" ? source.parse(command.input) : command.operation === "discord_source_prepare" ? personalPreparation.parse(command.input) : eventIntakeOperations[command.operation].input.parse(command.input);
-      } catch { return problem(400); }
+      const chunks = await intakeBody(request);
+      if (chunks instanceof Response) return chunks;
+      const parsed = parseIntakeCommand(chunks);
+      if (!parsed) return problem(400);
+      const { command, input } = parsed;
       if (command.operation === "discord_source_prepare") return Response.json(await (deps.prepareDiscord ?? preparePersonalDiscordSource)(actor, personalPreparation.parse(input)), { headers });
       if (command.operation === "poster_read") {
         const { posterAssetId } = source.parse(input);

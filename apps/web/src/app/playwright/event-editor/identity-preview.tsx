@@ -2,11 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
-import {
-  getFunctionName,
-  type FunctionReference,
-  type FunctionReturnType,
-} from "convex/server";
+import { getFunctionName, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { api } from "@convex-generated-api";
 import { EventIdentityPicker } from "../../events/event-identity-picker";
 import {
@@ -55,6 +51,68 @@ const community = {
   context: "Owner",
 } satisfies EventIdentityOption;
 
+type IdentityQuery = {
+  query?: string;
+  slug?: string;
+  now?: number;
+  limit?: number;
+  entityType?: string;
+  profileType?: string;
+};
+function savedWorld(args: IdentityQuery) {
+  if (typeof args.now !== "number") throw new Error("World lookup requires now");
+  if (!args.slug) throw new Error("Saved world hydration requires a slug");
+  const world = {
+    slug: args.slug,
+    displayName: "Saved Harbor",
+    tags: ["Music"],
+    visibilityStatus: "public",
+    platformCompatibility: ["pc"],
+    media: [],
+    creatorAttributions: [],
+    outboundLinks: [],
+    eventContext: { upcoming: [], recent: [] },
+  } satisfies NonNullable<FunctionReturnType<typeof api.worlds.getPublicBySlug>>;
+  return { ...world, heroImageUrl: "/seed/fixture-avatar-luma.svg" };
+}
+function lookupPeople(args: IdentityQuery) {
+  if (args.query === "Broken")
+    return [
+      {
+        ...people[0],
+        slug: "broken",
+        displayName: "Broken Picture",
+        avatarImageUrl: "/fixtures/broken.png",
+      },
+    ];
+  return args.query?.toLowerCase().includes("aurora") ? people : [];
+}
+function lookupDestination(args: IdentityQuery) {
+  if (args.entityType === "world")
+    return [
+      {
+        entityType: "world",
+        slug: "harbor",
+        routePath: "/harbor",
+        title: "Harbor",
+        imageUrl: "/seed/fixture-avatar-luma.svg",
+        score: 1,
+      },
+    ] satisfies EventSearchResult[];
+  if (args.entityType !== "profile" || args.profileType !== "community")
+    throw new Error("Community search must retain its type filter");
+  return [
+    {
+      entityType: "profile",
+      profileType: "community",
+      slug: "other-club",
+      routePath: "/other-club",
+      title: "Other Club",
+      score: 1,
+    },
+  ] satisfies EventSearchResult[];
+}
+
 export function EventIdentityPreview() {
   const [kind, setKind] = useState<EventIdentityOption["kind"]>("person");
   const [selectedSlug, setSelectedSlug] = useState("");
@@ -66,98 +124,27 @@ export function EventIdentityPreview() {
   const [lastRequest, setLastRequest] = useState("");
   const [pending] = useState<Array<() => void>>([]);
   const client = useMemo(() => {
-    const fixtureClient = new ConvexReactClient(
-      "https://playwright-preview.convex.cloud",
-    );
+    const fixtureClient = new ConvexReactClient("https://playwright-preview.convex.cloud");
     // Only the external query boundary is substituted; selection, focus, search
     // lifecycle, presentation and image failure run through the real components.
     Object.defineProperty(fixtureClient, "query", {
-      value: async (
-        reference: FunctionReference<"query">,
-        args: {
-          query?: string;
-          slug?: string;
-          now?: number;
-          limit?: number;
-          entityType?: string;
-          profileType?: string;
-        },
-      ) => {
+      value: async (reference: FunctionReference<"query">, args: IdentityQuery) => {
         const name = getFunctionName(reference);
         setLastRequest(`${name}:${args.slug ?? args.query ?? ""}`);
         if (name === "profiles:getPublicBySlug") {
-          if (args.slug === "protected-person")
-            throw new Error("Fixture unavailable hydration");
+          if (args.slug === "protected-person") throw new Error("Fixture unavailable hydration");
           return null;
         }
-        if (name === "worlds:getPublicBySlug") {
-          if (typeof args.now !== "number")
-            throw new Error("World lookup requires now");
-          if (!args.slug)
-            throw new Error("Saved world hydration requires a slug");
-          const world = {
-            slug: args.slug,
-            displayName: "Saved Harbor",
-            tags: ["Music"],
-            visibilityStatus: "public",
-            platformCompatibility: ["pc"],
-            media: [],
-            creatorAttributions: [],
-            outboundLinks: [],
-            eventContext: { upcoming: [], recent: [] },
-          } satisfies NonNullable<
-            FunctionReturnType<typeof api.worlds.getPublicBySlug>
-          >;
-          return { ...world, heroImageUrl: "/seed/fixture-avatar-luma.svg" };
-        }
-        if (args.limit !== 8)
-          throw new Error("Picker searches must be bounded to eight");
-        if (args.query === "Failure")
-          throw new Error("Fixture search unavailable");
+        if (name === "worlds:getPublicBySlug") return savedWorld(args);
+        if (args.limit !== 8) throw new Error("Picker searches must be bounded to eight");
+        if (args.query === "Failure") throw new Error("Fixture search unavailable");
         if (args.query === "Slow") {
           setRequestStarted(true);
           await new Promise<void>((resolve) => pending.push(resolve));
-          return [
-            { ...people[0], slug: "stale-person", displayName: "Stale person" },
-          ];
+          return [{ ...people[0], slug: "stale-person", displayName: "Stale person" }];
         }
-        if (name === "profiles:lookupPeople") {
-          if (args.query === "Broken")
-            return [
-              {
-                ...people[0],
-                slug: "broken",
-                displayName: "Broken Picture",
-                avatarImageUrl: "/fixtures/broken.png",
-              },
-            ];
-          return args.query?.toLowerCase().includes("aurora") ? people : [];
-        }
-        if (name === "search:searchUniversal") {
-          if (args.entityType === "world")
-            return [
-              {
-                entityType: "world",
-                slug: "harbor",
-                routePath: "/harbor",
-                title: "Harbor",
-                imageUrl: "/seed/fixture-avatar-luma.svg",
-                score: 1,
-              },
-            ] satisfies EventSearchResult[];
-          if (args.entityType !== "profile" || args.profileType !== "community")
-            throw new Error("Community search must retain its type filter");
-          return [
-            {
-              entityType: "profile",
-              profileType: "community",
-              slug: "other-club",
-              routePath: "/other-club",
-              title: "Other Club",
-              score: 1,
-            },
-          ] satisfies EventSearchResult[];
-        }
+        if (name === "profiles:lookupPeople") return lookupPeople(args);
+        if (name === "search:searchUniversal") return lookupDestination(args);
         throw new Error(`Unexpected fixture query ${name}`);
       },
     });
@@ -191,9 +178,7 @@ export function EventIdentityPreview() {
           >
             Release requests
           </button>
-          {requestStarted ? (
-            <button type="button">Request started</button>
-          ) : null}
+          {requestStarted ? <button type="button">Request started</button> : null}
           <button
             type="button"
             onClick={() => {
@@ -268,11 +253,7 @@ export function EventIdentityPreview() {
           Hand off manual focus
         </label>
         {manualHandoff ? (
-          <input
-            ref={manualInputRef}
-            aria-label="Manual performer"
-            defaultValue={manual}
-          />
+          <input ref={manualInputRef} aria-label="Manual performer" defaultValue={manual} />
         ) : null}
         <div className="mt-[28rem] grid gap-2 text-xs text-muted">
           <output data-testid="selected-slug">{selectedSlug}</output>

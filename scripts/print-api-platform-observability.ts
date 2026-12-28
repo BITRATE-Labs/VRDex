@@ -51,6 +51,12 @@ function parseTimestamp(value: string) {
   return asDate;
 }
 
+function requiredValue(argv: string[], index: number) {
+  const value = argv[index + 1];
+  if (value === undefined) throw new Error(`${argv[index]} requires a value.`);
+  return value;
+}
+
 function parseArgs(argv: string[]): Options {
   const options: Options = {};
 
@@ -61,37 +67,15 @@ function parseArgs(argv: string[]): Options {
       continue;
     }
 
-    if (arg === "--since") {
-      const value = argv[index + 1];
-      if (value === undefined) {
-        throw new Error("--since requires a value.");
-      }
+    if (arg === "--since" || arg.startsWith("--since=")) {
+      const value = arg === "--since" ? requiredValue(argv, index++) : arg.slice("--since=".length);
       options.since = parseTimestamp(value);
-      index += 1;
-      continue;
-    }
-
-    if (arg.startsWith("--since=")) {
-      options.since = parseTimestamp(arg.slice("--since=".length));
-      continue;
-    }
-
-    if (arg === "--window-ms") {
-      const value = argv[index + 1];
-      if (value === undefined) {
-        throw new Error("--window-ms requires a value.");
-      }
+    } else if (arg === "--window-ms" || arg.startsWith("--window-ms=")) {
+      const value = arg === "--window-ms" ? requiredValue(argv, index++) : arg.slice("--window-ms=".length);
       options.windowMs = parseFiniteNumber(value, "--window-ms");
-      index += 1;
-      continue;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
     }
-
-    if (arg.startsWith("--window-ms=")) {
-      options.windowMs = parseFiniteNumber(arg.slice("--window-ms=".length), "--window-ms");
-      continue;
-    }
-
-    throw new Error(`Unknown option: ${arg}`);
   }
 
   if (options.windowMs === undefined && process.env.VRDEX_API_OBSERVABILITY_WINDOW_MS?.trim()) {

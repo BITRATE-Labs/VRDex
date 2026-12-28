@@ -281,71 +281,11 @@ type ResolvedConvexTarget =
     }
   | { error: string; ok: false };
 
-export function resolveConvexTarget(
-  name: string,
+function resolvePassthrough(
+  name: ConvexTargetName,
   values: Record<string, string | undefined>,
-): ResolvedConvexTarget {
-  if (!Object.hasOwn(CONVEX_TARGETS, name)) {
-    return {
-      error: `Unknown target "${name}". Expected one of: ${CONVEX_TARGET_NAMES.join(", ")}.`,
-      ok: false,
-    };
-  }
-
-  const target = CONVEX_TARGETS[name as ConvexTargetName];
-  const deployment = values[target.deploymentVar]?.trim();
-  const key = target.keyVar === undefined ? undefined : values[target.keyVar]?.trim();
-  const missing = [
-    deployment ? undefined : target.deploymentVar,
-    target.keyVar !== undefined && !key ? target.keyVar : undefined,
-  ].filter((entry): entry is string => entry !== undefined);
-
-  if (missing.length > 0) {
-    // The whole required set is named alongside what is missing. A
-    // half-configured target otherwise reports one variable, gets that one
-    // added, and then reports the next -- two round trips for one mistake.
-    const required = [
-      target.deploymentVar,
-      target.keyVar,
-      ...(target.requiredPassthrough ? target.passthroughVars : []),
-    ].filter((entry): entry is string => entry !== undefined);
-
-    return {
-      error:
-        `Cannot target ${name}: .env.local is missing ${missing.join(" and ")}. ` +
-        `${name} needs ${required.join(" and ")}.`,
-      ok: false,
-    };
-  }
-
-  if (!target.prefixes.some((prefix) => deployment!.startsWith(prefix))) {
-    return {
-      error:
-        `Cannot target ${name}: ${target.deploymentVar} is "${deployment}", which does not start with ` +
-        `${target.prefixes.map((prefix) => `"${prefix}"`).join(" or ")}. ` +
-        "Check that the right deployment is under the right variable name.",
-      ok: false,
-    };
-  }
-
-  // A deploy key carries its own deployment ahead of a "|", and CONVEX_DEPLOY_KEY
-  // alone is enough for the CLI to pick a deployment -- the workflows rely on
-  // exactly that. So a correctly named dev deployment paired with a production
-  // key would authenticate to production while the banner read "development".
-  // Only the deployment portion is compared, never the secret after the "|", and
-  // a key in some other shape is left alone rather than guessed at.
-  const keyDeployment = key?.includes("|") ? key.slice(0, key.indexOf("|")) : undefined;
-
-  if (keyDeployment !== undefined && keyDeployment !== deployment) {
-    return {
-      error:
-        `Cannot target ${name}: ${target.keyVar} is a key for "${keyDeployment}", but ` +
-        `${target.deploymentVar} is "${deployment}". The key decides which deployment the ` +
-        "CLI reaches, so these must name the same one.",
-      ok: false,
-    };
-  }
-
+): { ok: true; passthrough: Record<string, string> } | { error: string; ok: false } {
+  const target = CONVEX_TARGETS[name];
   const passthrough: Record<string, string> = {};
 
   for (const variable of target.passthroughVars) {
@@ -377,7 +317,81 @@ export function resolveConvexTarget(
     }
   }
 
-  return { deployment: deployment!, key, label: target.label, ok: true, passthrough };
+  return { ok: true, passthrough };
+}
+
+function deploymentFromKey(key: string | undefined) {
+  // A deploy key carries its own deployment ahead of a "|", and CONVEX_DEPLOY_KEY
+  // alone is enough for the CLI to pick a deployment -- the workflows rely on
+  // exactly that. So a correctly named dev deployment paired with a production
+  // key would authenticate to production while the banner read "development".
+  // Only the deployment portion is compared, never the secret after the "|", and
+  // a key in some other shape is left alone rather than guessed at.
+  return key?.includes("|") ? key.slice(0, key.indexOf("|")) : undefined;
+}
+
+export function resolveConvexTarget(
+  name: string,
+  values: Record<string, string | undefined>,
+): ResolvedConvexTarget {
+  if (!Object.hasOwn(CONVEX_TARGETS, name)) {
+    return {
+      error: `Unknown target "${name}". Expected one of: ${CONVEX_TARGET_NAMES.join(", ")}.`,
+      ok: false,
+    };
+  }
+
+  const target = CONVEX_TARGETS[name as ConvexTargetName];
+  const deployment = values[target.deploymentVar]?.trim();
+  const key = target.keyVar === undefined ? undefined : values[target.keyVar]?.trim();
+  const missing = [
+    deployment ? undefined : target.deploymentVar,
+    target.keyVar !== undefined && !key ? target.keyVar : undefined,
+  ].filter((entry) => entry !== undefined);
+
+  if (missing.length > 0) {
+    // The whole required set is named alongside what is missing. A
+    // half-configured target otherwise reports one variable, gets that one
+    // added, and then reports the next -- two round trips for one mistake.
+    const required = [
+      target.deploymentVar,
+      target.keyVar,
+      ...(target.requiredPassthrough ? target.passthroughVars : []),
+    ].filter((entry) => entry !== undefined);
+
+    return {
+      error:
+        `Cannot target ${name}: .env.local is missing ${missing.join(" and ")}. ` +
+        `${name} needs ${required.join(" and ")}.`,
+      ok: false,
+    };
+  }
+
+  if (!target.prefixes.some((prefix) => deployment!.startsWith(prefix))) {
+    return {
+      error:
+        `Cannot target ${name}: ${target.deploymentVar} is "${deployment}", which does not start with ` +
+        `${target.prefixes.map((prefix) => `"${prefix}"`).join(" or ")}. ` +
+        "Check that the right deployment is under the right variable name.",
+      ok: false,
+    };
+  }
+
+  const keyDeployment = deploymentFromKey(key);
+
+  if (keyDeployment !== undefined && keyDeployment !== deployment) {
+    return {
+      error:
+        `Cannot target ${name}: ${target.keyVar} is a key for "${keyDeployment}", but ` +
+        `${target.deploymentVar} is "${deployment}". The key decides which deployment the ` +
+        "CLI reaches, so these must name the same one.",
+      ok: false,
+    };
+  }
+
+  const extras = resolvePassthrough(name as ConvexTargetName, values);
+  if (!extras.ok) return extras;
+  return { deployment: deployment!, key, label: target.label, ok: true, passthrough: extras.passthrough };
 }
 
 /**

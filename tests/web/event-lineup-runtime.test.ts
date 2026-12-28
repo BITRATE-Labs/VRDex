@@ -518,9 +518,44 @@ test("returning to the page resumes suspended audio without reconnecting or undo
   } finally { session?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument }); Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: originalContext }); }
 });
 
-test("blocked audio restoration discards a connection that is still initializing", async () => {
+async function withRestorationSession(
+  Context: new () => unknown,
+  createSource: NonNullable<ConstructorParameters<typeof EventLineupSession>[3]>,
+  check: (session: EventLineupSession, visibility: () => void) => Promise<void>,
+) {
   const before = { document: globalThis.document, context: globalThis.AudioContext };
-  let visibility = () => {}, finish!: (source: ObservedVrcdnSource) => void;
+  let visibility = () => {};
+  let session: EventLineupSession | undefined;
+  try {
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        visibilityState: "visible",
+        addEventListener(_name: string, callback: () => void) { visibility = callback; },
+        removeEventListener() {},
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
+    mock.method(Date, "now", () => at(20));
+    mock.method(globalThis, "setInterval", () => 1);
+    mock.method(globalThis, "clearInterval", () => {});
+    session = new EventLineupSession(
+      { title: "Event", startAt: at(20), slots: [{ key: "a", startAt: at(20), endAt: at(21), stream: stream("a") }] },
+      { append() {} } as unknown as HTMLElement,
+      () => {},
+      createSource,
+    );
+    await check(session, () => visibility());
+  } finally {
+    session?.dispose();
+    mock.restoreAll();
+    Object.defineProperty(globalThis, "document", { configurable: true, value: before.document });
+    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: before.context });
+  }
+}
+
+test("blocked audio restoration discards a connection that is still initializing", async () => {
+  let finish!: (source: ObservedVrcdnSource) => void;
   let plays = 0, released = 0, resumes = 0;
   class Context {
     static current: Context;
@@ -530,13 +565,7 @@ test("blocked audio restoration discards a connection that is still initializing
     addEventListener() {} removeEventListener() {} async close() {}
     async resume() { if (++resumes > 1) this.state = "suspended"; }
   }
-  let session: EventLineupSession | undefined;
-  try {
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible", addEventListener(_name: string, callback: () => void) { visibility = callback; }, removeEventListener() {} } });
-    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
-    mock.method(Date, "now", () => at(20));
-    mock.method(globalThis, "setInterval", () => 1); mock.method(globalThis, "clearInterval", () => {});
-    session = new EventLineupSession({ title: "Event", startAt: at(20), slots: [{ key: "a", startAt: at(20), endAt: at(21), stream: stream("a") }] }, { append() {} } as unknown as HTMLElement, () => {}, () => new Promise(resolve => { finish = resolve; }));
+  await withRestorationSession(Context, () => new Promise(resolve => { finish = resolve; }), async (session, visibility) => {
     await session.play();
     // The real browser changes context state independently while the module loads.
     Context.current.state = "suspended";
@@ -544,12 +573,11 @@ test("blocked audio restoration discards a connection that is still initializing
     assert.equal(session.state.paused, true); assert.equal(session.state.playbackBlocked, true);
     finish({ video: { hidden: false }, gain: { gain: { value: 0 } }, async play() { plays++; return true; }, release() { released++; } } as unknown as ObservedVrcdnSource);
     await settle(); assert.equal(plays, 0); assert.equal(released, 1);
-  } finally { session?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: before.document }); Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: before.context }); }
+  });
 });
 
 test("foreground restoration supersedes a pending source play without falsely blocking audible playback", async () => {
-  const before = { document: globalThis.document, context: globalThis.AudioContext };
-  let visibility = () => {}, finishFirst!: () => void, calls = 0, generation = 0;
+  let finishFirst!: () => void, calls = 0, generation = 0;
   const media = { hidden: false, paused: true };
   class Context {
     static current: Context; state = "running"; destination = {};
@@ -558,27 +586,21 @@ test("foreground restoration supersedes a pending source play without falsely bl
     addEventListener() {} removeEventListener() {} async close() {}
     async resume() { this.state = "running"; }
   }
-  let session: EventLineupSession | undefined;
-  try {
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible", addEventListener(_name: string, callback: () => void) { visibility = callback; }, removeEventListener() {} } });
-    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
-    mock.method(Date, "now", () => at(20)); mock.method(globalThis, "setInterval", () => 1); mock.method(globalThis, "clearInterval", () => {});
-    session = new EventLineupSession({ title: "Event", startAt: at(20), slots: [{ key: "a", startAt: at(20), endAt: at(21), stream: stream("a") }] }, { append() {} } as unknown as HTMLElement, () => {}, async () => ({
+  await withRestorationSession(Context, async () => ({
       video: media, gain: { gain: { value: 1 } }, pause() { generation++; media.paused = true; }, release() {}, ready() { return !media.paused; },
       async play() { const own = ++generation; if (++calls === 1) await new Promise<void>(resolve => { finishFirst = resolve; }); if (own !== generation) return false; media.paused = false; return true; },
       sample(observedAt: number) { return { observedAt, dbfs: 0, progressing: !media.paused, analysisActive: true, paused: media.paused, disconnected: false }; },
-    } as unknown as ObservedVrcdnSource));
+  } as unknown as ObservedVrcdnSource), async (session, visibility) => {
     await session.play(); await settle(); assert.equal(calls, 1);
     Context.current.state = "suspended"; visibility(); await settle(); assert.equal(calls, 2);
     finishFirst(); await settle();
     assert.equal(media.paused, false); assert.equal(session.state.paused, false); assert.equal(session.state.playbackBlocked, false);
-  } finally { session?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: before.document }); Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: before.context }); }
+  });
 });
 
 test("a never-settling foreground resume times out and a later Play can recover", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const before = { document: globalThis.document, context: globalThis.AudioContext };
-  let visibility = () => {}, calls = 0;
+  let calls = 0;
   class Context {
     static current: Context;
     state = "running"; destination = {};
@@ -587,16 +609,11 @@ test("a never-settling foreground resume times out and a later Play can recover"
     addEventListener() {} removeEventListener() {} async close() {}
     resume() { if (++calls === 2) return new Promise<void>(() => {}); this.state = "running"; return Promise.resolve(); }
   }
-  let session: EventLineupSession | undefined;
-  try {
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible", addEventListener(_name: string, callback: () => void) { visibility = callback; }, removeEventListener() {} } });
-    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
-    mock.method(Date, "now", () => at(20)); mock.method(globalThis, "setInterval", () => 1); mock.method(globalThis, "clearInterval", () => {});
-    session = new EventLineupSession({ title: "Event", startAt: at(20), slots: [{ key: "a", startAt: at(20), endAt: at(21), stream: stream("a") }] }, { append() {} } as unknown as HTMLElement, () => {}, () => new Promise(() => {}));
+  await withRestorationSession(Context, () => new Promise(() => {}), async (session, visibility) => {
     await session.play(); Context.current.state = "suspended"; visibility(); await settle();
     t.mock.timers.tick(10000); await settle();
     assert.equal(session.state.paused, true); assert.equal(session.state.playbackBlocked, true);
     await session.play(); Context.current.state = "suspended"; visibility(); await settle();
     assert.equal(calls, 4); assert.equal(Context.current.state, "running"); assert.equal(session.state.paused, false);
-  } finally { session?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: before.document }); Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: before.context }); }
+  });
 });

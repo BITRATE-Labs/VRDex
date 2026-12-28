@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import path from "node:path";
+import { captureClubStoryByDevice } from "./helpers/club-storybook";
 
 test("post actions and fields respond to the shared control scale @storybook-visual", async ({ page }) => {
   await page.goto("/iframe.html?id=clubs-posts--composer&viewMode=story");
@@ -31,7 +31,7 @@ test("enlarged post controls fit their card without splitting Close @storybook-v
   const close = page.getByRole("button", { name: "Close" });
   await expect(close).toBeVisible();
   await page.addStyleTag({ content: "html { font-size: 200%; }" });
-  const layout = await close.evaluate(async (button) => {
+  const layout = () => close.evaluate(async (button) => {
     await document.fonts.ready;
     const label = document.createRange();
     label.selectNodeContents(button);
@@ -46,10 +46,14 @@ test("enlarged post controls fit their card without splitting Close @storybook-v
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
-  expect(layout).toEqual({ lines: 1, outside: false, overflow: false });
+  const fits = { lines: 1, outside: false, overflow: false };
+  expect(await layout()).toEqual(fits);
+  await page.getByRole("button", { name: "Publish now", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm post" })).toBeVisible();
+  expect(await layout()).toEqual(fits);
   const title = page.getByRole("textbox", { name: "Title", exact: true });
   const columnWidth = (await title.boundingBox())!.width;
-  for (const name of ["Preview", "Save draft", "Publish now"]) {
+  for (const name of ["Preview", "Save draft", "Publish now", "Confirm", "Cancel"]) {
     const action = page.getByRole("button", { name, exact: true });
     expect((await action.boundingBox())!.width).toBeCloseTo(columnWidth, 0);
   }
@@ -77,12 +81,7 @@ test("post confirmation rejects content changed after review @storybook-visual",
   await expect(page.getByRole("alert")).toHaveText("Refresh to continue.");
   await expect(page.getByRole("status")).toHaveCount(0);
   await page.getByRole("button", { name: "Publish now" }).click();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(process.cwd(), "../../.cache/artifacts", `post-review-confirmation-${isMobile ? "mobile" : "desktop"}.png`),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "post-review-confirmation");
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Post queued: immediate.");
 });
@@ -170,16 +169,7 @@ test("posts workspace saves drafts and queues confirmed writes @storybook-visual
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(
-        process.cwd(),
-        "../../.cache/artifacts",
-        `posts-workspace-${isMobile ? "mobile" : "desktop"}.png`,
-      ),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "posts-workspace");
   expect(errors).toEqual([]);
 });
 test("post preview and explicit scheduled confirmation @storybook-visual", async ({
@@ -217,16 +207,7 @@ test("post preview and explicit scheduled confirmation @storybook-visual", async
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await page.screenshot({
-      path: path.resolve(
-        process.cwd(),
-        "../../.cache/artifacts",
-        `posts-${isMobile ? "mobile" : "desktop"}.png`,
-      ),
-      fullPage: true,
-    });
-  }
+  await captureClubStoryByDevice(page, isMobile, "posts");
   expect(errors).toEqual([]);
 });
 

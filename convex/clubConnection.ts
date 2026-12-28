@@ -1,3 +1,4 @@
+import { activeLease, resolveWorker } from "./clubOperations.binding";
 import { roleObservation } from "./_clubMembershipRecovery";
 import { recordRoleObservations } from "./_membershipRecoveryProjection";
 import { readCollectionSubject, readManagedIntegration } from "./_groupObservationPolicy";
@@ -6,20 +7,10 @@ import { requireControlProof } from "./_externalControl";
 import { reconcileStoppedIntegration } from "./groupObservations";
 import { vrchatCalendarEnabled } from "./eventSyncKinds/vrchatCalendar";
 import { assertAutomaticOperationAllowed } from "./_communityTelemetry";
-import { v } from "convex/values";
-import {
-  query,
-  mutation,
-  internalMutation,
-  type MutationCtx,
-  type QueryCtx,
-} from "./_generated/server";
+import { v, type Infer } from "convex/values";
+import { query, mutation, internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import {
-  resolveClubActor,
-  requireClubPermission,
-  activeClubRoles,
-} from "./_clubAccess";
+import { resolveClubActor, requireClubPermission, activeClubRoles } from "./_clubAccess";
 import {
   FEATURES,
   FEATURE_BASELINE,
@@ -95,9 +86,7 @@ export const get = query({
       authority,
       features: FEATURES.filter((feature) => feature !== "calendar" || vrchatCalendarEnabled()).map((feature) => {
         const missingPermissions = FEATURE_BASELINE[feature].filter(
-          (p) =>
-            !authority?.permissions.includes("*") &&
-            !authority?.permissions.includes(p),
+          (p) => !authority?.permissions.includes("*") && !authority?.permissions.includes(p),
         );
         return {
           feature,
@@ -110,14 +99,12 @@ export const get = query({
           missingPermissions,
         };
       }),
-      roles: (await activeClubRoles(ctx.db, args.communityProfileId)).map(
-        (r) => ({
-          roleId: r._id,
-          label: r.label,
-          providerRoleIds: r.permittedProviderRoleIds ?? [],
-          updatedAt: r.updatedAt,
-        }),
-      ),
+      roles: (await activeClubRoles(ctx.db, args.communityProfileId)).map((r) => ({
+        roleId: r._id,
+        label: r.label,
+        providerRoleIds: r.permittedProviderRoleIds ?? [],
+        updatedAt: r.updatedAt,
+      })),
     };
   },
 });
@@ -141,15 +128,20 @@ export const setFeature = mutation({
       updatedAt: Date.now(),
     });
     if (args.feature === "analytics" && args.enabled) {
-      const policy = await ctx.db.query("vrchatGroupObservationPolicies")
-        .withIndex("by_vrchatGroupId", q => q.eq("vrchatGroupId", integration.vrchatGroupId)).unique();
+      const policy = await ctx.db
+        .query("vrchatGroupObservationPolicies")
+        .withIndex("by_vrchatGroupId", (q) => q.eq("vrchatGroupId", integration.vrchatGroupId))
+        .unique();
       if (policy?.decision.kind === "admission_blocked" && policy.decision.reason === "analytics_disabled") {
         if (policy.integrationId !== integration._id) throw new Error("Group connections require reconciliation.");
         const now = Date.now();
         await ctx.db.patch(policy._id, {
-          decision: { kind: "enabled", at: now }, updatedAt: now,
-          ...(!integration.assignedCollectorAccountId && ["disconnected", "connecting", "awaiting_invite", "awaiting_approval"].includes(integration.state)
-            ? { queuedAdmission: { priority: "managed", queuedAt: now, dueAt: now } } : {}),
+          decision: { kind: "enabled", at: now },
+          updatedAt: now,
+          ...(!integration.assignedCollectorAccountId &&
+          ["disconnected", "connecting", "awaiting_invite", "awaiting_approval"].includes(integration.state)
+            ? { queuedAdmission: { priority: "managed", queuedAt: now, dueAt: now } }
+            : {}),
         });
       }
     }
@@ -167,9 +159,17 @@ export const setNamedMembershipCollectionEnabled = mutation({
     if (!integration) throw new Error("Connect a group first.");
     const { userId, subject } = await requireActiveBrowserSessionSubject(ctx);
     const now = Date.now();
-    if (args.enabled) await requireControlProof(ctx.db, userId, "vrchat_group", integration.vrchatGroupId, "manager", now);
+    if (args.enabled)
+      await requireControlProof(ctx.db, userId, "vrchat_group", integration.vrchatGroupId, "manager", now);
     await ctx.db.patch(integration._id, { namedMembershipCollectionEnabled: args.enabled, updatedAt: now });
-    await ctx.db.insert("communityTelemetryAuditEvents", { integrationId: integration._id, communityProfileId: args.communityProfileId, actor: subject, action: "membership_collection.setting", result: args.enabled ? "enabled" : "disabled", createdAt: now });
+    await ctx.db.insert("communityTelemetryAuditEvents", {
+      integrationId: integration._id,
+      communityProfileId: args.communityProfileId,
+      actor: subject,
+      action: "membership_collection.setting",
+      result: args.enabled ? "enabled" : "disabled",
+      createdAt: now,
+    });
     return null;
   },
 });
@@ -183,25 +183,16 @@ export const setProviderRoleAllowlist = mutation({
   returns: v.number(),
   handler: async (ctx, args) => {
     const actor = await access(ctx, args.communityProfileId);
-    if (actor.kind !== "owner")
-      throw new Error("Only the owner can configure provider roles.");
+    if (actor.kind !== "owner") throw new Error("Only the owner can configure provider roles.");
     const role = await ctx.db.get(args.roleId);
-    if (
-      !role ||
-      role.communityProfileId !== args.communityProfileId ||
-      role.state !== "active"
-    )
+    if (!role || role.communityProfileId !== args.communityProfileId || role.state !== "active")
       throw new Error("Role not found.");
-    if (args.expectedUpdatedAt !== role.updatedAt)
-      throw new Error("Refresh to continue.");
-    if (
-      args.providerRoleIds.length > 100 ||
-      args.providerRoleIds.some((id) => !/^grol_[a-f0-9-]{36}$/i.test(id))
-    )
+    if (args.expectedUpdatedAt !== role.updatedAt) throw new Error("Refresh to continue.");
+    if (args.providerRoleIds.length > 100 || args.providerRoleIds.some((id) => !/^grol_[a-f0-9-]{36}$/i.test(id)))
       throw new Error("Invalid provider role IDs.");
     const updatedAt = Math.max(Date.now(), role.updatedAt + 1);
     await ctx.db.patch(role._id, {
-      permittedProviderRoleIds: [...new Set(args.providerRoleIds.map(id => id.toLowerCase()))],
+      permittedProviderRoleIds: [...new Set(args.providerRoleIds.map((id) => id.toLowerCase()))],
       updatedAt,
     });
     return updatedAt;
@@ -221,54 +212,22 @@ export const recordAuthority = internalMutation({
   returns: v.object({ recorded: v.boolean() }),
   handler: async (ctx, args) => {
     const now = Date.now();
-    const [account, integration, fleet] = await Promise.all([
-      ctx.db.get(args.collectorAccountId),
-      ctx.db.get(args.integrationId),
-      ctx.db
-        .query("collectorFleetSettings")
-        .withIndex("by_key", (q) => q.eq("key", "global"))
-        .unique(),
-    ]);
+    const worker = await resolveWorker(ctx, args);
+    if (!worker) return { recorded: false };
+    const { account, integration } = worker;
     if (
-      !account ||
-      !integration ||
-      account.workerKeyHash !== args.workerKeyHash ||
-      account.killSwitchEnabled ||
-      fleet?.killSwitchEnabled ||
-      !["ready", "degraded"].includes(account.state) ||
-      integration.killSwitchEnabled ||
-      !["active", "degraded"].includes(integration.state) ||
-      integration.assignedCollectorAccountId !== account._id ||
-      args.epochStartedAt !==
-        (integration.telemetryEpochStartedAt ?? integration.createdAt) ||
       args.authority.groupId !== integration.vrchatGroupId ||
       args.authority.userId !== account.vrchatUserId ||
-      !Number.isFinite(args.authority.observedAt) ||
-      args.authority.observedAt > now ||
-      now - args.authority.observedAt > PROVIDER_AUTHORITY_MAX_AGE_MS ||
-      args.authority.permissions.length > 100 ||
-      args.authority.permissions.some((p) => p.length > 100) ||
-      args.authority.membershipStatus.length > 64
+      !validAuthorityObservation(args.authority, now)
     )
       return { recorded: false };
-    assertAutomaticOperationAllowed({collectionMode: readCollectionSubject(integration).kind, operation: "club_authority"});
-    const lease = await ctx.db
-      .query("collectorAccountLeases")
-      .withIndex("by_integrationId_state", (q) =>
-        q.eq("integrationId", integration._id).eq("state", "active"),
-      )
-      .unique();
-    if (
-      !lease ||
-      lease.collectorAccountId !== account._id ||
-      lease.workerId !== args.workerId ||
-      lease.fencingToken !== args.fencingToken ||
-      lease.expiresAt <= now
-    )
-      return { recorded: false };
+    assertAutomaticOperationAllowed({
+      collectionMode: readCollectionSubject(integration).kind,
+      operation: "club_authority",
+    });
+    if (!(await activeLease(ctx, args, worker, now))) return { recorded: false };
     const previous = currentClubAuthority(integration, account, now);
-    if (previous && previous.observedAt > args.authority.observedAt)
-      return { recorded: false };
+    if (previous && previous.observedAt > args.authority.observedAt) return { recorded: false };
     readCollectionSubject(integration);
     await ctx.db.patch(integration._id, {
       providerAuthority: {
@@ -282,7 +241,23 @@ export const recordAuthority = internalMutation({
         receivedAt: now,
       },
     });
-    if (args.roles && args.authority.membershipStatus === "member" && args.authority.permissions.some(p => p === "*" || p === "group-audit-view")) await recordRoleObservations(ctx, integration, args.roles, args.authority.observedAt);
+    if (
+      args.roles &&
+      args.authority.membershipStatus === "member" &&
+      args.authority.permissions.some((p) => p === "*" || p === "group-audit-view")
+    )
+      await recordRoleObservations(ctx, integration, args.roles, args.authority.observedAt);
     return { recorded: true };
   },
 });
+
+function validAuthorityObservation(authority: Infer<typeof ownMemberAuthority>, now: number) {
+  return (
+    Number.isFinite(authority.observedAt) &&
+    authority.observedAt <= now &&
+    now - authority.observedAt <= PROVIDER_AUTHORITY_MAX_AGE_MS &&
+    authority.permissions.length <= 100 &&
+    !authority.permissions.some((p) => p.length > 100) &&
+    authority.membershipStatus.length <= 64
+  );
+}

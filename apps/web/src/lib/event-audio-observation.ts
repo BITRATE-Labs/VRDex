@@ -29,6 +29,26 @@ function evidenceWithoutTimers(sample: AudioObservationSample): PlaybackEvidence
   };
 }
 
+function continuousAudioEvidence(
+  previous: PlaybackEvidence | undefined,
+  sample: AudioObservationSample,
+): PlaybackEvidence {
+  const failure = sample.disconnected || !sample.progressing;
+  const silence =
+    !failure &&
+    sample.dbfs !== undefined &&
+    Number.isFinite(sample.dbfs) &&
+    sample.dbfs < AUDIO_SILENCE_THRESHOLD_DBFS;
+
+  return {
+    observedAt: sample.observedAt,
+    progressing: sample.progressing,
+    analysisActive: sample.analysisActive,
+    ...(failure ? { failureSince: previous?.failureSince ?? sample.observedAt } : {}),
+    ...(silence ? { silenceSince: previous?.silenceSince ?? sample.observedAt } : {}),
+  };
+}
+
 /**
  * Accumulates continuous failure or silence evidence. A discontinuity consumes the
  * first resumed sample as a reset, so a fresh interval starts on a later sample.
@@ -61,21 +81,5 @@ export function observeAudio(
     }
   }
 
-  const failure = sample.disconnected || !sample.progressing;
-  const silence =
-    !failure &&
-    sample.dbfs !== undefined && Number.isFinite(sample.dbfs) &&
-    sample.dbfs < AUDIO_SILENCE_THRESHOLD_DBFS;
-
-  return {
-    observedAt: sample.observedAt,
-    progressing: sample.progressing,
-    analysisActive: sample.analysisActive,
-    ...(failure
-      ? { failureSince: previous?.failureSince ?? sample.observedAt }
-      : {}),
-    ...(silence
-      ? { silenceSince: previous?.silenceSince ?? sample.observedAt }
-      : {}),
-  };
+  return continuousAudioEvidence(previous, sample);
 }

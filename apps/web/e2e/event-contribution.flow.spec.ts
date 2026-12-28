@@ -218,6 +218,9 @@ for (const [entry, path, href] of [
   ["community", "/playwright-afterglow-social", "/events/new?community=playwright-afterglow-social"],
 ] as const) test(`${entry} exposes intake entry @flow @fixture`, async ({ page }) => {
   await page.goto(path);
+  if (entry === "community") {
+    await page.getByRole("button", { name: "Club options" }).press("Enter");
+  }
   await expect(page.getByRole("link", { name: "Add event", exact: true })).toHaveAttribute("href", href);
 });
 

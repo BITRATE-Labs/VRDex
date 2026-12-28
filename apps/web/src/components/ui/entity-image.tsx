@@ -3,20 +3,11 @@
 import Image from "next/image";
 import { useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
+import { initialsFor } from "@/lib/initials";
 import { cn } from "@/lib/cn";
 import { hasVisibleTransparency } from "@/lib/image-transparency";
 import { safeImageUrl } from "@/lib/safe-image";
 
-function initialsFor(label: string): string {
-  return (
-    label
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
-      .join("") || "VR"
-  );
-}
 
 const subscribeToHydration = () => () => {};
 const clientSnapshot = () => true;

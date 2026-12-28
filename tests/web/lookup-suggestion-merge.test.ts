@@ -27,18 +27,25 @@ function publicProfile(overrides: Partial<PublicProfileLookupResult> = {}): Publ
   };
 }
 
+function candidateLinks(
+  id: string,
+  value: PrivateSeedLookupResult["fields"][number]["value"],
+): PrivateSeedLookupResult["fields"] {
+  return [{
+    confidence: "medium",
+    fieldKey: "outboundLinks",
+    id,
+    reviewState: "unreviewed",
+    sourceLabel: "NWinn",
+    value,
+    visibility: "private",
+  }];
+}
+
 function privateCandidate(overrides: Partial<PrivateSeedLookupResult> = {}): PrivateSeedLookupResult {
   return {
     displayName: "BASICBIT",
-    fields: [{
-      confidence: "medium",
-      fieldKey: "outboundLinks",
-      id: "candidate-links",
-      reviewState: "unreviewed",
-      sourceLabel: "NWinn",
-      value: [{ url: "https://www.twitch.tv/basic_bit/" }],
-      visibility: "private",
-    }],
+    fields: candidateLinks("candidate-links", [{ url: "https://www.twitch.tv/basic_bit/" }]),
     id: "candidate-basicbit",
     publicationState: "draft_private",
     reviewState: "unreviewed",
@@ -66,15 +73,7 @@ describe("lookup suggestion merging", () => {
   it("keeps same-name candidates when their public links differ", () => {
     const result = mergeLookupSuggestions(
       [publicProfile()],
-      [privateCandidate({ fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "other-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ url: "https://www.twitch.tv/a-different-dj" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ fields: candidateLinks("other-links", [{ url: "https://www.twitch.tv/a-different-dj" }]) })],
     );
 
     assert.equal(result.length, 2);
@@ -133,15 +132,7 @@ describe("lookup suggestion merging", () => {
         }],
         slug: "a-roomba",
       })],
-      [privateCandidate({ displayName: "A Roomba", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "roomba-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "vrcdn", url: "https://stream.vrcdn.live/live/aroombavdj.live.ts" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "A Roomba", fields: candidateLinks("roomba-links", [{ type: "vrcdn", url: "https://stream.vrcdn.live/live/aroombavdj.live.ts" }]) })],
     );
 
     assert.equal(result.length, 1);
@@ -178,15 +169,7 @@ describe("lookup suggestion merging", () => {
         }],
         slug: "snekwtf",
       })],
-      [privateCandidate({ displayName: "Snek WTF", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "snek-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "vrcdn", url: "https://panel.vrcdn.live/preview/snekwtf" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "Snek WTF", fields: candidateLinks("snek-links", [{ type: "vrcdn", url: "https://panel.vrcdn.live/preview/snekwtf" }]) })],
     );
 
     assert.equal(result.length, 1);
@@ -204,15 +187,7 @@ describe("lookup suggestion merging", () => {
           url: "https://twitch.tv/videos/123",
         }],
       })],
-      [privateCandidate({ displayName: "Someone Else", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "vod-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "twitch", url: "https://twitch.tv/videos/123" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "Someone Else", fields: candidateLinks("vod-links", [{ type: "twitch", url: "https://twitch.tv/videos/123" }]) })],
     );
 
     assert.equal(result.length, 2);
@@ -232,15 +207,7 @@ describe("lookup suggestion merging", () => {
         }],
         slug: "someone-else",
       })],
-      [privateCandidate({ displayName: "A Roomba", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "roomba-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "vrcdn", url: "https://stream.vrcdn.live/live/aroombavdj.live.ts" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "A Roomba", fields: candidateLinks("roomba-links", [{ type: "vrcdn", url: "https://stream.vrcdn.live/live/aroombavdj.live.ts" }]) })],
     );
 
     assert.equal(result.length, 2);
@@ -258,15 +225,7 @@ describe("lookup suggestion merging", () => {
           url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
         }],
       })],
-      [privateCandidate({ displayName: "Someone Else", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "media-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "Someone Else", fields: candidateLinks("media-links", [{ type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }]) })],
     );
 
     assert.equal(result.length, 2);
@@ -277,15 +236,7 @@ describe("lookup suggestion merging", () => {
       [publicProfile({
         outboundLinks: [{ label: "Discord", source: "owner_authored", type: "discord", url: "https://discord.com/" }],
       })],
-      [privateCandidate({ displayName: "Someone Else", fields: [{
-        confidence: "medium",
-        fieldKey: "outboundLinks",
-        id: "shared-links",
-        reviewState: "unreviewed",
-        sourceLabel: "NWinn",
-        value: [{ type: "discord", url: "https://discord.com/" }],
-        visibility: "private",
-      }] })],
+      [privateCandidate({ displayName: "Someone Else", fields: candidateLinks("shared-links", [{ type: "discord", url: "https://discord.com/" }]) })],
     );
 
     assert.equal(result.length, 2);

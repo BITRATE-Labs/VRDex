@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 
-function runDeveloperReadProbe(script: string) {
-  return execFileSync(process.execPath, ["--import", "tsx", "-e", script], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      TSX_TSCONFIG_PATH: "apps/web/tsconfig.json",
-      VRDEX_RATE_LIMIT_STORE: "memory",
-    },
-  });
-}
+import {
+  type ApiRoute,
+  type QueryCredential,
+  assertBearerRequired,
+  assertQueryTokenRejected,
+  runApiProbe,
+} from "./_apiRouteProbe";
 
 describe("developer read API authority", () => {
   it("maps user-owned personal tokens and user-delegated OAuth tokens to a developer owner", () => {
-    const output = runDeveloperReadProbe(`
+    const output = runApiProbe(`
       import assert from "node:assert/strict";
       import {
         developerReadAuthorityForCredential,
@@ -59,7 +54,7 @@ describe("developer read API authority", () => {
   });
 
   it("does not treat anonymous, community-owned, or app-only credentials as user authority", () => {
-    const output = runDeveloperReadProbe(`
+    const output = runApiProbe(`
       import assert from "node:assert/strict";
       import { developerReadAuthorityForCredential } from "./apps/web/src/lib/server/api-developer-read.ts";
 
@@ -102,7 +97,7 @@ describe("developer read API authority", () => {
   });
 
   it("allows only personal API tokens to mint another personal API token", () => {
-    const output = runDeveloperReadProbe(`
+    const output = runApiProbe(`
       import assert from "node:assert/strict";
       import { canCreatePersonalApiToken } from "./apps/web/src/lib/server/api-developer-read.ts";
 
@@ -131,8 +126,117 @@ describe("developer read API authority", () => {
     assert.match(output, /ok/);
   });
 
+  it("passes the authenticated owner and bounded list options to both developer queries", () => {
+    runApiProbe(`
+      import assert from "node:assert/strict";
+      import { getFunctionName } from "convex/server";
+      import { createApiTokenValue } from "./packages/api-contracts/src/tokens.ts";
+      import { withRouteModules } from "./tests/web/_routeModules.mjs";
+
+      process.env.VRDEX_API_TOKEN_PEPPER = "fixture";
+      const calls = [];
+      let ownerUserId, item;
+      globalThis.listClient = {
+        async mutation(ref, { requiredScopes, routeClass }) {
+          calls.push([getFunctionName(ref), requiredScopes, routeClass]);
+          return { ok: true, ownerKind: "user", ownerUserId, tokenId: "id", scopes: requiredScopes, trustTier: "personal" };
+        },
+        async query(ref, args) {
+          calls.push([getFunctionName(ref), args]);
+          return item ? [{ ...item, internalOnly: "not a response field" }] : [];
+        },
+      };
+      const sources = {
+        "@/lib/server/convex-http": 'export const convexAdminHttpClient = () => globalThis.listClient; export const convexHttpClient = () => { throw Error("unexpected public client"); };',
+      };
+      await withRouteModules(sources, async () => {
+        const tokens = await import("./apps/web/src/app/api/v0/developer/tokens/route.ts");
+        const apps = await import("./apps/web/src/app/api/v0/developer/oauth-apps/route.ts");
+        const routes = [
+          {
+            get: tokens.GET, path: "tokens", key: "tokens", query: "apiTokens:listDeveloperTokensForApiOwner",
+            row: { id: "token", tokenPrefix: "prefix", label: "Test", scopes: ["developer:read"], trustTier: "personal" },
+          },
+          {
+            get: apps.GET, path: "oauth-apps", key: "applications", query: "oauthApps:listDeveloperApplicationsForApiOwner",
+            row: {
+              id: "app", clientId: "test", clientType: "public", displayName: "Test", trustTier: "standard",
+              redirectUris: [], allowedScopes: [], allowedGrants: [], activeSecretPrefixes: [],
+            },
+          },
+        ];
+        for (const [owner, options, includeRevoked, limit, empty] of [
+          ["first", "?includeRevoked=true&limit=501", true, 100, false],
+          ["second", "", false, 50, false],
+          ["empty", "?limit=2", false, 2, true],
+        ]) {
+          ownerUserId = owner;
+          const headers = { authorization: "Bearer " + createApiTokenValue().tokenValue };
+          for (const { get, path, key, query, row } of routes) {
+            item = empty ? undefined : { ...row, ownerUserId, ownerKind: "user", status: "active", createdAt: 1000, updatedAt: 2000 };
+            const response = await get(new Request("https://example.test/api/v0/developer/" + path + options, { headers }));
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { [key]: empty ? [] : [item] });
+            assert.deepEqual(calls.splice(0), [
+              ["apiTokens:validateBearerTokenHash", ["developer:read"], "developer_credential_management"],
+              [query, { ownerUserId, includeRevoked, limit }],
+            ]);
+          }
+        }
+      });
+    `);
+  });
+
+  it("rejects expired dashboard requests before preparing a token", () => {
+    runApiProbe(`
+      import assert from "node:assert/strict";
+      import { withRouteModules } from "./tests/web/_routeModules.mjs";
+
+      const state = globalThis.tokenRoute = { calls: [] };
+      const sources = {
+        "@/lib/server/auth": 'export const convexAuthToken = async () => "session"; export const isUnauthenticatedError = () => false; export const unauthenticatedResponse = () => Response.error();',
+        "@/lib/server/convex-http": 'export const convexHttpClient = () => ({setAuth(value) { globalThis.tokenRoute.session = value; }, async mutation(ref, args) { globalThis.tokenRoute.calls.push(args); return {label: args.label}; }}); export const convexAdminHttpClient = () => { throw Error("unexpected admin call"); };',
+      };
+      await withRouteModules(sources, async () => {
+        delete process.env.VRDEX_API_TOKEN_PEPPER;
+        const { POST } = await import("./apps/web/src/app/api/developer/tokens/route.ts");
+        const create = (expiresAt) => POST(new Request("https://example.test/api/developer/tokens", {
+          method: "POST", body: JSON.stringify({ label: "  Test   label ", expiresAt }),
+        }));
+
+        const expired = await create(Date.now() - 1);
+        assert.equal(expired.status, 400);
+        assert.match((await expired.json()).detail, /future timestamp/);
+        assert.equal((await create("invalid")).status, 400);
+        assert.equal((await create(undefined)).status, 500);
+        assert.equal(state.calls.length, 0);
+
+        process.env.VRDEX_API_TOKEN_PEPPER = "fixture";
+        const future = Date.now() + 60_000;
+        for (const value of [undefined, null, "", future, future + 0.5]) {
+          const response = await create(value);
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("cache-control"), "private, no-store");
+          const payload = await response.json();
+          assert.deepEqual(Object.keys(payload).sort(), ["token", "tokenValue"]);
+          assert.deepEqual(payload.token, { label: "Test label" });
+          assert.ok(typeof payload.tokenValue === "string" && payload.tokenValue.length > 0);
+          const saved = state.calls.at(-1);
+          assert.ok(saved.verifierHash && saved.verifierHash !== payload.tokenValue);
+          assert.equal(saved.label, "Test label");
+          assert.deepEqual(saved.scopes, ["public:read"]);
+          assert.equal("tokenValue" in saved, false);
+          assert.equal("expiresAt" in saved, typeof value === "number");
+          if (typeof value === "number") assert.equal(saved.expiresAt, future);
+        }
+        assert.equal(state.session, "session");
+        assert.equal(state.calls.length, 5);
+      });
+    `);
+  });
+
   it("maps temporal token-scope eligibility failures to actionable problems", () => {
-    const output = runDeveloperReadProbe(`
+    const output = runApiProbe(`
       import assert from "node:assert/strict";
       import { temporalTokenScopeEligibilityProblem } from "./apps/web/src/lib/server/api-token-errors.ts";
 
@@ -157,134 +261,61 @@ describe("developer read API authority", () => {
     assert.match(output, /ok/);
   });
 
-  it("requires a bearer credential on developer token lists", () => {
-    const output = runDeveloperReadProbe(`
-      import { GET } from "./apps/web/src/app/api/v0/developer/tokens/route.ts";
+  const client = { clientId: "vrdx_app_000000000000000000000000" };
+  const routes: Array<ApiRoute & { label: string; query?: QueryCredential }> = [
+    { label: "token lists", method: "GET", route: "developer/tokens" },
+    { label: "OAuth app lists", method: "GET", route: "developer/oauth-apps", query: "api_token" },
+    {
+      label: "token creation",
+      method: "POST",
+      route: "developer/tokens",
+      body: { label: "Local MCP" },
+    },
+    {
+      label: "OAuth app creation",
+      method: "POST",
+      route: "developer/oauth-apps",
+      body: { displayName: "Local MCP client", redirectUris: ["https://example.test/oauth/callback"] },
+    },
+    {
+      label: "OAuth app secret creation",
+      method: "POST",
+      route: "developer/oauth-apps/[clientId]/secrets",
+      params: client,
+      body: { label: "Production rotation" },
+    },
+    {
+      label: "OAuth app updates",
+      method: "PATCH",
+      route: "developer/oauth-apps/[clientId]",
+      params: client,
+      body: { displayName: "Updated MCP client" },
+    },
+    {
+      label: "token revocation",
+      method: "DELETE",
+      route: "developer/tokens/[tokenId]",
+      params: { tokenId: "token_123" },
+    },
+    {
+      label: "OAuth app revocation",
+      method: "DELETE",
+      route: "developer/oauth-apps/[clientId]",
+      params: client,
+      query: "token",
+    },
+  ];
 
-      const response = await GET(new Request("https://app.example.test/api/v0/developer/tokens"));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters on developer OAuth app lists", () => {
-    const output = runDeveloperReadProbe(`
-      import { GET } from "./apps/web/src/app/api/v0/developer/oauth-apps/route.ts";
-
-      const response = await GET(new Request("https://app.example.test/api/v0/developer/oauth-apps?api_token=secret"));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
-
-  it("requires a bearer credential on developer token creation", () => {
-    const output = runDeveloperReadProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/developer/tokens/route.ts";
-
-      const response = await POST(new Request("https://app.example.test/api/v0/developer/tokens", {
-        method: "POST",
-        body: JSON.stringify({ label: "Local MCP" }),
-      }));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("requires a bearer credential on developer OAuth app creation", () => {
-    const output = runDeveloperReadProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/developer/oauth-apps/route.ts";
-
-      const response = await POST(new Request("https://app.example.test/api/v0/developer/oauth-apps", {
-        method: "POST",
-        body: JSON.stringify({
-          displayName: "Local MCP client",
-          redirectUris: ["https://example.test/oauth/callback"],
-        }),
-      }));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("requires a bearer credential on developer OAuth app secret creation", () => {
-    const output = runDeveloperReadProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/developer/oauth-apps/[clientId]/secrets/route.ts";
-
-      const response = await POST(
-        new Request("https://app.example.test/api/v0/developer/oauth-apps/vrdx_app_000000000000000000000000/secrets", {
-          method: "POST",
-          body: JSON.stringify({ label: "Production rotation" }),
-        }),
-        { params: Promise.resolve({ clientId: "vrdx_app_000000000000000000000000" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("requires a bearer credential on developer OAuth app updates", () => {
-    const output = runDeveloperReadProbe(`
-      import { PATCH } from "./apps/web/src/app/api/v0/developer/oauth-apps/[clientId]/route.ts";
-
-      const response = await PATCH(
-        new Request("https://app.example.test/api/v0/developer/oauth-apps/vrdx_app_000000000000000000000000", {
-          method: "PATCH",
-          body: JSON.stringify({ displayName: "Updated MCP client" }),
-        }),
-        { params: Promise.resolve({ clientId: "vrdx_app_000000000000000000000000" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("requires a bearer credential on developer token revocation", () => {
-    const output = runDeveloperReadProbe(`
-      import { DELETE } from "./apps/web/src/app/api/v0/developer/tokens/[tokenId]/route.ts";
-
-      const response = await DELETE(
-        new Request("https://app.example.test/api/v0/developer/tokens/token_123", { method: "DELETE" }),
-        { params: Promise.resolve({ tokenId: "token_123" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters on developer OAuth app revocation", () => {
-    const output = runDeveloperReadProbe(`
-      import { DELETE } from "./apps/web/src/app/api/v0/developer/oauth-apps/[clientId]/route.ts";
-
-      const response = await DELETE(
-        new Request("https://app.example.test/api/v0/developer/oauth-apps/vrdx_app_000000000000000000000000?token=secret", { method: "DELETE" }),
-        { params: Promise.resolve({ clientId: "vrdx_app_000000000000000000000000" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
+  for (const route of routes) {
+    const { query } = route;
+    if (query) {
+      it(`rejects bearer-token query parameters on developer ${route.label}`, () => {
+        assertQueryTokenRejected(route, query);
+      });
+    } else {
+      it(`requires a bearer credential on developer ${route.label}`, () => {
+        assertBearerRequired(route);
+      });
+    }
+  }
 });

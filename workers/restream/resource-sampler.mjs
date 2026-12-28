@@ -39,6 +39,21 @@ export async function readCgroupCounters({ readFile = readCounterFile } = {}) {
     ...(memoryUsedBytes === undefined ? {} : { memoryUsedBytes }),
   };
 }
+function readCounter(counters, name) {
+  return validCounter(counters?.[name]) ? counters[name] : undefined;
+}
+
+function cpuWindow(baseline, cpu, measuredAt, cores) {
+  const elapsed = baseline ? measuredAt - baseline.at : 0;
+  const delta =
+    cpu !== undefined && baseline ? cpu - baseline.cpu : undefined;
+  const usage =
+    delta !== undefined && delta >= 0 && elapsed > 0
+      ? (delta / (elapsed * 1e6) / cores) * 100
+      : undefined;
+  return { elapsed, usage };
+}
+
 /** Latest-only monotonic sampler. Never rejects; one read can remain pending
  * without blocking media. The start timestamp conservatively ages delayed IO.
  * reset invalidates old completions and clears the epoch's sequence/baseline,
@@ -65,21 +80,11 @@ export function createResourceSampler({ allocation, readCounters, clock }) {
       .then(readCounters)
       .then((counters) => {
         if (captured !== generation || !Number.isFinite(at)) return;
-        const cpu = validCounter(counters?.cpuUsageNs)
-          ? counters.cpuUsageNs
-          : undefined;
-        const memory = validCounter(counters?.memoryUsedBytes)
-          ? counters.memoryUsedBytes
-          : undefined;
+        const cpu = readCounter(counters, "cpuUsageNs");
+        const memory = readCounter(counters, "memoryUsedBytes");
         const measuredAt = clock();
         if (!Number.isFinite(measuredAt)) return;
-        const elapsed = baseline ? measuredAt - baseline.at : 0;
-        const delta =
-          cpu !== undefined && baseline ? cpu - baseline.cpu : undefined;
-        const usage =
-          delta !== undefined && delta >= 0 && elapsed > 0
-            ? (delta / (elapsed * 1e6) / cores) * 100
-            : undefined;
+        const { elapsed, usage } = cpuWindow(baseline, cpu, measuredAt, cores);
         baseline = cpu === undefined ? undefined : { cpu, at: measuredAt };
         if (memory === undefined && usage === undefined && cpu === undefined)
           return;

@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
+import { insertStaffAuthority, seedConnectedClub, staffSubject } from "./_connectedClubFixture";
+import { schema } from "./_convexTestSchema";
 import { makeFunctionReference } from "convex/server";
-const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
 const modules = {
   "../../convex/clubConnection.ts": () => import("../../convex/clubConnection"),
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -54,143 +52,14 @@ it("denies role configuration across clubs and expired worker leases", async () 
     recorded: false,
   });
 });
-async function setup() {
+function setup() {
   const t = convexTest({ schema, modules });
-  const now = Date.now();
-  const identity = {
-    subject: "owner",
-    issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: "https://test.clerk.accounts.dev|owner",
-  };
-  const ids = await t.run(async (ctx) => {
-    const user = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "connection-club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: communityProfileId,
-      userId: user,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: "usr_bot",
-      accountAlias: "bot",
-      state: "ready",
-      capacity: 10,
-      reservedHeadroom: 0,
-      assignedGroupCount: 1,
-      requestsPerMinute: 30,
-      secretRef: "secret",
-      workerKeyHash: "hash",
-      credentialGeneration: 1,
-      killSwitchEnabled: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId,
-      vrchatGroupId: "grp_test",
-      groupVisibility: "public",
-      joinPolicy: "free",
-      state: "active",
-      assignedCollectorAccountId: collectorAccountId,
-      killSwitchEnabled: false,
-      requestsPerMinute: 10,
-      leaseGeneration: 1,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
-      consecutiveFailures: 0,
-      telemetryEpochStartedAt: now - 1000,
-      createdAt: now - 1000,
-      updatedAt: now,
-    });
-    const leaseId = await ctx.db.insert("collectorAccountLeases", {
-      integrationId,
-      collectorAccountId,
-      workerId: "worker",
-      fencingToken: 1,
-      state: "active",
-      claimedAt: now,
-      expiresAt: now + 60000,
-      updatedAt: now,
-    });
-    const roleId = await ctx.db.insert("communityRoles", {
-      communityProfileId,
-      key: "staff",
-      label: "Staff",
-      permissions: ["manage_integrations"],
-      assignableRoleIds: [],
-      state: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
-    return {
-      communityProfileId,
-      collectorAccountId,
-      integrationId,
-      leaseId,
-      roleId,
-    };
-  });
-  return {
-    t,
-    owner: t.withIdentity(identity),
-    ...ids,
-    snapshot: {
-      collectorAccountId: ids.collectorAccountId,
-      integrationId: ids.integrationId,
-      workerKeyHash: "hash",
-      workerId: "worker",
-      fencingToken: 1,
-      epochStartedAt: now - 1000,
-      authority: {
-        groupId: "grp_test",
-        userId: "usr_bot",
-        membershipStatus: "member",
-        permissions: ["group-members-manage"],
-        observedAt: now,
-      },
-    },
-  };
+  return seedConnectedClub(t);
 }
 it("integration staff configure features but cannot expand provider role grants", async () => {
   const s = await setup();
-  const subject = {
-    subject: "staff",
-    issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: "https://test.clerk.accounts.dev|staff",
-  };
-  await s.t.run(async (ctx) => {
-    await ctx.db.insert("users", { clerkUserId: "staff" });
-    await ctx.db.insert("communityAuthorities", {
-      communityProfileId: s.communityProfileId,
-      subject,
-      subjectTokenIdentifier: subject.tokenIdentifier,
-      roleId: s.roleId,
-      state: "active",
-      grantedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-  });
+  const subject = staffSubject();
+  await s.t.run(({ db }) => insertStaffAuthority(db, s, subject));
   const staff = s.t.withIdentity(subject);
   await staff.mutation(ref("setFeature"), {
     communityProfileId: s.communityProfileId,

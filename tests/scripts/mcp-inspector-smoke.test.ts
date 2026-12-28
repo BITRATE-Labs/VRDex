@@ -1,14 +1,26 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import {
   assertExpectedHostedToolNames,
   assertInspectorDataBackedSearch,
+  runInspector,
 } from "../../scripts/smoke-mcp-inspector-client";
 import { assertHostedContributionSchemas, assertHostedToolSecuritySchemes, hostedExpectedToolNames } from "../../scripts/smoke-vrdex-mcp-compat";
 
 describe("MCP Inspector smoke harness", () => {
   const search = { limit: 1, query: "club", type: "all" as const };
+
+  it("preserves spaces, punctuation and empty arguments when launching a client", async () => {
+    const windows = process.platform === "win32";
+    const inspectorCommand = windows ? resolve("tests/scripts/fixtures/mcp-cli-argv.cmd") : process.execPath;
+    const prefix = windows ? [] : [resolve("tests/scripts/fixtures/mcp-cli-argv.mjs")];
+    const args = ["--query", "Art & music (live)", "--limit", "1", "--empty", ""];
+    const result = await runInspector({ inspectorCommand }, [...prefix, ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), args);
+  });
 
   it("accepts a non-empty hosted data-backed search result", () => {
     assert.doesNotThrow(() => {

@@ -235,49 +235,35 @@ describe("PostHog privacy", () => {
     });
   });
 
-  it("mirrors lookup grants into persisted and immediate flag properties", () => {
-    const calls: Array<{ method: string; properties: unknown; reload?: boolean }> = [];
-    const posthog = {
-      setPersonProperties(properties: unknown) {
-        calls.push({ method: "person", properties });
-      },
-      setPersonPropertiesForFlags(properties: unknown, reload: boolean) {
-        calls.push({ method: "flags", properties, reload });
-      },
-    };
+  for (const { name, mirror, flag } of [
+    {
+      name: "mirrors lookup grants into persisted and immediate flag properties",
+      mirror: mirrorPrivateSeedLookupAccess,
+      flag: "seed_lookup_beta",
+    },
+    {
+      name: "mirrors temporal authorization without including user input",
+      mirror: mirrorTemporalParsingAccess,
+      flag: "temporal_parsing_beta",
+    },
+  ]) {
+    it(name, () => {
+      const calls: Array<{ method: string; properties: unknown; reload?: boolean }> = [];
+      const posthog = {
+        setPersonProperties(properties: unknown) {
+          calls.push({ method: "person", properties });
+        },
+        setPersonPropertiesForFlags(properties: unknown, reload: boolean) {
+          calls.push({ method: "flags", properties, reload });
+        },
+      };
 
-    mirrorPrivateSeedLookupAccess(posthog as never, true);
+      mirror(posthog as never, true);
 
-    assert.deepEqual(calls, [
-      { method: "person", properties: { seed_lookup_beta: "true" } },
-      {
-        method: "flags",
-        properties: { seed_lookup_beta: "true" },
-        reload: true,
-      },
-    ]);
-  });
-
-  it("mirrors temporal authorization without including user input", () => {
-    const calls: Array<{ method: string; properties: unknown; reload?: boolean }> = [];
-    const posthog = {
-      setPersonProperties(properties: unknown) {
-        calls.push({ method: "person", properties });
-      },
-      setPersonPropertiesForFlags(properties: unknown, reload: boolean) {
-        calls.push({ method: "flags", properties, reload });
-      },
-    };
-
-    mirrorTemporalParsingAccess(posthog as never, true);
-
-    assert.deepEqual(calls, [
-      { method: "person", properties: { temporal_parsing_beta: "true" } },
-      {
-        method: "flags",
-        properties: { temporal_parsing_beta: "true" },
-        reload: true,
-      },
-    ]);
-  });
+      assert.deepEqual(calls, [
+        { method: "person", properties: { [flag]: "true" } },
+        { method: "flags", properties: { [flag]: "true" }, reload: true },
+      ]);
+    });
+  }
 });

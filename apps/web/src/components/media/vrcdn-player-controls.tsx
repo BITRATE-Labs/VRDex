@@ -57,7 +57,12 @@ const controlButton =
 export function VrcdnPlayerControls({
   connected,
   overlay = true,
-  mode, audioAvailable = true, onModeChange, pipSupported = false, pipActive = false, onTogglePip,
+  mode,
+  audioAvailable = true,
+  onModeChange,
+  pipSupported = false,
+  pipActive = false,
+  onTogglePip,
   fullscreen,
   label,
   muted,
@@ -69,6 +74,72 @@ export function VrcdnPlayerControls({
   volume,
   volumeSettable,
 }: VrcdnPlayerControlsProps) {
+  const renderMuteButton = () => (
+    <button
+      aria-label={muted ? "Unmute" : "Mute"}
+      className={controlButton}
+      onClick={onToggleMute}
+      type="button"
+    >
+      {muted ? (
+        <VolumeX aria-hidden="true" className="size-5" />
+      ) : (
+        <Volume2 aria-hidden="true" className="size-5" />
+      )}
+    </button>
+  );
+
+  const renderVolumeSlider = () =>
+    volumeSettable ? (
+      <input
+        aria-label="Volume"
+        className="h-11 min-w-0 max-w-24 flex-1 cursor-pointer accent-white"
+        max={1}
+        min={0}
+        onChange={(event) => onVolumeChange(Number(event.target.value))}
+        step={0.01}
+        type="range"
+        value={muted ? 0 : volume}
+      />
+    ) : null;
+
+  const renderPlaybackOptions = () =>
+    mode &&
+    onModeChange &&
+    (audioAvailable || mode === "audio" || pipSupported) && (
+      <div className="flex min-h-11 items-center justify-end gap-1 border-t border-white/10">
+        {(audioAvailable || mode === "audio") && (
+          <div role="group" aria-label="Playback mode" className="flex flex-1 gap-1">
+            {(["video", "audio"] as const)
+              .filter((value) => value !== "audio" || audioAvailable)
+              .map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  className={`min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-control px-3 text-sm ${mode === value ? "bg-white/15 text-white" : "text-white/65 hover:text-white"}`}
+                  onClick={() => onModeChange(value)}
+                >
+                  {value === "video" ? "Video" : "Audio only"}
+                </button>
+              ))}
+          </div>
+        )}
+        {pipSupported && (
+          <button
+            type="button"
+            aria-label={pipActive ? "Exit picture in picture" : "Picture in picture"}
+            aria-pressed={pipActive}
+            disabled={mode === "audio"}
+            className={`${controlButton} disabled:cursor-default disabled:opacity-35`}
+            onClick={onTogglePip}
+          >
+            <PictureInPicture2 aria-hidden="true" className="size-5" />
+          </button>
+        )}
+      </div>
+    );
+
   return (
     <div
       aria-label={`${label} controls`}
@@ -76,51 +147,42 @@ export function VrcdnPlayerControls({
       role="group"
     >
       <div className="flex w-full items-center gap-1">
-      <button aria-label={paused ? "Play" : "Pause"} className={controlButton} onClick={onTogglePlay} type="button">
-        {paused ? <Play aria-hidden="true" className="size-5" /> : <Pause aria-hidden="true" className="size-5" />}
-      </button>
-      <button aria-label={muted ? "Unmute" : "Mute"} className={controlButton} onClick={onToggleMute} type="button">
-        {muted ? <VolumeX aria-hidden="true" className="size-5" /> : <Volume2 aria-hidden="true" className="size-5" />}
-      </button>
-      {volumeSettable ? (
-        <input
-          aria-label="Volume"
-          className="h-11 min-w-0 max-w-24 flex-1 cursor-pointer accent-white"
-          max={1}
-          min={0}
-          onChange={(event) => onVolumeChange(Number(event.target.value))}
-          step={0.01}
-          type="range"
-          value={muted ? 0 : volume}
-        />
-      ) : null}
-      {connected ? (
-        <span className="ml-auto pr-1 text-xs font-medium tracking-wide text-white/80">LIVE</span>
-      ) : (
-        <span className="ml-auto" />
-      )}
-      <button
-        // Announces what pressing it will do, not what the button is. While the
-        // wrapper is fullscreen this exits, and saying `Full screen` there gave
-        // keyboard and screen-reader users the wrong action with no toggle state.
-        aria-label={fullscreen ? "Exit full screen" : "Full screen"}
-        className={controlButton}
-        onClick={onToggleFullscreen}
-        type="button"
-      >
-        {fullscreen ? (
-          <Minimize aria-hidden="true" className="size-5" />
+        <button
+          aria-label={paused ? "Play" : "Pause"}
+          className={controlButton}
+          onClick={onTogglePlay}
+          type="button"
+        >
+          {paused ? (
+            <Play aria-hidden="true" className="size-5" />
+          ) : (
+            <Pause aria-hidden="true" className="size-5" />
+          )}
+        </button>
+        {renderMuteButton()}
+        {renderVolumeSlider()}
+        {connected ? (
+          <span className="ml-auto pr-1 text-xs font-medium tracking-wide text-white/80">LIVE</span>
         ) : (
-          <Maximize aria-hidden="true" className="size-5" />
+          <span className="ml-auto" />
         )}
-      </button>
+        <button
+          // Announces what pressing it will do, not what the button is. While the
+          // wrapper is fullscreen this exits, and saying `Full screen` there gave
+          // keyboard and screen-reader users the wrong action with no toggle state.
+          aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+          className={controlButton}
+          onClick={onToggleFullscreen}
+          type="button"
+        >
+          {fullscreen ? (
+            <Minimize aria-hidden="true" className="size-5" />
+          ) : (
+            <Maximize aria-hidden="true" className="size-5" />
+          )}
+        </button>
       </div>
-      {mode && onModeChange && (audioAvailable || mode === "audio" || pipSupported) && <div className="flex min-h-11 items-center justify-end gap-1 border-t border-white/10">
-        {(audioAvailable || mode === "audio") && <div role="group" aria-label="Playback mode" className="flex flex-1 gap-1">
-          {(["video", "audio"] as const).filter(value => value !== "audio" || audioAvailable).map(value => <button key={value} type="button" aria-pressed={mode === value} className={`min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-control px-3 text-sm ${mode === value ? "bg-white/15 text-white" : "text-white/65 hover:text-white"}`} onClick={() => onModeChange(value)}>{value === "video" ? "Video" : "Audio only"}</button>)}
-        </div>}
-        {pipSupported && <button type="button" aria-label={pipActive ? "Exit picture in picture" : "Picture in picture"} aria-pressed={pipActive} disabled={mode === "audio"} className={`${controlButton} disabled:cursor-default disabled:opacity-35`} onClick={onTogglePip}><PictureInPicture2 aria-hidden="true" className="size-5" /></button>}
-      </div>}
+      {renderPlaybackOptions()}
     </div>
   );
 }

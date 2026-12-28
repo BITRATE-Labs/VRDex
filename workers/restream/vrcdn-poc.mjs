@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 
-import { ProgramController, ZmqCommandClient, sleep } from "./live-control.mjs";
+import { ProgramController, recordFfmpegProgress, ZmqCommandClient } from "./live-control.mjs";
 
 import { VIDEO_PROFILES as QUALITY_PROFILES } from './broadcast-profiles.mjs';
 const POC_MODES = new Set(["source-pusher", "output-restream", "single-output-smoke"]);
@@ -298,34 +298,12 @@ function buildSingleOutputSmokeGraph(profile) {
   ].join(";");
 }
 
-function sourcePusherArgs(config) {
-  const profile = config.qualityProfile;
-  const visualSource = config.sourceKey === "source-a" ? "testsrc2" : "smptebars";
-  const tone = config.sourceKey === "source-a" ? 440 : 880;
-
+function encoderArgs(profile, x264Preset) {
   return [
-    "-hide_banner",
-    "-nostats",
-    "-re",
-    "-f",
-    "lavfi",
-    "-i",
-    `${visualSource}=size=${profile.width}x${profile.height}:rate=${profile.frameRate}:duration=${config.durationSeconds}`,
-    "-re",
-    "-f",
-    "lavfi",
-    "-i",
-    `sine=frequency=${tone}:sample_rate=48000:duration=${config.durationSeconds}`,
-    "-filter_complex",
-    `[0:v]format=yuv420p,${sourceVisual(config.sourceKey, profile)}[v];[1:a]pan=stereo|c0=c0|c1=c0[a]`,
-    "-map",
-    "[v]",
-    "-map",
-    "[a]",
     "-c:v",
     "libx264",
     "-preset",
-    config.x264Preset,
+    x264Preset,
     "-tune",
     "zerolatency",
     "-pix_fmt",
@@ -352,6 +330,50 @@ function sourcePusherArgs(config) {
     "48000",
     "-ac",
     "2",
+  ];
+}
+
+function restreamOutputArgs(config) {
+  return [
+    "-map",
+    "[v]",
+    "-map",
+    "[a]",
+    "-t",
+    String(config.durationSeconds),
+    ...encoderArgs(config.qualityProfile, config.x264Preset),
+    ...config.outputIngestTarget.outputOptions,
+    "-f",
+    "flv",
+    config.outputIngestTarget.url,
+  ];
+}
+
+function sourcePusherArgs(config) {
+  const profile = config.qualityProfile;
+  const visualSource = config.sourceKey === "source-a" ? "testsrc2" : "smptebars";
+  const tone = config.sourceKey === "source-a" ? 440 : 880;
+
+  return [
+    "-hide_banner",
+    "-nostats",
+    "-re",
+    "-f",
+    "lavfi",
+    "-i",
+    `${visualSource}=size=${profile.width}x${profile.height}:rate=${profile.frameRate}:duration=${config.durationSeconds}`,
+    "-re",
+    "-f",
+    "lavfi",
+    "-i",
+    `sine=frequency=${tone}:sample_rate=48000:duration=${config.durationSeconds}`,
+    "-filter_complex",
+    `[0:v]format=yuv420p,${sourceVisual(config.sourceKey, profile)}[v];[1:a]pan=stereo|c0=c0|c1=c0[a]`,
+    "-map",
+    "[v]",
+    "-map",
+    "[a]",
+    ...encoderArgs(profile, config.x264Preset),
     "-f",
     "flv",
     ...config.ingestTarget.outputOptions,
@@ -391,46 +413,7 @@ function outputRestreamArgs(config, holdSlateImage) {
     `sine=frequency=220:sample_rate=48000:duration=${config.durationSeconds}`,
     "-filter_complex",
     buildExternalHardSwitchGraph(profile),
-    "-map",
-    "[v]",
-    "-map",
-    "[a]",
-    "-t",
-    String(config.durationSeconds),
-    "-c:v",
-    "libx264",
-    "-preset",
-    config.x264Preset,
-    "-tune",
-    "zerolatency",
-    "-pix_fmt",
-    "yuv420p",
-    "-r",
-    String(profile.frameRate),
-    "-g",
-    String(profile.frameRate * 2),
-    "-keyint_min",
-    String(profile.frameRate * 2),
-    "-sc_threshold",
-    "0",
-    "-b:v",
-    `${profile.videoBitrateKbps}k`,
-    "-maxrate",
-    `${profile.videoBitrateKbps}k`,
-    "-bufsize",
-    `${profile.videoBitrateKbps * 2}k`,
-    "-c:a",
-    "aac",
-    "-b:a",
-    "160k",
-    "-ar",
-    "48000",
-    "-ac",
-    "2",
-    ...config.outputIngestTarget.outputOptions,
-    "-f",
-    "flv",
-    config.outputIngestTarget.url,
+    ...restreamOutputArgs(config),
   ];
 }
 
@@ -468,47 +451,24 @@ function singleOutputSmokeArgs(config, holdSlateImage) {
     `sine=frequency=220:sample_rate=48000:duration=${config.durationSeconds}`,
     "-filter_complex",
     buildSingleOutputSmokeGraph(profile),
-    "-map",
-    "[v]",
-    "-map",
-    "[a]",
-    "-t",
-    String(config.durationSeconds),
-    "-c:v",
-    "libx264",
-    "-preset",
-    config.x264Preset,
-    "-tune",
-    "zerolatency",
-    "-pix_fmt",
-    "yuv420p",
-    "-r",
-    String(profile.frameRate),
-    "-g",
-    String(profile.frameRate * 2),
-    "-keyint_min",
-    String(profile.frameRate * 2),
-    "-sc_threshold",
-    "0",
-    "-b:v",
-    `${profile.videoBitrateKbps}k`,
-    "-maxrate",
-    `${profile.videoBitrateKbps}k`,
-    "-bufsize",
-    `${profile.videoBitrateKbps * 2}k`,
-    "-c:a",
-    "aac",
-    "-b:a",
-    "160k",
-    "-ar",
-    "48000",
-    "-ac",
-    "2",
-    ...config.outputIngestTarget.outputOptions,
-    "-f",
-    "flv",
-    config.outputIngestTarget.url,
+    ...restreamOutputArgs(config),
   ];
+}
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MIN_OUTPUT_TIMEOUT_MS = 30000;
+const TERMINATION_GRACE_MS = 3000;
+
+async function waitWithin(task, timeoutMs, timeoutResult) {
+  let timer;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(timeoutResult), Math.min(timeoutMs, MAX_TIMER_MS));
+    });
+    return await Promise.race([task, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 class SafeFfmpegProcess {
@@ -520,58 +480,96 @@ class SafeFfmpegProcess {
     this.progressBuffer = "";
     this.progressSamples = [];
     this.stderr = "";
-    this.child = spawn(options.command ?? "ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    this.lifetime = new AbortController();
+    this.child = (options.spawnProcess ?? spawn)(options.command ?? "ffmpeg", args, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    // Observe termination before startup waits. A result can safely arrive before the first progress sample.
+    this.completion = new Promise((resolve) => {
+      const finish = (error) => {
+        this.lifetime.abort(error ?? new Error("FFmpeg exited before the VRCDN proof switches completed."));
+        resolve(error);
+      };
+      this.child.on("error", (error) => finish(new Error(sanitizeLog(error.message, this.redactValues))));
+      this.child.once("close", (code) => {
+        const detail = this.stderr ? `\n${this.stderr}` : "";
+        finish(code === 0 ? undefined : new Error(`ffmpeg exited with ${code}${detail}`));
+      });
+    });
 
-    this.child.stdout.on("data", (chunk) => this.readProgress(chunk));
+    this.child.stdout.on("data", (chunk) => recordFfmpegProgress(this, chunk));
     this.child.stderr.on("data", (chunk) => {
       this.stderr += sanitizeLog(String(chunk), this.redactValues);
     });
-  }
-
-  readProgress(chunk) {
-    this.progressBuffer += chunk;
-    const lines = this.progressBuffer.split(/\r?\n/);
-    this.progressBuffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const match = line.match(/^out_time_ms=(\d+)$/);
-
-      if (match) {
-        const outputMs = Number(match[1]) / 1000;
-
-        if (outputMs > this.progressMs) {
-          const wallElapsedMs = performance.now() - this.startedAt;
-          this.progressMs = outputMs;
-          this.progressSamples.push({
-            wallElapsedMs: Number(wallElapsedMs.toFixed(3)),
-            outputMs: Number(outputMs.toFixed(3)),
-            delayMs: Number((wallElapsedMs - outputMs).toFixed(3)),
-          });
-        }
-      }
-    }
   }
 
   getProgressMs() {
     return this.progressMs;
   }
 
-  wait() {
-    return new Promise((resolvePromise, reject) => {
-      this.child.on("error", reject);
-      this.child.on("close", (code) => {
-        if (code === 0) {
-          resolvePromise();
-          return;
-        }
+  async waitForProof(switches, config) {
+    // Even a clean exit is premature until every switch has been acknowledged.
+    const earlyExit = this.completion.then(() => this.lifetime.signal.throwIfAborted());
+    await Promise.race([switches, earlyExit]);
 
-        reject(new Error(`ffmpeg exited with ${code}${this.stderr ? `\n${this.stderr}` : ""}`));
-      });
+    const remainingMs = Math.max(0, config.durationSeconds * 1000 - this.progressMs);
+    const graceMs = Math.max(MIN_OUTPUT_TIMEOUT_MS, config.startupTimeoutSeconds * 1000);
+    const error = await waitWithin(
+      this.completion,
+      remainingMs + graceMs,
+      new Error("Timed out waiting for FFmpeg to finish the VRCDN proof."),
+    );
+    if (error) throw error;
+  }
+
+  outputTimeout(elapsedMs) {
+    if (elapsedMs > 0) {
+      return new Error(`Timed out waiting for FFmpeg output to reach ${(elapsedMs / 1000).toFixed(3)}s.`);
+    }
+
+    const stderr = this.stderr.trim();
+    return new Error(
+      `VRCDN POC output did not produce FFmpeg progress before the startup timeout. Check provider ingest readiness and RTMP URL/key formatting.${stderr ? ` Last FFmpeg stderr:\n${stderr}` : ""}`,
+    );
+  }
+
+  waitForOutput(elapsedMs, timeoutMs = Math.max(MIN_OUTPUT_TIMEOUT_MS, elapsedMs * 12)) {
+    const { signal } = this.lifetime;
+    const { stdout } = this.child;
+    return new Promise((resolve, reject) => {
+      const finish = (error) => {
+        clearTimeout(timer);
+        stdout.off("data", check);
+        signal.removeEventListener("abort", check);
+        if (error) reject(error);
+        else resolve();
+      };
+      const check = () => {
+        if (signal.aborted) finish(signal.reason);
+        else if (this.progressMs > 0 && this.progressMs >= elapsedMs) finish();
+      };
+      const timer = setTimeout(() => finish(this.outputTimeout(elapsedMs)), Math.min(timeoutMs, MAX_TIMER_MS));
+      stdout.on("data", check);
+      signal.addEventListener("abort", check);
+      check();
     });
   }
 
-  stop(signal = "SIGTERM") {
-    this.child.kill(signal);
+  async stop() {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+
+    const closed = new Promise((resolve) => this.child.once("close", () => resolve(true)));
+    for (const signal of ["SIGTERM", "SIGKILL"]) {
+      this.child.kill(signal);
+      if (await waitWithin(closed, TERMINATION_GRACE_MS, false)) return;
+    }
+
+    // A lost close event or inherited pipe must not pin this one-shot CLI.
+    this.child.stdout.destroy();
+    this.child.stderr.destroy();
+    this.child.unref();
+    console.error("FFmpeg shutdown was not confirmed after forced termination.");
   }
 }
 
@@ -763,6 +761,58 @@ async function runSourcePusher(config) {
   );
 }
 
+export async function runPocTimeline(config, args, options = {}) {
+  const ffmpeg = new SafeFfmpegProcess(args, {
+    redactValues: config.outputIngestTarget.redactValues,
+    spawnProcess: options.spawnProcess,
+  });
+  const commandLog = [];
+  let commandClient;
+
+  try {
+    await ffmpeg.waitForOutput(0, config.startupTimeoutSeconds * 1000);
+    ffmpeg.lifetime.signal.throwIfAborted();
+    const createClient = options.createCommandClient ?? ((port) => new ZmqCommandClient(port));
+    commandClient = createClient(DEFAULT_ZMQ_PORT);
+    const controller = new ProgramController(commandClient, {
+      commandLog,
+      preset: { controlMode: "hard-switch", controlPort: DEFAULT_ZMQ_PORT },
+      startedAt: ffmpeg.startedAt,
+      signal: ffmpeg.lifetime.signal,
+      waitUntil: (elapsedMs) => ffmpeg.waitForOutput(elapsedMs),
+    });
+    const started = performance.now();
+
+    console.log(
+      JSON.stringify({
+        event: "vrcdn_poc_output_restream_started",
+        mode: config.mode,
+        qualityGate: config.qualityGate,
+        durationSeconds: config.durationSeconds,
+        x264Preset: config.x264Preset,
+        controlMode: "hard-switch",
+      }),
+    );
+
+    const switches = controller.runProofTimeline({
+      holdAtMs: (config.durationSeconds * 1000) / 3,
+      sourceAtMs: (config.durationSeconds * 2000) / 3,
+    });
+    await ffmpeg.waitForProof(switches, config);
+    return {
+      started,
+      commandLog,
+      progressSampleCount: ffmpeg.progressSamples.length,
+      finalOutputProgressMs: ffmpeg.getProgressMs(),
+    };
+  } catch (error) {
+    await ffmpeg.stop();
+    throw error;
+  } finally {
+    commandClient?.close();
+  }
+}
+
 async function runOutputRestream(config) {
   const outputDir = resolve(config.artifactRoot, timestamp());
   const framesDir = join(outputDir, "frames");
@@ -775,60 +825,7 @@ async function runOutputRestream(config) {
   }
 
   const args = config.mode === "single-output-smoke" ? singleOutputSmokeArgs(config, holdSlateImage) : outputRestreamArgs(config, holdSlateImage);
-  const ffmpeg = new SafeFfmpegProcess(args, { redactValues: config.outputIngestTarget.redactValues });
-  const startupDeadline = performance.now() + config.startupTimeoutSeconds * 1000;
-
-  while (ffmpeg.getProgressMs() === 0 && performance.now() < startupDeadline) {
-    await sleep(500);
-  }
-
-  if (ffmpeg.getProgressMs() === 0) {
-    ffmpeg.stop();
-    const stderr = ffmpeg.stderr.trim();
-    throw new Error(
-      `VRCDN POC output did not produce FFmpeg progress before the startup timeout. Check provider ingest readiness and RTMP URL/key formatting.${stderr ? ` Last FFmpeg stderr:\n${stderr}` : ""}`,
-    );
-  }
-
-  const commandClient = new ZmqCommandClient(DEFAULT_ZMQ_PORT);
-  const commandLog = [];
-  const controller = new ProgramController(commandClient, {
-    commandLog,
-    preset: { controlMode: "hard-switch", controlPort: DEFAULT_ZMQ_PORT },
-    startedAt: ffmpeg.startedAt,
-    waitUntil: async (elapsedMs) => {
-      while (ffmpeg.getProgressMs() < elapsedMs) {
-        await sleep(100);
-      }
-    },
-  });
-  const started = performance.now();
-
-  console.log(
-    JSON.stringify({
-      event: "vrcdn_poc_output_restream_started",
-      mode: config.mode,
-      qualityGate: config.qualityGate,
-      durationSeconds: config.durationSeconds,
-      x264Preset: config.x264Preset,
-      controlMode: "hard-switch",
-    }),
-  );
-
-  try {
-    await Promise.all([
-      controller.runProofTimeline({
-        holdAtMs: (config.durationSeconds * 1000) / 3,
-        sourceAtMs: (config.durationSeconds * 2000) / 3,
-      }),
-      ffmpeg.wait(),
-    ]);
-  } catch (error) {
-    ffmpeg.stop();
-    throw error;
-  } finally {
-    commandClient.close();
-  }
+  const { started, commandLog, progressSampleCount, finalOutputProgressMs } = await runPocTimeline(config, args);
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -848,8 +845,8 @@ async function runOutputRestream(config) {
     elapsedSeconds: Number(((performance.now() - started) / 1000).toFixed(3)),
     commandCount: commandLog.length,
     commandLog,
-    progressSampleCount: ffmpeg.progressSamples.length,
-    finalOutputProgressMs: ffmpeg.getProgressMs(),
+    progressSampleCount,
+    finalOutputProgressMs,
   };
   writeFileSync(join(outputDir, "vrcdn-poc-report.json"), `${JSON.stringify(report, null, 2)}\n`);
   writePocHtmlReport(outputDir, report);
@@ -864,7 +861,7 @@ async function runOutputRestream(config) {
       qualityGate: config.qualityGate,
       durationSeconds: config.durationSeconds,
       commandCount: commandLog.length,
-      finalOutputProgressMs: ffmpeg.getProgressMs(),
+      finalOutputProgressMs,
     }),
   );
 }

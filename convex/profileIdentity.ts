@@ -1,7 +1,7 @@
-import { ConvexError, v } from "convex/values";
+import { type ObjectType, ConvexError, v } from "convex/values";
 
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation } from "./_generated/server";
+import { type MutationCtx, internalMutation } from "./_generated/server";
 import { checkProfileSlugAvailability, getProfileBySlug } from "./_profileSlugs";
 import { isPubliclySurfaced } from "./_profileSurfacing";
 import { refreshClubPages } from "./worldDisplayPages";
@@ -31,6 +31,124 @@ function identityError(code: ProfileIdentityErrorCode, message: string) {
   return new ConvexError({ code, message });
 }
 
+const identityArgs = {
+  slug: v.string(),
+  displayName: v.optional(v.string()),
+  newSlug: v.optional(v.string()),
+  reason: v.string(),
+  confirmClaimed: v.optional(v.boolean()),
+  actor: authSubjectValidator,
+  dryRun: v.optional(v.boolean()),
+  now: v.optional(v.number()),
+};
+type IdentityInput = ObjectType<typeof identityArgs>;
+async function requireIdentityTarget(ctx: MutationCtx, args: IdentityInput) {
+  const reason = args.reason.trim();
+
+  if (reason.length < IDENTITY_REASON_MIN_LENGTH || reason.length > IDENTITY_REASON_MAX_LENGTH) {
+    throw identityError(
+      "REASON_REQUIRED",
+      `A reason of ${IDENTITY_REASON_MIN_LENGTH} to ${IDENTITY_REASON_MAX_LENGTH} characters is required.`,
+    );
+  }
+
+  const profile = await getProfileBySlug(ctx.db, args.slug);
+
+  if (profile === null) {
+    throw identityError("PROFILE_NOT_FOUND", "No profile has that slug.");
+  }
+
+  // Same reasoning as archival: complete data authority, but renaming a page
+  // somebody answers for is not an obvious action and has to be said out loud.
+  if (profile.claimState !== "unclaimed" && args.confirmClaimed !== true) {
+    throw identityError(
+      "CLAIMED_PROFILE_NEEDS_CONFIRMATION",
+      "This profile is claimed. Re-run with confirmation to change its identity anyway.",
+    );
+  }
+  return { reason, profile };
+}
+async function changedIdentity(ctx: MutationCtx, profile: Doc<"profiles">, args: IdentityInput) {
+  const displayName = args.displayName === undefined ? undefined : normalizeProfileInlineText(args.displayName);
+
+  if (
+    displayName !== undefined &&
+    (displayName.length < PROFILE_DISPLAY_NAME_MIN || displayName.length > PROFILE_DISPLAY_NAME_MAX)
+  ) {
+    throw identityError(
+      "DISPLAY_NAME_OUT_OF_BOUNDS",
+      `A display name of ${PROFILE_DISPLAY_NAME_MIN} to ${PROFILE_DISPLAY_NAME_MAX} characters is required.`,
+    );
+  }
+
+  const nextDisplayName = displayName ?? profile.displayName;
+  let nextSlug = profile.slug;
+
+  if (args.newSlug !== undefined) {
+    // Excluding this profile, so re-running with the slug it already has is a
+    // no-op rather than a collision with itself.
+    const availability = await checkProfileSlugAvailability(ctx.db, args.newSlug, profile._id);
+
+    if (!availability.available) {
+      throw identityError("SLUG_UNAVAILABLE", `That slug is ${availability.reason}.`);
+    }
+
+    nextSlug = availability.slug;
+  }
+
+  const renames = nextDisplayName !== profile.displayName;
+  const reslugs = nextSlug !== profile.slug;
+
+  if (!renames && !reslugs) {
+    throw identityError("NOTHING_TO_CHANGE", "That profile already has this name and slug.");
+  }
+
+  const preview = {
+    previousDisplayName: profile.displayName,
+    previousSlug: profile.slug,
+    displayName: nextDisplayName,
+    slug: nextSlug,
+    renamed: renames,
+    reslugged: reslugs,
+  };
+  return preview;
+}
+async function checkIdentityReferences(ctx: MutationCtx, profile: Doc<"profiles">) {
+  // A profile's name and slug are denormalized onto anything crediting it: a
+  // world's `creatorAttributions` carry both, `worldProfileCredits` carry the
+  // slug, and an event carries its community's name. Moving those is a real
+  // job -- paged scans, an ordering guarantee between two tables, and a race
+  // with whoever takes the freed slug -- and all three tables are empty.
+  //
+  // So this refuses instead of relinking. Building the machinery now would
+  // mean shipping a page of untestable scanning against no rows, for a tool
+  // whose whole purpose is one badly-named person. When worlds and events
+  // carry data, that is the moment to build it, with real cases to test it on.
+  const [credit, world, communityEvent] = await Promise.all([
+    ctx.db
+      .query("worldProfileCredits")
+      .withIndex("by_profileType_profileSlug", (query) =>
+        query.eq("profileType", profile.profileType).eq("profileSlug", profile.slug),
+      )
+      .first(),
+    // Any world at all, because nothing indexes attributions by contained
+    // slug, and a crude check that cannot be wrong beats a cheap one that can.
+    ctx.db.query("worlds").first(),
+    profile.profileType === "community"
+      ? ctx.db
+          .query("events")
+          .withIndex("by_communityProfileId_startAt", (query) => query.eq("communityProfileId", profile._id))
+          .first()
+      : Promise.resolve(null),
+  ]);
+
+  if (credit !== null || world !== null || communityEvent !== null) {
+    throw identityError(
+      "PROFILE_HAS_CREDITED_REFERENCES",
+      "This profile is credited on a world or event. Moving those references is not built yet, so the identity change is refused rather than left half-applied.",
+    );
+  }
+}
 /**
  * Correct a profile's name, its slug, or both.
  *
@@ -48,127 +166,13 @@ function identityError(code: ProfileIdentityErrorCode, message: string) {
  * machinery would have been written against no rows at all.
  */
 export const setProfileIdentityAsOperator = internalMutation({
-  args: {
-    slug: v.string(),
-    displayName: v.optional(v.string()),
-    newSlug: v.optional(v.string()),
-    reason: v.string(),
-    confirmClaimed: v.optional(v.boolean()),
-    actor: authSubjectValidator,
-    dryRun: v.optional(v.boolean()),
-    now: v.optional(v.number()),
-  },
+  args: identityArgs,
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
-    const reason = args.reason.trim();
-
-    if (reason.length < IDENTITY_REASON_MIN_LENGTH || reason.length > IDENTITY_REASON_MAX_LENGTH) {
-      throw identityError(
-        "REASON_REQUIRED",
-        `A reason of ${IDENTITY_REASON_MIN_LENGTH} to ${IDENTITY_REASON_MAX_LENGTH} characters is required.`,
-      );
-    }
-
-    const profile = await getProfileBySlug(ctx.db, args.slug);
-
-    if (profile === null) {
-      throw identityError("PROFILE_NOT_FOUND", "No profile has that slug.");
-    }
-
-    // Same reasoning as archival: complete data authority, but renaming a page
-    // somebody answers for is not an obvious action and has to be said out loud.
-    if (profile.claimState !== "unclaimed" && args.confirmClaimed !== true) {
-      throw identityError(
-        "CLAIMED_PROFILE_NEEDS_CONFIRMATION",
-        "This profile is claimed. Re-run with confirmation to change its identity anyway.",
-      );
-    }
-
-    const displayName =
-      args.displayName === undefined
-        ? undefined
-        : normalizeProfileInlineText(args.displayName);
-
-    if (
-      displayName !== undefined &&
-      (displayName.length < PROFILE_DISPLAY_NAME_MIN || displayName.length > PROFILE_DISPLAY_NAME_MAX)
-    ) {
-      throw identityError(
-        "DISPLAY_NAME_OUT_OF_BOUNDS",
-        `A display name of ${PROFILE_DISPLAY_NAME_MIN} to ${PROFILE_DISPLAY_NAME_MAX} characters is required.`,
-      );
-    }
-
-    const nextDisplayName = displayName ?? profile.displayName;
-    let nextSlug = profile.slug;
-
-    if (args.newSlug !== undefined) {
-      // Excluding this profile, so re-running with the slug it already has is a
-      // no-op rather than a collision with itself.
-      const availability = await checkProfileSlugAvailability(ctx.db, args.newSlug, profile._id);
-
-      if (!availability.available) {
-        throw identityError(
-          "SLUG_UNAVAILABLE",
-          `That slug is ${availability.reason}.`,
-        );
-      }
-
-      nextSlug = availability.slug;
-    }
-
-    const renames = nextDisplayName !== profile.displayName;
-    const reslugs = nextSlug !== profile.slug;
-
-    if (!renames && !reslugs) {
-      throw identityError("NOTHING_TO_CHANGE", "That profile already has this name and slug.");
-    }
-
-    const preview = {
-      previousDisplayName: profile.displayName,
-      previousSlug: profile.slug,
-      displayName: nextDisplayName,
-      slug: nextSlug,
-      renamed: renames,
-      reslugged: reslugs,
-    };
-
-    // A profile's name and slug are denormalized onto anything crediting it: a
-    // world's `creatorAttributions` carry both, `worldProfileCredits` carry the
-    // slug, and an event carries its community's name. Moving those is a real
-    // job -- paged scans, an ordering guarantee between two tables, and a race
-    // with whoever takes the freed slug -- and all three tables are empty.
-    //
-    // So this refuses instead of relinking. Building the machinery now would
-    // mean shipping a page of untestable scanning against no rows, for a tool
-    // whose whole purpose is one badly-named person. When worlds and events
-    // carry data, that is the moment to build it, with real cases to test it on.
-    const [credit, world, communityEvent] = await Promise.all([
-      ctx.db
-        .query("worldProfileCredits")
-        .withIndex("by_profileType_profileSlug", (query) =>
-          query.eq("profileType", profile.profileType).eq("profileSlug", profile.slug),
-        )
-        .first(),
-      // Any world at all, because nothing indexes attributions by contained
-      // slug, and a crude check that cannot be wrong beats a cheap one that can.
-      ctx.db.query("worlds").first(),
-      profile.profileType === "community"
-        ? ctx.db
-            .query("events")
-            .withIndex("by_communityProfileId_startAt", (query) =>
-              query.eq("communityProfileId", profile._id),
-            )
-            .first()
-        : Promise.resolve(null),
-    ]);
-
-    if (credit !== null || world !== null || communityEvent !== null) {
-      throw identityError(
-        "PROFILE_HAS_CREDITED_REFERENCES",
-        "This profile is credited on a world or event. Moving those references is not built yet, so the identity change is refused rather than left half-applied.",
-      );
-    }
+    const { profile, reason } = await requireIdentityTarget(ctx, args);
+    const preview = await changedIdentity(ctx, profile, args);
+    const { displayName: nextDisplayName, slug: nextSlug, renamed: renames, reslugged: reslugs } = preview;
+    await checkIdentityReferences(ctx, profile);
 
     // Before the patch, and only while the profile is on the public surfaces.
     // A rename is a way to resurface a retracted identity -- which is exactly
@@ -179,10 +183,7 @@ export const setProfileIdentityAsOperator = internalMutation({
       await assertIdentityNotSuppressed(ctx.db, {
         profileId: profile._id,
         slugs: [nextSlug],
-        displayNames: [
-          nextDisplayName,
-          ...surfacedProfileNames(profile).slice(1),
-        ],
+        displayNames: [nextDisplayName, ...surfacedProfileNames(profile).slice(1)],
         profileType: profile.profileType,
       });
     }
@@ -213,27 +214,15 @@ export const setProfileIdentityAsOperator = internalMutation({
     // reslug recorded only the reslug, and `seedAccess.withheldProfileRecord`
     // hides the operator note from an ordinary owner and shows the action as the
     // description -- so an owner whose name was changed had no record of it.
-    if (renames) {
-      await ctx.db.insert("profileAuditEvents", {
-        profileId: profile._id,
-        action: "profile_renamed",
-        actor: args.actor,
-        sourceType: "moderator",
-        note: reason,
-        createdAt: now,
-      });
-    }
-
-    if (reslugs) {
-      await ctx.db.insert("profileAuditEvents", {
-        profileId: profile._id,
-        action: "profile_slug_changed",
-        actor: args.actor,
-        sourceType: "moderator",
-        note: reason,
-        createdAt: now,
-      });
-    }
+    const audit = {
+      profileId: profile._id,
+      actor: args.actor,
+      sourceType: "moderator" as const,
+      note: reason,
+      createdAt: now,
+    };
+    if (renames) await ctx.db.insert("profileAuditEvents", { ...audit, action: "profile_renamed" });
+    if (reslugs) await ctx.db.insert("profileAuditEvents", { ...audit, action: "profile_slug_changed" });
 
     return { ...preview, changed: true as const };
   },

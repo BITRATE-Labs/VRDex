@@ -192,16 +192,23 @@ export function createDiscoveryController({ transport, concurrency }: { transpor
     candidatePool = { generation, events: eligible, eventSignals, clubs: unique(clubs), coverage };
     commitRanks();
   }
-  function commitRanks() {
-    if (!context || !candidatePool || favoritePending || !favoriteProfiles || disposed) return;
-    const { events, clubs, eventSignals, coverage } = candidatePool;
-    const previous = committedPool;
-    if (focusedEventId && !events.some(event => event.id === focusedEventId) && !pinnedEvent) {
-      const event = previous?.events.find(event => event.id === focusedEventId);
+  function retainFocusedEvent(
+    events: DiscoveryEventCandidate[],
+    previous: CandidatePool | undefined,
+  ) {
+    if (focusedEventId && !events.some((event) => event.id === focusedEventId) && !pinnedEvent) {
+      const event = previous?.events.find((event) => event.id === focusedEventId);
       // One already-live generation supplies both public metadata and signals.
       // It is excluded from new rankings and cannot accumulate across refreshes.
       if (event && previous) pinnedEvent = { event, pool: previous };
     }
+  }
+
+  function commitRanks() {
+    if (!context || !candidatePool || favoritePending || !favoriteProfiles || disposed) return;
+    const { events, clubs, eventSignals, coverage } = candidatePool;
+    const previous = committedPool;
+    retainFocusedEvent(events, previous);
     committedPool = candidatePool;
     if (pinnedEvent && events.some(event => event.id === pinnedEvent?.event.id)) releaseEventPin();
     recommendationPool = { events, eventSignals, clubs: unique([...clubs, ...favoriteProfiles.filter(item => item.profileType === "community")]), favoriteProfiles, favoriteProfileIds, rotationKey: context.rotationKey };

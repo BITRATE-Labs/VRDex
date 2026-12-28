@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { convexTest, type TestConvex } from "convex-test";
 import { makeFunctionReference } from "convex/server";
-import schemaModule from "../../convex/schema";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { enqueueConnectorOperation } from "../../convex/clubOperations";
 import { validatePayload, policyOperation, type OperationPayload } from "../../convex/_clubOperations";
 import { assessClubOperation, clubOperationRequirement } from "../../convex/_clubOperationPolicy";
-import { CAL_1, EVENT_URL, NOW, asOwner, calId, modules, operations, seedVrchatConnector, setupEnv, vrchatItem, workerSettle } from "./_vrchatCalendarFixture";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
+import { seedClubIntegration } from "./_connectedClubFixture";
+import {
+  BOT_ID, CAL_1, EVENT_URL, GROUP_ID as GROUP, NOW,
+  asOwner, calId, modules, operations, schema, seedVrchatConnector, setupEnv, vrchatItem, workerSettle,
+} from "./_vrchatCalendarFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-
-const GROUP = "grp_11111111-1111-1111-1111-111111111111";
 const CAL = "cal_33333333-3333-3333-3333-333333333333";
 const base = { title: "Bass Temple", description: "Weekly bass night.", startsAt: "2026-11-08T01:00:00.000Z", endsAt: "2026-11-08T04:00:00.000Z", accessType: "group" as const };
 
@@ -65,22 +66,13 @@ it("staff mutations refuse calendar payloads and the calendar feature can be ena
   const now = Date.now();
   const { communityProfileId, integrationId } = await t.run(async (ctx) => {
     const user = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "calendar-club", displayName: "Club", sortName: "club", aliases: [], tags: [],
-      claimState: "claimed_verified", publicationState: "published", publicSurfacingState: "public",
-      creationSource: "self", updatedAt: now, profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", { profileId: communityProfileId, userId: user, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: "usr_22222222-2222-2222-2222-222222222222", accountAlias: "bot", state: "ready", capacity: 10,
-      reservedHeadroom: 0, assignedGroupCount: 1, requestsPerMinute: 30, secretRef: "secret", workerKeyHash: "hash",
-      credentialGeneration: 1, killSwitchEnabled: false, createdAt: now, updatedAt: now,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId, vrchatGroupId: GROUP, groupVisibility: "public", joinPolicy: "free", state: "active",
-      assignedCollectorAccountId: collectorAccountId, killSwitchEnabled: false, requestsPerMinute: 10, leaseGeneration: 1,
-      publicMetrics: { currentPopulation: false, populationHistory: false, groupMemberCount: false, groupMemberGrowth: false, eventRecaps: false },
-      consecutiveFailures: 0, telemetryEpochStartedAt: now - 1000, createdAt: now - 1000, updatedAt: now,
+    const communityProfileId = await ctx.db.insert("profiles", publishedCommunity("calendar-club", "Club", "club", now));
+    await ctx.db.insert("profileOwners", activeOwner(communityProfileId, user, now));
+    const { integrationId } = await seedClubIntegration(ctx.db, {
+      communityProfileId,
+      vrchatUserId: BOT_ID,
+      vrchatGroupId: GROUP,
+      now,
       enabledFeatures: ["calendar"],
     });
     return { communityProfileId, integrationId };

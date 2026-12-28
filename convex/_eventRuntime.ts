@@ -38,6 +38,13 @@ export function publicScheduleStatus(event: {
   return event.startAt - now <= 2 * 60 * 60 * 1000 ? "soon" : "later";
 }
 
+/** Match the event player's first choice, preserving published order within a type. */
+export function preferredWatchLink<T extends { type: string }>(links: readonly T[]) {
+  return links.find(link => link.type === "watch")
+    ?? links.find(link => link.type === "stream")
+    ?? links.find(link => link.type === "vrcdn");
+}
+
 export function isInScheduledWatchWindow(event: {
   doorsOpenAt?: number;
   endAt?: number;

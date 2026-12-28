@@ -267,61 +267,43 @@ export function createOperatorControl({
       reconcile();
     });
   }
-  function advanceOperation(state) {
-    const op = pending;
-    if (!op) return;
-    const target = op.command.controlTarget;
-    const desired = target.kind === "source" ? slot(target.source) : undefined;
-    if (op.promoted) {
-      commit(targetIntent(target), op.command.sequence, desired);
-      op.intentSequence = intentSequence;
-    }
-    reconcile(op.promoted ? undefined : desired);
-    if (op.inflight || clock() < (op.retryAt ?? 0)) return;
-    if (clock() >= op.deadline || (target.kind === "source" && !desired)) {
-      settle(op, {
-        outcome: "failed",
-        failureReason:
-          clock() >= op.deadline ? "expired" : "source_unavailable",
-      });
-      return;
-    }
-    if (!op.begun) {
-      const sent = clock(),
-        serverAtSend = context.scheduleNow;
-      rpc(
-        op,
-        "beginPreparation",
-        { commandId: op.command._id, sequence: op.command.sequence },
-        (result) => {
-          op.begun = true;
-          op.deadline = Math.min(
-            op.deadline,
-            sent + Math.max(0, result.preparationExpiresAt - serverAtSend),
-          );
-          advanceOperation(context.state);
-        },
-      );
-      return;
-    }
-    if (!op.promoted) {
-      const isOpening = op.command.commandType === "go_opening";
-      if (desired && !ready(desired, isOpening)) return;
-      rpc(
-        op,
-        "promoteOperation",
-        { commandId: op.command._id, sequence: op.command.sequence, target },
-        (result) => {
-          op.promoted = true;
-          commit(targetIntent(target), result.intentSequence, desired);
-          op.intentSequence = intentSequence;
-          if (clock() < op.deadline && desired && ready(desired, isOpening))
-            select(desired);
-          else hold();
-        },
-      );
-      return;
-    }
+  function beginPreparation(op) {
+    const sent = clock(),
+      serverAtSend = context.scheduleNow;
+    rpc(
+      op,
+      "beginPreparation",
+      { commandId: op.command._id, sequence: op.command.sequence },
+      (result) => {
+        op.begun = true;
+        op.deadline = Math.min(
+          op.deadline,
+          sent + Math.max(0, result.preparationExpiresAt - serverAtSend),
+        );
+        advanceOperation(context.state);
+      },
+    );
+  }
+
+  function promoteOperation(op, target, desired) {
+    const isOpening = op.command.commandType === "go_opening";
+    if (desired && !ready(desired, isOpening)) return;
+    rpc(
+      op,
+      "promoteOperation",
+      { commandId: op.command._id, sequence: op.command.sequence, target },
+      (result) => {
+        op.promoted = true;
+        commit(targetIntent(target), result.intentSequence, desired);
+        op.intentSequence = intentSequence;
+        if (clock() < op.deadline && desired && ready(desired, isOpening))
+          select(desired);
+        else hold();
+      },
+    );
+  }
+
+  function observePromotion(op, desired, state) {
     if (desired && ready(desired)) select(desired);
     else hold();
     const encoded = desired
@@ -341,7 +323,32 @@ export function createOperatorControl({
         observedOutputId: config.outputId,
       });
   }
-  function automatic() {
+
+  function advanceOperation(state) {
+    const op = pending;
+    if (!op) return;
+    const target = op.command.controlTarget;
+    const desired = target.kind === "source" ? slot(target.source) : undefined;
+    if (op.promoted) {
+      commit(targetIntent(target), op.command.sequence, desired);
+      op.intentSequence = intentSequence;
+    }
+    reconcile(op.promoted ? undefined : desired);
+    if (op.inflight || clock() < (op.retryAt ?? 0)) return;
+    if (clock() >= op.deadline || (target.kind === "source" && !desired)) {
+      settle(op, {
+        outcome: "failed",
+        failureReason:
+          clock() >= op.deadline ? "expired" : "source_unavailable",
+      });
+      return;
+    }
+    if (!op.begun) return beginPreparation(op);
+    if (!op.promoted) return promoteOperation(op, target, desired);
+    observePromotion(op, desired, state);
+  }
+
+  function refreshCurrent() {
     if (intent.kind === "manual") current = manualSlot();
     else if (intent.kind === "slate") current = undefined;
     else if (current) {
@@ -356,6 +363,9 @@ export function createOperatorControl({
         available: !!source && !!authored?.available,
       };
     }
+  }
+
+  function scheduledPair() {
     const index = config.slots.findIndex(
       (s) => s.slotKey === current?.slotKey && s.sourceId === current?.sourceId,
     );
@@ -372,36 +382,38 @@ export function createOperatorControl({
       : undefined;
     const policyCurrent =
       current && index < 0 ? { ...current, endAt: undefined } : current;
-    const currentEvidence = evidence(current),
-      nextEvidence = evidence(next);
-    if (currentEvidence?.ended) {
-      hold();
-      const source = config.sources.find((s) => s.id === current?.sourceId);
-      if (source?.input?.kind !== "direct_media") return;
-      const sequence = intentSequence, completedSource = current, ownerEpoch = epoch;
-      if (ending?.sequence === sequence && (ending.inflight || clock() < ending.retryAt)) return;
-      const request = ending = { sequence, inflight: true, retryAt: 0 };
-      Promise.resolve().then(() => control("completeSource", {
-        epoch: ownerEpoch, intentSequence: sequence, sourceId: completedSource.sourceId,
-        sourceRevision: completedSource.revision, slotKey: completedSource.slotKey,
-      })).then((result) => {
-        if (stopped || epoch !== ownerEpoch || intentSequence !== sequence || ending !== request) return;
-        if (fenced(result)) return;
-        request.inflight = false;
-        request.retryAt = clock() + 1000;
-        if (result.kind === "ok") {
-          commit({ kind: "slate" }, result.intentSequence);
-          reconcile();
-        }
-      }, () => {
-        request.inflight = false;
-        request.retryAt = clock() + 1000;
-      });
-      return;
-    }
+    return { next, policyCurrent };
+  }
+
+  function completeEndedSource() {
+    hold();
+    const source = config.sources.find((s) => s.id === current?.sourceId);
+    if (source?.input?.kind !== "direct_media") return;
+    const sequence = intentSequence, completedSource = current, ownerEpoch = epoch;
+    if (ending?.sequence === sequence && (ending.inflight || clock() < ending.retryAt)) return;
+    const request = ending = { sequence, inflight: true, retryAt: 0 };
+    Promise.resolve().then(() => control("completeSource", {
+      epoch: ownerEpoch, intentSequence: sequence, sourceId: completedSource.sourceId,
+      sourceRevision: completedSource.revision, slotKey: completedSource.slotKey,
+    })).then((result) => {
+      if (stopped || epoch !== ownerEpoch || intentSequence !== sequence || ending !== request) return;
+      if (fenced(result)) return;
+      request.inflight = false;
+      request.retryAt = clock() + 1000;
+      if (result.kind === "ok") {
+        commit({ kind: "slate" }, result.intentSequence);
+        reconcile();
+      }
+    }, () => {
+      request.inflight = false;
+      request.retryAt = clock() + 1000;
+    });
+  }
+
+  function automaticDecision(policyCurrent, next, currentEvidence, nextEvidence) {
     const currentUrl = config.sources.find((source) => source.id === current?.sourceId)?.publicUrl;
     const nextUrl = config.sources.find((source) => source.id === next?.sourceId)?.publicUrl;
-    const decision = decideHandoff({
+    return decideHandoff({
       scheduleNow: context.scheduleNow,
       observationNow: clock(),
       sessionDeadline: config.sessionDeadline,
@@ -418,12 +430,10 @@ export function createOperatorControl({
           : {}),
       },
     });
-    if (decision.kind === "stop") {
-      context.onFence?.("session-deadline");
-      return;
-    }
-    if (decision.kind === "hold") hold();
-    const prepare =
+  }
+
+  function shouldPrepareNext(decision, next, policyCurrent) {
+    return (
       decision.kind === "prepare" ||
       decision.kind === "switch" ||
       decision.prepare ||
@@ -431,7 +441,23 @@ export function createOperatorControl({
         next &&
         (openingSlot()?.slotKey === next.slotKey || context.scheduleNow >=
           Math.max(next.startAt, policyCurrent?.endAt ?? next.startAt) -
-            120000));
+            120000))
+    );
+  }
+
+  function automatic() {
+    refreshCurrent();
+    const { next, policyCurrent } = scheduledPair();
+    const currentEvidence = evidence(current),
+      nextEvidence = evidence(next);
+    if (currentEvidence?.ended) return completeEndedSource();
+    const decision = automaticDecision(policyCurrent, next, currentEvidence, nextEvidence);
+    if (decision.kind === "stop") {
+      context.onFence?.("session-deadline");
+      return;
+    }
+    if (decision.kind === "hold") hold();
+    const prepare = shouldPrepareNext(decision, next, policyCurrent);
     reconcile(prepare ? next : undefined);
     if (decision.kind === "switch" && ready(next) && select(next))
       current = next;
@@ -442,12 +468,8 @@ export function createOperatorControl({
     )
       select(current);
   }
-  /** Ordinary receipts are ordered independently of source control. An explicit
-   * nonfatal rejection is not proof the backend settled the receipt: a later
-   * claim must confirm absence, or we replace the rejected evidence. An unknown
-   * transport outcome instead retries exactly the same frozen fingerprint.
-   */
-  function advanceOrdinary(claims, state, allowDispatch) {
+
+  function reconcileOrdinaryClaim(claims) {
     const commands = claims
       .filter(
         (command) =>
@@ -477,36 +499,10 @@ export function createOperatorControl({
           retryAt: 0,
         };
     }
-    const receipt = ordinary;
-    if (
-      !receipt ||
-      !allowDispatch ||
-      receipt.inflight ||
-      receipt.phase === "rejected" ||
-      clock() < receipt.retryAt
-    )
-      return;
-    if (!receipt.ack) {
-      const { command } = receipt;
-      const supported = command.commandType === "start_program";
-      if (supported && !state.publishing) return;
-      receipt.ack = Object.freeze({
-        commandId: command._id,
-        sequence: command.sequence,
-        outcome: supported ? "succeeded" : "failed",
-        ...(supported
-          ? {
-              intentSequence,
-              outputMs: state.outputMs,
-              sourceRevision: state.renderedSourceRevision,
-              slotKey: state.renderedSlotKey,
-              observedState: state.renderedSourceId ? "live" : "hold",
-              observedSourceId: state.renderedSourceId ?? null,
-              observedOutputId: config.outputId,
-            }
-          : {}),
-      });
-    }
+    return ordinary;
+  }
+
+  function dispatchOrdinary(receipt) {
     receipt.inflight = true;
     const ownsReceipt = () =>
       !stopped && ordinary === receipt && receipt.epoch === epoch;
@@ -537,18 +533,105 @@ export function createOperatorControl({
         },
       );
   }
+
+  /** Ordinary receipts are ordered independently of source control. An explicit
+   * nonfatal rejection is not proof the backend settled the receipt: a later
+   * claim must confirm absence, or we replace the rejected evidence. An unknown
+   * transport outcome instead retries exactly the same frozen fingerprint.
+   */
+  function advanceOrdinary(claims, state, allowDispatch) {
+    const receipt = reconcileOrdinaryClaim(claims);
+    if (
+      !receipt ||
+      !allowDispatch ||
+      receipt.inflight ||
+      receipt.phase === "rejected" ||
+      clock() < receipt.retryAt
+    )
+      return;
+    if (!receipt.ack) {
+      const { command } = receipt;
+      const supported = command.commandType === "start_program";
+      if (supported && !state.publishing) return;
+      receipt.ack = Object.freeze({
+        commandId: command._id,
+        sequence: command.sequence,
+        outcome: supported ? "succeeded" : "failed",
+        ...(supported
+          ? {
+              intentSequence,
+              outputMs: state.outputMs,
+              sourceRevision: state.renderedSourceRevision,
+              slotKey: state.renderedSlotKey,
+              observedState: state.renderedSourceId ? "live" : "hold",
+              observedSourceId: state.renderedSourceId ?? null,
+              observedOutputId: config.outputId,
+            }
+          : {}),
+      });
+    }
+    dispatchOrdinary(receipt);
+  }
+
+  function adoptEpoch(configuration) {
+    if (epoch !== undefined) hold();
+    epoch = configuration.epoch;
+    abandon();
+    completed.clear();
+    ordinary = undefined;
+    intentSequence = -1;
+    current = undefined;
+  }
+
+  function adoptCommittedIntent() {
+    const samePromotion =
+      pending &&
+      config.pendingOperation?._id === pending.command._id &&
+      config.pendingOperation.controlPhase === "promoting" &&
+      pending.command.sequence === config.intentSequence;
+    if (samePromotion) {
+      commit(
+        config.committedIntent,
+        config.intentSequence,
+        pending.command.controlTarget.kind === "source"
+          ? slot(pending.command.controlTarget.source)
+          : undefined,
+      );
+      pending.promoted = true;
+      pending.intentSequence = intentSequence;
+    } else {
+      if (pending) remember(pending.command._id, { settled: true });
+      abandon();
+      commit(config.committedIntent, config.intentSequence, config.committedIntent.kind === "automatic" ? slot(config.lineupCursor) : undefined);
+    }
+  }
+
+  function reconcileConfiguredSources() {
+    if (pending && config.pendingOperation?._id !== pending.command._id) {
+      remember(pending.command._id, { settled: true });
+      abandon();
+    }
+    if (intent.kind === "manual") {
+      current = manualSlot();
+      if (!current) hold();
+    }
+    if (pending || intent.kind === "manual")
+      reconcile(
+        !pending?.promoted && pending?.command.controlTarget.kind === "source"
+          ? slot(pending.command.controlTarget.source)
+          : undefined,
+      );
+    if (intent.kind === "slate") {
+      hold();
+      if (!pending) reconcile();
+    }
+  }
+
   return {
     applyConfiguration(configuration) {
       if (stopped) return;
-      if (configuration.epoch !== undefined && configuration.epoch !== epoch) {
-        if (epoch !== undefined) hold();
-        epoch = configuration.epoch;
-        abandon();
-        completed.clear();
-        ordinary = undefined;
-        intentSequence = -1;
-        current = undefined;
-      }
+      if (configuration.epoch !== undefined && configuration.epoch !== epoch)
+        adoptEpoch(configuration);
       if (configuration.intentSequence < intentSequence) return;
       if (!configured) {
         silenceThresholdDb = configuration.policy.silence?.thresholdDb;
@@ -559,46 +642,8 @@ export function createOperatorControl({
         context.onFence?.("event-stopped");
         return;
       }
-      if (config.intentSequence > intentSequence) {
-        const samePromotion =
-          pending &&
-          config.pendingOperation?._id === pending.command._id &&
-          config.pendingOperation.controlPhase === "promoting" &&
-          pending.command.sequence === config.intentSequence;
-        if (samePromotion) {
-          commit(
-            config.committedIntent,
-            config.intentSequence,
-            pending.command.controlTarget.kind === "source"
-              ? slot(pending.command.controlTarget.source)
-              : undefined,
-          );
-          pending.promoted = true;
-          pending.intentSequence = intentSequence;
-        } else {
-          if (pending) remember(pending.command._id, { settled: true });
-          abandon();
-          commit(config.committedIntent, config.intentSequence, config.committedIntent.kind === "automatic" ? slot(config.lineupCursor) : undefined);
-        }
-      }
-      if (pending && config.pendingOperation?._id !== pending.command._id) {
-        remember(pending.command._id, { settled: true });
-        abandon();
-      }
-      if (intent.kind === "manual") {
-        current = manualSlot();
-        if (!current) hold();
-      }
-      if (pending || intent.kind === "manual")
-        reconcile(
-          !pending?.promoted && pending?.command.controlTarget.kind === "source"
-            ? slot(pending.command.controlTarget.source)
-            : undefined,
-        );
-      if (intent.kind === "slate") {
-        hold();
-        if (!pending) reconcile();
-      }
+      if (config.intentSequence > intentSequence) adoptCommittedIntent();
+      reconcileConfiguredSources();
     },
     advance(observation) {
       if (stopped || !config) return;

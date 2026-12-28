@@ -1,5 +1,7 @@
+import { decodeVisualImages } from "./image-readiness";
 import { test, expect } from "@playwright/test";
 import { prepareVisualPage, waitForVisualReady } from "./public-routes";
+import { fullPageSnapshotOptions } from "./visual-page";
 
 test("club rail controls follow overflow and keep keyboard focus at the ends @storybook-snapshot", async ({
   page,
@@ -235,27 +237,14 @@ for (const state of [
       expect(bounds.height).toBeGreaterThanOrEqual(44);
       expect(bounds.x + bounds.width).toBeCloseTo(populatedBounds.x + populatedBounds.width, 0);
     }
-    await page.locator("img").evaluateAll(async (images) => {
-      await Promise.all(
-        images.map(async (image) => {
-          if (image instanceof HTMLImageElement) {
-            image.loading = "eager";
-            await image.decode();
-          }
-        }),
-      );
-    });
+    await decodeVisualImages(page.locator("img"));
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
-    await expect(page).toHaveScreenshot(`home-discovery-state-${state}.png`, {
-      animations: "disabled",
-      caret: "hide",
-      fullPage: true,
-      maxDiffPixelRatio: 0.002,
-      threshold: 0.2,
-      scale: "css",
-    });
+    await expect(page).toHaveScreenshot(
+      `home-discovery-state-${state}.png`,
+      fullPageSnapshotOptions(),
+    );
     if (state === "mixed") {
       const events = page.getByTestId("discovery-event-card");
       const event = events.first();

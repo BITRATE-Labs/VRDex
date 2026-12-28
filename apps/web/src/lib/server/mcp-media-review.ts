@@ -175,6 +175,101 @@ async function rasterPreview(body: Uint8Array, remote: boolean) {
   throw new Error("Preview limit exceeded.");
 }
 
+const previewDescriptorSchema = z.strictObject({
+  reviewVersion: mediaReviewVersionSchema.optional(),
+  storageKey: z.string().min(1).max(4096).optional(),
+  mimeType: z.string().min(1).max(100).optional(),
+  sourceUrl: z.string().max(4096).optional(),
+  sourceKind: z.enum(["legacy", "automatic"]).optional(),
+  artworkKind: z.enum(["vrchat_user", "vrchat_group", "discord_guild"]).optional(),
+  artworkKey: z.string().max(256).optional(),
+  originalFileName: z.string().max(1000).optional(),
+  profileDisplayName: z.string().max(1000),
+});
+
+type ReviewDetail = ReturnType<typeof reviewDetailSchema.parse>;
+
+function hasPreviewImage(detail: ReviewDetail, current: boolean) {
+  return current ? Boolean(detail.currentImage) : detail.candidate.rendition !== null;
+}
+
+function previewDigest(detail: ReviewDetail, current: boolean) {
+  return current && detail.currentImage?.kind === "managed"
+    ? detail.currentImage.contentSha256
+    : detail.candidate.contentSha256;
+}
+
+async function readPreviewSource(
+  dependencies: Pick<MediaReviewDependencies, "readRemoteImage" | "readStoredObject">,
+  descriptor: ReturnType<typeof previewDescriptorSchema.parse>,
+  remote: boolean,
+) {
+  return remote && descriptor.sourceUrl && descriptor.sourceKind && dependencies.readRemoteImage
+    ? await dependencies
+        .readRemoteImage({
+          sourceUrl: descriptor.sourceUrl,
+          sourceKind: descriptor.sourceKind,
+          artworkKind: descriptor.artworkKind,
+          artworkKey: descriptor.artworkKey,
+        })
+        .catch(() => null)
+    : descriptor.storageKey
+      ? await dependencies.readStoredObject(descriptor.storageKey)
+      : null;
+}
+
+function matchesReviewDetails(
+  stored: StoredObject | null,
+  remote: boolean,
+  mimeType: string | undefined,
+  digest: string | null,
+): stored is StoredObject {
+  return !(
+    stored === null ||
+    stored.body.byteLength === 0 ||
+    stored.body.byteLength > MAX_STORED_CANDIDATE_BYTES ||
+    (stored.contentLength !== undefined && stored.contentLength !== stored.body.byteLength) ||
+    (!remote &&
+      (stored.contentType !== mimeType ||
+        digest === null ||
+        createHash("sha256").update(stored.body).digest("hex") !== digest))
+  );
+}
+
+async function previewResult(
+  stored: StoredObject,
+  remote: boolean,
+  submissionId: string,
+  reviewVersion: string,
+  profileDisplayName: string,
+): Promise<ToolResult> {
+  let preview: Buffer;
+  try {
+    preview = await rasterPreview(stored.body, remote);
+  } catch {
+    return refusal("The stored candidate could not be rendered safely.");
+  }
+  if (preview.byteLength > MAX_PREVIEW_BYTES)
+    return refusal("The rendered preview is too large to return.");
+  const structuredContent = {
+    submissionId,
+    reviewVersion,
+    profileDisplayName,
+    mimeType: "image/png",
+    byteLength: preview.byteLength,
+  };
+  return {
+    content: [
+      {
+        type: "image",
+        data: preview.toString("base64"),
+        mimeType: "image/png",
+      },
+    ],
+    structuredContent,
+  };
+}
+
 export function createMcpMediaReviewHandlers<TActor extends string>(
   dependencies: MediaReviewDependencies<TActor>,
 ) {
@@ -225,10 +320,7 @@ export function createMcpMediaReviewHandlers<TActor extends string>(
         .nullable()
         .parse(await dependencies.query("detail", args));
       const current = value.target === "current";
-      if (
-        before === null ||
-        (current ? !before.currentImage : before.candidate.rendition === null)
-      ) {
+      if (before === null || !hasPreviewImage(before, current)) {
         return refusal("The candidate is unavailable for review.");
       }
       if (before.reviewVersion !== value.expectedReviewVersion) {
@@ -236,24 +328,9 @@ export function createMcpMediaReviewHandlers<TActor extends string>(
           "The review changed. Inspect the current detail before requesting a preview.",
         );
       }
-      const descriptor = z
-        .strictObject({
-          reviewVersion: mediaReviewVersionSchema.optional(),
-          storageKey: z.string().min(1).max(4096).optional(),
-          mimeType: z.string().min(1).max(100).optional(),
-          sourceUrl: z.string().max(4096).optional(),
-          sourceKind: z.enum(["legacy", "automatic"]).optional(),
-          artworkKind: z
-            .enum(["vrchat_user", "vrchat_group", "discord_guild"])
-            .optional(),
-          artworkKey: z.string().max(256).optional(),
-          originalFileName: z.string().max(1000).optional(),
-          profileDisplayName: z.string().max(1000),
-        })
-        .nullable()
-        .parse(
-          await dependencies.query(current ? "current" : "candidate", args),
-        );
+      const descriptor = previewDescriptorSchema.nullable().parse(
+        await dependencies.query(current ? "current" : "candidate", args),
+      );
       if (descriptor === null)
         return refusal("The candidate is unavailable for review.");
       if (current && descriptor.reviewVersion !== before.reviewVersion)
@@ -261,37 +338,9 @@ export function createMcpMediaReviewHandlers<TActor extends string>(
           "The review changed. Inspect the current detail before requesting a preview.",
         );
       const remote = current && before.currentImage?.kind !== "managed";
-      const stored =
-        remote &&
-        descriptor.sourceUrl &&
-        descriptor.sourceKind &&
-        dependencies.readRemoteImage
-          ? await dependencies
-              .readRemoteImage({
-                sourceUrl: descriptor.sourceUrl,
-                sourceKind: descriptor.sourceKind,
-                artworkKind: descriptor.artworkKind,
-                artworkKey: descriptor.artworkKey,
-              })
-              .catch(() => null)
-          : descriptor.storageKey
-            ? await dependencies.readStoredObject(descriptor.storageKey)
-            : null;
-      const digest =
-        current && before.currentImage?.kind === "managed"
-          ? before.currentImage.contentSha256
-          : before.candidate.contentSha256;
-      if (
-        stored === null ||
-        stored.body.byteLength === 0 ||
-        stored.body.byteLength > MAX_STORED_CANDIDATE_BYTES ||
-        (stored.contentLength !== undefined &&
-          stored.contentLength !== stored.body.byteLength) ||
-        (!remote &&
-          (stored.contentType !== descriptor.mimeType ||
-            digest === null ||
-            createHash("sha256").update(stored.body).digest("hex") !== digest))
-      ) {
+      const stored = await readPreviewSource(dependencies, descriptor, remote);
+      const digest = previewDigest(before, current);
+      if (!matchesReviewDetails(stored, remote, descriptor.mimeType, digest)) {
         return refusal(
           "The stored candidate no longer matches the inspected review detail.",
         );
@@ -302,37 +351,19 @@ export function createMcpMediaReviewHandlers<TActor extends string>(
       if (
         after === null ||
         after.reviewVersion !== before.reviewVersion ||
-        (current ? !after.currentImage : after.candidate.rendition === null)
+        !hasPreviewImage(after, current)
       ) {
         return refusal(
           "The review changed while the preview was prepared. Inspect it again.",
         );
       }
-      let preview: Buffer;
-      try {
-        preview = await rasterPreview(stored.body, remote);
-      } catch {
-        return refusal("The stored candidate could not be rendered safely.");
-      }
-      if (preview.byteLength > MAX_PREVIEW_BYTES)
-        return refusal("The rendered preview is too large to return.");
-      const structuredContent = {
-        submissionId: value.submissionId,
-        reviewVersion: before.reviewVersion,
-        profileDisplayName: descriptor.profileDisplayName,
-        mimeType: "image/png",
-        byteLength: preview.byteLength,
-      };
-      return {
-        content: [
-          {
-            type: "image",
-            data: preview.toString("base64"),
-            mimeType: "image/png",
-          },
-        ],
-        structuredContent,
-      };
+      return previewResult(
+        stored,
+        remote,
+        value.submissionId,
+        before.reviewVersion,
+        descriptor.profileDisplayName,
+      );
     },
 
     async contributionGet(input: unknown): Promise<ToolResult> {

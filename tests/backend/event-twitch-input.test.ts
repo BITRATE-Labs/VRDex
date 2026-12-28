@@ -104,6 +104,10 @@ async function liveGroup(pgid: number) {
   return result;
 }
 test("group cancellation kills a TERM-ignoring descendant after the leader exits", async (t) => {
+  // Confirm that we can inspect a Linux process group before starting a child
+  // that deliberately ignores termination. Both processes also self-expire
+  // well past the disposal deadline if the test runner itself exits early.
+  await readFile("/proc/self/stat", "utf8");
   let pgid = 0;
   let childClosed = false;
   let markStarted!: () => void;
@@ -120,9 +124,9 @@ test("group cancellation kills a TERM-ignoring descendant after the leader exits
           "-e",
           `
       const {spawn}=require('node:child_process');
-      spawn(process.execPath,['-e','process.on("SIGTERM",()=>{});process.stderr.write("started");setInterval(()=>{},1000)'],{stdio:'inherit'});
+      spawn(process.execPath,['-e','process.on("SIGTERM",()=>{});process.stderr.write("started");setTimeout(()=>process.exit(1),20000)'],{stdio:'inherit'});
       process.on('SIGTERM',()=>process.exit(0));
-      setInterval(()=>{},1000);
+      setTimeout(()=>process.exit(1),20000);
     `,
         ],
         options,
@@ -158,8 +162,11 @@ test("group cancellation kills a TERM-ignoring descendant after the leader exits
   const tick = setInterval(() => {
     ticks++;
   }, 10);
-  await cleanup;
-  clearInterval(tick);
+  try {
+    await cleanup;
+  } finally {
+    clearInterval(tick);
+  }
   assert.equal(childClosed, true, "disposal must observe process/pipe closure");
   const cleanupMs = Math.round(performance.now() - started);
   assert.ok(performance.now() - started < 1100);

@@ -4,17 +4,11 @@ import { Component, useEffect, useMemo, type ReactNode } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@convex-generated-api";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
-import {
-  summarizeSeries,
-  mergeSeriesSegments,
-} from "../../../../../../../convex/_clubAnalyticsMath";
+import { summarizeSeries, mergeSeriesSegments } from "../../../../../../../convex/_clubAnalyticsMath";
 import { Button } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
-import {
-  metricNumber,
-  metricTime,
-} from "./club-chart";
+import { metricNumber, metricTime } from "./club-chart";
 import { ClubInstanceChart } from "./club-instance-chart";
 import { filterInstanceObservations, instanceChartPoints } from "./club-instance-chart-model";
 export { observedChartPoints } from "./club-analytics-model";
@@ -27,10 +21,7 @@ import {
 } from "./club-display-freshness";
 import { CURRENT_FRESHNESS_MS } from "../../../../../../../convex/_communityTelemetry";
 import { useClubRange } from "./club-range";
-import {
-  ClubInstanceActions,
-  CloseInstanceAction,
-} from "./club-instance-actions";
+import { ClubInstanceActions, CloseInstanceAction } from "./club-instance-actions";
 
 export type InstanceRow = {
   id: Id<"instanceSessions">;
@@ -46,13 +37,8 @@ export type InstanceRow = {
   liveObservedAt: number | null;
 };
 
-
 function useInstancePoints(communitySlug: string, session: InstanceRow) {
-  const endAt = Math.max(
-    session.openedAt + 1,
-    session.closedAt ?? 0,
-    session.lastObservedAt + 1,
-  );
+  const endAt = Math.max(session.openedAt + 1, session.closedAt ?? 0, session.lastObservedAt + 1);
   const query = usePaginatedQuery(
     api.clubAnalytics.getInstanceSeries,
     { communitySlug, sessionId: session.id, startAt: session.openedAt, endAt },
@@ -63,13 +49,18 @@ function useInstancePoints(communitySlug: string, session: InstanceRow) {
     if (status === "CanLoadMore") loadMore(500);
   }, [status, loadMore]);
   const complete = query.status === "Exhausted";
-  const displayObservations = useMemo(() => complete ? filterInstanceObservations(query.results, {
-    closedAt: session.closedAt,
-    androidSupported: session.androidSupported,
-  }) : [], [complete, query.results, session.closedAt, session.androidSupported]);
-  const summary = useMemo(
+  const displayObservations = useMemo(
     () =>
-      complete ? summarizeSeries(displayObservations, session.openedAt, endAt) : null,
+      complete
+        ? filterInstanceObservations(query.results, {
+            closedAt: session.closedAt,
+            androidSupported: session.androidSupported,
+          })
+        : [],
+    [complete, query.results, session.closedAt, session.androidSupported],
+  );
+  const summary = useMemo(
+    () => (complete ? summarizeSeries(displayObservations, session.openedAt, endAt) : null),
     [complete, displayObservations, session.openedAt, endAt],
   );
   return { complete, summary, displayObservations };
@@ -88,11 +79,7 @@ function InstanceMetricsRow({
   fresh: boolean;
   kind: "live" | "history";
 }) {
-  const endAt = Math.max(
-    session.openedAt + 1,
-    session.closedAt ?? 0,
-    session.lastObservedAt + 1,
-  );
+  const endAt = Math.max(session.openedAt + 1, session.closedAt ?? 0, session.lastObservedAt + 1);
   const metrics = usePaginatedQuery(
     api.clubAnalytics.getInstanceSummaryPage,
     {
@@ -108,10 +95,7 @@ function InstanceMetricsRow({
     if (status === "CanLoadMore") loadMore(500);
   }, [status, loadMore]);
   const summary = useMemo(
-    () =>
-      status === "Exhausted"
-        ? mergeSeriesSegments(metrics.results, session.openedAt, endAt)
-        : null,
+    () => (status === "Exhausted" ? mergeSeriesSegments(metrics.results, session.openedAt, endAt) : null),
     [status, metrics.results, session.openedAt, endAt],
   );
   if (kind === "live" && !fresh) return null;
@@ -125,9 +109,7 @@ function InstanceMetricsRow({
           {session.worldName ?? "VRChat instance"}
         </button>
         <p className="mt-1 break-all text-xs text-muted">{session.worldId}</p>
-        <p className="mt-1 truncate text-xs text-muted">
-          {session.providerInstanceId}
-        </p>
+        <p className="mt-1 truncate text-xs text-muted">{session.providerInstanceId}</p>
       </div>
       <div className="flex gap-8 md:contents">
         <div>
@@ -149,11 +131,7 @@ function InstanceMetricsRow({
       </div>
       <div className="text-xs text-muted">
         <span className="md:hidden">Closed · </span>
-        {session.closedAt
-          ? metricTime(session.closedAt)
-          : fresh
-            ? "Still open"
-            : "Unknown"}
+        {session.closedAt ? metricTime(session.closedAt) : fresh ? "Still open" : "Unknown"}
       </div>
     </div>
   );
@@ -217,17 +195,40 @@ export function ClubInstanceList({
           No recorded instances.
         </Notice>
       ) : null}
-      {!compact &&
-      query.status !== "Exhausted" &&
-      query.status !== "LoadingFirstPage" ? (
-        <Button
-          className="mt-4"
-          disabled={query.status === "LoadingMore"}
-          onClick={() => query.loadMore(10)}
-        >
+      {!compact && query.status !== "Exhausted" && query.status !== "LoadingFirstPage" ? (
+        <Button className="mt-4" disabled={query.status === "LoadingMore"} onClick={() => query.loadMore(10)}>
           {query.status === "LoadingMore" ? "Loading…" : "Load more instances"}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+function instanceSummary(session: InstanceRow, fresh: boolean, metrics: ReturnType<typeof useInstancePoints>) {
+  return (
+    <div className="my-6 grid grid-cols-2 gap-5 sm:grid-cols-4">
+      <div>
+        <p className="text-xs text-muted">Peak</p>
+        <p className="mt-1 text-3xl font-semibold">
+          {metrics.complete ? metricNumber(metrics.summary?.peak) : "…"}
+        </p>
+      </div>
+      <div>
+        <p className="text-xs text-muted">Average</p>
+        <p className="mt-1 text-3xl font-semibold">
+          {metrics.complete ? metricNumber(metrics.summary?.average, 1) : "…"}
+        </p>
+      </div>
+      <div>
+        <p className="text-xs text-muted">Opened</p>
+        <p className="mt-2 text-sm">{metricTime(session.openedAt)}</p>
+      </div>
+      <div>
+        <p className="text-xs text-muted">Closed</p>
+        <p className="mt-2 text-sm">
+          {session.closedAt ? metricTime(session.closedAt) : fresh ? "Still open" : "Unknown"}
+        </p>
+      </div>
     </div>
   );
 }
@@ -245,10 +246,13 @@ function InstanceDetailContent({
 }) {
   const metrics = useInstancePoints(communitySlug, session);
   const data = useClubWorkspace();
-  const canReadEvent = data.readableCategories.includes("event_recaps") &&
+  const canReadEvent =
+    data.readableCategories.includes("event_recaps") &&
     (data.actor.kind === "owner" || data.actor.permissions.includes("manage_events"));
-  const association = useQuery(api.communityTelemetry.getInstanceEventAssociation,
-    canReadEvent ? { communitySlug, sessionId: session.id } : "skip");
+  const association = useQuery(
+    api.communityTelemetry.getInstanceEventAssociation,
+    canReadEvent ? { communitySlug, sessionId: session.id } : "skip",
+  );
   return (
     <div className="grid gap-6">
       <Button className="justify-self-start" onClick={onBack}>
@@ -258,49 +262,19 @@ function InstanceDetailContent({
         <SectionTitle>{session.worldName ?? "Instance detail"}</SectionTitle>
         <ClubEventAssociation sessionId={session.id} />
         {fresh ? (
-          <CloseInstanceAction
-            worldId={session.worldId}
-            instanceId={session.providerInstanceId}
-          />
+          <CloseInstanceAction worldId={session.worldId} instanceId={session.providerInstanceId} />
         ) : null}
         <p className="mt-2 break-all text-sm text-muted">{session.worldId}</p>
-        <p className="mt-1 break-all text-xs text-muted">
-          {session.providerInstanceId}
-        </p>
-        <div className="my-6 grid grid-cols-2 gap-5 sm:grid-cols-4">
-          <div>
-            <p className="text-xs text-muted">Peak</p>
-            <p className="mt-1 text-3xl font-semibold">
-              {metrics.complete ? metricNumber(metrics.summary?.peak) : "…"}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted">Average</p>
-            <p className="mt-1 text-3xl font-semibold">
-              {metrics.complete
-                ? metricNumber(metrics.summary?.average, 1)
-                : "…"}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted">Opened</p>
-            <p className="mt-2 text-sm">{metricTime(session.openedAt)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted">Closed</p>
-            <p className="mt-2 text-sm">
-              {session.closedAt
-                ? metricTime(session.closedAt)
-                : fresh
-                  ? "Still open"
-                  : "Unknown"}
-            </p>
-          </div>
-        </div>
+        <p className="mt-1 break-all text-xs text-muted">{session.providerInstanceId}</p>
+        {instanceSummary(session, fresh, metrics)}
         {!metrics.complete ? (
           <Notice role="status">Loading complete instance history…</Notice>
         ) : (
-          <ClubInstanceChart points={instanceChartPoints(metrics.displayObservations)} closedAt={session.closedAt} performerChanges={association?.performerChanges ?? []} />
+          <ClubInstanceChart
+            points={instanceChartPoints(metrics.displayObservations)}
+            closedAt={session.closedAt}
+            performerChanges={association?.performerChanges ?? []}
+          />
         )}
         <details className="mt-5 border-t border-border pt-4 text-sm">
           <summary className="cursor-pointer">Data completeness</summary>
@@ -332,23 +306,12 @@ class InstanceDetailBoundary extends Component<
     return { failed: true };
   }
   render() {
-    return this.state.failed ? (
-      <UnavailableInstance onBack={this.props.onBack} />
-    ) : (
-      this.props.children
-    );
+    return this.state.failed ? <UnavailableInstance onBack={this.props.onBack} /> : this.props.children;
   }
 }
-export function ClubInstanceDetail(props: {
-  communitySlug: string;
-  sessionId: string;
-  onBack: () => void;
-}) {
+export function ClubInstanceDetail(props: { communitySlug: string; sessionId: string; onBack: () => void }) {
   return (
-    <InstanceDetailBoundary
-      key={`${props.communitySlug}:${props.sessionId}`}
-      onBack={props.onBack}
-    >
+    <InstanceDetailBoundary key={`${props.communitySlug}:${props.sessionId}`} onBack={props.onBack}>
       <InstanceDetailQuery {...props} />
     </InstanceDetailBoundary>
   );
@@ -383,20 +346,14 @@ function InstanceDetailQuery({
     );
   if (session === null) return <UnavailableInstance onBack={onBack} />;
   return (
-    <InstanceDetailContent
-      communitySlug={communitySlug}
-      session={session}
-      onBack={onBack}
-      fresh={fresh}
-    />
+    <InstanceDetailContent communitySlug={communitySlug} session={session} onBack={onBack} fresh={fresh} />
   );
 }
 
 export function ClubInstances() {
   const workspace = useClubWorkspace();
   const { location, update } = useClubRange(30);
-  const canReadHistory =
-    workspace.readableCategories.includes("instance_history");
+  const canReadHistory = workspace.readableCategories.includes("instance_history");
   return (
     <>
       {location.instance && canReadHistory ? (
@@ -415,9 +372,7 @@ export function ClubInstances() {
           ) : (
             (["live", "history"] as const).map((kind) => (
               <Card key={kind} padding="lg" className="min-w-0">
-                <SectionTitle>
-                  {kind === "live" ? "Live instances" : "Instance history"}
-                </SectionTitle>
+                <SectionTitle>{kind === "live" ? "Live instances" : "Instance history"}</SectionTitle>
                 <ClubInstanceList
                   communitySlug={workspace.community.slug}
                   kind={kind}

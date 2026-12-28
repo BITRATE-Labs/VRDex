@@ -1,8 +1,9 @@
+import { createAssignmentCollector } from "./assignment-collection.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
-import { RequestBudget, failureDisposition } from "./runtime.mjs";
+import { RequestBudget } from "./runtime.mjs";
 import { executeClubOperation } from "./club-operation-jobs.mjs";
 import { readClubProviderJob } from "./club-read-jobs.mjs";
 import { ClubProvider } from "./club-provider.mjs";
@@ -10,16 +11,31 @@ import { budgetedClubProvider } from "./club-request-budget.mjs";
 import { VrchatProviderError } from "./vrchat-client.mjs";
 import { recoverMembershipPage } from "./membership-recovery.mjs";
 
-const source = readFileSync(
-  new URL("./worker.mjs", import.meta.url),
-  "utf8",
-).replaceAll("\r\n", "\n");
+const source = readFileSync(new URL("./worker.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const collector = source.slice(
   source.indexOf("async function checkClubReads("),
   source.indexOf("/**\n * Hands back"),
 );
 const bot = "usr_00000000-0000-0000-0000-000000000001";
 const group = "grp_00000000-0000-0000-0000-000000000001";
+
+function injectProviderFailure(path, options, stage, fault, retryAfterMs) {
+  const failHere =
+    stage === "preflight" ||
+    (stage === "write" && options?.method) ||
+    (stage === "data" && path.includes("/posts?"));
+  if (failHere && fault === "rate_limit")
+    throw new VrchatProviderError("limited", {
+      status: 429,
+      category: "rate_limit",
+      retryAfterMs,
+    });
+  if (fault === "authentication")
+    throw new VrchatProviderError("expired", {
+      status: 401,
+      category: "authentication",
+    });
+}
 
 async function run(jobKind, fault, stage = "preflight", retryAfterMs = 300000, dueOperations = 1) {
   const calls = [],
@@ -29,7 +45,7 @@ async function run(jobKind, fault, stage = "preflight", retryAfterMs = 300000, d
   const sandbox = {
     Date,
     RequestBudget,
-    failureDisposition,
+    createAssignmentCollector,
     executeClubOperation,
     readClubProviderJob,
     ClubProvider,
@@ -44,21 +60,7 @@ async function run(jobKind, fault, stage = "preflight", retryAfterMs = 300000, d
     provider: {
       request: async (path, options) => {
         calls.push(options?.method ? "provider-write" : path);
-        const failHere =
-          stage === "preflight" ||
-          (stage === "write" && options?.method) ||
-          (stage === "data" && path.includes("/posts?"));
-        if (failHere && fault === "rate_limit")
-          throw new VrchatProviderError("limited", {
-            status: 429,
-            category: "rate_limit",
-            retryAfterMs,
-          });
-        if (fault === "authentication")
-          throw new VrchatProviderError("expired", {
-            status: 401,
-            category: "authentication",
-          });
+        injectProviderFailure(path, options, stage, fault, retryAfterMs);
         if (path === "/auth/user") return { id: bot };
         if (options?.method) return { id: `post-${claimedOperations}` };
         if (path.includes("/posts?")) return { posts: [], total: 0 };
@@ -164,7 +166,7 @@ test("one lease drains several due operations before analytics advances the poll
 test("drain renews its lease before a follow-on budget wait consumes the deadline", async () => {
   const drain = source.slice(
     source.indexOf("async function checkClubOperations("),
-    source.indexOf("async function collect("),
+    source.indexOf("const collect = createAssignmentCollector("),
   );
   let now = 1_000_000;
   let claimed = 0;
@@ -192,14 +194,14 @@ test("drain renews its lease before a follow-on budget wait consumes the deadlin
 for (const retryAfterMs of [30 * 60_000, 60 * 60_000]) {
   test(`real operation wrapper preserves ${retryAfterMs}ms backoff after terminal deferral`, async () => {
     const { calls, recorded, startedAt } = await run("operation", "rate_limit", "preflight", retryAfterMs);
-    const deferred = recorded.filter(x => x.op === "club_operation_defer");
+    const deferred = recorded.filter((x) => x.op === "club_operation_defer");
     assert.equal(deferred.length, 1);
     assert.equal(deferred[0].args.retryAfterMs, retryAfterMs);
-    const failure = recorded.find(x => x.op === "failure");
+    const failure = recorded.find((x) => x.op === "failure");
     assert.equal(failure.args.statusClass, "429");
     assert.ok(failure.args.backoffUntil >= startedAt + retryAfterMs);
     assert.ok(calls.indexOf("club_operation_defer") < calls.indexOf("failure"));
-    assert.equal(calls.filter(x => x.startsWith("/")).length, 1);
+    assert.equal(calls.filter((x) => x.startsWith("/")).length, 1);
     for (const forbidden of ["provider-write", "club_read_claim", "aggregate", "readiness", "history"])
       assert.ok(!calls.includes(forbidden));
     assert.equal(calls.at(-1), "release");
@@ -227,8 +229,7 @@ for (const jobKind of ["operation", "read"]) {
       assert.ok(!calls.includes("readiness"));
       assert.ok(!calls.includes("history"));
       assert.ok(!calls.includes("provider-write"));
-      if (jobKind === "operation")
-        assert.ok(!calls.includes("club_read_claim"));
+      if (jobKind === "operation") assert.ok(!calls.includes("club_read_claim"));
       const failure = recorded.find((x) => x.op === "failure");
       assert.ok(failure);
       assert.equal(failure.args.telemetryOnly, false);
@@ -244,14 +245,9 @@ for (const jobKind of ["operation", "read"]) {
   test(`real ${jobKind} permission-only rejection leaves independent collection available`, async () => {
     const { calls, recorded } = await run(jobKind, "provider_permissions");
     const result = recorded.find(
-      (x) =>
-        x.op ===
-        (jobKind === "read" ? "club_read_complete" : "club_operation_reject"),
+      (x) => x.op === (jobKind === "read" ? "club_read_complete" : "club_operation_reject"),
     );
-    assert.equal(
-      jobKind === "read" ? result.args.errorCode : result.args.code,
-      "provider_permissions",
-    );
+    assert.equal(jobKind === "read" ? result.args.errorCode : result.args.code, "provider_permissions");
     assert.ok(calls.includes("aggregate"));
     assert.ok(calls.includes("readiness"));
     assert.ok(!calls.includes("failure"));
@@ -266,41 +262,22 @@ for (const jobKind of ["operation", "read"]) {
 }
 
 test("a submitted operation 429 is completed once before shared backoff without replay", async () => {
-  const { calls, recorded, startedAt } = await run(
-    "operation",
-    "rate_limit",
-    "write",
-  );
+  const { calls, recorded, startedAt } = await run("operation", "rate_limit", "write");
   assert.equal(calls.filter((x) => x === "provider-write").length, 1);
   assert.equal(calls.filter((x) => x === "club_operation_complete").length, 1);
   assert.equal(calls.includes("club_operation_defer"), false);
   const completion = recorded.find((x) => x.op === "club_operation_complete");
   assert.equal(completion.args.status, "rejected");
   assert.equal(completion.args.code, "rate_limit");
-  assert.ok(
-    calls.indexOf("club_operation_complete") < calls.indexOf("failure"),
-  );
+  assert.ok(calls.indexOf("club_operation_complete") < calls.indexOf("failure"));
   assert.ok(!calls.includes("club_read_claim"));
   assert.ok(!calls.includes("aggregate"));
-  assert.ok(
-    recorded.find((x) => x.op === "failure").args.backoffUntil >=
-      startedAt + 300000,
-  );
+  assert.ok(recorded.find((x) => x.op === "failure").args.backoffUntil >= startedAt + 300000);
 });
 
 test("a provider data-read 429 retains its retry window after recording the read failure", async () => {
-  const { calls, recorded, startedAt } = await run(
-    "read",
-    "rate_limit",
-    "data",
-  );
-  assert.equal(
-    recorded.find((x) => x.op === "club_read_complete").args.errorCode,
-    "rate_limit",
-  );
+  const { calls, recorded, startedAt } = await run("read", "rate_limit", "data");
+  assert.equal(recorded.find((x) => x.op === "club_read_complete").args.errorCode, "rate_limit");
   assert.ok(!calls.includes("aggregate"));
-  assert.ok(
-    recorded.find((x) => x.op === "failure").args.backoffUntil >=
-      startedAt + 300000,
-  );
+  assert.ok(recorded.find((x) => x.op === "failure").args.backoffUntil >= startedAt + 300000);
 });

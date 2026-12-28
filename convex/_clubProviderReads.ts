@@ -26,7 +26,14 @@ export type ProviderReadParams = Infer<typeof providerReadParams>;
 export const providerReadItem = v.object({
   friendship: v.optional(v.union(v.literal("friend"), v.literal("not_friend"))),
   destinationState: v.optional(v.union(v.literal("open"), v.literal("closed"), v.literal("pending"))),
-  invitationEligibility: v.optional(v.union(v.literal("eligible"), v.literal("not_friend"), v.literal("destination_closed"), v.literal("destination_pending"))),
+  invitationEligibility: v.optional(
+    v.union(
+      v.literal("eligible"),
+      v.literal("not_friend"),
+      v.literal("destination_closed"),
+      v.literal("destination_pending"),
+    ),
+  ),
   id: v.string(),
   userId: v.optional(v.string()),
   displayName: v.optional(v.string()),
@@ -108,9 +115,7 @@ export function readRequirement(kind: ProviderReadParams["kind"]): {
       };
   }
 }
-export function checkedReadParams(
-  input: ProviderReadParams,
-): ProviderReadParams {
+function checkReadPage(input: ProviderReadParams) {
   if (
     !Number.isInteger(input.n) ||
     input.n < 1 ||
@@ -120,27 +125,41 @@ export function checkedReadParams(
     input.offset > 10_000_000
   )
     throw new Error("Invalid member page.");
+}
+function checkSearch(input: ProviderReadParams) {
   if (input.kind === "search") {
-    if (
-      !input.search ||
-      input.search.trim().length < 3 ||
-      input.search.length > 100
-    )
+    if (!input.search || input.search.trim().length < 3 || input.search.length > 100)
       throw new Error("Enter at least three characters.");
   } else if (input.search !== undefined) throw new Error("Unexpected search.");
+}
+function checkMember(input: ProviderReadParams) {
   if (input.kind === "member" || input.kind === "invitation_eligibility") {
     if (
-      !/^usr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        input.userId ?? "",
-      ) ||
+      !/^usr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.userId ?? "") ||
       input.offset !== 0
     )
       throw new Error("Invalid member.");
   } else if (input.userId !== undefined) throw new Error("Unexpected member.");
+}
+function checkDestination(input: ProviderReadParams) {
   if (input.kind === "invitation_eligibility") {
-    if (input.n !== 1 || (input.worldId === undefined) !== (input.instanceId === undefined)) throw new Error("Invalid eligibility check.");
-    if (input.worldId !== undefined && (!/^wrld_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.worldId) || !input.instanceId || input.instanceId.length > 500)) throw new Error("Invalid invitation destination.");
+    if (input.n !== 1 || (input.worldId === undefined) !== (input.instanceId === undefined))
+      throw new Error("Invalid eligibility check.");
+    if (
+      input.worldId !== undefined &&
+      (!/^wrld_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.worldId) ||
+        !input.instanceId ||
+        input.instanceId.length > 500)
+    )
+      throw new Error("Invalid invitation destination.");
   } else if (input.worldId !== undefined || input.instanceId !== undefined) throw new Error("Unexpected destination.");
+}
+
+export function checkedReadParams(input: ProviderReadParams): ProviderReadParams {
+  checkReadPage(input);
+  checkSearch(input);
+  checkMember(input);
+  checkDestination(input);
   return {
     kind: input.kind,
     n: input.n,

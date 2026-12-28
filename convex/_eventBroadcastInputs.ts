@@ -36,22 +36,52 @@ export function requireEventMediaBridgeToken(input: string) {
  * migrated. New intent can stay unnumbered while an older backlog drains; polls
  * keep making progress instead of throwing a permanent migration-limit error.
  */
-export async function allocateSessionCommandSequence(db: DatabaseWriter, sessionId: Id<"eventMediaSessions">, reserve = true) {
+export async function allocateSessionCommandSequence(
+  db: DatabaseWriter,
+  sessionId: Id<"eventMediaSessions">,
+  reserve = true,
+) {
   const session = await db.get(sessionId);
   if (session === null) throw new Error("Event media worker session was not found.");
-  const latest = await db.query("eventMediaCommands")
-    .withIndex("by_sessionId_sequence", q => q.eq("sessionId", sessionId)).order("desc").first();
+  const latest = await db
+    .query("eventMediaCommands")
+    .withIndex("by_sessionId_sequence", (q) => q.eq("sessionId", sessionId))
+    .order("desc")
+    .first();
   let next = Math.max(session.nextCommandSequence ?? 1, (latest?.sequence ?? 0) + 1);
   if (session.controlProtocolVersion === 2) {
     await db.patch(sessionId, { nextCommandSequence: next + (reserve ? 1 : 0) });
     return next;
   }
-  const candidates = (await Promise.all((["queued", "claimed"] as const).flatMap(status => [
-    db.query("eventMediaCommands").withIndex("by_session_scope_status_sequence", q =>
-      q.eq("sessionId", sessionId).eq("eventId", session.eventId).eq("programId", session.programId).eq("status", status).eq("sequence", undefined)).take(EVENT_BROADCAST_COMMAND_BATCH + 1),
-    db.query("eventMediaCommands").withIndex("by_program_scope_session_status_createdAt", q =>
-      q.eq("programId", session.programId).eq("eventId", session.eventId).eq("sessionId", undefined).eq("status", status)).take(EVENT_BROADCAST_COMMAND_BATCH + 1),
-  ]))).flat().sort((a, b) => a.createdAt - b.createdAt || a._creationTime - b._creationTime);
+  const candidates = (
+    await Promise.all(
+      (["queued", "claimed"] as const).flatMap((status) => [
+        db
+          .query("eventMediaCommands")
+          .withIndex("by_session_scope_status_sequence", (q) =>
+            q
+              .eq("sessionId", sessionId)
+              .eq("eventId", session.eventId)
+              .eq("programId", session.programId)
+              .eq("status", status)
+              .eq("sequence", undefined),
+          )
+          .take(EVENT_BROADCAST_COMMAND_BATCH + 1),
+        db
+          .query("eventMediaCommands")
+          .withIndex("by_program_scope_session_status_createdAt", (q) =>
+            q
+              .eq("programId", session.programId)
+              .eq("eventId", session.eventId)
+              .eq("sessionId", undefined)
+              .eq("status", status),
+          )
+          .take(EVENT_BROADCAST_COMMAND_BATCH + 1),
+      ]),
+    )
+  )
+    .flat()
+    .sort((a, b) => a.createdAt - b.createdAt || a._creationTime - b._creationTime);
   for (const command of candidates.slice(0, EVENT_BROADCAST_COMMAND_BATCH)) {
     await db.patch(command._id, { sessionId, sequence: next++ });
   }
@@ -61,13 +91,24 @@ export async function allocateSessionCommandSequence(db: DatabaseWriter, session
 }
 
 /** Terminal execution cannot leave intent pending for a session that cannot run. */
-export async function settleTerminalSessionCommands(db: DatabaseWriter, sessionId: Id<"eventMediaSessions">, state: "ended" | "error", now: number) {
-  await db.patch(sessionId, {pendingControlCommandId:undefined});
+export async function settleTerminalSessionCommands(
+  db: DatabaseWriter,
+  sessionId: Id<"eventMediaSessions">,
+  state: "ended" | "error",
+  now: number,
+) {
+  await db.patch(sessionId, { pendingControlCommandId: undefined });
   for (const status of ["queued", "claimed"] as const) {
-    const pending = await db.query("eventMediaCommands")
-      .withIndex("by_sessionId_status_createdAt", q => q.eq("sessionId", sessionId).eq("status", status)).collect();
+    const pending = await db
+      .query("eventMediaCommands")
+      .withIndex("by_sessionId_status_createdAt", (q) => q.eq("sessionId", sessionId).eq("status", status))
+      .collect();
     for (const command of pending) {
-      await db.patch(command._id, { status: state === "error" ? "failed" : "cancelled", completedAt: now, updatedAt: now });
+      await db.patch(command._id, {
+        status: state === "error" ? "failed" : "cancelled",
+        completedAt: now,
+        updatedAt: now,
+      });
     }
   }
 }
@@ -76,6 +117,26 @@ export type BroadcastPolicy = {
   silence?: { thresholdDb: number; durationMs: number };
   maxOverrunMs?: number;
 };
+
+function calibratedSilence(value: unknown) {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("thresholdDb" in value) ||
+    !("durationMs" in value) ||
+    typeof value.thresholdDb !== "number" ||
+    !Number.isFinite(value.thresholdDb) ||
+    value.thresholdDb < -120 ||
+    value.thresholdDb > 0 ||
+    typeof value.durationMs !== "number" ||
+    !Number.isSafeInteger(value.durationMs) ||
+    value.durationMs < 1_000 ||
+    value.durationMs > 600_000
+  ) {
+    throw new Error("Invalid calibrated silence policy.");
+  }
+  return { thresholdDb: value.thresholdDb, durationMs: value.durationMs };
+}
 
 /** Validate explicit advanced overrides without supplying defaults. */
 export function validateBroadcastPolicy(input: unknown): BroadcastPolicy {
@@ -91,13 +152,7 @@ export function validateBroadcastPolicy(input: unknown): BroadcastPolicy {
     result.maxOverrunMs = value;
   }
   if ("silence" in input && input.silence !== undefined) {
-    const value = input.silence;
-    if (typeof value !== "object" || value === null || !("thresholdDb" in value) || !("durationMs" in value) ||
-      typeof value.thresholdDb !== "number" || !Number.isFinite(value.thresholdDb) || value.thresholdDb < -120 || value.thresholdDb > 0 ||
-      typeof value.durationMs !== "number" || !Number.isSafeInteger(value.durationMs) || value.durationMs < 1_000 || value.durationMs > 600_000) {
-      throw new Error("Invalid calibrated silence policy.");
-    }
-    result.silence = { thresholdDb: value.thresholdDb, durationMs: value.durationMs };
+    result.silence = calibratedSilence(input.silence);
   }
   return result;
 }

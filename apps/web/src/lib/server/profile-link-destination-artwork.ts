@@ -5,7 +5,7 @@ import { fetchProfileAssetSourceUrl } from "./profile-asset-source-import";
 
 // Reuse the image importer's HTTPS, DNS pinning, redirect and streamed 12MB boundary.
 // Decode to a bounded static thumbnail or profile portrait.
-export type DestinationArtworkSize = 128 | 512;
+export type DestinationArtworkSize = 128 | 512 | "banner";
 export async function prepareProfileLinkDestinationArtwork(source: string, kind: DestinationKind, size: DestinationArtworkSize = 128): Promise<Uint8Array> {
   const imported = await fetchProfileAssetSourceUrl(source, {
     totalTimeoutMs: 10_000,
@@ -24,7 +24,10 @@ export async function sanitizeProfileLinkDestinationArtwork(body: Uint8Array, mi
   const pipeline = sharp(body, { animated: false, failOn: "warning", limitInputPixels: 4096 * 4096 });
   const metadata = await pipeline.metadata();
   if (!["png", "jpeg", "webp"].includes(metadata.format ?? "")) throw new Error("Unsupported artwork encoding");
-  const image = await pipeline.rotate().resize(size, size, { fit: "cover" }).webp({ quality: 80 }).toBuffer();
-  if (image.byteLength > (size === 512 ? 512 : 128) * 1024) throw new Error("Destination thumbnail too large");
+  const resized = size === "banner"
+    ? pipeline.rotate().resize(1280, 640, { fit: "inside", withoutEnlargement: true })
+    : pipeline.rotate().resize(size, size, { fit: "cover" });
+  const image = await resized.webp({ quality: 80 }).toBuffer();
+  if (image.byteLength > (size === 128 ? 128 : 512) * 1024) throw new Error("Destination thumbnail too large");
   return image;
 }

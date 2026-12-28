@@ -6,14 +6,11 @@ import type { Id } from "./_generated/dataModel";
 
 // Deployment-owned URL, never a caller-supplied target. Production has no override.
 function guard(secret: string) {
-  const target = new URL(
-    process.env.CONVEX_CLOUD_URL ?? "https://invalid.invalid",
-  );
+  const target = new URL(process.env.CONVEX_CLOUD_URL ?? "https://invalid.invalid");
   if (
     !(
       target.origin === "https://scrupulous-corgi-247.convex.cloud" ||
-      (target.protocol === "http:" &&
-        ["127.0.0.1", "localhost"].includes(target.hostname))
+      (target.protocol === "http:" && ["127.0.0.1", "localhost"].includes(target.hostname))
     ) ||
     process.env.VRDEX_ENABLE_E2E_HELPERS !== "true" ||
     process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true" ||
@@ -24,23 +21,17 @@ function guard(secret: string) {
 }
 
 function runSlug(runId: string) {
-  if (!/^[a-z0-9-]{1,48}$/.test(runId))
-    throw new Error("Invalid fixture run ID.");
+  if (!/^[a-z0-9-]{1,48}$/.test(runId)) throw new Error("Invalid fixture run ID.");
   return `e2e-club-${runId}`;
 }
 
-async function fixture(
-  ctx: MutationCtx,
-  runId: string,
-  profileId: Id<"profiles">,
-) {
+async function fixture(ctx: MutationCtx, runId: string, profileId: Id<"profiles">) {
   const profile = await ctx.db.get(profileId);
   if (
     !profile ||
     profile.slug !== runSlug(runId) ||
     profile.profileType !== "community" ||
-    profile.sourceAttribution?.submitter.tokenIdentifier !==
-      `e2e-club:${runId}` ||
+    profile.sourceAttribution?.submitter.tokenIdentifier !== `e2e-club:${runId}` ||
     profile.sourceAttribution.submitter.issuer !== "vrdex:e2e-club" ||
     profile.sourceAttribution.submitter.subject !== runId
   )
@@ -49,19 +40,21 @@ async function fixture(
 }
 
 export const seed = internalMutation({
-  args: { secret: v.string(), runId: v.string(), ownerClerkUserId: v.string(), publishForLocalBroadcast: v.optional(v.boolean()) },
+  args: {
+    secret: v.string(),
+    runId: v.string(),
+    ownerClerkUserId: v.string(),
+    publishForLocalBroadcast: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     guard(args.secret);
-    if(args.publishForLocalBroadcast)requireLocalDeployment();
+    if (args.publishForLocalBroadcast) requireLocalDeployment();
     const slug = runSlug(args.runId);
     const owner = await ctx.db
       .query("users")
-      .withIndex("clerkUserId", (q) =>
-        q.eq("clerkUserId", args.ownerClerkUserId),
-      )
+      .withIndex("clerkUserId", (q) => q.eq("clerkUserId", args.ownerClerkUserId))
       .unique();
-    if (!owner?.email?.endsWith("+clerk_test@e2e.vrdex.net"))
-      throw new Error("Disposable Clerk owner required.");
+    if (!owner?.email?.endsWith("+clerk_test@e2e.vrdex.net")) throw new Error("Disposable Clerk owner required.");
     const existing = await ctx.db
       .query("profiles")
       .withIndex("by_slug", (q) => q.eq("slug", slug))
@@ -129,14 +122,28 @@ export const seedHostEvent = internalMutation({
     hostFixtureGuard(args.secret);
     await fixture(ctx, args.runId, args.profileId);
     const slug = `e2e-host-${args.runId}`;
-    if (await ctx.db.query("events").withIndex("by_slug", q => q.eq("slug", slug)).unique())
+    if (
+      await ctx.db
+        .query("events")
+        .withIndex("by_slug", (q) => q.eq("slug", slug))
+        .unique()
+    )
       throw new Error("Host fixture already exists.");
     await ctx.db.patch(args.profileId, { publicationState: "published", publicSurfacingState: "public" });
     const now = Date.now();
     const eventId = await ctx.db.insert("events", {
-      slug, title: "Host access fixture", sortTitle: "host access fixture", communityProfileId: args.profileId,
-      startAt: now, endAt: now + 3_600_000, scheduleKind: "timed", eventStatus: "scheduled",
-      publicationState: "published", sourceType: "community", sourceLabel: `e2e-host:${args.runId}`, updatedAt: now,
+      slug,
+      title: "Host access fixture",
+      sortTitle: "host access fixture",
+      communityProfileId: args.profileId,
+      startAt: now,
+      endAt: now + 3_600_000,
+      scheduleKind: "timed",
+      eventStatus: "scheduled",
+      publicationState: "published",
+      sourceType: "community",
+      sourceLabel: `e2e-host:${args.runId}`,
+      updatedAt: now,
     });
     return { eventId, slug };
   },
@@ -147,12 +154,23 @@ export const cleanupHostEvent = internalMutation({
   handler: async (ctx, args) => {
     hostFixtureGuard(args.secret);
     await fixture(ctx, args.runId, args.profileId);
-    const event = await ctx.db.query("events").withIndex("by_slug", q => q.eq("slug", `e2e-host-${args.runId}`)).unique();
+    const event = await ctx.db
+      .query("events")
+      .withIndex("by_slug", (q) => q.eq("slug", `e2e-host-${args.runId}`))
+      .unique();
     if (!event) return null;
     if (event.communityProfileId !== args.profileId || event.sourceLabel !== `e2e-host:${args.runId}`)
       throw new Error("Exact host fixture required.");
-    if (await ctx.db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).first() ||
-        await ctx.db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).first())
+    if (
+      (await ctx.db
+        .query("eventSlots")
+        .withIndex("by_eventId", (q) => q.eq("eventId", event._id))
+        .first()) ||
+      (await ctx.db
+        .query("eventLineupEntries")
+        .withIndex("by_eventId_position", (q) => q.eq("eventId", event._id))
+        .first())
+    )
       throw new Error("Host fixture has unrelated activity.");
     await ctx.db.delete(event._id);
     return null;
@@ -175,10 +193,7 @@ export const seedAnalytics = internalMutation({
   handler: async (ctx, args) => {
     analyticsGuard(args.secret);
     await fixture(ctx, args.runId, args.profileId);
-    if (
-      await readManagedIntegration(ctx.db, args.profileId)
-    )
-      throw new Error("Fixture already has an integration.");
+    if (await readManagedIntegration(ctx.db, args.profileId)) throw new Error("Fixture already has an integration.");
     const marker = `e2e-analytics:${args.runId}`;
     const startAt = Date.UTC(2026, 8, 8, 12);
     const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
@@ -241,8 +256,13 @@ export const seedAnalytics = internalMutation({
         providerInstanceId: marker,
         vrchatWorldId: marker,
         population: 10 + i * 3,
-        ...(i > 0 ? { userCount: 9 + i * 3, queueSize: i === 5 ? 7 : 0,
-          platforms: { standalonewindows: 5 + i * 3, android: 4 } } : {}),
+        ...(i > 0
+          ? {
+              userCount: 9 + i * 3,
+              queueSize: i === 5 ? 7 : 0,
+              platforms: { standalonewindows: 5 + i * 3, android: 4 },
+            }
+          : {}),
       });
       await ctx.db.insert("communityMemberCountObservations", {
         ...common,
@@ -255,6 +275,19 @@ export const seedAnalytics = internalMutation({
   },
 });
 
+function requireInactiveFixture(
+  integration: NonNullable<Awaited<ReturnType<typeof readManagedIntegration>>>,
+  marker: string,
+) {
+  if (
+    integration.vrchatGroupId !== marker ||
+    integration.state !== "blocked" ||
+    !integration.killSwitchEnabled ||
+    integration.assignedCollectorAccountId ||
+    integration.leaseGeneration !== 0
+  )
+    throw new Error("Exact inactive synthetic integration required.");
+}
 export const cleanupAnalytics = internalMutation({
   args: { secret: v.string(), runId: v.string(), profileId: v.id("profiles") },
   handler: async (ctx, args) => {
@@ -263,72 +296,59 @@ export const cleanupAnalytics = internalMutation({
     const integration = await readManagedIntegration(ctx.db, args.profileId);
     if (!integration) return null;
     const marker = `e2e-analytics:${args.runId}`;
+    requireInactiveFixture(integration, marker);
+    const sessions = await ctx.db
+      .query("instanceSessions")
+      .withIndex("by_integrationId_state", (q) => q.eq("integrationId", integration._id))
+      .take(3);
+    const canonical = sessions.find((session) => session.mergedIntoSessionId === undefined);
     if (
-      integration.vrchatGroupId !== marker ||
-      integration.state !== "blocked" ||
-      !integration.killSwitchEnabled ||
-      integration.assignedCollectorAccountId ||
-      integration.leaseGeneration !== 0
+      sessions.length !== 2 ||
+      !canonical ||
+      sessions.some(
+        (session) =>
+          session.providerLocation !== marker ||
+          session.providerInstanceId !== marker ||
+          session.state !== "closed" ||
+          (session._id !== canonical._id && session.mergedIntoSessionId !== canonical._id),
+      )
     )
-      throw new Error("Exact inactive synthetic integration required.");
-    const sessions = await ctx.db.query("instanceSessions")
-      .withIndex("by_integrationId_state", q => q.eq("integrationId", integration._id)).take(3);
-    const canonical = sessions.find(session => session.mergedIntoSessionId === undefined);
-    if (sessions.length !== 2 || !canonical || sessions.some(session =>
-      session.providerLocation !== marker || session.providerInstanceId !== marker || session.state !== "closed" ||
-      (session._id !== canonical._id && session.mergedIntoSessionId !== canonical._id)))
       throw new Error("Unexpected fixture sessions.");
     const rows = await Promise.all([
       ctx.db
         .query("communityPopulationObservations")
-        .withIndex("by_integrationId_observedAt", (q) =>
-          q.eq("integrationId", integration._id),
-        )
+        .withIndex("by_integrationId_observedAt", (q) => q.eq("integrationId", integration._id))
         .take(7),
       ctx.db
         .query("instancePopulationObservations")
-        .withIndex("by_integrationId_observedAt", (q) =>
-          q.eq("integrationId", integration._id),
-        )
+        .withIndex("by_integrationId_observedAt", (q) => q.eq("integrationId", integration._id))
         .take(7),
       ctx.db
         .query("communityMemberCountObservations")
-        .withIndex("by_integrationId_observedAt", (q) =>
-          q.eq("integrationId", integration._id),
-        )
+        .withIndex("by_integrationId_observedAt", (q) => q.eq("integrationId", integration._id))
         .take(7),
     ]);
     if (
       rows.some(
         (list) =>
           list.length !== 6 ||
-          list.some(
-            (row, i) =>
-              row.idempotencyKey !== `${marker}:${i}` ||
-              row.collectorVersion !== marker,
-          ),
+          list.some((row, i) => row.idempotencyKey !== `${marker}:${i}` || row.collectorVersion !== marker),
       )
     )
       throw new Error("Unexpected fixture observations.");
     if (
       await ctx.db
         .query("events")
-        .withIndex("by_communityProfileId_startAt", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId_startAt", (q) => q.eq("communityProfileId", args.profileId))
         .first()
     )
       throw new Error("Unexpected fixture event.");
     const preferences = await ctx.db
       .query("communityDashboardPreferences")
-      .withIndex("by_communityProfileId_scope_subject", (q) =>
-        q.eq("communityProfileId", args.profileId),
-      )
+      .withIndex("by_communityProfileId_scope_subject", (q) => q.eq("communityProfileId", args.profileId))
       .take(11);
-    if (preferences.length > 10)
-      throw new Error("Fixture preference bound exceeded.");
-    for (const list of rows)
-      for (const row of list) await ctx.db.delete(row._id);
+    if (preferences.length > 10) throw new Error("Fixture preference bound exceeded.");
+    for (const list of rows) for (const row of list) await ctx.db.delete(row._id);
     for (const row of preferences) await ctx.db.delete(row._id);
     for (const session of sessions) await ctx.db.delete(session._id);
     await ctx.db.delete(integration._id);
@@ -347,8 +367,7 @@ export const expireInvitation = internalMutation({
     guard(args.secret);
     await fixture(ctx, args.runId, args.profileId);
     const invite = await ctx.db.get(args.invitationId);
-    if (!invite || invite.communityProfileId !== args.profileId)
-      throw new Error("Exact fixture invitation required.");
+    if (!invite || invite.communityProfileId !== args.profileId) throw new Error("Exact fixture invitation required.");
     await ctx.db.patch(invite._id, { expiresAt: Date.now() - 1 });
     return null;
   },
@@ -363,56 +382,37 @@ export const cleanup = internalMutation({
     const integration = await readManagedIntegration(ctx.db, args.profileId);
     const event = await ctx.db
       .query("events")
-      .withIndex("by_communityProfileId_startAt", (q) =>
-        q.eq("communityProfileId", args.profileId),
-      )
+      .withIndex("by_communityProfileId_startAt", (q) => q.eq("communityProfileId", args.profileId))
       .first();
-    if (integration || event)
-      throw new Error(
-        "Fixture has unrelated activity; preserve it for inspection.",
-      );
+    if (integration || event) throw new Error("Fixture has unrelated activity; preserve it for inspection.");
     const lists = await Promise.all([
       ctx.db
         .query("communityRoles")
-        .withIndex("by_communityProfileId_state", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId_state", (q) => q.eq("communityProfileId", args.profileId))
         .take(101),
       ctx.db
         .query("communityAuthorities")
-        .withIndex("by_communityProfileId_state", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId_state", (q) => q.eq("communityProfileId", args.profileId))
         .take(101),
       ctx.db
         .query("communityStaffInvitations")
-        .withIndex("by_communityProfileId_state", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId_state", (q) => q.eq("communityProfileId", args.profileId))
         .take(101),
       ctx.db
         .query("communityDataVisibility")
-        .withIndex("by_communityProfileId", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId", (q) => q.eq("communityProfileId", args.profileId))
         .take(101),
       ctx.db
         .query("communityActionLog")
-        .withIndex("by_communityProfileId_createdAt", (q) =>
-          q.eq("communityProfileId", args.profileId),
-        )
+        .withIndex("by_communityProfileId_createdAt", (q) => q.eq("communityProfileId", args.profileId))
         .take(101),
       ctx.db
         .query("profileOwners")
-        .withIndex("by_profileId_state", (q) =>
-          q.eq("profileId", args.profileId),
-        )
+        .withIndex("by_profileId_state", (q) => q.eq("profileId", args.profileId))
         .take(101),
     ]);
-    if (lists.some((rows) => rows.length > 100))
-      throw new Error("Fixture cleanup bound exceeded.");
-    for (const rows of lists)
-      for (const row of rows) await ctx.db.delete(row._id);
+    if (lists.some((rows) => rows.length > 100)) throw new Error("Fixture cleanup bound exceeded.");
+    for (const rows of lists) for (const row of rows) await ctx.db.delete(row._id);
     await ctx.db.delete(args.profileId);
     return null;
   },

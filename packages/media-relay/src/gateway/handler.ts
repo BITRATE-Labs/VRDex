@@ -17,10 +17,7 @@ export type ManifestOptions = {
     rendition: PlaybackMode;
     signal: AbortSignal;
   }) => Promise<unknown>;
-  readSnapshot: (args: {
-    objectKey: string;
-    signal: AbortSignal;
-  }) => Promise<unknown>;
+  readSnapshot: (args: { objectKey: string; signal: AbortSignal }) => Promise<unknown>;
   demand: {
     recordDemand: (args: { streamKey: StreamKey; at: number }) => Promise<void>;
   };
@@ -31,6 +28,21 @@ export type ManifestOptions = {
   maxSources?: number;
   timeoutMs?: number;
 };
+function regresses(prior: RenditionSnapshot, snapshot: RenditionSnapshot) {
+  const next = continuityAfter(prior);
+  return (
+    snapshot.epoch < prior.epoch ||
+    snapshot.sequence < prior.sequence ||
+    continuityAfter(snapshot).nextSequence < next.nextSequence ||
+    snapshot.generatedAt < prior.generatedAt ||
+    snapshot.discontinuitySequence < prior.discontinuitySequence ||
+    (snapshot.epoch !== prior.epoch &&
+      (snapshot.sequence < next.nextSequence ||
+        snapshot.discontinuitySequence < next.discontinuitySequence ||
+        (snapshot.sequence === next.nextSequence && !snapshot.segments[0]?.discontinuity)))
+  );
+}
+
 /** No authorization cache: each native request rechecks grant/context/current epoch before storage. */
 export function createManifestHandler(
   options: ManifestOptions,
@@ -59,6 +71,20 @@ export function createManifestHandler(
   const inFlight = new Set<{ startedAt: number }>();
   const watermarkIdleMs = 60_000;
   let busy = 0;
+  function rememberSnapshot(snapshot: RenditionSnapshot, rendition: PlaybackMode) {
+    for (const [key, entry] of seen) {
+      if (
+        options.clock() - entry.observedAt >= watermarkIdleMs &&
+        ![...inFlight].some((request) => request.startedAt <= entry.observedAt)
+      )
+        seen.delete(key);
+    }
+    const key = `${snapshot.streamKey}/${rendition}`,
+      prior = seen.get(key)?.snapshot;
+    if (prior ? regresses(prior, snapshot) : seen.size >= maxSources * 2) return false;
+    seen.set(key, { snapshot, observedAt: options.clock() });
+    return true;
+  }
   return async (request) => {
     const headers = new Headers({
       "Cache-Control": "no-store",
@@ -123,7 +149,8 @@ export function createManifestHandler(
         pointer.epoch === auth.epoch &&
         auth.leaseExpiresAt !== null &&
         auth.leaseExpiresAt > options.clock() &&
-        isSnapshotFresh(pointer, options.clock()) && hasPlayableWindow(pointer);
+        isSnapshotFresh(pointer, options.clock()) &&
+        hasPlayableWindow(pointer);
       if (!fresh() || !pointer) return unavailable();
       const snapshot = PublishedSnapshotSchema.parse(
         await options.readSnapshot({
@@ -134,30 +161,7 @@ export function createManifestHandler(
       abort.signal.throwIfAborted();
       if (!fresh() || JSON.stringify(snapshot) !== JSON.stringify(pointer))
         return unavailable();
-      for (const [key, entry] of seen) {
-        if (options.clock() - entry.observedAt >= watermarkIdleMs &&
-          ![...inFlight].some(request => request.startedAt <= entry.observedAt))
-          seen.delete(key);
-      }
-      const key = `${snapshot.streamKey}/${rendition}`,
-        prior = seen.get(key)?.snapshot;
-      if (prior) {
-        const next = continuityAfter(prior);
-        if (
-          snapshot.epoch < prior.epoch ||
-          snapshot.sequence < prior.sequence ||
-          continuityAfter(snapshot).nextSequence < next.nextSequence ||
-          snapshot.generatedAt < prior.generatedAt ||
-          snapshot.discontinuitySequence < prior.discontinuitySequence ||
-          (snapshot.epoch !== prior.epoch &&
-            (snapshot.sequence < next.nextSequence ||
-              snapshot.discontinuitySequence < next.discontinuitySequence ||
-              (snapshot.sequence === next.nextSequence &&
-                !snapshot.segments[0]?.discontinuity)))
-        )
-          return unavailable();
-      } else if (seen.size >= maxSources * 2) return unavailable();
-      seen.set(key, { snapshot, observedAt: options.clock() });
+      if (!rememberSnapshot(snapshot, rendition)) return unavailable();
       const body = renderPlaylist(
         snapshot,
         options.signSegment,
@@ -192,9 +196,7 @@ const LambdaEventSchema = z.object({
   requestContext: z.object({ http: z.object({ method: z.string() }) }),
 });
 /** API Gateway HTTP API payload v2 / Lambda Function URL boundary. No provider SDK needed here. */
-export function createLambdaHandler(
-  handler: (request: Request) => Promise<Response>,
-) {
+export function createLambdaHandler(handler: (request: Request) => Promise<Response>) {
   return async (event: unknown) => {
     const parsed = LambdaEventSchema.safeParse(event);
     let response: Response;

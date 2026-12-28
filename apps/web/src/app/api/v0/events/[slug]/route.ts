@@ -5,13 +5,8 @@ import {
 } from "@vrdex/api-contracts";
 import { api, internal } from "@convex-generated-api";
 import type { Id } from "../../../../../../../../convex/_generated/dataModel";
-import {
-  apiJson,
-  apiProblemResponse,
-  publicNotFoundResponse,
-  rejectBearerTokenQuery,
-  rejectInvalidOrRateLimitedPublicApiRequest,
-} from "@/lib/server/api-v0";
+import { publicReadRejection } from "@/lib/server/api-public-directory";
+import { apiJson, apiProblemResponse, publicNotFoundResponse, rejectBearerTokenQuery } from "@/lib/server/api-v0";
 import { evaluateApiUserWriteRequest } from "@/lib/server/api-user-authority";
 import { convexAdminHttpClient, convexHttpClient } from "@/lib/server/convex-http";
 
@@ -47,15 +42,8 @@ function eventUpdateErrorResponse(error: unknown) {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const rejected = rejectBearerTokenQuery(request);
-  if (rejected !== null) {
-    return rejected;
-  }
-
-  const rejectedBearerToken = await rejectInvalidOrRateLimitedPublicApiRequest(request);
-  if (rejectedBearerToken !== null) {
-    return rejectedBearerToken;
-  }
+  const rejected = await publicReadRejection(request);
+  if (rejected !== null) return rejected;
 
   const { slug } = await context.params;
   const event = await convexHttpClient().query(api.events.getPublicBySlug, { slug });

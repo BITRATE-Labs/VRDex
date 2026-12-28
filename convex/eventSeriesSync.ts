@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, type DatabaseReader, type MutationCtx } from "./_generated/server";
@@ -7,27 +7,55 @@ import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import type { ConnectorKind } from "./_eventConnectors";
 import { sanitizeEventDraftInput, type EventOwnerDraftInput } from "./_eventInputs";
 import { eventDateForInstant } from "./_eventSchedule";
-import { fanOutSeriesEdit, materializeSeries, retireOccurrences, seriesOverridesFor, seriesUpdatePatch, validateSeriesRule } from "./_eventSeries";
+import {
+  fanOutSeriesEdit,
+  materializeSeries,
+  retireOccurrences,
+  seriesOverridesFor,
+  seriesUpdatePatch,
+  validateSeriesRule,
+} from "./_eventSeries";
 import { connectorSeriesEnabled, SERIES_HORIZON_DAYS, type SeriesRule } from "./_eventSeriesModel";
 import {
-  enqueueSeriesSync, flagSeriesNights, nightLinkFor, restoreSeriesNights, seriesHash, seriesJobQueued, seriesLinkFor, seriesSyncFields, seriesSyncFieldsValidator, upcomingSeriesNights,
+  enqueueSeriesSync,
+  flagSeriesNights,
+  nightLinkFor,
+  restoreSeriesNights,
+  seriesHash,
+  seriesJobQueued,
+  seriesLinkFor,
+  seriesSyncFields,
+  seriesSyncFieldsValidator,
+  upcomingSeriesNights,
   type SeriesSyncFields,
 } from "./_eventSeriesSync";
 import { enqueueEventSync } from "./_eventSync";
 
 type Outcome = "skipped" | "created" | "linked" | "updated" | "unchanged" | "echo" | "flagged";
 export type ExternalSeriesResult = { outcome: Outcome; seriesId?: Id<"eventSeries"> };
-export type ExternalSeriesArgs = { connectorId: Id<"eventConnectors">; externalSeriesId: string; externalUpdatedAt: number; deleted: boolean; fields?: SeriesSyncFields };
+export type ExternalSeriesArgs = {
+  connectorId: Id<"eventConnectors">;
+  externalSeriesId: string;
+  externalUpdatedAt: number;
+  deleted: boolean;
+  fields?: SeriesSyncFields;
+};
 
 const linkByExternalId = (db: DatabaseReader, connectorId: Id<"eventConnectors">, externalId: string) =>
-  db.query("eventSyncLinks").withIndex("by_connectorId_externalId", q => q.eq("connectorId", connectorId).eq("externalId", externalId)).unique();
+  db
+    .query("eventSyncLinks")
+    .withIndex("by_connectorId_externalId", (q) => q.eq("connectorId", connectorId).eq("externalId", externalId))
+    .unique();
 
 // The ID each kind gives one night of the series: Google names an instance by its master and UTC start, plan 07 by event ID and UTC date.
 function nightExternalId(kind: ConnectorKind, externalSeriesId: string, event: Doc<"events"> | null): string {
   // A held draft's link: no night on either side yet.
   if (!event) return "none:" + externalSeriesId;
   const utc = event.startAt === undefined ? null : new Date(event.startAt).toISOString();
-  if (kind === "google_calendar") return externalSeriesId + "_" + (utc ? utc.slice(0, 19).replace(/[-:]/g, "") + "Z" : event.eventDate!.replace(/-/g, ""));
+  if (kind === "google_calendar")
+    return (
+      externalSeriesId + "_" + (utc ? utc.slice(0, 19).replace(/[-:]/g, "") + "Z" : event.eventDate!.replace(/-/g, ""))
+    );
   return externalSeriesId + ":" + (utc?.slice(0, 10) ?? event.eventDate);
 }
 
@@ -41,47 +69,123 @@ const withSeriesDoors = (rule: SeriesRule, doorsTime: string | undefined): Serie
 // `claimable` also takes one whose export is queued or running here: an import is then that export's echo, which can land before
 // completeJob records the new ID. A `none:` link alone is not enough, since an organiser's same-title event would then be exported over.
 // The returned link is that series' own, for the caller to patch.
-async function unlinkedSeriesByTitle(db: DatabaseReader, connector: Doc<"eventConnectors">, title: string, claimable = false): Promise<{ series: Doc<"eventSeries">; link: Doc<"eventSyncLinks"> | null } | null> {
+async function unlinkedSeriesByTitle(
+  db: DatabaseReader,
+  connector: Doc<"eventConnectors">,
+  title: string,
+  claimable = false,
+): Promise<{ series: Doc<"eventSeries">; link: Doc<"eventSyncLinks"> | null } | null> {
   const wanted = title.trim().toLowerCase();
-  const candidates = await db.query("eventSeries").withIndex("by_communityProfileId_state", q => q.eq("communityProfileId", connector.communityProfileId).eq("state", "active")).collect();
+  const candidates = await db
+    .query("eventSeries")
+    .withIndex("by_communityProfileId_state", (q) =>
+      q.eq("communityProfileId", connector.communityProfileId).eq("state", "active"),
+    )
+    .collect();
   for (const candidate of candidates) {
     if (candidate.title.trim().toLowerCase() !== wanted) continue;
     const link = await seriesLinkFor(db, connector._id, candidate._id);
-    if (!link || (claimable && await seriesJobQueued(db, connector._id, candidate._id))) return { series: candidate, link };
+    if (!link || (claimable && (await seriesJobQueued(db, connector._id, candidate._id))))
+      return { series: candidate, link };
   }
   return null;
 }
 
-/**
- * Creates, updates, links, or flags a series from one external series. The kind decides whether an item is a series;
- * `fields` that are missing or fail series validation are outside the fixed set: a linked series is flagged for staff,
- * an unlinked one is skipped so the caller's phase-one path runs. Never throws on source data.
- */
-export async function applyExternalSeriesFor(ctx: MutationCtx, args: ExternalSeriesArgs): Promise<ExternalSeriesResult> {
+type Connector = Doc<"eventConnectors">;
+type Series = Doc<"eventSeries">;
+type SyncLink = Doc<"eventSyncLinks">;
+type SeriesText = { title: string; summary?: string; venueLabel?: string };
+
+function seriesText(fields: SeriesSyncFields, now: number): SeriesText | null {
+  try {
+    validateSeriesRule(fields.rule, {
+      startsOn: fields.startsOn,
+      endsOn: fields.endsOn ?? undefined,
+      count: fields.count ?? undefined,
+    });
+    // As seriesUpdatePatch does, so adopted nights record no spurious overrides.
+    return sanitizeEventDraftInput({
+      title: fields.title,
+      summary: fields.summary ?? undefined,
+      venueLabel: fields.venueLabel ?? undefined,
+      timezone: fields.timezone,
+      startAt: now,
+    } as EventOwnerDraftInput);
+  } catch {
+    return null;
+  }
+}
+
+async function createSeries(
+  db: MutationCtx["db"],
+  connector: Connector,
+  fields: SeriesSyncFields,
+  clean: SeriesText,
+  now: number,
+) {
+  return db.insert("eventSeries", {
+    communityProfileId: connector.communityProfileId,
+    title: clean.title,
+    summary: clean.summary,
+    venueLabel: clean.venueLabel,
+    timezone: fields.timezone,
+    rule: fields.rule,
+    startsOn: fields.startsOn,
+    endsOn: fields.endsOn ?? undefined,
+    count: fields.count ?? undefined,
+    horizonDays: SERIES_HORIZON_DAYS,
+    authorityUserId: connector.authorityUserId,
+    state: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+async function importedSeries(ctx: MutationCtx, connector: Connector, args: ExternalSeriesArgs, now: number) {
   const { db } = ctx;
-  const now = Date.now();
-  const connector = await db.get(args.connectorId);
-  if (!connectorSeriesEnabled() || connector?.state !== "active" || connector.direction === "export" || connector.direction === "off") return { outcome: "skipped" };
   // Any row for the ID: an item that turned recurring keeps its ID, so its one-off link (to an event or a held draft) must make way for the series link.
   const row = await linkByExternalId(db, connector._id, args.externalSeriesId);
   const link = row?.seriesId !== undefined && row.eventId === undefined ? row : null;
   const oneOff = link ? null : row;
   const series = link?.seriesId ? await db.get(link.seriesId) : null;
-  const seen = { lastImportedAt: now, externalUpdatedAt: Math.max(link?.externalUpdatedAt ?? 0, args.externalUpdatedAt), updatedAt: now };
-
-  const flag = async (): Promise<ExternalSeriesResult> => {
-    if (!link || !series) return { outcome: "skipped" };
-    // VRDex's own end coming back: the series has already retired its nights.
-    if (series.state !== "active") {
-      await db.patch(link._id, seen);
-      return { outcome: "echo", seriesId: series._id };
-    }
-    await db.patch(link._id, { ...seen, state: "external_deleted" });
-    await flagSeriesNights(db, connector._id, series, args.externalSeriesId, now);
-    return { outcome: "flagged", seriesId: series._id };
+  const seen = {
+    lastImportedAt: now,
+    externalUpdatedAt: Math.max(link?.externalUpdatedAt ?? 0, args.externalUpdatedAt),
+    updatedAt: now,
   };
-  if (args.deleted) return await flag();
+  return { ctx, connector, args, now, link, oneOff, series, seen };
+}
+type SeriesImport = Awaited<ReturnType<typeof importedSeries>>;
 
+async function flagSeries({
+  ctx: { db },
+  link,
+  series,
+  seen,
+  connector,
+  args,
+  now,
+}: SeriesImport): Promise<ExternalSeriesResult> {
+  if (!link || !series) return { outcome: "skipped" };
+  // VRDex's own end coming back: the series has already retired its nights.
+  if (series.state !== "active") {
+    await db.patch(link._id, seen);
+    return { outcome: "echo", seriesId: series._id };
+  }
+  await db.patch(link._id, { ...seen, state: "external_deleted" });
+  await flagSeriesNights(db, connector._id, series, args.externalSeriesId, now);
+  return { outcome: "flagged", seriesId: series._id };
+}
+
+async function shouldApply({
+  ctx: { db },
+  link,
+  args,
+  series,
+  connector,
+  now,
+  seen,
+}: SeriesImport): Promise<ExternalSeriesResult | undefined> {
   const newer = (link?.externalUpdatedAt ?? 0) < args.externalUpdatedAt;
   // The source brought a deleted series back. An edit it carries that fails below flags it again in this same mutation.
   if (link?.state === "external_deleted" && series && newer && args.fields) {
@@ -89,66 +193,100 @@ export async function applyExternalSeriesFor(ctx: MutationCtx, args: ExternalSer
     await restoreSeriesNights(db, connector._id, series, now);
   }
   // A bidirectional connector keeps VRDex's edit unless the source's is newer.
-  if (link && (!newer || (connector.direction === "bidirectional" && series && series.updatedAt >= args.externalUpdatedAt))) {
+  if (
+    link &&
+    (!newer || (connector.direction === "bidirectional" && series && series.updatedAt >= args.externalUpdatedAt))
+  ) {
     await db.patch(link._id, seen);
     return { outcome: "unchanged", seriesId: series?._id };
   }
-  if (!args.fields) return await flag();
-  const fields: SeriesSyncFields = {
-    ...args.fields,
-    endsOn: args.fields.endsOn === undefined ? series?.endsOn ?? null : args.fields.endsOn,
-    count: args.fields.count === undefined ? series?.count ?? null : args.fields.count,
+}
+
+function importFields(fields: SeriesSyncFields, series: Series | null): SeriesSyncFields {
+  return {
+    ...fields,
+    endsOn: fields.endsOn === undefined ? (series?.endsOn ?? null) : fields.endsOn,
+    count: fields.count === undefined ? (series?.count ?? null) : fields.count,
   };
-  const hash = seriesHash(fields);
+}
 
-  if (link && series) {
-    // The second check catches the echo of an export whose completeJob has not landed yet.
-    if (hash === link.lastExportedHash || hash === seriesHash(seriesSyncFields(series))) {
-      await db.patch(link._id, seen);
-      return { outcome: "echo", seriesId: series._id };
-    }
-    let edit: Awaited<ReturnType<typeof seriesUpdatePatch>>;
-    try {
-      edit = await seriesUpdatePatch(db, series, {
-        title: fields.title, summary: fields.summary, venueLabel: fields.venueLabel, timezone: fields.timezone,
-        rule: withSeriesDoors(fields.rule, series.rule.doorsTime), endsOn: fields.endsOn, count: fields.count,
-      }, now);
-    } catch {
-      return await flag();
-    }
-    // As eventSeries.update.
-    await db.patch(series._id, { ...edit.patch, updatedAt: now });
-    const updated = (await db.get(series._id))!;
-    if (updated.state === "active") {
-      if (edit.datesChanged) await retireOccurrences(ctx, updated, now);
-      for (const eventId of await fanOutSeriesEdit(ctx, updated, edit.changed)) await enqueueEventSync(db, ctx.scheduler, eventId, "upsert");
-      await materializeSeries(ctx, series._id, now);
-    }
-    await enqueueSeriesSync(db, ctx.scheduler, series._id);
-    // The export back to this connector then carries nothing new.
-    await db.patch(link._id, { ...seen, lastExportedHash: hash });
-    return { outcome: "updated", seriesId: series._id };
+async function updateSeries(
+  imported: SeriesImport,
+  series: Series,
+  link: SyncLink,
+  fields: SeriesSyncFields,
+  hash: string,
+): Promise<ExternalSeriesResult> {
+  const { ctx, seen, now } = imported;
+  const { db } = ctx;
+  // The second check catches the echo of an export whose completeJob has not landed yet.
+  if (hash === link.lastExportedHash || hash === seriesHash(seriesSyncFields(series))) {
+    await db.patch(link._id, seen);
+    return { outcome: "echo", seriesId: series._id };
   }
-
-  let clean: { title: string; summary?: string; venueLabel?: string };
+  let edit: Awaited<ReturnType<typeof seriesUpdatePatch>>;
   try {
-    validateSeriesRule(fields.rule, { startsOn: fields.startsOn, endsOn: fields.endsOn ?? undefined, count: fields.count ?? undefined });
-    // As seriesUpdatePatch does, so adopted nights record no spurious overrides.
-    clean = sanitizeEventDraftInput({
-      title: fields.title, summary: fields.summary ?? undefined, venueLabel: fields.venueLabel ?? undefined, timezone: fields.timezone, startAt: now,
-    } as EventOwnerDraftInput);
+    edit = await seriesUpdatePatch(
+      db,
+      series,
+      {
+        title: fields.title,
+        summary: fields.summary,
+        venueLabel: fields.venueLabel,
+        timezone: fields.timezone,
+        rule: withSeriesDoors(fields.rule, series.rule.doorsTime),
+        endsOn: fields.endsOn,
+        count: fields.count,
+      },
+      now,
+    );
   } catch {
-    return { outcome: "skipped" };
+    return flagSeries(imported);
   }
+  // As eventSeries.update.
+  await db.patch(series._id, { ...edit.patch, updatedAt: now });
+  const updated = (await db.get(series._id))!;
+  if (updated.state === "active") {
+    if (edit.datesChanged) await retireOccurrences(ctx, updated, now);
+    for (const eventId of await fanOutSeriesEdit(ctx, updated, edit.changed))
+      await enqueueEventSync(db, ctx.scheduler, eventId, "upsert");
+    await materializeSeries(ctx, series._id, now);
+  }
+  await enqueueSeriesSync(db, ctx.scheduler, series._id);
+  // The export back to this connector then carries nothing new.
+  await db.patch(link._id, { ...seen, lastExportedHash: hash });
+  return { outcome: "updated", seriesId: series._id };
+}
+
+async function adoptSeries(
+  imported: SeriesImport,
+  fields: SeriesSyncFields,
+  hash: string,
+): Promise<ExternalSeriesResult> {
+  const { ctx, connector, args, now, oneOff, seen, link } = imported;
+  const { db } = ctx;
+  const clean = seriesText(fields, now);
+  if (!clean) return { outcome: "skipped" };
   if (oneOff) {
-    let externalId = nightExternalId(connector.kind, args.externalSeriesId, oneOff.eventId ? await db.get(oneOff.eventId) : null);
+    let externalId = nightExternalId(
+      connector.kind,
+      args.externalSeriesId,
+      oneOff.eventId ? await db.get(oneOff.eventId) : null,
+    );
     // A phase-one window (hold, or the gate off) may have linked that instance to its own row already; external IDs stay unique.
     if (await linkByExternalId(db, connector._id, externalId)) externalId = "none:" + (oneOff.eventId ?? oneOff._id);
     await db.patch(oneOff._id, { externalId, externalSeriesId: args.externalSeriesId, updatedAt: now });
   }
   // The baseline hash: linking applies nothing, so the next delivery of these same fields is an echo.
   const writeLink = async (seriesId: Id<"eventSeries">, existing = link) => {
-    const linkFields = { seriesId, externalId: args.externalSeriesId, externalSeriesId: args.externalSeriesId, state: "linked" as const, lastExportedHash: hash, ...seen };
+    const linkFields = {
+      seriesId,
+      externalId: args.externalSeriesId,
+      externalSeriesId: args.externalSeriesId,
+      state: "linked" as const,
+      lastExportedHash: hash,
+      ...seen,
+    };
     if (existing) await db.patch(existing._id, linkFields);
     else await db.insert("eventSyncLinks", { connectorId: connector._id, ...linkFields, createdAt: now });
   };
@@ -158,27 +296,64 @@ export async function applyExternalSeriesFor(ctx: MutationCtx, args: ExternalSer
     await writeLink(candidate.series._id, candidate.link);
     return { outcome: "linked", seriesId: candidate.series._id };
   }
-
-  const seriesId = await db.insert("eventSeries", {
-    communityProfileId: connector.communityProfileId, title: clean.title, summary: clean.summary, venueLabel: clean.venueLabel, timezone: fields.timezone,
-    rule: fields.rule, startsOn: fields.startsOn, endsOn: fields.endsOn ?? undefined, count: fields.count ?? undefined,
-    horizonDays: SERIES_HORIZON_DAYS, authorityUserId: connector.authorityUserId, state: "active", createdAt: now, updatedAt: now,
-  });
+  const seriesId = await createSeries(db, connector, fields, clean, now);
   await writeLink(seriesId);
   // Adoption takes phase-one nights, and the converted one-off, by title and date.
   await materializeSeries(ctx, seriesId, now);
-  if (oneOff?.eventId && (await db.get(oneOff.eventId))?.seriesId === seriesId) await db.patch(oneOff._id, { seriesId });
+  if (oneOff?.eventId && (await db.get(oneOff.eventId))?.seriesId === seriesId)
+    await db.patch(oneOff._id, { seriesId });
   await enqueueSeriesSync(db, ctx.scheduler, seriesId);
   return { outcome: "created", seriesId };
 }
 
+/**
+ * Creates, updates, links, or flags a series from one external series. The kind decides whether an item is a series;
+ * `fields` that are missing or fail series validation are outside the fixed set: a linked series is flagged for staff,
+ * an unlinked one is skipped so the caller's phase-one path runs. Never throws on source data.
+ */
+export async function applyExternalSeriesFor(
+  ctx: MutationCtx,
+  args: ExternalSeriesArgs,
+): Promise<ExternalSeriesResult> {
+  const { db } = ctx;
+  const now = Date.now();
+  const connector = await db.get(args.connectorId);
+  if (
+    !connectorSeriesEnabled() ||
+    connector?.state !== "active" ||
+    connector.direction === "export" ||
+    connector.direction === "off"
+  )
+    return { outcome: "skipped" };
+  const imported = await importedSeries(ctx, connector, args, now);
+  if (args.deleted) return flagSeries(imported);
+  const unchanged = await shouldApply(imported);
+  if (unchanged) return unchanged;
+  if (!args.fields) return flagSeries(imported);
+  const { series, link } = imported;
+  const fields = importFields(args.fields, series);
+  const hash = seriesHash(fields);
+  if (link && series) return updateSeries(imported, series, link, fields, hash);
+  return adoptSeries(imported, fields, hash);
+}
+
 export const applyExternalSeries = internalMutation({
-  args: { connectorId: v.id("eventConnectors"), externalSeriesId: v.string(), externalUpdatedAt: v.number(), deleted: v.boolean(), fields: v.optional(seriesSyncFieldsValidator) },
+  args: {
+    connectorId: v.id("eventConnectors"),
+    externalSeriesId: v.string(),
+    externalUpdatedAt: v.number(),
+    deleted: v.boolean(),
+    fields: v.optional(seriesSyncFieldsValidator),
+  },
   handler: (ctx, args): Promise<ExternalSeriesResult> => applyExternalSeriesFor(ctx, args),
 });
 
 export const readSeriesLink = internalQuery({
-  args: { connectorId: v.id("eventConnectors"), seriesId: v.optional(v.id("eventSeries")), externalSeriesId: v.optional(v.string()) },
+  args: {
+    connectorId: v.id("eventConnectors"),
+    seriesId: v.optional(v.id("eventSeries")),
+    externalSeriesId: v.optional(v.string()),
+  },
   handler: async (ctx, { connectorId, seriesId, externalSeriesId }): Promise<Doc<"eventSyncLinks"> | null> => {
     if (seriesId) return await seriesLinkFor(ctx.db, connectorId, seriesId);
     if (externalSeriesId === undefined) return null;
@@ -188,11 +363,15 @@ export const readSeriesLink = internalQuery({
 });
 
 /** What a kind's series export reads. Discord's import reads it too, so its echo compares with what the export wrote. */
-export async function seriesExportContextFor(db: DatabaseReader, connectorId: Id<"eventConnectors">, seriesId: Id<"eventSeries">) {
+export async function seriesExportContextFor(
+  db: DatabaseReader,
+  connectorId: Id<"eventConnectors">,
+  seriesId: Id<"eventSeries">,
+) {
   const siteUrl = process.env.SITE_URL;
   if (!siteUrl) throw new Error("SITE_URL_MISSING");
   const series = await db.get(seriesId);
-  const community = series && await db.get(series.communityProfileId);
+  const community = series && (await db.get(series.communityProfileId));
   if (!series || !community?.slug) throw new Error("CONNECTOR_EXPORT_CONTEXT");
   const now = Date.now();
   const nights = await upcomingSeriesNights(db, series, now);
@@ -203,8 +382,11 @@ export async function seriesExportContextFor(db: DatabaseReader, connectorId: Id
     if (phaseOneExternalSeriesId !== null) break;
   }
   return {
-    series, seriesUrl: siteUrl.replace(/\/$/, "") + "/" + community.slug + "/series/" + seriesId,
-    firstNight: nights[0] ?? null, today: eventDateForInstant(now, series.timezone), phaseOneExternalSeriesId,
+    series,
+    seriesUrl: siteUrl.replace(/\/$/, "") + "/" + community.slug + "/series/" + seriesId,
+    firstNight: nights[0] ?? null,
+    today: eventDateForInstant(now, series.timezone),
+    phaseOneExternalSeriesId,
   };
 }
 
@@ -215,12 +397,28 @@ export const seriesExportContext = internalQuery({
 
 /** Kinds tag a night's link with its series; the runner writes the export fields. */
 export const tagNightLink = internalMutation({
-  args: { connectorId: v.id("eventConnectors"), eventId: v.id("events"), externalId: v.string(), seriesId: v.optional(v.id("eventSeries")), externalSeriesId: v.optional(v.string()) },
+  args: {
+    connectorId: v.id("eventConnectors"),
+    eventId: v.id("events"),
+    externalId: v.string(),
+    seriesId: v.optional(v.id("eventSeries")),
+    externalSeriesId: v.optional(v.string()),
+  },
   handler: async (ctx, { connectorId, eventId, externalId, seriesId, externalSeriesId }) => {
     const now = Date.now();
     const link = await nightLinkFor(ctx.db, connectorId, eventId);
     if (link) await ctx.db.patch(link._id, { seriesId, externalSeriesId, updatedAt: now });
-    else await ctx.db.insert("eventSyncLinks", { connectorId, eventId, externalId, seriesId, externalSeriesId, state: "linked", createdAt: now, updatedAt: now });
+    else
+      await ctx.db.insert("eventSyncLinks", {
+        connectorId,
+        eventId,
+        externalId,
+        seriesId,
+        externalSeriesId,
+        state: "linked",
+        createdAt: now,
+        updatedAt: now,
+      });
   },
 });
 
@@ -240,10 +438,13 @@ export const occurrenceLinkGroups = internalQuery({
   handler: async (ctx, { connectorId }): Promise<Array<{ externalSeriesId: string; eventIds: Id<"events">[] }>> => {
     const groups = new Map<string, Id<"events">[]>();
     // ponytail: one read of every untagged link on the connector; page it if a connector outgrows a query's read limit.
-    const links = await ctx.db.query("eventSyncLinks").withIndex("by_connectorId_seriesId_eventId", q => q.eq("connectorId", connectorId).eq("seriesId", undefined)).collect();
+    const links = await ctx.db
+      .query("eventSyncLinks")
+      .withIndex("by_connectorId_seriesId_eventId", (q) => q.eq("connectorId", connectorId).eq("seriesId", undefined))
+      .collect();
     for (const link of links) {
       if (link.state !== "linked" || link.eventId === undefined || link.externalSeriesId === undefined) continue;
-      groups.set(link.externalSeriesId, [...groups.get(link.externalSeriesId) ?? [], link.eventId]);
+      groups.set(link.externalSeriesId, [...(groups.get(link.externalSeriesId) ?? []), link.eventId]);
     }
     return [...groups].map(([externalSeriesId, eventIds]) => ({ externalSeriesId, eventIds }));
   },
@@ -254,9 +455,15 @@ export const occurrenceLinkGroups = internalQuery({
  * slot and records the move as an override. Google names an instance by its original UTC start; plan 07 names a Discord
  * night by its UTC date, which is the rule date of a UTC series, and is otherwise read from the night's start.
  */
-function originalOccurrenceDate(link: Doc<"eventSyncLinks">, event: Doc<"events">, series: Doc<"eventSeries">): string | undefined {
+function originalOccurrenceDate(
+  link: Doc<"eventSyncLinks">,
+  event: Doc<"events">,
+  series: Doc<"eventSeries">,
+): string | undefined {
   const master = link.externalSeriesId!;
-  const google = link.externalId.startsWith(master + "_") ? /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(link.externalId.slice(master.length + 1)) : null;
+  const google = link.externalId.startsWith(master + "_")
+    ? /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(link.externalId.slice(master.length + 1))
+    : null;
   if (google) {
     const [y, mo, d, h, mi, se] = google.slice(1).map(Number) as [number, number, number, number, number, number];
     return eventDateForInstant(Date.UTC(y, mo - 1, d, h, mi, se), series.timezone);
@@ -267,6 +474,104 @@ function originalOccurrenceDate(link: Doc<"eventSyncLinks">, event: Doc<"events"
   return eventDateForInstant(event.startAt, series.timezone);
 }
 
+const groupingArgs = {
+  connectorId: v.id("eventConnectors"),
+  externalSeriesId: v.string(),
+  externalUpdatedAt: v.number(),
+  fields: seriesSyncFieldsValidator,
+  eventIds: v.array(v.id("events")),
+};
+type Grouping = ObjectType<typeof groupingArgs>;
+
+async function groupingConnector(db: MutationCtx["db"], args: Grouping) {
+  const connector = await db.get(args.connectorId);
+  // A held connector never gets a series link from here (R3).
+  if (
+    !connectorSeriesEnabled() ||
+    connector?.state !== "active" ||
+    connector.mode === "hold" ||
+    connector.direction === "export" ||
+    connector.direction === "off"
+  )
+    return null;
+  return connector;
+}
+async function groupTarget(db: MutationCtx["db"], args: Grouping) {
+  const connector = await groupingConnector(db, args);
+  if (!connector) return null;
+  const row = await linkByExternalId(db, connector._id, args.externalSeriesId);
+  // A one-off still holds the series' ID; the next import of the series converts it.
+  if (row && (row.seriesId === undefined || row.eventId !== undefined)) return null;
+  const series = row?.seriesId ? await db.get(row.seriesId) : null;
+  // A flagged series is staff's call, and a series that ended takes no nights.
+  if (row && (row.state !== "linked" || series?.state !== "active")) return null;
+  return { connector, series };
+}
+
+async function startGroup(db: MutationCtx["db"], connector: Connector, args: Grouping, now: number) {
+  const fields: SeriesSyncFields = {
+    ...args.fields,
+    endsOn: args.fields.endsOn ?? null,
+    count: args.fields.count ?? null,
+  };
+  const clean = seriesText(fields, now);
+  if (!clean) return null;
+  const candidate = await unlinkedSeriesByTitle(db, connector, clean.title);
+  const series = candidate?.series ?? (await db.get(await createSeries(db, connector, fields, clean, now)))!;
+  await db.insert("eventSyncLinks", {
+    connectorId: connector._id,
+    seriesId: series._id,
+    externalId: args.externalSeriesId,
+    externalSeriesId: args.externalSeriesId,
+    state: "linked",
+    lastExportedHash: seriesHash(fields),
+    lastImportedAt: now,
+    externalUpdatedAt: args.externalUpdatedAt,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return { series, created: !candidate };
+}
+
+async function attachNight(
+  db: MutationCtx["db"],
+  series: Series,
+  connector: Connector,
+  args: Grouping,
+  eventId: Id<"events">,
+  now: number,
+) {
+  const seriesId = series._id;
+  const link = await nightLinkFor(db, connector._id, eventId);
+  const event = await db.get(eventId);
+  if (!link || link.seriesId !== undefined || link.externalSeriesId !== args.externalSeriesId || !event) return;
+  if (event.seriesId === undefined) {
+    const date = originalOccurrenceDate(link, event, series);
+    // The link names the night as the series member, so it joins as it is (cancelled, unpublished, removed, or started) and
+    // holds its date; leaving one out would let materialising create a public twin. Only a past date stays out, quietly.
+    if (date !== undefined && date < eventDateForInstant(now, series.timezone)) return;
+    const taken =
+      date &&
+      (await db
+        .query("events")
+        .withIndex("by_seriesId_occurrenceDate", (q) => q.eq("seriesId", seriesId).eq("occurrenceDate", date))
+        .first());
+    if (!date || taken) {
+      return "skip";
+    }
+    await db.patch(eventId, {
+      seriesId,
+      occurrenceDate: date,
+      overrides: await seriesOverridesFor(db, series, event, date),
+      updatedAt: now,
+    });
+  } else if (event.seriesId !== seriesId) {
+    return "skip";
+  }
+  await db.patch(link._id, { seriesId, updatedAt: now });
+  return "attached";
+}
+
 /**
  * Groups one external series' phase-one nights into a series: the one linked to it here, else an unlinked one of the same
  * title (rule 7's match), else a new one. Every night in no series whose original date is not past is attached as it is, on that
@@ -274,71 +579,25 @@ function originalOccurrenceDate(link: Doc<"eventSyncLinks">, event: Doc<"events"
  * keeps its link untagged and comes back in `skipped`. Null when the group cannot be a series.
  */
 export const groupLinks = internalMutation({
-  args: { connectorId: v.id("eventConnectors"), externalSeriesId: v.string(), externalUpdatedAt: v.number(), fields: seriesSyncFieldsValidator, eventIds: v.array(v.id("events")) },
+  args: groupingArgs,
   handler: async (ctx, args): Promise<{ wrote: boolean; skipped: Id<"events">[] } | null> => {
     const { db } = ctx;
     const now = Date.now();
-    const connector = await db.get(args.connectorId);
-    // A held connector never gets a series link from here (R3).
-    if (!connectorSeriesEnabled() || connector?.state !== "active" || connector.mode === "hold" || connector.direction === "export" || connector.direction === "off") return null;
-    const row = await linkByExternalId(db, connector._id, args.externalSeriesId);
-    // A one-off still holds the series' ID; the next import of the series converts it.
-    if (row && (row.seriesId === undefined || row.eventId !== undefined)) return null;
-    let series = row?.seriesId ? await db.get(row.seriesId) : null;
-    // A flagged series is staff's call, and a series that ended takes no nights.
-    if (row && (row.state !== "linked" || series?.state !== "active")) return null;
-    const fresh = !series;
-    let created = false;
-    if (!series) {
-      const fields: SeriesSyncFields = { ...args.fields, endsOn: args.fields.endsOn ?? null, count: args.fields.count ?? null };
-      let clean: { title: string; summary?: string; venueLabel?: string };
-      try {
-        // As applyExternalSeriesFor's create path.
-        validateSeriesRule(fields.rule, { startsOn: fields.startsOn, endsOn: fields.endsOn ?? undefined, count: fields.count ?? undefined });
-        clean = sanitizeEventDraftInput({
-          title: fields.title, summary: fields.summary ?? undefined, venueLabel: fields.venueLabel ?? undefined, timezone: fields.timezone, startAt: now,
-        } as EventOwnerDraftInput);
-      } catch {
-        return null;
-      }
-      series = (await unlinkedSeriesByTitle(db, connector, clean.title))?.series ?? null;
-      if (!series) {
-        created = true;
-        series = (await db.get(await db.insert("eventSeries", {
-          communityProfileId: connector.communityProfileId, title: clean.title, summary: clean.summary, venueLabel: clean.venueLabel, timezone: fields.timezone,
-          rule: fields.rule, startsOn: fields.startsOn, endsOn: fields.endsOn ?? undefined, count: fields.count ?? undefined,
-          horizonDays: SERIES_HORIZON_DAYS, authorityUserId: connector.authorityUserId, state: "active", createdAt: now, updatedAt: now,
-        })))!;
-      }
-      await db.insert("eventSyncLinks", {
-        connectorId: connector._id, seriesId: series._id, externalId: args.externalSeriesId, externalSeriesId: args.externalSeriesId, state: "linked",
-        lastExportedHash: seriesHash(fields), lastImportedAt: now, externalUpdatedAt: args.externalUpdatedAt, createdAt: now, updatedAt: now,
-      });
-    }
+    const target = await groupTarget(db, args);
+    if (!target) return null;
+    const { connector } = target;
+    const group = target.series
+      ? { series: target.series, created: false }
+      : await startGroup(db, connector, args, now);
+    if (!group) return null;
+    const { series, created } = group;
     const seriesId = series._id;
     const skipped: Id<"events">[] = [];
-    let wrote = fresh;
+    let wrote = !target.series;
     for (const eventId of args.eventIds) {
-      const link = await nightLinkFor(db, connector._id, eventId);
-      const event = await db.get(eventId);
-      if (!link || link.seriesId !== undefined || link.externalSeriesId !== args.externalSeriesId || !event) continue;
-      if (event.seriesId === undefined) {
-        const date = originalOccurrenceDate(link, event, series);
-        // The link names the night as the series member, so it joins as it is (cancelled, unpublished, removed, or started) and
-        // holds its date; leaving one out would let materialising create a public twin. Only a past date stays out, quietly.
-        if (date !== undefined && date < eventDateForInstant(now, series.timezone)) continue;
-        const taken = date && await db.query("events").withIndex("by_seriesId_occurrenceDate", q => q.eq("seriesId", seriesId).eq("occurrenceDate", date)).first();
-        if (!date || taken) {
-          skipped.push(eventId);
-          continue;
-        }
-        await db.patch(eventId, { seriesId, occurrenceDate: date, overrides: await seriesOverridesFor(db, series, event, date), updatedAt: now });
-      } else if (event.seriesId !== seriesId) {
-        skipped.push(eventId);
-        continue;
-      }
-      await db.patch(link._id, { seriesId, updatedAt: now });
-      wrote = true;
+      const result = await attachNight(db, series, connector, args, eventId, now);
+      if (result === "attached") wrote = true;
+      if (result === "skip") skipped.push(eventId);
     }
     // Attached first, so materialising skips their dates.
     if (wrote) await materializeSeries(ctx, seriesId, now);
@@ -350,10 +609,12 @@ export const groupLinks = internalMutation({
 
 /** Schedules the grouping migration for one connector; super-admin only, as the statistics admin commands. */
 export const groupOccurrenceLinksForConnector = mutation({
-  args: { connectorId: v.id("eventConnectors") }, returns: v.null(),
+  args: { connectorId: v.id("eventConnectors") },
+  returns: v.null(),
   handler: async (ctx, { connectorId }) => {
     const session = await requireActiveBrowserSessionSubject(ctx);
-    if (!(await getAccountFeatureAccess(ctx.db, session.userId)).superAdmin) throw new Error("Super-admin access is required.");
+    if (!(await getAccountFeatureAccess(ctx.db, session.userId)).superAdmin)
+      throw new Error("Super-admin access is required.");
     await ctx.scheduler.runAfter(0, internal.migrations.groupOccurrenceLinks, { connectorId });
     return null;
   },

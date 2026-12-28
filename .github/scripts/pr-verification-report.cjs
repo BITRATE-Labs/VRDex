@@ -123,6 +123,138 @@ function visualBaselineGallery(baselines) {
   return ["<table>", ...rows, "</table>"];
 }
 
+function flowEvidence(parts, { artifactByName, owner, repo, runId }) {
+  return parts.map(({ part, artifact: name }) => {
+    const proof = artifactByName.get(name);
+    const diagnostic = artifactByName.get(name + "-diagnostics");
+    if (!proof && !diagnostic) return `Missing evidence for ${part}`;
+    const text = proof ? part : `${part} diagnostics`;
+    return `[${text}](${artifactUrl({ artifact: proof || diagnostic, owner, repo, runId })})`;
+  }).join(" · ");
+}
+
+function reportLabel(row, evaluation) {
+  let label = evaluation.visuals === false && evaluation.browsers === true
+    ? row.label.replace("screenshots", "assertions only") : row.label;
+  if (row.job === "playwright-data-flow" && evaluation.waivedFlowSpecs.length) {
+    const count = evaluation.waivedFlowSpecs.length;
+    label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
+  }
+  if (row.job === "playwright-data-flow" && evaluation.flowParts.length &&
+      evaluation.flowParts.every(item => item.part === "media")) return "Media playback";
+  return label;
+}
+
+function reportEvidence(row, result, context) {
+  const { evaluation, artifactByName, owner, repo, runId, runUrl } = context;
+  if (row.job === "playwright-data-flow" && evaluation.flowParts.length) {
+    return flowEvidence(evaluation.flowParts, context);
+  }
+  const artifact = row.artifact ? artifactByName.get(row.artifact) : null;
+  if (artifact) return `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
+  if (result === "skipped") return "Not generated (unexpected skip)";
+  return row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
+}
+
+function reportRow(row, context) {
+  const { needs, evaluation } = context;
+  const job = needs[row.job] || {};
+  const result = job.result || "unknown";
+
+  const optional = COMPARISON_JOBS.has(row.job) || BROWSER_JOBS.includes(row.job) || row.job === "build-storybook";
+  const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
+  if (evaluation.waived.includes(row.job) && result === "skipped") {
+    return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
+  }
+  if (expected === false && job.result === "skipped") {
+    return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
+  }
+  const label = reportLabel(row, evaluation);
+  const evidence = reportEvidence(row, result, context);
+  return `| ${escapeTableCell(label)} | ${resultLabel(result)} | ${evidence} |`;
+}
+
+function recordSelection({ headSha, evaluation, needs }) {
+  return {
+    head: headSha,
+    browsers: evaluation.browsers,
+    visuals: evaluation.visuals,
+    jobs: evaluation.jobs,
+    full: needs["visual-selection"]?.outputs?.full === "true",
+    waivedFlowSpecs: evaluation.waivedFlowSpecs,
+    flowParts: evaluation.flowParts.map(item => item.part),
+    waivedScriptTests: evaluation.waivedScriptTests,
+    restreamWaived: evaluation.waived.includes("restream-local-checks"),
+    scriptsWaived: evaluation.scriptsWaived,
+  };
+}
+
+function changedBaselines({ files, headSha, owner, repo }) {
+  const baselines = visualBaselineLinks({ files, headSha, owner, repo });
+  return baselines.length === 0
+    ? ["", "Changed visual baselines: none."]
+    : [
+        "",
+        `<details><summary>Changed visual baselines (${baselines.length})</summary>`,
+        "",
+        ...visualBaselineGallery(baselines),
+        "",
+        "</details>",
+      ];
+}
+
+function verificationSummary(evaluation) {
+  if (evaluation.errors.length) return "One or more reported checks need attention.";
+  if (evaluation.waived.length || evaluation.waivedFlowSpecs.length || evaluation.waivedScriptTests.length || evaluation.scriptsWaived) {
+    return "All required checks and retained coverage passed. Luna skipped some coverage.";
+  }
+  return "All required checks and selected coverage passed.";
+}
+
+function selectionLabel(value) {
+  if (value === null) return "UNKNOWN";
+  return value ? "yes" : "no";
+}
+
+function selectionDetails(evaluation, outputs) {
+  const analytics = evaluation.jobs?.includes("playwright-public-smoke") && outputs?.analytics === "true";
+  const comparisons = evaluation.jobs?.some(job => COMPARISON_JOBS.has(job));
+  const restream = outputs?.restream === "true" && !evaluation.waived.includes("restream-local-checks");
+  return [
+    `Browsers selected for this run: ${selectionLabel(evaluation.browsers)}.`,
+    `Visuals selected for this run: ${selectionLabel(evaluation.visuals)}.`,
+    `Visual comparisons selected: ${selectionLabel(evaluation.jobs === null ? null : comparisons)}.`,
+    `Full suite selected: ${selectionLabel(outputs?.full === "true")}.`,
+    evaluation.scriptsWaived
+      ? "Broad script contracts: SKIPPED BY LUNA. Focused web source contracts selected."
+      : `Broad script contracts selected: ${selectionLabel(outputs?.scripts === "true")}.`,
+    `Native restream acceptance selected: ${selectionLabel(restream)}.`,
+    `Synthetic analytics selected: ${selectionLabel(evaluation.jobs === null ? null : analytics)}.`,
+  ];
+}
+
+function waivedCoverage(evaluation) {
+  return [
+    ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
+    ...(evaluation.waivedScriptTests.length ? [
+      "",
+      `<details><summary>Luna skipped ${evaluation.waivedScriptTests.length} script test ${evaluation.waivedScriptTests.length === 1 ? "file" : "files"}</summary>`,
+      "",
+      ...evaluation.waivedScriptTests.map(file => `- \`${file}\``),
+      "",
+      "</details>",
+    ] : []),
+    ...(evaluation.waivedFlowSpecs.length ? [
+      "",
+      `<details><summary>Luna skipped ${evaluation.waivedFlowSpecs.length} mutation-backed flow specs</summary>`,
+      "",
+      ...evaluation.waivedFlowSpecs.map(spec => `- \`${spec}\``),
+      "",
+      "</details>",
+    ] : []),
+  ];
+}
+
 function buildReport({
   artifacts,
   files = [],
@@ -141,112 +273,22 @@ function buildReport({
   );
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
   const evaluation = evaluateVerification({ needs, artifacts });
-  const rows = REPORT_ROWS.map((row) => {
-    const job = needs[row.job] || {};
-    const artifact = row.artifact ? artifactByName.get(row.artifact) : null;
-    const result = job.result || "unknown";
-
-    const optional = COMPARISON_JOBS.has(row.job) || BROWSER_JOBS.includes(row.job) || row.job === "build-storybook";
-    const expected = optional && evaluation.jobs !== null ? evaluation.jobs.includes(row.job) : null;
-    if (evaluation.waived.includes(row.job) && result === "skipped") {
-      return `| ${row.label} | SKIPPED BY LUNA | No evidence generated |`;
-    }
-    if (expected === false && job.result === "skipped") {
-      return `| ${row.label.replace("screenshots", "preview")} | NOT SELECTED | Not requested |`;
-    }
-    let label = evaluation.visuals === false && evaluation.browsers === true
-      ? row.label.replace("screenshots", "assertions only") : row.label;
-    if (row.job === "playwright-data-flow" && evaluation.waivedFlowSpecs.length) {
-      const count = evaluation.waivedFlowSpecs.length;
-      label += ` (Luna skipped ${count} ${count === 1 ? "spec" : "specs"})`;
-    }
-    let evidence = row.artifact ? "Missing evidence" : `[Open run](${runUrl})`;
-    if (row.job === "playwright-data-flow" && evaluation.flowParts.length) {
-      if (evaluation.flowParts.every(item => item.part === "media")) label = "Media playback";
-      evidence = evaluation.flowParts.map(({ part, artifact: name }) => {
-        const proof = artifactByName.get(name);
-        const diagnostic = artifactByName.get(name + "-diagnostics");
-        if (!proof && !diagnostic) return `Missing evidence for ${part}`;
-        const text = proof ? part : `${part} diagnostics`;
-        return `[${text}](${artifactUrl({ artifact: proof || diagnostic, owner, repo, runId })})`;
-      }).join(" · ");
-    } else if (artifact) {
-      evidence = `[Open artifact](${artifactUrl({ artifact, owner, repo, runId })})`;
-    } else if (result === "skipped") {
-      evidence = "Not generated (unexpected skip)";
-    }
-
-    return `| ${escapeTableCell(label)} | ${resultLabel(result)} | ${evidence} |`;
-  });
-
-  const needsAttention = evaluation.errors.length > 0;
-  const analyticsSelected = evaluation.jobs?.includes("playwright-public-smoke") &&
-    needs["visual-selection"]?.outputs?.analytics === "true";
-  const comparisonsSelected = evaluation.jobs?.some(job => COMPARISON_JOBS.has(job));
-  const recordedSelection = {
-    head: headSha,
-    browsers: evaluation.browsers,
-    visuals: evaluation.visuals,
-    jobs: evaluation.jobs,
-    full: needs["visual-selection"]?.outputs?.full === "true",
-    waivedFlowSpecs: evaluation.waivedFlowSpecs,
-    flowParts: evaluation.flowParts.map(item => item.part),
-    waivedScriptTests: evaluation.waivedScriptTests,
-    restreamWaived: evaluation.waived.includes("restream-local-checks"),
-    scriptsWaived: evaluation.scriptsWaived,
-  };
-  const baselines = visualBaselineLinks({ files, headSha, owner, repo });
-  const baselineSection =
-    baselines.length === 0
-      ? ["", "Changed visual baselines: none."]
-      : [
-          "",
-          `<details><summary>Changed visual baselines (${baselines.length})</summary>`,
-          "",
-          ...visualBaselineGallery(baselines),
-          "",
-          "</details>",
-        ];
+  const context = { needs, artifactByName, evaluation, owner, repo, runId, runUrl };
+  const rows = REPORT_ROWS.map(row => reportRow(row, context));
+  const recordedSelection = recordSelection({ headSha, evaluation, needs });
+  const baselineSection = changedBaselines({ files, headSha, owner, repo });
 
   return [
     REPORT_MARKER,
     `<!-- vrdex-test-selection:${JSON.stringify(recordedSelection)} -->`,
     "## PR verification report",
     "",
-    needsAttention
-      ? "One or more reported checks need attention."
-      : evaluation.waived.length || evaluation.waivedFlowSpecs.length || evaluation.waivedScriptTests.length || evaluation.scriptsWaived
-        ? "All required checks and retained coverage passed. Luna skipped some coverage."
-        : "All required checks and selected coverage passed.",
+    verificationSummary(evaluation),
     "",
-    `Browsers selected for this run: ${evaluation.browsers === null ? "UNKNOWN" : evaluation.browsers ? "yes" : "no"}.`,
-    `Visuals selected for this run: ${evaluation.visuals === null ? "UNKNOWN" : evaluation.visuals ? "yes" : "no"}.`,
-    `Visual comparisons selected: ${evaluation.jobs === null ? "UNKNOWN" : comparisonsSelected ? "yes" : "no"}.`,
-    `Full suite selected: ${needs["visual-selection"]?.outputs?.full === "true" ? "yes" : "no"}.`,
-    evaluation.scriptsWaived
-      ? "Broad script contracts: SKIPPED BY LUNA. Focused web source contracts selected."
-      : `Broad script contracts selected: ${needs["visual-selection"]?.outputs?.scripts === "true" ? "yes" : "no"}.`,
-    `Native restream acceptance selected: ${needs["visual-selection"]?.outputs?.restream === "true" && !evaluation.waived.includes("restream-local-checks") ? "yes" : "no"}.`,
-    `Synthetic analytics selected: ${evaluation.jobs === null ? "UNKNOWN" : analyticsSelected ? "yes" : "no"}.`,
-    ...(evaluation.waived.length ? [`Luna skipped: ${evaluation.waived.join(", ")}.`] : []),
-    ...(evaluation.waivedScriptTests.length ? [
-      "",
-      `<details><summary>Luna skipped ${evaluation.waivedScriptTests.length} script test ${evaluation.waivedScriptTests.length === 1 ? "file" : "files"}</summary>`,
-      "",
-      ...evaluation.waivedScriptTests.map(file => `- \`${file}\``),
-      "",
-      "</details>",
-    ] : []),
-    ...(evaluation.waivedFlowSpecs.length ? [
-      "",
-      `<details><summary>Luna skipped ${evaluation.waivedFlowSpecs.length} mutation-backed flow specs</summary>`,
-      "",
-      ...evaluation.waivedFlowSpecs.map(spec => `- \`${spec}\``),
-      "",
-      "</details>",
-    ] : []),
+    ...selectionDetails(evaluation, needs["visual-selection"]?.outputs),
+    ...waivedCoverage(evaluation),
     ...(selectionChanged ? ["Test selection changed since this run. Run results below describe the original selection; request a new normal PR run for current selected coverage.", ""] : []),
-    ...(needsAttention ? evaluation.errors.map(error => `- ${error}`) : []),
+    ...evaluation.errors.map(error => `- ${error}`),
     "",
     "| Check | Result | Evidence |",
     "| --- | --- | --- |",

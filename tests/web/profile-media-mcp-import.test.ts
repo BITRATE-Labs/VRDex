@@ -1,25 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
-
-function runImportProbe(script: string) {
-  return execFileSync(
-    process.execPath,
-    ["--import", "tsx", "--input-type=module", "-e", script],
-    {
-      cwd: process.cwd(),
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        TSX_TSCONFIG_PATH: "apps/web/tsconfig.json",
-      },
-    },
-  );
-}
+import { runMcpProbe } from "./_vrdexMcpFixture";
 
 describe("hosted MCP profile media import cleanup", () => {
   it("fences URL acquisition before fetch and settles mismatch versus transient failure", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { getFunctionName } from "convex/server";
       import { createMcpMediaUploadHandlers } from "./apps/web/src/lib/server/mcp-media-upload.ts";
       async function run(failure) {
@@ -43,7 +28,7 @@ describe("hosted MCP profile media import cleanup", () => {
     assert.equal(result.transient.includes("private host details"), false);
   });
   it("deletes staged objects and releases the lease after definitive finalization rejection", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { ConvexError } from "convex/values";
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
@@ -138,7 +123,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("imports a contribution into the private submission lifecycle", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import assert from "node:assert/strict";
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
@@ -207,7 +192,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("recovers a committed submission after an uncertain finalization response", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
 
@@ -273,7 +258,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("keeps a live finalization lease indeterminate after a transport failure", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
 
@@ -339,7 +324,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("refuses cleanup and reports indeterminate after losing the processing lease", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
 
@@ -388,7 +373,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("returns stage-specific source, validation, and storage refusal codes", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import assert from "node:assert/strict";
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
@@ -467,7 +452,7 @@ describe("hosted MCP profile media import cleanup", () => {
   });
 
   it("does not report or clean up a successor's terminal failure as recovered success", () => {
-    const output = runImportProbe(`
+    const output = runMcpProbe(`
       import { getFunctionName } from "convex/server";
       import { completeMcpProfileMediaSubmissionImport } from "./apps/web/src/lib/server/profile-media-mcp-import.ts";
 

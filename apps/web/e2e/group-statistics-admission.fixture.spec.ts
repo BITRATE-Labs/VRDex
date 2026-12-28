@@ -8,7 +8,7 @@ const evidence = path.resolve(process.cwd(), "../../.cache/group-statistics-admi
 test("direct unclaimed community entry confirms the exact request once @visual", async ({ page }, info) => {
   await page.goto(route);
   await expect(page.getByRole("heading", { name: "Afterglow Social" })).toBeVisible();
-  await expect(page.getByText("Unclaimed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unverified", { exact: true })).toBeVisible();
   const trigger = page.getByRole("button", { name: "Request to join", exact: true });
   await trigger.click();
   await page.getByRole("button", { name: "Back", exact: true }).click();

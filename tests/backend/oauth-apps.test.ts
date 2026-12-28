@@ -137,6 +137,19 @@ function oauthAccessTokenRecord(overrides: Partial<OAuthAccessTokenRecord> = {})
   };
 }
 
+type AccessRequest = Parameters<typeof validateOAuthAccessTokenRecord>[1];
+
+function accessRequest(overrides: Partial<AccessRequest> = {}): AccessRequest {
+  return {
+    clientId: oauthClientId,
+    tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
+    resource: "https://api.example.test",
+    requiredScopes: ["public:read"],
+    now: 1_000,
+    ...overrides,
+  };
+}
+
 describe("OAuth application helpers", () => {
   it("normalizes application identity and metadata", () => {
     assert.equal(normalizeOAuthClientId("vrdx_app_0123456789abcdef01234567"), "vrdx_app_0123456789abcdef01234567");
@@ -349,51 +362,49 @@ describe("OAuth application helpers", () => {
     }
   });
 
-  it("rejects refresh rotation after a first-party application removes a granted scope", async () => {
-    const { ctx, writes } = refreshRotationContext({
-      application: {
-        _id: applicationId,
-        clientId: oauthClientId,
-        clientType: "public",
-        status: "active",
-        allowedGrants: ["authorization_code", "refresh_token"],
-        allowedScopes: ["public:read"],
+  for (const { title, client } of [
+    {
+      title: "rejects refresh rotation after a first-party application removes a granted scope",
+      client: {
+        application: {
+          _id: applicationId,
+          clientId: oauthClientId,
+          clientType: "public",
+          status: "active",
+          allowedGrants: ["authorization_code", "refresh_token"],
+          allowedScopes: ["public:read"],
+        },
       },
-    });
-
-    const result = await rotateRefreshToken._handler(ctx as never, refreshRotationArgs());
-
-    assert.deepEqual(result, { ok: false, reason: "invalid_scope" });
-    assert.deepEqual(writes, []);
-  });
-
-  it("rejects refresh rotation after a dynamic client removes a granted scope", async () => {
-    const { ctx, writes } = refreshRotationContext({
-      dynamicClient: {
-        _id: dynamicClientId,
-        clientId: oauthClientId,
-        status: "active",
-        grantTypes: ["authorization_code", "refresh_token"],
-        allowedScopes: ["public:read"],
-        resource: "https://api.example.test",
+    },
+    {
+      title: "rejects refresh rotation after a dynamic client removes a granted scope",
+      client: {
+        dynamicClient: {
+          _id: dynamicClientId,
+          clientId: oauthClientId,
+          status: "active",
+          grantTypes: ["authorization_code", "refresh_token"],
+          allowedScopes: ["public:read"],
+          resource: "https://api.example.test",
+        },
       },
+    },
+  ]) {
+    it(title, async () => {
+      const { ctx, writes } = refreshRotationContext(client);
+      const result = await rotateRefreshToken._handler(ctx as never, refreshRotationArgs());
+
+      assert.deepEqual(result, { ok: false, reason: "invalid_scope" });
+      assert.deepEqual(writes, []);
     });
-
-    const result = await rotateRefreshToken._handler(ctx as never, refreshRotationArgs());
-
-    assert.deepEqual(result, { ok: false, reason: "invalid_scope" });
-    assert.deepEqual(writes, []);
-  });
+  }
 
   it("validates OAuth access token records against resource and scopes", () => {
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ applicationId: undefined, dynamicClientId }), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["mcp:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(
+        oauthAccessTokenRecord({ applicationId: undefined, dynamicClientId }),
+        accessRequest({ requiredScopes: ["mcp:read"] }),
+      ),
       {
         ok: true,
         tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
@@ -407,13 +418,7 @@ describe("OAuth application helpers", () => {
     );
 
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["public:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), accessRequest()),
       {
         ok: true,
         tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
@@ -427,53 +432,32 @@ describe("OAuth application helpers", () => {
     );
 
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), {
-        clientId: "vrdx_app_ffffffffffffffffffffffff",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["public:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(
+        oauthAccessTokenRecord(),
+        accessRequest({ clientId: "vrdx_app_ffffffffffffffffffffffff" }),
+      ),
       { ok: false, reason: "not_found" },
     );
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://mcp.example.test",
-        requiredScopes: ["public:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(
+        oauthAccessTokenRecord(),
+        accessRequest({ resource: "https://mcp.example.test" }),
+      ),
       { ok: false, reason: "wrong_resource" },
     );
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ status: "revoked" }), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["public:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ status: "revoked" }), accessRequest()),
       { ok: false, reason: "revoked" },
     );
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ expiresAt: 1_000 }), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["public:read"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ expiresAt: 1_000 }), accessRequest()),
       { ok: false, reason: "expired" },
     );
     assert.deepEqual(
-      validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), {
-        clientId: "vrdx_app_0123456789abcdef01234567",
-        tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-        resource: "https://api.example.test",
-        requiredScopes: ["events:write"],
-        now: 1_000,
-      }),
+      validateOAuthAccessTokenRecord(
+        oauthAccessTokenRecord(),
+        accessRequest({ requiredScopes: ["events:write"] }),
+      ),
       { ok: false, reason: "missing_scope" },
     );
   });
@@ -481,13 +465,7 @@ describe("OAuth application helpers", () => {
   it("maps revoked OAuth access token validation to rejected event metadata", () => {
     assert.deepEqual(
       oauthAccessTokenValidationEventMetadata(
-        validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ status: "revoked" }), {
-          clientId: "vrdx_app_0123456789abcdef01234567",
-          tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-          resource: "https://api.example.test",
-          requiredScopes: ["public:read"],
-          now: 1_000,
-        }),
+        validateOAuthAccessTokenRecord(oauthAccessTokenRecord({ status: "revoked" }), accessRequest()),
       ),
       {
         eventType: "validation_rejected",
@@ -498,13 +476,7 @@ describe("OAuth application helpers", () => {
 
     assert.deepEqual(
       oauthAccessTokenValidationEventMetadata(
-        validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), {
-          clientId: "vrdx_app_0123456789abcdef01234567",
-          tokenId: "vrdx_at_0123456789abcdef0123456789abcdef",
-          resource: "https://api.example.test",
-          requiredScopes: ["public:read"],
-          now: 1_000,
-        }),
+        validateOAuthAccessTokenRecord(oauthAccessTokenRecord(), accessRequest()),
       ),
       {
         eventType: "validation_accepted",

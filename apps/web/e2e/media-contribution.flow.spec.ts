@@ -1,17 +1,20 @@
 import { expectDecodedImage } from "./image-readiness";
 import sharp from "sharp";
-import { PublicProfileMediaDetailsSchema, type CommandReceipt, type PublishedContributionDetail } from "@vrdex/api-contracts";
-import { createHash, randomBytes } from "node:crypto";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import {
+  PublicProfileMediaDetailsSchema,
+  type CommandReceipt,
+  type PublishedContributionDetail,
+} from "@vrdex/api-contracts";
+import { createHash } from "node:crypto";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import {
   clerkTestAuthAvailability,
-  cleanupClerkTestAccountData,
   createClerkTestAccount,
-  deleteClerkTestAccountByEmail,
   signInClerkTestAccount,
 } from "./clerk-auth";
 import { mediaFixtureRunId } from "./media-run-id";
-import { mediaCleanupFailure } from "./media-recovery-cleanup";
+import { type MediaFixtureState, cleanupMediaFixture } from "./media-contribution-cleanup";
+import { rpc, call, expectRefusal, grant } from "./media-contribution-rpc";
 
 // Deliberately opt-in: a normal hosted smoke must not create media or claim fixtures.
 const cleanupOnly = process.env.VRDEX_E2E_MEDIA_CLEANUP_PROOF === "true";
@@ -31,74 +34,8 @@ type Submission = { submissionId: string; status: string; approvedAssetId?: stri
 type MediaResult = { replayed: boolean; submission: Submission };
 type UploadTarget = { intentId: string; expiresAt: number; transfer: { method: "POST"; url: string; fields: Record<string, string>; fileField: "file" } };
 type UploadReceipt = { operationId: string; operationState: string; resourceId?: string };
-type RpcResult<T> = { isError?: boolean; structuredContent?: T; content?: { type: string; text?: string }[] };
 
-async function rpc<T>(request: APIRequestContext, token: string | undefined, name: string, args: Record<string, unknown>) {
-  const response = await request.post("/mcp", {
-    headers: {
-      accept: "application/json, text/event-stream",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
-  });
-  const text = await response.text();
-  const json = text.trim().startsWith("{") ? text : text.split(/\r?\n/).find((line) => line.startsWith("data: "))?.slice(6);
-  const packet = json ? JSON.parse(json) as { result?: RpcResult<T>; error?: unknown } : undefined;
-  return { status: response.status(), result: packet?.result, error: packet?.error };
-}
-
-async function call<T>(request: APIRequestContext, token: string | undefined, name: string, args: Record<string, unknown>) {
-  const response = await rpc<T>(request, token, name, args);
-  expect(response.status, `${name} HTTP status`).toBe(200);
-  expect(Boolean(response.error), `${name} JSON-RPC error`).toBe(false);
-  expect(response.result?.isError, `${name} tool error`).not.toBe(true);
-  expect(response.result?.structuredContent !== undefined, `${name} structured result`).toBe(true);
-  return response.result!.structuredContent!;
-}
-
-function expectRefusal(response: Awaited<ReturnType<typeof rpc>>, text: string) {
-  expect(response.status, "Refusal HTTP status").toBe(200);
-  expect(response.error, "Refusal must be a tool result").toBeUndefined();
-  expect(response.result?.isError).toBe(true);
-  expect(response.result?.content).toEqual([{ type: "text", text }]);
-}
-
-async function grant(page: Page, request: APIRequestContext, origin: string, runId: string) {
-  const scopes = ["mcp:read", "assets:review:read", "mcp:write", "assets:contribute", "assets:publish", "assets:review:write"];
-  const redirectUri = `${origin}/oauth/e2e-callback`;
-  const response = await page.request.post("/api/developer/oauth-apps", {
-    headers: { origin },
-    data: { clientType: "public", displayName: `Media fixture ${runId}`, redirectUris: [redirectUri], allowedScopes: scopes },
-  });
-  expect(response.status(), "Create narrow fixture OAuth application").toBe(200);
-  const body = await response.json() as { application: { clientId: string } };
-  const verifier = randomBytes(32).toString("base64url");
-  const resource = `${origin}/mcp`;
-  const params = new URLSearchParams({
-    client_id: body.application.clientId, redirect_uri: redirectUri, resource,
-    response_type: "code", scope: scopes.join(" "), state: runId,
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
-  });
-  await page.goto(`/oauth/authorize?${params}`);
-  const transaction = await page.locator('input[name="transaction"]').inputValue();
-  const consent = await page.request.post("/oauth/authorize/consent", {
-    headers: { origin }, form: { decision: "approve", transaction }, maxRedirects: 0,
-  });
-  expect(consent.status(), "Authorize narrow contributor grant").toBe(303);
-  const callback = new URL(consent.headers().location, origin);
-  expect(callback.searchParams.get("state")).toBe(runId);
-  const exchange = await request.post("/oauth/token", { form: {
-    client_id: body.application.clientId, code: callback.searchParams.get("code")!,
-    code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri, resource,
-  } });
-  expect(exchange.status(), "Exchange contributor authorization code").toBe(200);
-  const tokens = await exchange.json() as { access_token: string; refresh_token: string; scope: string };
-  expect(tokens.scope.split(/\s+/).sort()).toEqual(scopes.sort());
-  return { ...tokens, clientId: body.application.clientId };
-}
-
-test("contributor A submits and distinct assigned reviewer B reviews media @media-lifecycle", async ({ browser, request, baseURL }, testInfo) => {
-  test.skip(!enabled, "Explicit media lifecycle or cleanup proof opt-in is required.");
+async function mediaPreflight(request: APIRequestContext, baseURL: string | undefined) {
   if ([cleanupOnly, uploadCleanupOnly, process.env.VRDEX_E2E_MEDIA_LIFECYCLE === "true"].filter(Boolean).length !== 1)
     throw new Error("Select one media proof mode.");
   test.setTimeout(420_000);
@@ -126,112 +63,19 @@ test("contributor A submits and distinct assigned reviewer B reviews media @medi
   expect(existing.status(), "Check for an earlier fixture before creating accounts").toBe(200);
   expect((await existing.json()).profileId, "Recover an existing run before reusing its ID").toBeNull();
   console.info(`Media recovery run: ${runId}`);
+  return { token, headers, runId, expectedCommit, sourceUrl, source, rejectionSourceUrl, origin: baseURL };
+}
+
+test("contributor A submits and distinct assigned reviewer B reviews media @media-lifecycle", async ({ browser, request, baseURL }, testInfo) => {
+  test.skip(!enabled, "Explicit media lifecycle or cleanup proof opt-in is required.");
+  const { token, headers, runId, expectedCommit, sourceUrl, source, rejectionSourceUrl, origin } = await mediaPreflight(request, baseURL);
   const emails: string[] = [];
   const contexts = await Promise.all([browser.newContext({ baseURL }), browser.newContext({ baseURL })]);
-  const fixture: { profileId?: string; profileSlug?: string; expectedReservations?: number;
-    expiringTransfer?: { url: string; fields: Record<string, string>; fileField: "file"; image: Buffer };
-    pendingUpload?: { intentId: string; safeAfter: number } } = {};
+  const fixture: MediaFixtureState = {};
   const stages: string[] = [];
-  cleanupFixture = async () => {
-    const { profileId, profileSlug } = fixture;
-    const cleanupErrors: string[] = [];
-    // An authenticated browser reprovisions a missing users row. Stop those
-    // clients before deleting identities, including when the test timed out.
-    const closed = await Promise.allSettled(contexts.map((context) => context.close()));
-    if (closed.some((result) => result.status === "rejected")) cleanupErrors.push("browser context closure");
-    if (profileId) {
-      if (fixture.pendingUpload && fixture.expiringTransfer && cleanupErrors.length === 0) {
-        while (Date.now() < fixture.pendingUpload.safeAfter)
-          await new Promise((resolve) => setTimeout(resolve,
-            Math.min(60_000, Math.max(1_000, fixture.pendingUpload!.safeAfter - Date.now() + 1_000))));
-        const replay = await request.post(fixture.expiringTransfer.url, { multipart: {
-          ...fixture.expiringTransfer.fields,
-          [fixture.expiringTransfer.fileField]: {
-            name: "fixture.png", mimeType: "image/png", buffer: fixture.expiringTransfer.image,
-          },
-        } }).catch(() => undefined);
-        if (replay?.status() !== 403) cleanupErrors.push("expired abandoned S3 POST replay refusal");
-        else {
-          fixture.expiringTransfer = undefined;
-          const proof = await request.post("/api/e2e/media", { headers, data: {
-            op: "worker-upload-proof", runId, profileId, intentId: fixture.pendingUpload.intentId,
-          } }).catch(() => undefined);
-          const result = await proof?.json().catch(() => null) as { workerReclaimedUpload?: boolean } | null | undefined;
-          if (!proof?.ok() || !result?.workerReclaimedUpload)
-            cleanupErrors.push("authenticated abandoned upload worker cleanup");
-          else stages.push("abandoned direct S3 upload reclaimed by worker with exact object and capacity readback");
-        }
-      }
-      let cleanup: Awaited<ReturnType<typeof request.delete>> | undefined;
-      const deadline = Date.now() + 12 * 60_000;
-      while (cleanupErrors.length === 0 && Date.now() < deadline) {
-        const attempt = await request.delete("/api/e2e/media", { headers, data: { runId, profileId } }).catch(() => undefined);
-        if (attempt?.status() !== 409) { cleanup = attempt; break; }
-        const pending = await attempt.json().catch(() => null) as { retryAt?: number } | null;
-        if (typeof pending?.retryAt !== "number") { cleanup = attempt; break; }
-        const retryAt = pending.retryAt;
-        await new Promise((resolve) => setTimeout(resolve,
-          Math.min(60_000, Math.max(1_000, retryAt - Date.now() + 1_000))));
-        if (fixture.expiringTransfer && Date.now() >= retryAt) {
-          const replay = await request.post(fixture.expiringTransfer.url, { multipart: {
-            ...fixture.expiringTransfer.fields,
-            [fixture.expiringTransfer.fileField]: {
-              name: "fixture.png", mimeType: "image/png", buffer: fixture.expiringTransfer.image,
-            },
-          } }).catch(() => undefined);
-          if (replay?.status() !== 403) {
-            cleanupErrors.push("expired minted S3 POST replay refusal");
-            break; // Preserve the frozen fixture and its object keys for recovery.
-          }
-          stages.push("expired minted S3 POST replay refused before exact object deletion");
-          fixture.expiringTransfer = undefined;
-        }
-      }
-      if (cleanupErrors.length === 0 && !cleanup?.ok())
-        cleanupErrors.push(cleanup
-          ? mediaCleanupFailure(cleanup.status(), await cleanup.json().catch(() => null))
-          : "media/profile cleanup (no response)");
-      if (cleanup?.ok()) {
-        const result = await cleanup.json() as { alreadyDeleted?: boolean; deletedObjects?: number; releasedReservations?: number };
-        if (!result.alreadyDeleted && fixture.expectedReservations !== undefined &&
-          (result.releasedReservations !== fixture.expectedReservations || !result.deletedObjects))
-          cleanupErrors.push("exact S3 and reservation cleanup readback");
-      }
-      if (cleanup?.ok() && profileSlug) {
-        try {
-          const absent = await rpc(request, undefined, "vrdex_get_profile", { slug: profileSlug });
-          expectRefusal(absent, `Profile was not found for slug "${profileSlug}".`);
-        } catch {
-          cleanupErrors.push("profile absence readback");
-        }
-      }
-    } else {
-      // Creation may commit before its response is lost. No media call has run
-      // without profileId, so the existing run-scoped profile cleanup is sufficient.
-      const cleanup = await request.delete("/api/e2e/profile-submissions", { headers, data: { runId } }).catch(() => undefined);
-      if (!cleanup?.ok()) cleanupErrors.push("profile creation recovery");
-    }
-    // Keep the fixture identities reachable if media cleanup needs operator recovery.
-    if (cleanupErrors.length === 0) {
-      for (const email of emails) {
-        const cleaned = await cleanupClerkTestAccountData(request, token, { email }).catch(() => undefined);
-        if (!cleaned?.ok()) { cleanupErrors.push("Convex account cleanup"); continue; }
-        const deleted = await deleteClerkTestAccountByEmail(email);
-        if (!deleted.checked || deleted.failed > 0) cleanupErrors.push("Clerk account cleanup");
-        const absent = await cleanupClerkTestAccountData(request, token, { email }).catch(() => undefined);
-        if (!absent?.ok() || (await absent.json()).deleted !== false) cleanupErrors.push("Convex account absence readback");
-        const clerkAbsent = await deleteClerkTestAccountByEmail(email);
-        if (!clerkAbsent.checked || clerkAbsent.failed > 0 || clerkAbsent.deleted !== 0) cleanupErrors.push("Clerk account absence readback");
-      }
-    }
-
-    if (cleanupErrors.length) {
-      await testInfo.attach("media-cleanup-recovery", { body: JSON.stringify({ runId, profileId, cleanupErrors }), contentType: "application/json" });
-    }
-    expect(cleanupErrors, "All fixture cleanup operations must succeed").toEqual([]);
-    await testInfo.attach("media-lifecycle-evidence", { body: JSON.stringify({ candidate: expectedCommit, stages, cleanup: "verified", authority: "B assigned media_reviewer for publication/replacement; synthetic ownership only for final claim refusal" }), contentType: "application/json" });
-
-  };
+  cleanupFixture = () => cleanupMediaFixture({
+    request, contexts, token, headers, runId, fixture, emails, stages, testInfo, expectedCommit,
+  });
   const a = await createClerkTestAccount(`${runId}-contributor`, { onEmailReserved: (email) => emails.push(email) });
   const b = await createClerkTestAccount(`${runId}-reviewer`, { onEmailReserved: (email) => emails.push(email) });
   expect(a.clerkUserId === b.clerkUserId).toBe(false);
@@ -239,8 +83,8 @@ test("contributor A submits and distinct assigned reviewer B reviews media @medi
   const pageB = await contexts[1].newPage();
   await signInClerkTestAccount(pageA, a);
   await signInClerkTestAccount(pageB, b);
-  const authA = await grant(pageA, request, baseURL, `${runId}-a`);
-  const authB = await grant(pageB, request, baseURL, `${runId}-b`);
+  const authA = await grant(pageA, request, origin, `${runId}-a`);
+  const authB = await grant(pageB, request, origin, `${runId}-b`);
 
   const created = await request.post("/api/e2e/profile-submissions", { headers, data: {
     runId, profileType: "person", displayName: `Media test ${runId}`, roleTags: ["dj"],
@@ -559,56 +403,60 @@ test("contributor A submits and distinct assigned reviewer B reviews media @medi
   const approvedState = await approved.json() as { assets: { id: string; source: string; state: string }[] };
   expect(approvedState.assets).toHaveLength(2);
   expect(approvedState.assets[0].source).toBe("community_submitted");
-  const preparedDetails = await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "prepare", runId, profileId, assetId: publishedDetail.assetId } });
-  expect(preparedDetails.status()).toBe(200);
-  const { ownerAssetId } = await preparedDetails.json() as { ownerAssetId: string };
-  const independentAssetId = approvedState.assets.find(asset => asset.id !== publishedDetail.assetId)?.id;
-  expect(independentAssetId).toBeTruthy();
-  const joinedAssets = [
-    { assetId: ownerAssetId, kinds: ["uploaded"] },
-    { assetId: publishedDetail.assetId, kinds: ["uploaded", "published"] },
-    { assetId: independentAssetId!, kinds: ["uploaded", "approved", "published"] },
-  ];
-  const publicContext = await browser.newContext({ baseURL });
-  try {
-    const publicPage = await publicContext.newPage();
-    for (const item of joinedAssets) {
-      const endpoint = `/api/v0/profiles/${profile.slug}/assets/${item.assetId}`;
-      const rest = await request.get(endpoint);
-      expect(rest.status()).toBe(200);
-      const details = PublicProfileMediaDetailsSchema.parse(await rest.json());
-      expect(details.history.map(event => event.kind)).toEqual(item.kinds);
-      expect(details.asset.downloadUrl).toBeTruthy();
-      expect((await request.get(details.asset.downloadUrl!)).ok()).toBe(true);
-      expect(details.uploadedBy?.profileSlug).toBe(`${runId}-actor-contributor`);
-      if (item.kinds.includes("approved")) {
-        expect(details.history[1].actor?.profileSlug).toBe(`${runId}-actor-reviewer`);
-        expect(details.history[2].actor?.profileSlug).toBe(`${runId}-actor-reviewer`);
-      }
-      expect(await call(request, undefined, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).toEqual(details);
-      expect(await call(request, authA.access_token, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).toEqual(details);
-      expect(JSON.stringify(details)).not.toMatch(/tokenIdentifier|sourceUrl|privateReason|contributorNote|clerkUserId|@e2e/);
-      await publicPage.goto(`/${profile.slug}#media-${item.assetId}`);
-      const card = publicPage.locator(`article#media-${item.assetId}`);
-      await expect(card.getByText("Uploaded by", { exact: true })).toBeVisible();
-      await expect(card.getByRole("link", { name: "Synthetic contributor", exact: true }).first()).toBeVisible();
-      for (const event of details.history) await expect(card.getByText(event.kind[0].toUpperCase() + event.kind.slice(1), { exact: true })).toBeVisible();
-      if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") await card.screenshot({ path: testInfo.outputPath(`joined-public-media-${item.kinds.length}.png`) });
-    }
+
+  async function verifyPublicMediaHistory() {
+    const preparedDetails = await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "prepare", runId, profileId, assetId: publishedDetail.assetId } });
+    expect(preparedDetails.status()).toBe(200);
+    const { ownerAssetId } = await preparedDetails.json() as { ownerAssetId: string };
+    const independentAssetId = approvedState.assets.find(asset => asset.id !== publishedDetail.assetId)?.id;
+    expect(independentAssetId).toBeTruthy();
+    const joinedAssets = [
+      { assetId: ownerAssetId, kinds: ["uploaded"] },
+      { assetId: publishedDetail.assetId, kinds: ["uploaded", "published"] },
+      { assetId: independentAssetId!, kinds: ["uploaded", "approved", "published"] },
+    ];
+    const publicContext = await browser.newContext({ baseURL });
     try {
-      const hidden = await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "hide", runId, profileId } });
-      expect(hidden.status()).toBe(200);
+      const publicPage = await publicContext.newPage();
       for (const item of joinedAssets) {
-        expect((await request.get(`/api/v0/profiles/${profile.slug}/assets/${item.assetId}`)).status()).toBe(404);
-        for (const auth of [undefined, authA.access_token]) expect((await rpc(request, auth, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).result?.isError).toBe(true);
+        const endpoint = `/api/v0/profiles/${profile.slug}/assets/${item.assetId}`;
+        const rest = await request.get(endpoint);
+        expect(rest.status()).toBe(200);
+        const details = PublicProfileMediaDetailsSchema.parse(await rest.json());
+        expect(details.history.map(event => event.kind)).toEqual(item.kinds);
+        expect(details.asset.downloadUrl).toBeTruthy();
+        expect((await request.get(details.asset.downloadUrl!)).ok()).toBe(true);
+        expect(details.uploadedBy?.profileSlug).toBe(`${runId}-actor-contributor`);
+        if (item.kinds.includes("approved")) {
+          expect(details.history[1].actor?.profileSlug).toBe(`${runId}-actor-reviewer`);
+          expect(details.history[2].actor?.profileSlug).toBe(`${runId}-actor-reviewer`);
+        }
+        expect(await call(request, undefined, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).toEqual(details);
+        expect(await call(request, authA.access_token, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).toEqual(details);
+        expect(JSON.stringify(details)).not.toMatch(/tokenIdentifier|sourceUrl|privateReason|contributorNote|clerkUserId|@e2e/);
+        await publicPage.goto(`/${profile.slug}#media-${item.assetId}`);
+        const card = publicPage.locator(`article#media-${item.assetId}`);
+        await expect(card.getByText("Uploaded by", { exact: true })).toBeVisible();
+        await expect(card.getByRole("link", { name: "Synthetic contributor", exact: true }).first()).toBeVisible();
+        for (const event of details.history) await expect(card.getByText(event.kind[0].toUpperCase() + event.kind.slice(1), { exact: true })).toBeVisible();
+        if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") await card.screenshot({ path: testInfo.outputPath(`joined-public-media-${item.kinds.length}.png`) });
       }
-      await publicPage.reload();
-      await expect(publicPage.locator(`article#media-${ownerAssetId}`)).toHaveCount(0);
-    } finally {
-      expect((await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "restore", runId, profileId } })).status()).toBe(200);
-    }
-  } finally { await publicContext.close(); }
-  stages.push("joined website, REST and anonymous/signed-in MCP public history for record-backed owner upload, trusted publication and independent approval; privacy refusal and restoration");
+      try {
+        const hidden = await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "hide", runId, profileId } });
+        expect(hidden.status()).toBe(200);
+        for (const item of joinedAssets) {
+          expect((await request.get(`/api/v0/profiles/${profile.slug}/assets/${item.assetId}`)).status()).toBe(404);
+          for (const auth of [undefined, authA.access_token]) expect((await rpc(request, auth, "vrdex_get_profile_media", { slug: profile.slug, assetId: item.assetId })).result?.isError).toBe(true);
+        }
+        await publicPage.reload();
+        await expect(publicPage.locator(`article#media-${ownerAssetId}`)).toHaveCount(0);
+      } finally {
+        expect((await request.post("/api/e2e/media", { headers, data: { op: "public-details", action: "restore", runId, profileId } })).status()).toBe(200);
+      }
+    } finally { await publicContext.close(); }
+    stages.push("joined website, REST and anonymous/signed-in MCP public history for record-backed owner upload, trusted publication and independent approval; privacy refusal and restoration");
+  }
+  await verifyPublicMediaHistory();
   const published = await call<{ avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
   expect(published.avatarImageUrl).toBe(stillUnpublished.avatarImageUrl);
   expect((await request.get(published.avatarImageUrl!)).ok()).toBe(true);
@@ -650,90 +498,94 @@ test("contributor A submits and distinct assigned reviewer B reviews media @medi
   await expect(pageA.getByText("Removed", { exact: true })).toBeVisible();
   expect((await request.get(publishedFile)).status()).toBe(404);
   stages.push("explicit replacement compares existing picture with published candidate, separate reviewer protects selection, logical removal of unused kit item");
-  // A fourth unique candidate proves successful MCP writes independently of browser mutations.
-  await new Promise(resolve => setTimeout(resolve, 31_000));
-  const rpcImage = await sharp({ create: { width: 48, height: 64, channels: 3, background: "#412f65" } }).png().toBuffer();
-  const rpcProfile = await call<{ updatedAt: number; avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
-  const rpcUploadKey = `${runId}-rpc-upload`;
-  const rpcTarget = await call<UploadTarget>(request, authA.access_token, "vrdex_media_upload_begin", {
-    mode: "contributor", profileId, expectedUpdatedAt: rpcProfile.updatedAt, placement: "gallery", contentType: "image/png", byteLength: rpcImage.length,
-    sha256: createHash("sha256").update(rpcImage).digest("hex"), credit: "Synthetic MCP image", sourceDescription: "Synthetic RPC photograph", idempotencyKey: rpcUploadKey,
-  });
-  fixture.expiringTransfer = { ...rpcTarget.transfer, image: rpcImage };
-  fixture.expectedReservations = 4;
-  const rpcTransfer = await request.post(rpcTarget.transfer.url, { multipart: { ...rpcTarget.transfer.fields, [rpcTarget.transfer.fileField]: { name: "rpc.png", mimeType: "image/png", buffer: rpcImage } } });
-  expect([201, 204]).toContain(rpcTransfer.status());
-  const rpcCompleteInput = { intentId: rpcTarget.intentId, idempotencyKey: rpcUploadKey };
-  const rpcCompleted = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_upload_complete", rpcCompleteInput);
-  expect(rpcCompleted.operationState).toBe("committed");
-  expect(await call(request, authA.access_token, "vrdex_media_upload_complete", rpcCompleteInput)).toEqual(rpcCompleted);
-  const rpcSubmissionId = rpcCompleted.resourceId!;
-  const rpcInspection = await call<{ reviewVersion: string }>(request, authA.access_token, "vrdex_media_submission_get", { submissionId: rpcSubmissionId });
-  const rpcPreview = await rpc(request, authA.access_token, "vrdex_media_submission_preview", { submissionId: rpcSubmissionId, expectedReviewVersion: rpcInspection.reviewVersion });
-  expect(rpcPreview.result?.content?.some(item => item.type === "image")).toBe(true);
-  expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "edit_bio", runId, profileId } })).status()).toBe(200);
-  const rpcPublishInput = { submissionId: rpcSubmissionId, expectedReviewVersion: rpcInspection.reviewVersion, idempotencyKey: `${runId}-rpc-publish` };
-  // Discard the first response to model a client losing the committed result.
-  await call<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput);
-  const rpcPublication = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput);
-  expect(rpcPublication.operationState).toBe("committed");
-  expect(await call(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput)).toEqual(rpcPublication);
-  let rpcDetail = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId });
-  expect(rpcDetail.canRemove).toBe(true);
-  const rpcPublic = await call<{ avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
-  expect(rpcPublic.avatarImageUrl).toBe(rpcProfile.avatarImageUrl);
-  const rpcFile = `/api/v0/profiles/${profile.slug}/assets/${rpcDetail.assetId}/file`;
-  const rpcDownload = await request.get(`${rpcFile}?download=1`);
-  expect(rpcDownload.ok()).toBe(true);
-  expect((await sharp(await rpcDownload.body()).metadata()).width).toBe(48);
-  await pageB.goto(`/${profile.slug}`);
-  await expect(pageB.locator(`img[src="${rpcFile}"]`)).toBeVisible();
-  await expectDecodedImage(pageB.locator(`img[src="${rpcFile}"]`));
-  const rpcManageInput = { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, action: "update_metadata", metadata: { label: "Synthetic MCP title" }, idempotencyKey: `${runId}-rpc-title` };
-  const rpcManaged = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_manage", rpcManageInput);
-  expect(rpcManaged.operationState).toBe("committed");
-  expect(await call(request, authA.access_token, "vrdex_media_contribution_manage", rpcManageInput)).toEqual(rpcManaged);
-  rpcDetail = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId });
-  // Upload begin and replacement proposals share the actor submission cooldown.
-  await new Promise(resolve => setTimeout(resolve, 31_000));
-  expect((await request.post("/api/e2e/media", { headers, data: { op: "grant-publication-actors", runId, profileId } })).status()).toBe(200);
-  const rpcProposeInput = { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, idempotencyKey: `${runId}-rpc-propose` };
-  const rpcProposed = await call<CommandReceipt>(request, authA.access_token, "vrdex_media_contribution_propose_placement", rpcProposeInput);
-  expect(rpcProposed, "RPC replacement must pass the shared submission cooldown").toMatchObject({ operationState: "committed" });
-  expect(rpcProposed.code).toBeUndefined();
-  expect(await call(request, authA.access_token, "vrdex_media_contribution_propose_placement", rpcProposeInput)).toEqual(rpcProposed);
-  const rpcReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
-  expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "reselect_primary", runId, profileId } })).status()).toBe(200);
-  const rpcDecision = { submissionId: rpcProposed.resourceId!, expectedReviewVersion: rpcReview.reviewVersion, decision: "approve", privateReason: "Synthetic independent RPC replacement", idempotencyKey: `${runId}-rpc-review` };
-  const reselectedRefusal = await rpc<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", rpcDecision);
-  expect(reselectedRefusal.result?.structuredContent).toMatchObject({ operationState: "refused" });
-  const changedReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
-  const rpcRebase = await call<UploadReceipt>(request, authB.access_token, "vrdex_media_review_rebase", { submissionId: rpcProposed.resourceId!, expectedReviewVersion: changedReview.reviewVersion, idempotencyKey: `${runId}-rpc-rebase` });
-  expect(rpcRebase.operationState).toBe("committed");
-  const freshReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
-  const freshDecisionInput = { ...rpcDecision, expectedReviewVersion: freshReview.reviewVersion, idempotencyKey: `${runId}-rpc-review-fresh` };
-  const rpcApproved = await call<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput);
-  expect(rpcApproved.operationState).toBe("committed");
-  expect(await call(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput)).toEqual(rpcApproved);
-  const afterRpcReplacement = await call<{ avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
-  expect(afterRpcReplacement.avatarImageUrl).toContain(rpcDetail.assetId);
-  expect((await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId })).canRemove).toBe(false);
-  const oldKit = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: submitted.submission.submissionId });
-  expect(oldKit.canRemove).toBe(true);
-  const rpcRemoveInput = { submissionId: submitted.submission.submissionId, expectedContributionVersion: oldKit.contributionVersion, action: "remove", idempotencyKey: `${runId}-rpc-remove` };
-  const rpcRemoved = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_manage", rpcRemoveInput);
-  expect(rpcRemoved.operationState).toBe("committed");
-  expect(await call(request, authA.access_token, "vrdex_media_contribution_manage", rpcRemoveInput)).toEqual(rpcRemoved);
-  expect((await request.get(kitFile)).status()).toBe(404);
-  const rpcFinalState = await request.post("/api/e2e/media", { headers, data: { op: "inspect", runId, profileId } });
-  expect((await rpcFinalState.json()).counts.reservations).toBe(4);
-  expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "revoke_actors", runId, profileId } })).status()).toBe(200);
-  expect((await rpc<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput)).result?.structuredContent).toMatchObject({ operationState: "refused", code: "MEDIA_PUBLISH_ACCESS_REQUIRED" });
-  expect((await rpc<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_place", { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, action: "clear_primary", idempotencyKey: `${runId}-revoked-primary` })).result?.structuredContent).toMatchObject({ operationState: "refused", code: "publisher_required" });
-  const revokedReviewer = await rpc<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput);
-  expect(revokedReviewer.result?.isError).toBe(true);
-  expect(revokedReviewer.result?.structuredContent).toMatchObject({ operationState: "refused", code: "MEDIA_REVIEW_ACCESS_REQUIRED" });
-  stages.push("actual authenticated MCP publish/get/render/download, own correction/removal, distinct assigned reviewer replacement, unchanged picture through bio edit, same-asset stale selection and feature-revoked replay denial");
+
+  async function verifyRpcPublicationAndReplacement() {
+    // A fourth unique candidate proves successful MCP writes independently of browser mutations.
+    await new Promise(resolve => setTimeout(resolve, 31_000));
+    const rpcImage = await sharp({ create: { width: 48, height: 64, channels: 3, background: "#412f65" } }).png().toBuffer();
+    const rpcProfile = await call<{ updatedAt: number; avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
+    const rpcUploadKey = `${runId}-rpc-upload`;
+    const rpcTarget = await call<UploadTarget>(request, authA.access_token, "vrdex_media_upload_begin", {
+      mode: "contributor", profileId, expectedUpdatedAt: rpcProfile.updatedAt, placement: "gallery", contentType: "image/png", byteLength: rpcImage.length,
+      sha256: createHash("sha256").update(rpcImage).digest("hex"), credit: "Synthetic MCP image", sourceDescription: "Synthetic RPC photograph", idempotencyKey: rpcUploadKey,
+    });
+    fixture.expiringTransfer = { ...rpcTarget.transfer, image: rpcImage };
+    fixture.expectedReservations = 4;
+    const rpcTransfer = await request.post(rpcTarget.transfer.url, { multipart: { ...rpcTarget.transfer.fields, [rpcTarget.transfer.fileField]: { name: "rpc.png", mimeType: "image/png", buffer: rpcImage } } });
+    expect([201, 204]).toContain(rpcTransfer.status());
+    const rpcCompleteInput = { intentId: rpcTarget.intentId, idempotencyKey: rpcUploadKey };
+    const rpcCompleted = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_upload_complete", rpcCompleteInput);
+    expect(rpcCompleted.operationState).toBe("committed");
+    expect(await call(request, authA.access_token, "vrdex_media_upload_complete", rpcCompleteInput)).toEqual(rpcCompleted);
+    const rpcSubmissionId = rpcCompleted.resourceId!;
+    const rpcInspection = await call<{ reviewVersion: string }>(request, authA.access_token, "vrdex_media_submission_get", { submissionId: rpcSubmissionId });
+    const rpcPreview = await rpc(request, authA.access_token, "vrdex_media_submission_preview", { submissionId: rpcSubmissionId, expectedReviewVersion: rpcInspection.reviewVersion });
+    expect(rpcPreview.result?.content?.some(item => item.type === "image")).toBe(true);
+    expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "edit_bio", runId, profileId } })).status()).toBe(200);
+    const rpcPublishInput = { submissionId: rpcSubmissionId, expectedReviewVersion: rpcInspection.reviewVersion, idempotencyKey: `${runId}-rpc-publish` };
+    // Discard the first response to model a client losing the committed result.
+    await call<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput);
+    const rpcPublication = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput);
+    expect(rpcPublication.operationState).toBe("committed");
+    expect(await call(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput)).toEqual(rpcPublication);
+    let rpcDetail = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId });
+    expect(rpcDetail.canRemove).toBe(true);
+    const rpcPublic = await call<{ avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
+    expect(rpcPublic.avatarImageUrl).toBe(rpcProfile.avatarImageUrl);
+    const rpcFile = `/api/v0/profiles/${profile.slug}/assets/${rpcDetail.assetId}/file`;
+    const rpcDownload = await request.get(`${rpcFile}?download=1`);
+    expect(rpcDownload.ok()).toBe(true);
+    expect((await sharp(await rpcDownload.body()).metadata()).width).toBe(48);
+    await pageB.goto(`/${profile.slug}`);
+    await expect(pageB.locator(`img[src="${rpcFile}"]`)).toBeVisible();
+    await expectDecodedImage(pageB.locator(`img[src="${rpcFile}"]`));
+    const rpcManageInput = { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, action: "update_metadata", metadata: { label: "Synthetic MCP title" }, idempotencyKey: `${runId}-rpc-title` };
+    const rpcManaged = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_manage", rpcManageInput);
+    expect(rpcManaged.operationState).toBe("committed");
+    expect(await call(request, authA.access_token, "vrdex_media_contribution_manage", rpcManageInput)).toEqual(rpcManaged);
+    rpcDetail = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId });
+    // Upload begin and replacement proposals share the actor submission cooldown.
+    await new Promise(resolve => setTimeout(resolve, 31_000));
+    expect((await request.post("/api/e2e/media", { headers, data: { op: "grant-publication-actors", runId, profileId } })).status()).toBe(200);
+    const rpcProposeInput = { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, idempotencyKey: `${runId}-rpc-propose` };
+    const rpcProposed = await call<CommandReceipt>(request, authA.access_token, "vrdex_media_contribution_propose_placement", rpcProposeInput);
+    expect(rpcProposed, "RPC replacement must pass the shared submission cooldown").toMatchObject({ operationState: "committed" });
+    expect(rpcProposed.code).toBeUndefined();
+    expect(await call(request, authA.access_token, "vrdex_media_contribution_propose_placement", rpcProposeInput)).toEqual(rpcProposed);
+    const rpcReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
+    expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "reselect_primary", runId, profileId } })).status()).toBe(200);
+    const rpcDecision = { submissionId: rpcProposed.resourceId!, expectedReviewVersion: rpcReview.reviewVersion, decision: "approve", privateReason: "Synthetic independent RPC replacement", idempotencyKey: `${runId}-rpc-review` };
+    const reselectedRefusal = await rpc<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", rpcDecision);
+    expect(reselectedRefusal.result?.structuredContent).toMatchObject({ operationState: "refused" });
+    const changedReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
+    const rpcRebase = await call<UploadReceipt>(request, authB.access_token, "vrdex_media_review_rebase", { submissionId: rpcProposed.resourceId!, expectedReviewVersion: changedReview.reviewVersion, idempotencyKey: `${runId}-rpc-rebase` });
+    expect(rpcRebase.operationState).toBe("committed");
+    const freshReview = await call<{ reviewVersion: string }>(request, authB.access_token, "vrdex_media_review_get", { submissionId: rpcProposed.resourceId! });
+    const freshDecisionInput = { ...rpcDecision, expectedReviewVersion: freshReview.reviewVersion, idempotencyKey: `${runId}-rpc-review-fresh` };
+    const rpcApproved = await call<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput);
+    expect(rpcApproved.operationState).toBe("committed");
+    expect(await call(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput)).toEqual(rpcApproved);
+    const afterRpcReplacement = await call<{ avatarImageUrl?: string }>(request, undefined, "vrdex_get_profile", { slug: profile.slug });
+    expect(afterRpcReplacement.avatarImageUrl).toContain(rpcDetail.assetId);
+    expect((await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: rpcSubmissionId })).canRemove).toBe(false);
+    const oldKit = await call<PublishedContributionDetail>(request, authA.access_token, "vrdex_media_contribution_get", { submissionId: submitted.submission.submissionId });
+    expect(oldKit.canRemove).toBe(true);
+    const rpcRemoveInput = { submissionId: submitted.submission.submissionId, expectedContributionVersion: oldKit.contributionVersion, action: "remove", idempotencyKey: `${runId}-rpc-remove` };
+    const rpcRemoved = await call<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_manage", rpcRemoveInput);
+    expect(rpcRemoved.operationState).toBe("committed");
+    expect(await call(request, authA.access_token, "vrdex_media_contribution_manage", rpcRemoveInput)).toEqual(rpcRemoved);
+    expect((await request.get(kitFile)).status()).toBe(404);
+    const rpcFinalState = await request.post("/api/e2e/media", { headers, data: { op: "inspect", runId, profileId } });
+    expect((await rpcFinalState.json()).counts.reservations).toBe(4);
+    expect((await request.post("/api/e2e/media", { headers, data: { op: "exercise-publication-guards", action: "revoke_actors", runId, profileId } })).status()).toBe(200);
+    expect((await rpc<UploadReceipt>(request, authA.access_token, "vrdex_media_submission_publish", rpcPublishInput)).result?.structuredContent).toMatchObject({ operationState: "refused", code: "MEDIA_PUBLISH_ACCESS_REQUIRED" });
+    expect((await rpc<UploadReceipt>(request, authA.access_token, "vrdex_media_contribution_place", { submissionId: rpcSubmissionId, expectedContributionVersion: rpcDetail.contributionVersion, action: "clear_primary", idempotencyKey: `${runId}-revoked-primary` })).result?.structuredContent).toMatchObject({ operationState: "refused", code: "publisher_required" });
+    const revokedReviewer = await rpc<UploadReceipt>(request, authB.access_token, "vrdex_media_review_decide", freshDecisionInput);
+    expect(revokedReviewer.result?.isError).toBe(true);
+    expect(revokedReviewer.result?.structuredContent).toMatchObject({ operationState: "refused", code: "MEDIA_REVIEW_ACCESS_REQUIRED" });
+    stages.push("actual authenticated MCP publish/get/render/download, own correction/removal, distinct assigned reviewer replacement, unchanged picture through bio edit, same-asset stale selection and feature-revoked replay denial");
+  }
+  await verifyRpcPublicationAndReplacement();
 
   const assign = await request.post("/api/e2e/media", { headers, data: { op: "assign-review-owner", runId, profileId, reviewerEmail: b.email } });
   expect(assign.status(), "Assign only this synthetic profile to B").toBe(200);

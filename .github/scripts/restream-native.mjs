@@ -13,6 +13,35 @@ const LABEL = 'io.vrdex.native-ci';
 import { validateReceipt, nativeFailureType } from '../../scripts/event-marker-native132-receipt.mjs';
 export { validateReceipt } from '../../scripts/event-marker-native132-receipt.mjs';
 
+function isNegativeReceipt(receipt) {
+  if (!receipt || receipt.schemaVersion !== 1 || receipt.terminal !== true || receipt.case !== 'all') return false;
+  if (receipt.deterministic !== true || receipt.passed !== false || !receipt.tests) return false;
+  return ['python_contracts', 'owner_contracts', 'blocked_resolution_cancellation', 'cleanup'].includes(receipt.failurePhase)
+    && receipt.failureCode === 'transport_contract_failed';
+}
+
+function validSuiteSummary(summary, expected, count) {
+  return summary && Array.isArray(expected) && expected.length === count &&
+    expected.every(name => typeof name === 'string') && new Set(expected).size === count &&
+    Number.isInteger(summary.testsRun) && summary.testsRun >= 1 && summary.testsRun <= count &&
+    typeof summary.passed === 'boolean' && Array.isArray(summary.outcomes) &&
+    summary.outcomes.length === summary.testsRun;
+}
+
+function collectFailedOutcomes(failed, suite, summary, expected, count) {
+  if (!validSuiteSummary(summary, expected, count)) return false;
+  const allowed = new Set(expected), seen = new Set();
+  for (const row of summary.outcomes) {
+    if (!row || !allowed.has(row.test) || seen.has(row.test) ||
+        !['passed', 'failed', 'error', 'skipped', 'expected_failure', 'unexpected_success', 'todo'].includes(row.outcome)) return false;
+    seen.add(row.test);
+    if (row.outcome === 'passed') continue;
+    const type = nativeFailureType(row.type);
+    failed.push({ suite, name: row.test, outcome: row.outcome, ...(type === undefined ? {} : { type }) });
+  }
+  return true;
+}
+
 // Failed receipts are diagnostic claims only. Copy reviewed values, never raw
 // errors or unknown fields, and leave native exit/positive acceptance untouched.
 function projectNegativeReceipt(result, names) {
@@ -22,31 +51,11 @@ function projectNegativeReceipt(result, names) {
       Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr) > BYTE_CAP) return unavailable;
   try {
     const receipt = JSON.parse(result.stdout); // No partial, prefix or suffix parsing.
-    if (!receipt || receipt.schemaVersion !== 1 || receipt.terminal !== true || receipt.case !== 'all' ||
-        receipt.deterministic !== true || receipt.passed !== false ||
-        !['python_contracts', 'owner_contracts', 'blocked_resolution_cancellation', 'cleanup'].includes(receipt.failurePhase) ||
-        receipt.failureCode !== 'transport_contract_failed' || !receipt.tests) return unavailable;
+    if (!isNegativeReceipt(receipt)) return unavailable;
     const failed = [];
-    for (const [suite, summary, expected, count] of [
-      ['python', receipt.tests, names.python, 42], ['owner', receipt.tests.owner, names.node, 90],
-    ]) {
-      if (suite === 'owner' && !Object.hasOwn(receipt.tests, 'owner')) continue;
-      if (!summary || !Array.isArray(expected) || expected.length !== count ||
-          expected.some(name => typeof name !== 'string') || new Set(expected).size !== count ||
-          !Number.isInteger(summary.testsRun) || summary.testsRun < 1 || summary.testsRun > count ||
-          typeof summary.passed !== 'boolean' || !Array.isArray(summary.outcomes) ||
-          summary.outcomes.length !== summary.testsRun) return unavailable;
-      const allowed = new Set(expected), seen = new Set();
-      for (const row of summary.outcomes) {
-        if (!row || !allowed.has(row.test) || seen.has(row.test) ||
-            !['passed', 'failed', 'error', 'skipped', 'expected_failure', 'unexpected_success', 'todo'].includes(row.outcome)) return unavailable;
-        seen.add(row.test);
-        if (row.outcome !== 'passed') {
-          const type = nativeFailureType(row.type);
-          failed.push({ suite, name: row.test, outcome: row.outcome, ...(type === undefined ? {} : { type }) });
-        }
-      }
-    }
+    if (!collectFailedOutcomes(failed, 'python', receipt.tests, names.python, 42)) return unavailable;
+    if (Object.hasOwn(receipt.tests, 'owner') &&
+        !collectFailedOutcomes(failed, 'owner', receipt.tests.owner, names.node, 90)) return unavailable;
     const diagnostic = { receipt: 'complete', failurePhase: receipt.failurePhase,
       failureCode: 'transport_contract_failed', failed };
     if (failed.length > 132 || Buffer.byteLength(JSON.stringify(diagnostic)) > 32 * 1024) return unavailable;
@@ -120,6 +129,46 @@ function successful(result) {
   return result.stdout.trim();
 }
 
+function confirmCreatedContainer(id, bindingProducer) {
+  bindingProducer?.created(id);
+  assert.match(id, ID);
+}
+
+function recordNativeResult(report, attached, names, bindingProducer) {
+  bindingProducer?.attached(attached);
+  report.nativeExit = attached.code;
+  report.nativeSignal = attached.signal;
+  report.versions = {
+    node: attached.stderr.match(/^v\d+\.\d+\.\d+$/m)?.[0],
+    python: attached.stderr.match(/^Python [0-9.]+$/m)?.[0],
+    ffmpeg: attached.stderr.match(/^ffmpeg version [^\r\n]{1,200}/m)?.[0],
+  };
+  report.negativeDiagnostic = projectNegativeReceipt(attached, names);
+}
+
+function verifyStoppedContainer(container, id) {
+  assert.equal(container.Id, id);
+  assert.deepEqual(container.State && {
+    status: container.State.Status, running: container.State.Running, pid: container.State.Pid,
+    exit: container.State.ExitCode, oom: container.State.OOMKilled, error: container.State.Error,
+  }, { status: 'exited', running: false, pid: 0, exit: 0, oom: false, error: '' }, 'independent stopped native state');
+}
+
+function confirmCleanup(bindingProducer, removal, nameAbsence, remaining) {
+  assert.equal(remaining, '', 'exact ID absence');
+  bindingProducer?.cleaned({
+    schema: 'native-docker-cleanup-v1',
+    remove: removal,
+    ownedName: { stdout: nameAbsence, code: 0, signal: null, failure: null },
+    ownedId: { stdout: remaining, code: 0, signal: null, failure: null },
+  });
+}
+
+function evaluateGate(report, signal, now, deadline) {
+  if (signal?.aborted || now() >= deadline) report.errors.push('outer deadline/cancellation');
+  report.passed = report.errors.length === 0 && report.nativeExit === 0 && report.cleanup && report.counts !== null;
+}
+
 export async function runGate({ execute = boundedCommand, names, signal, now = () => performance.now(),bindingProducer } = {}) {
   const deadline = now() + 420000;
   const token = randomUUID();
@@ -132,7 +181,9 @@ export async function runGate({ execute = boundedCommand, names, signal, now = (
     return execute('docker', args, { timeoutMs: Math.min(limit, remaining), signal: cleaning ? undefined : signal });
   };
   const inspect = async (container, cleaning = false) => {
-    const original=successful(await invoke(['inspect', container], 5000, cleaning));bindingProducer?.inspected(original);const rows = JSON.parse(original);
+    const original = successful(await invoke(['inspect', container], 5000, cleaning));
+    bindingProducer?.inspected(original);
+    const rows = JSON.parse(original);
     assert.equal(rows.length, 1, 'single container');
     const value = rows[0];
     assert.ok(ID.test(value.Id), 'container ID');
@@ -155,26 +206,14 @@ export async function runGate({ execute = boundedCommand, names, signal, now = (
       'result=$?\ncat /tmp/event-capacity-ci-native/receipt.json\nexit "$result"'];
     if(bindingProducer)createArguments=await bindingProducer.prepare({image:report.image,originalArguments:createArguments,invoke,deadline,signal});
     createAttempted = true;
-    id = successful(await invoke(createArguments, 30000));bindingProducer?.created(id);
-    assert.match(id, ID);
+    id = successful(await invoke(createArguments, 30000));
+    confirmCreatedContainer(id, bindingProducer);
     const attached = await invoke(['start', '--attach', id], 362000);
-    bindingProducer?.attached(attached);
-    report.nativeExit = attached.code;
-    report.nativeSignal = attached.signal;
-    report.versions = {
-      node: attached.stderr.match(/^v\d+\.\d+\.\d+$/m)?.[0],
-      python: attached.stderr.match(/^Python [0-9.]+$/m)?.[0],
-      ffmpeg: attached.stderr.match(/^ffmpeg version [^\r\n]{1,200}/m)?.[0],
-    };
-    report.negativeDiagnostic = projectNegativeReceipt(attached, names);
+    recordNativeResult(report, attached, names, bindingProducer);
     const raw = successful(attached);
     assert.ok(Object.values(report.versions).every(Boolean), 'runtime versions');
     const container = await inspect(id);
-    assert.equal(container.Id, id);
-    assert.deepEqual(container.State && {
-      status: container.State.Status, running: container.State.Running, pid: container.State.Pid,
-      exit: container.State.ExitCode, oom: container.State.OOMKilled, error: container.State.Error,
-    }, { status: 'exited', running: false, pid: 0, exit: 0, oom: false, error: '' }, 'independent stopped native state');
+    verifyStoppedContainer(container, id);
     report.counts = validateReceipt(raw, names);
     await bindingProducer?.readback({id,deadline,signal});
   } catch (error) {
@@ -190,20 +229,31 @@ export async function runGate({ execute = boundedCommand, names, signal, now = (
           assert.match(found, ID);
           id = (await inspect(found, true)).Id;
         }
-        let removal;if (id) {removal=await invoke(['rm', '--force', id], 5000, true);successful(removal);}
-        const nameAbsence=await listOwned();assert.equal(nameAbsence, '', 'owned name absence');
+        let removal;
+        if (id) {
+          removal = await invoke(['rm', '--force', id], 5000, true);
+          successful(removal);
+        }
+        const nameAbsence = await listOwned();
+        assert.equal(nameAbsence, '', 'owned name absence');
         if (id) {
           const remaining = successful(await invoke(['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}', '--filter', `id=${id}`], 5000, true));
-          assert.equal(remaining, '', 'exact ID absence');
-          bindingProducer?.cleaned({schema:'native-docker-cleanup-v1',remove:removal,ownedName:{stdout:nameAbsence,code:0,signal:null,failure:null},ownedId:{stdout:remaining,code:0,signal:null,failure:null}});
+          confirmCleanup(bindingProducer, removal, nameAbsence, remaining);
         }
       }
       report.cleanup = true;
     } catch (error) { report.errors.push(`cleanup: ${error.message.slice(0, 1000)}`); }
   }
-  if (signal?.aborted || now() >= deadline) report.errors.push('outer deadline/cancellation');
-  report.passed = report.errors.length === 0 && report.nativeExit === 0 && report.cleanup && report.counts !== null;
-  if(bindingProducer)try{report.binding=await bindingProducer.finish(report);}catch(error){report.errors.push('binding retention: '+error.message);report.passed=false;}
+  // Evaluate immediately after cleanup so queued cancellation cannot change the observed outcome.
+  evaluateGate(report, signal, now, deadline);
+  if (bindingProducer) {
+    try {
+      report.binding = await bindingProducer.finish(report);
+    } catch (error) {
+      report.errors.push('binding retention: ' + error.message);
+      report.passed = false;
+    }
+  }
   return report;
 }
 

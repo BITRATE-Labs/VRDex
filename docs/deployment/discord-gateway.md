@@ -73,6 +73,21 @@ approved managed deployment.
 
 The process relays announcement messages, scheduled event changes, and `/vrdex` commands to Convex. Media controls in the checked-in runtime are ACK/routing-only; they do not enqueue Convex commands or mutate live media.
 
+## Preparing standalone images
+
+Keep the managed services under the production hold. Dispatch **Standalone worker images** on `main` with the full reviewed commit in `source_sha`. Use the tip of `main` at dispatch. A rerun keeps the original commit even if `main` advances. The workflow checks the dispatch commit against the checkout and builds the gateway and [collector](./group-telemetry-collector.md#automatic-releases-and-drift-detection) separately. Each job uses its existing release role with an ECR-only session policy for that repository.
+
+Before dispatch, verify these repository variables and permissions.
+
+- `AWS_TERRAFORM_ROLE_ARN` identifies the destination account. The workflow reads the account number from the ARN. It never assumes the Terraform role.
+- `AWS_DISCORD_GATEWAY_RELEASE_ROLE_ARN` and `AWS_GROUP_TELEMETRY_RELEASE_ROLE_ARN` must name the corresponding `<repository>-release` roles in that account. Both must trust this repository's main branch through GitHub OIDC.
+- Check that each ECR repository in `us-east-1` has immutable tags. Each role needs `ecr:GetAuthorizationToken`, plus `ecr:DescribeRepositories`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` and `ecr:PutImage` on its own repository. The session policy can only narrow existing grants. On access denial, stop and verify the role and repository before retrying.
+- Verify the host can pull the digest before stopping a worker. Image publishing does not grant the host registry access.
+
+Before running an image, the job compares its packaged source and tests with the checkout using a stopped container. For the gateway it also compares the package manifest and TypeScript configuration. This checks the worker files, leaving dependency and base image verification separate. The job runs offline tests and checks that the default command rejects missing configuration before publishing a new immutable `standalone-<full SHA>` tag. It pulls by digest and repeats those checks. A retry reuses the standalone tag and repeats verification. Managed releases use separate `git-<full SHA>` tags, so they cannot reuse a failed standalone build. If verification fails, investigate before preparing a new commit. Do not replace an existing tag.
+
+Record both successful job summaries and the previous digests for rollback. Publishing an image leaves the host untouched. Confirm the compatible production backend and follow the [replacement procedure](#before-replacing-a-gateway) before starting a gateway.
+
 ## Runtime
 
 `apps/discord-gateway` is a dedicated long-running Discord Gateway adapter for VRDex media controls and Discord announcement intake. It uses `discord.js` v14 on Node 24 and requests the `Guilds`, `GuildMessages`, `MessageContent`, and `GuildScheduledEvents` intents. `MessageContent` is privileged, and BASIC approved it for this design. Verification is not needed under 100 servers.

@@ -10,6 +10,8 @@ import {
   signInClerkTestAccount,
   type ClerkTestAccount,
 } from "./clerk-auth";
+import { e2eBrowserToken, e2eRunId } from "./data-flow-fixture";
+import { skipDisabledAuthHelpers, skipUnavailableTestAuth } from "./hosted-auth-fixture";
 import { gotoFlowPage } from "./flow-navigation";
 import { captureRouteScreenshot } from "./public-routes";
 import { E2E_DISCORD_GUILD_ID } from "../src/lib/e2e-discord-fixture";
@@ -24,23 +26,12 @@ test.describe.configure({ mode: "serial" });
 const hostedActionExpectOptions = { timeout: process.env.PLAYWRIGHT_BASE_URL ? 20_000 : 5_000 };
 const PRE_NUMERIC_DISCORD_FIXTURE_STAGING_COMMITS = ["1e1ac2f", "05f1ca7"] as const;
 
-function e2eBrowserToken() {
-  const token = process.env.VRDEX_E2E_BROWSER_TOKEN ?? (process.env.PLAYWRIGHT_BASE_URL ? undefined : "local-playwright-token");
-
-  if (!token) {
-    throw new Error("VRDEX_E2E_BROWSER_TOKEN must be set for hosted Playwright data-flow runs.");
-  }
-
-  return token;
-}
-
-function e2eRunId(testInfo: { project: { name: string }; workerIndex: number; repeatEachIndex: number }) {
-  const prefix = process.env.VRDEX_E2E_RUN_ID ?? "playwright-auth";
-
-  return `${prefix}-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}-${Date.now()}`
-    .replace(/[^a-z0-9]+/gi, "-")
-    .toLowerCase()
-    .slice(0, 120);
+function skipUnavailableClaimAdapter() {
+  skipUnavailableTestAuth(clerkTestAuth);
+  test.skip(
+    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_ADAPTER_HELPERS !== "true",
+    "Hosted adapter E2E helpers are not enabled for this target.",
+  );
 }
 
 async function hostedTargetIsKnownPreNumericDiscordFixture(request: APIRequestContext) {
@@ -337,18 +328,10 @@ async function cleanupAuthAndProfiles(
 
 test("verified email account with linked Discord can claim person and community profiles @flow", async ({ page, request }, testInfo) => {
   test.setTimeout(90_000);
-  test.skip(clerkTestAuth.available === false, clerkTestAuth.available === false ? clerkTestAuth.reason : "");
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true",
-    "Hosted auth E2E helpers are not enabled for this target.",
-  );
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_ADAPTER_HELPERS !== "true",
-    "Hosted adapter E2E helpers are not enabled for this target.",
-  );
+  skipUnavailableClaimAdapter();
 
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright-auth");
   const runSuffix = runId.replace(/^playwright-auth-?/, "").slice(0, 48);
   const displayName = `Playwright Claim ${runSuffix}`;
   let account: ClerkTestAccount | undefined;
@@ -500,18 +483,10 @@ test("verified email account with linked Discord can claim person and community 
 
 test("verified email account can complete VRChat adapter claims @flow", async ({ page, request }, testInfo) => {
   test.setTimeout(90_000);
-  test.skip(clerkTestAuth.available === false, clerkTestAuth.available === false ? clerkTestAuth.reason : "");
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true",
-    "Hosted auth E2E helpers are not enabled for this target.",
-  );
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_ADAPTER_HELPERS !== "true",
-    "Hosted adapter E2E helpers are not enabled for this target.",
-  );
+  skipUnavailableClaimAdapter();
 
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright-auth");
   const runSuffix = runId.replace(/^playwright-auth-?/, "").slice(0, 48);
   let account: ClerkTestAccount | undefined;
   let vrchatPersonSlug: string | undefined;
@@ -615,7 +590,7 @@ test("two Clerk users keep VRChat claim fixtures isolated @flow", async ({ brows
     throw new Error("Two-user claim verification requires the isolated staging adapter fixture.");
   }
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright-auth");
   const suffix = runId.slice(-34);
   const contexts = [await browser.newContext({ baseURL }), await browser.newContext({ baseURL })];
   const pages = await Promise.all(contexts.map((context) => context.newPage()));
@@ -710,10 +685,7 @@ test("two Clerk users keep VRChat claim fixtures isolated @flow", async ({ brows
 });
 
 test("E2E auth helper stays gated without the browser token @flow", async ({ request }, testInfo) => {
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true",
-    "Hosted auth E2E helpers are not enabled for this target.",
-  );
+  skipDisabledAuthHelpers();
 
   const e2eToken = e2eBrowserToken();
   // A *supported* action, so a 403 below proves the token gate rejected the
@@ -786,7 +758,7 @@ test("reactive query saves a dated VRChat account and a second connection withou
   test.skip(clerkTestAuth.available === false, clerkTestAuth.available === false ? clerkTestAuth.reason : "");
   if (process.env.VRDEX_ENABLE_E2E_ADAPTER_HELPERS !== "true") throw new Error("Requires the isolated synthetic proof adapter.");
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright-auth");
   let account: ClerkTestAccount | undefined;
   let slug: string | undefined;
   try {

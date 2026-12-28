@@ -1,4 +1,4 @@
-import { AdmissionSchema, PlaybackRebindSchema, type PlaybackMode } from "@vrdex/media-relay";
+import { AdmissionSchema, PlaybackRebindSchema, type Admission, type PlaybackMode } from "@vrdex/media-relay";
 import { EventLineupSession, type LineupObservedSource } from "./event-lineup-runtime";
 import { createNativeObservedSource } from "./native-hls-observed-source";
 import type { AdapterNotify, PlaybackAdapter, PlaybackRequest } from "./event-playback-owner";
@@ -34,16 +34,23 @@ export function createNativeLineupAdapter({ request, mount, notify, mode: initia
         // Close can precede admission. A late grant still needs its own release.
         if (id && releasedId !== id) { releasedId = id; release(id); }
       };
+      function requireCurrentSource() {
+        if (disposed || !isCurrent()) {
+          cleanup();
+          throw Error("Obsolete source");
+        }
+      }
+
       releases.add(cleanup);
       try {
         let result = AdmissionSchema.parse(await client.open({ kind: "event", eventId: request.eventId, selectedSourceId: slot.key }, slot.stream.streamId, mode, continuationGrantId));
         const deadline = Date.now() + 30_000;
         while (true) {
           if (result.kind === "ready" || result.kind === "preparing") id = result.kind === "ready" ? result.grant.id : result.grantId;
-          if (disposed || !isCurrent()) { cleanup(); throw Error("Obsolete source"); }
+          requireCurrentSource();
           if (result.kind !== "preparing" || Date.now() >= deadline) break;
           await wait(result.retryAfterMs);
-          if (disposed || !isCurrent()) { cleanup(); throw Error("Obsolete source"); }
+          requireCurrentSource();
           result = AdmissionSchema.parse(await client.get(result.grantId));
         }
         if (result.kind !== "ready") {
@@ -56,6 +63,25 @@ export function createNativeLineupAdapter({ request, mount, notify, mode: initia
           onNativePlay: () => session.nativePlayback(false, observed.media),
         });
         observed.setMuted(prepared);
+        function canRecover() {
+          return (
+            !released &&
+            !disposed &&
+            !retired &&
+            !rebinding &&
+            admission.grant.contextRevision === installedAdmission.grant.contextRevision
+          );
+        }
+
+        function notifyUnsupported(result: Admission) {
+          if (
+            result.kind === "unavailable" &&
+            result.reason === "unsupported" &&
+            session.media === observed.media
+          )
+            notify({ status: "unavailable", unavailableReason: "unsupported" });
+        }
+
         const source: LineupObservedSource = {
           ...observed,
           get media() { return observed.media; },
@@ -69,35 +95,62 @@ export function createNativeLineupAdapter({ request, mount, notify, mode: initia
           async setMode(next) { sourceIntent++; return observed.setMode(next); },
           retire() { retired = true; identityGeneration++; sourceIntent++; observed.release(); },
           release() { sourceIntent++; observed.release(); cleanup(); },
-          async recover(explicit) {
-            if (released || disposed || retired || !id || rebinding || admission.grant.contextRevision !== installedAdmission.grant.contextRevision) return false;
-            const generation = identityGeneration;
-            const token = ++sourceIntent;
-            let result = AdmissionSchema.parse(await (explicit ? client.restart(id) : client.get(id)));
-            if (released || disposed || token !== sourceIntent || generation !== identityGeneration) return false;
-            if (explicit && result.kind === "unavailable" && result.reason === "expired") {
-              // Actual expiry requires ordinary new admission, including the calendar window.
-              release(id); id = undefined;
-              result = AdmissionSchema.parse(await client.open(admission.grant.context, admission.grant.streamKey.split("/")[1], mode));
-            }
-            const deadline = Date.now() + 30_000;
-            while (true) {
-              const returnedId = result.kind === "ready" ? result.grant.id : result.kind === "preparing" ? result.grantId : undefined;
-              if (released || disposed) { if (returnedId) release(returnedId); return false; }
-              if (token !== sourceIntent || generation !== identityGeneration) { if (returnedId && returnedId !== id) release(returnedId); return false; }
-              if (returnedId) id = returnedId;
-              if (!explicit || result.kind !== "preparing" || Date.now() >= deadline) break;
-              await wait(result.retryAfterMs);
-              if (released || disposed || token !== sourceIntent || generation !== identityGeneration) return false;
-              result = AdmissionSchema.parse(await client.get(result.grantId));
-            }
-            if (result.kind !== "ready") {
-              if (result.kind === "unavailable" && result.reason === "unsupported" && session.media === observed.media) notify({ status: "unavailable", unavailableReason: "unsupported" });
+        async recover(explicit) {
+          if (!id || !canRecover()) return false;
+          const generation = identityGeneration;
+          const token = ++sourceIntent;
+          const superseded = () => token !== sourceIntent || generation !== identityGeneration;
+          const cancelled = () => released || disposed || superseded();
+          function trackRecoveryGrant(result: Admission) {
+            const returnedId =
+              result.kind === "ready"
+                ? result.grant.id
+                : result.kind === "preparing"
+                  ? result.grantId
+                  : undefined;
+            if (released || disposed) {
+              if (returnedId) release(returnedId);
               return false;
             }
-            admission = result; installedAdmission = result;
-            return observed.recoverMedia(result);
-          },
+            if (superseded()) {
+              if (returnedId && returnedId !== id) release(returnedId);
+              return false;
+            }
+            if (returnedId) id = returnedId;
+            return true;
+          }
+          let result = AdmissionSchema.parse(
+            await (explicit ? client.restart(id) : client.get(id)),
+          );
+          if (cancelled()) return false;
+          if (explicit && result.kind === "unavailable" && result.reason === "expired") {
+            // Actual expiry requires ordinary new admission, including the calendar window.
+            release(id);
+            id = undefined;
+            result = AdmissionSchema.parse(
+              await client.open(
+                admission.grant.context,
+                admission.grant.streamKey.split("/")[1],
+                mode,
+              ),
+            );
+          }
+          const deadline = Date.now() + 30_000;
+          while (true) {
+            if (!trackRecoveryGrant(result)) return false;
+            if (!explicit || result.kind !== "preparing" || Date.now() >= deadline) break;
+            await wait(result.retryAfterMs);
+            if (cancelled()) return false;
+            result = AdmissionSchema.parse(await client.get(result.grantId));
+          }
+          if (result.kind !== "ready") {
+            notifyUnsupported(result);
+            return false;
+          }
+          admission = result;
+          installedAdmission = result;
+          return observed.recoverMedia(result);
+        },
           async rebind(target: LineupSlot) {
             if (!client.rebind || !id || released || retired || admission.grant.context.kind !== "event") return false;
             rebinding = true; identityGeneration++; sourceIntent++;

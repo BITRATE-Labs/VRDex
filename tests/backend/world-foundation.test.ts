@@ -150,26 +150,61 @@ describe("public world projection", () => {
   });
 
   it("omits source instead of returning undefined when source attribution is absent", () => {
-    const world = {
-      slug: "neon-harbor",
-      displayName: "Neon Harbor",
-      sortName: "neon harbor",
-      tags: [],
-      visibilityStatus: "public",
-      platformCompatibility: ["pc"],
-      media: [],
-      creatorAttributions: [],
-      outboundLinks: [],
-      publicationState: "published",
-      creationSource: "self",
-      updatedAt: 1,
-    } as Doc<"worlds">;
+    const world = publishedWorld(1);
 
     const publicWorld = toPublicWorld(world);
 
     assert.equal("source" in publicWorld, false);
   });
 });
+
+function publishedWorld(now: number) {
+  return {
+    slug: "neon-harbor",
+    displayName: "Neon Harbor",
+    sortName: "neon harbor",
+    tags: [],
+    visibilityStatus: "public",
+    platformCompatibility: ["pc"],
+    media: [],
+    creatorAttributions: [],
+    outboundLinks: [],
+    publicationState: "published",
+    creationSource: "self",
+    updatedAt: now,
+  } as unknown as Doc<"worlds">;
+}
+
+function confirmedAssociation(now: number) {
+  return {
+    eventId: "event123",
+    worldId: "world123",
+    sourceType: "manual",
+    confidence: 1,
+    confirmationState: "confirmed",
+    updatedAt: now,
+  } as unknown as Doc<"eventWorlds">;
+}
+
+function duplicateAssociations(now: number) {
+  const event = {
+    _id: "event123",
+    title: "Afterglow Harbor Sessions",
+    sortTitle: "afterglow harbor sessions",
+    startAt: now + 86_400_000,
+    sourceType: "manual",
+    sourceLabel: "Fixture event listing",
+    eventStatus: "scheduled",
+    publicationState: "published",
+    updatedAt: now,
+  } as unknown as Doc<"events">;
+  const manualAssociation = { ...confirmedAssociation(now), eventStartAt: event.startAt };
+  const partnerAssociation = {
+    ...manualAssociation,
+    sourceType: "partner",
+  } as unknown as Doc<"eventWorlds">;
+  return { event, manualAssociation, partnerAssociation };
+}
 
 describe("public world event context", () => {
   it("publishes confirmed event-world links as upcoming and recent event previews", () => {
@@ -243,30 +278,7 @@ describe("public world event context", () => {
 
   it("deduplicates duplicate confirmed associations for the same world event preview", () => {
     const now = Date.UTC(2026, 4, 24, 12, 0, 0);
-    const event = {
-      _id: "event123",
-      title: "Afterglow Harbor Sessions",
-      sortTitle: "afterglow harbor sessions",
-      startAt: now + 86_400_000,
-      sourceType: "manual",
-      sourceLabel: "Fixture event listing",
-      eventStatus: "scheduled",
-      publicationState: "published",
-      updatedAt: now,
-    } as unknown as Doc<"events">;
-    const manualAssociation = {
-      eventId: "event123",
-      worldId: "world123",
-      eventStartAt: event.startAt,
-      sourceType: "manual",
-      confidence: 1,
-      confirmationState: "confirmed",
-      updatedAt: now,
-    } as unknown as Doc<"eventWorlds">;
-    const partnerAssociation = {
-      ...manualAssociation,
-      sourceType: "partner",
-    } as unknown as Doc<"eventWorlds">;
+    const { event, manualAssociation, partnerAssociation } = duplicateAssociations(now);
 
     const context = createPublicWorldEventContext(
       [
@@ -333,29 +345,12 @@ describe("public active world previews", () => {
   it("groups confirmed future event-world records into honest home-page venue cards", () => {
     const now = Date.UTC(2026, 4, 24, 12, 0, 0);
     const world = {
-      slug: "neon-harbor",
-      displayName: "Neon Harbor",
-      sortName: "neon harbor",
+      ...publishedWorld(now),
       tags: ["Club world", "Cyberpunk"],
       summary: "A VRChat venue.",
       heroImageUrl: "http://example.invalid/unsafe-hero.png",
-      visibilityStatus: "public",
-      platformCompatibility: ["pc"],
-      media: [],
-      creatorAttributions: [],
-      outboundLinks: [],
-      publicationState: "published",
-      creationSource: "self",
-      updatedAt: now,
-    } as unknown as Doc<"worlds">;
-    const association = {
-      eventId: "event123",
-      worldId: "world123",
-      sourceType: "manual",
-      confidence: 1,
-      confirmationState: "confirmed",
-      updatedAt: now,
-    } as unknown as Doc<"eventWorlds">;
+    };
+    const association = confirmedAssociation(now);
     const laterEvent = {
       _id: "event456",
       title: "Afterglow Late Set",
@@ -403,28 +398,8 @@ describe("public active world previews", () => {
 
   it("orders current world events by effective end before future events", () => {
     const now = Date.UTC(2026, 4, 24, 12, 0, 0);
-    const world = {
-      slug: "neon-harbor",
-      displayName: "Neon Harbor",
-      sortName: "neon harbor",
-      tags: [],
-      visibilityStatus: "public",
-      platformCompatibility: ["pc"],
-      media: [],
-      creatorAttributions: [],
-      outboundLinks: [],
-      publicationState: "published",
-      creationSource: "self",
-      updatedAt: now,
-    } as unknown as Doc<"worlds">;
-    const association = {
-      eventId: "event123",
-      worldId: "world123",
-      sourceType: "manual",
-      confidence: 1,
-      confirmationState: "confirmed",
-      updatedAt: now,
-    } as unknown as Doc<"eventWorlds">;
+    const world = publishedWorld(now);
+    const association = confirmedAssociation(now);
     const event = {
       _id: "event123",
       title: "Long-running event",
@@ -467,44 +442,8 @@ describe("public active world previews", () => {
 
   it("deduplicates duplicate event-world association rows for the same event and world", () => {
     const now = Date.UTC(2026, 4, 24, 12, 0, 0);
-    const world = {
-      slug: "neon-harbor",
-      displayName: "Neon Harbor",
-      sortName: "neon harbor",
-      tags: [],
-      visibilityStatus: "public",
-      platformCompatibility: ["pc"],
-      media: [],
-      creatorAttributions: [],
-      outboundLinks: [],
-      publicationState: "published",
-      creationSource: "self",
-      updatedAt: now,
-    } as unknown as Doc<"worlds">;
-    const event = {
-      _id: "event123",
-      title: "Afterglow Harbor Sessions",
-      sortTitle: "afterglow harbor sessions",
-      startAt: now + 86_400_000,
-      sourceType: "manual",
-      sourceLabel: "Fixture event listing",
-      eventStatus: "scheduled",
-      publicationState: "published",
-      updatedAt: now,
-    } as unknown as Doc<"events">;
-    const manualAssociation = {
-      eventId: "event123",
-      worldId: "world123",
-      eventStartAt: event.startAt,
-      sourceType: "manual",
-      confidence: 1,
-      confirmationState: "confirmed",
-      updatedAt: now,
-    } as unknown as Doc<"eventWorlds">;
-    const partnerAssociation = {
-      ...manualAssociation,
-      sourceType: "partner",
-    } as unknown as Doc<"eventWorlds">;
+    const world = publishedWorld(now);
+    const { event, manualAssociation, partnerAssociation } = duplicateAssociations(now);
 
     const previews = createPublicActiveWorldPreviews(
       [
@@ -521,20 +460,7 @@ describe("public active world previews", () => {
 
   it("excludes draft worlds, draft events, cancelled events, past events, and unconfirmed associations", () => {
     const now = Date.UTC(2026, 4, 24, 12, 0, 0);
-    const world = {
-      slug: "neon-harbor",
-      displayName: "Neon Harbor",
-      sortName: "neon harbor",
-      tags: [],
-      visibilityStatus: "public",
-      platformCompatibility: ["pc"],
-      media: [],
-      creatorAttributions: [],
-      outboundLinks: [],
-      publicationState: "published",
-      creationSource: "self",
-      updatedAt: now,
-    } as unknown as Doc<"worlds">;
+    const world = publishedWorld(now);
     const event = {
       _id: "event123",
       title: "Unreviewed Venue Guess",

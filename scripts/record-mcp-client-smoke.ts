@@ -1,33 +1,12 @@
+import { nonEmpty } from "./lib/mcp-smoke-options";
+import { applyEvidenceArguments, assertConcreteValue, evidenceDefaults, updateEvidence, writeMatrix } from "./lib/mcp-smoke-record";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
-type ManualStatus = "fail" | "not_applicable" | "pass" | "pending";
-
-type SmokeCheck = {
-  environment?: string;
-  id: string;
-  lastRunAt?: string;
-  manualEvidence?: string;
-  manualStatus: ManualStatus;
-  notes?: string;
-  repoEvidence?: string;
-  requiredForExternalReadiness: boolean;
-  surface: string;
-};
-
-type ClientEntry = {
-  checks: SmokeCheck[];
-  id: string;
-  name: string;
-};
-
-type SmokeMatrix = {
-  clients: ClientEntry[];
-  lastReviewed: string;
-  readinessMode: string;
-  schemaVersion: 1;
-  targetEnvironment: string | null;
-};
+import {
+  type ManualStatus, type SmokeCheck, type SmokeMatrix,
+  hostedEvidenceTargetPattern, pendingHostedEvidencePattern, sensitiveEvidencePattern,
+} from "./lib/mcp-smoke-matrix";
 
 type RecordOptions = {
   checkId?: string;
@@ -51,112 +30,14 @@ type ResolvedRecordOptions = RecordOptions & {
 };
 
 const allowedStatuses = new Set<ManualStatus>(["fail", "not_applicable", "pass", "pending"]);
-const hostedEvidenceTargetPattern = /\b(same-branch|production-like|staging|production)\b/i;
-const pendingHostedEvidencePattern = /\b(pending|need|needs|lack|lacks|skipped|unavailable|not deployed|without data-backed)\b/i;
-const placeholderPattern = /<[^>]+>/;
 const generatedEvidenceSummaryPattern = /^replace this paragraph\b/i;
-const sensitiveEvidencePattern =
-  /\b(authorization\s*:\s*bearer|bearer\s+[a-z0-9._~+/-]{12,}|client_secret\s*[=:]|vrdex_(?:api|mcp)?_?token\s*[=:]|secret\s*[=:]\s*[a-z0-9._~+/-]{12,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})\b/i;
-
-function todayUtc() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function assertConcreteValue(value: string, label: string) {
-  assert.doesNotMatch(value, placeholderPattern, `${label} must be concrete and must not contain <placeholder> text.`);
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  if (value === undefined || value.startsWith("--")) {
-    throw new Error(`${name} requires a value.`);
-  }
-
-  return value;
-}
-
 function parseArgs(argv: string[]): RecordOptions {
-  const options: Partial<RecordOptions> = {
-    dryRun: false,
-    lastRunAt: todayUtc(),
-    matrixPath: process.env.VRDEX_MCP_CLIENT_MATRIX_PATH?.trim()
-      || "docs/developers/mcp-client-smoke-results.json",
-  };
+  const options: Partial<RecordOptions> = evidenceDefaults();
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--check":
-        options.checkId = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--client":
-        options.clientId = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      case "--environment":
-        options.environment = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--evidence":
-        options.evidence = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--evidence-file":
-        options.evidenceFile = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--last-run-at":
-        options.lastRunAt = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--matrix":
-        options.matrixPath = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--notes":
-        options.notes = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--readiness-mode":
-        options.readinessMode = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--status": {
-        const status = takeValue(argv, index, arg);
-
-        assert.equal(allowedStatuses.has(status as ManualStatus), true, `Unsupported status: ${status}`);
-        options.status = status as ManualStatus;
-        index += 1;
-        break;
-      }
-      case "--target-environment": {
-        const value = takeValue(argv, index, arg);
-
-        options.targetEnvironment = value === "null" ? null : value;
-        index += 1;
-        break;
-      }
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  assert.equal(typeof options.matrixPath, "string", "--matrix or VRDEX_MCP_CLIENT_MATRIX_PATH is required.");
-  assert.equal(typeof options.lastRunAt, "string", "--last-run-at must be a string.");
+  applyEvidenceArguments(argv, options, allowedStatuses, {
+    "--client": (value) => { options.clientId = value; },
+    "--evidence-file": (value) => { options.evidenceFile = value; },
+  });
 
   return options as RecordOptions;
 }
@@ -240,6 +121,36 @@ function compactEvidenceSummary(value: string, filePath: string) {
   return summary;
 }
 
+function checkWorksheetArguments(options: RecordOptions, rowMatch: RegExpExecArray, status: ManualStatus) {
+  if (options.clientId !== undefined) {
+    assert.equal(options.clientId, rowMatch[1], "--client does not match evidence file Matrix row.");
+  }
+
+  if (options.checkId !== undefined) {
+    assert.equal(options.checkId, rowMatch[2], "--check does not match evidence file Matrix row.");
+  }
+
+  if (options.status !== undefined) {
+    assert.equal(options.status, status, "--status does not match evidence file Status.");
+  }
+}
+
+function verifyWorksheetFields(
+  evidenceFile: string,
+  status: ManualStatus,
+  environment: string | undefined,
+  evidence: string | undefined,
+) {
+  if (status === "pending") {
+    throw new Error(`${evidenceFile} is still pending; update Status after running the real client smoke.`);
+  }
+
+  if (status === "pass" || status === "fail") {
+    assert.ok(environment, `${evidenceFile} is missing Environment.`);
+    assert.ok(evidence, `${evidenceFile} is missing Sanitized Evidence Summary.`);
+  }
+}
+
 async function applyEvidenceFile(options: RecordOptions) {
   if (options.evidenceFile === undefined) {
     return options;
@@ -258,26 +169,8 @@ async function applyEvidenceFile(options: RecordOptions) {
 
   assert.ok(rowMatch, `${options.evidenceFile} Matrix row must be formatted as client/check.`);
 
-  if (options.clientId !== undefined) {
-    assert.equal(options.clientId, rowMatch[1], "--client does not match evidence file Matrix row.");
-  }
-
-  if (options.checkId !== undefined) {
-    assert.equal(options.checkId, rowMatch[2], "--check does not match evidence file Matrix row.");
-  }
-
-  if (options.status !== undefined) {
-    assert.equal(options.status, status, "--status does not match evidence file Status.");
-  }
-
-  if (status === "pending") {
-    throw new Error(`${options.evidenceFile} is still pending; update Status after running the real client smoke.`);
-  }
-
-  if (status === "pass" || status === "fail") {
-    assert.ok(environment, `${options.evidenceFile} is missing Environment.`);
-    assert.ok(evidence, `${options.evidenceFile} is missing Sanitized Evidence Summary.`);
-  }
+  checkWorksheetArguments(options, rowMatch, status);
+  verifyWorksheetFields(options.evidenceFile, status, environment, evidence);
 
   const evidenceSummary = evidence === undefined ? undefined : compactEvidenceSummary(evidence, options.evidenceFile);
   const resolved: RecordOptions = {
@@ -367,32 +260,7 @@ function applyStatusUpdate(matrix: SmokeMatrix, options: ResolvedRecordOptions) 
 
   check.manualStatus = options.status;
 
-  if (options.status === "pass" || options.status === "fail") {
-    check.environment = nonEmpty(options.environment);
-    check.manualEvidence = nonEmpty(options.evidence);
-    check.lastRunAt = nonEmpty(options.lastRunAt);
-  } else {
-    delete check.environment;
-    delete check.manualEvidence;
-    delete check.lastRunAt;
-  }
-
-  const notes = nonEmpty(options.notes);
-  if (notes !== undefined) {
-    check.notes = notes;
-  }
-
-  if (options.targetEnvironment !== undefined) {
-    matrix.targetEnvironment = options.targetEnvironment === null ? null : nonEmpty(options.targetEnvironment) ?? null;
-  }
-
-  if (options.readinessMode !== undefined) {
-    const readinessMode = nonEmpty(options.readinessMode);
-    assert.ok(readinessMode, "--readiness-mode must not be empty.");
-    matrix.readinessMode = readinessMode;
-  }
-
-  matrix.lastReviewed = todayUtc();
+  updateEvidence(matrix, check, "manualEvidence", options);
 
   return { check, client };
 }
@@ -402,21 +270,7 @@ async function main() {
   const raw = await readFile(options.matrixPath, "utf8");
   const matrix = JSON.parse(raw) as SmokeMatrix;
   const { check, client } = applyStatusUpdate(matrix, options);
-  const output = `${JSON.stringify(matrix, null, 2)}\n`;
-
-  if (options.dryRun) {
-    process.stdout.write(output);
-  } else {
-    await writeFile(options.matrixPath, output, "utf8");
-  }
-
-  console.log(
-    [
-      `Recorded ${client.name} / ${check.id}: ${check.manualStatus}`,
-      `Matrix: ${options.matrixPath}`,
-      options.dryRun ? "Dry run only; no file was written." : "File updated.",
-    ].join("\n"),
-  );
+  await writeMatrix(matrix, options, `Recorded ${client.name} / ${check.id}: ${check.manualStatus}`);
 }
 
 main().catch((error: unknown) => {

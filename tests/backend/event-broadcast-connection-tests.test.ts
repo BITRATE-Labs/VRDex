@@ -1,17 +1,13 @@
 import { fixtureCapacityResolver } from "../scripts/_event-allocation-fixture.mjs";
 import { loadEventsWithFixtureCapacity } from "./_eventCapacityFixture";
-import { bindVrcdnTestAccount } from "./_eventOutputAccountFixture";
+import { seedBroadcastProgram } from "./_broadcastProgramFixture";
 import assert from "node:assert/strict";
 import { it, mock } from "node:test";
 mock.timers.enable({apis:["setTimeout"]});
 import { convexTest } from "convex-test";
-import { makeFunctionReference, getFunctionName } from "convex/server";
+import { makeFunctionReference } from "convex/server";
 import { api, internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
-import { newClerkUserId } from "./_clerkTestIdentity";
-const schema = (schemaModule as unknown as {
-    default?: typeof schemaModule;
-}).default ?? schemaModule;
+import { schema } from "./_convexTestSchema";
 const worker = (name: string) => makeFunctionReference<"mutation">(`eventMediaWorker:${name}`);
 const modules = {
     "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -25,17 +21,7 @@ const secretPrefix='arn:aws:secretsmanager:us-east-1:123456789012:secret:';
 process.env.VRDEX_EVENT_OUTPUT_SECRET_ARN_PREFIX=secretPrefix;
 async function fixture() {
     const t = convexTest({ schema, modules });
-    const subject = newClerkUserId();
-    await t.run(async ({ db }) => {
-        const now = Date.now();
-        const userId = await db.insert("users", { clerkUserId: subject, name: "Owner", email: "owner@example.test", emailVerificationTime: now });
-        const profileId = await db.insert("profiles", { slug: "club", displayName: "Club", sortName: "club", aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: now, profileType: "community", community: { categoryTags: [] } });
-    bindVrcdnTestAccount(profileId, "event-media/vrcdn/main");
-        await db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
-    });
-    const owner = t.withIdentity({ subject, emailVerified: true, issuer: "test", tokenIdentifier: `test|${subject}` });
-    const event = await owner.mutation(api.events.createCommunityEvent, { title: "Worker event", communitySlug: "club", startAt: Date.now() + 600000, timezone: "UTC" });
-    const output = await owner.mutation(api.events.configureVrcdnOutput, { currentSlug: event.slug, key: "primary", label: "Main", credentialRef: "event-media/vrcdn/main", sourceConsentAccepted: true, destinationAuthorityAccepted: true, providerRulesAccepted: true, rightsClearedMediaAccepted: true, playbackLinks: [{ platform: "browser", url: "https://example.test/watch" }] });
+    const { owner, event, output } = await seedBroadcastProgram(t, { key: "primary" });
     await t.run(async({db})=>{const stored=(await db.get(output.outputId))!;const eventDoc=(await db.get(event.eventId))!;const requestId='12345678-1234-1234-1234-123456789012';await db.patch(output.outputId,{credential:{...stored.credential!,secretRef:`${secretPrefix}vrdex/broadcast/${eventDoc.communityProfileId}/${event.eventId}/${requestId}-AbCd12`},managedConnection:{communityProfileId:eventDoc.communityProfileId!,provider:"vrcdn",serverUrl:"rtmp://ingest.vrcdn.live/live",revision:1,requestId,testState:"not_tested"}});});
     const startArgs={currentSlug:event.slug,expectedRevision:1,idempotencyKey:"test-request"};
     const started=await owner.mutation(api.eventBroadcastConnectionTests.startConnectionTest,startArgs);
@@ -99,7 +85,7 @@ it('matching decoded proof only completes after actual process and definition cl
  await t.mutation(worker('completeTaskCleanup'),{bridgeToken,sessionId:job.sessionId,taskArn:'test-task'});assert.equal((await status())?.state,'passed');assert.equal((await t.run(({db})=>db.get(output.outputId)))?.managedConnection?.testState,'passed');
 });
 it('a stale revision cannot submit success and foreign users cannot inspect a test',async()=>{
- const {t,owner,job,args,event,output}=await fixture();const lease=await t.mutation(worker('acquireSession'),args);
+ const {t,job,args,event,output}=await fixture();const lease=await t.mutation(worker('acquireSession'),args);
  await t.run(async({db})=>{const stored=await db.get(output.outputId);await db.patch(output.outputId,{managedConnection:{...stored!.managedConnection!,revision:2}});});
  assert.equal((await t.mutation(worker('recordConnectionTestProof'),{...args,epoch:lease.epoch,jobId:job._id,marker:job.marker,decodedAt:Date.now()})).accepted,false);
  await assert.rejects(t.query(api.eventBroadcastConnectionTests.getConnectionTest,{currentSlug:event.slug,jobId:job._id}),/signed-in/);

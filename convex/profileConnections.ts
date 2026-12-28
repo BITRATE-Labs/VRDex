@@ -1,18 +1,11 @@
 import { analyticsChoice } from "./_analyticsPreference";
 import { v } from "convex/values";
 
-import {
-  claimAnalyticsContext,
-  claimAnalyticsEntrySource,
-  enqueueClaimAnalyticsEvent,
-} from "./_claimAnalytics";
-import {
-  claimSessionUserOrNull,
-  requireVerifiedActiveBrowserSession,
-} from "./_claimSession";
+import { claimAnalyticsContext, claimAnalyticsEntrySource, enqueueClaimAnalyticsEvent } from "./_claimAnalytics";
+import { claimSessionUserOrNull, requireVerifiedActiveBrowserSession } from "./_claimSession";
 import { claimError } from "./_claimErrors";
-import type { Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { requireProfileFromSlug, requireOwnedProfileFromSlug } from "./profileClaims.lookup";
+import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import {
   type ExternalAssetType,
   type ExternalControlLevel,
@@ -29,61 +22,17 @@ import { isProfileFieldVisible } from "./_profileFieldVisibility";
 import { getProfileConnectionVerifications } from "./_profileConnectionVerification";
 import { getProfileBySlug, validateProfileSlug } from "./_profileSlugs";
 import { normalizeVrchatTargetId } from "./_vrchatIdentity";
-import { createProfileSearchDocument, upsertSearchDocument } from "./_searchDocuments";
+import { guildClaimFields, resolvedDiscordClaim } from "./profileClaims.guild";
+import { requireClaimableVisibility } from "./profileClaims.policy";
+import type { Id } from "./_generated/dataModel";
 
 const DISCORD_GUILD_ID_PATTERN = /^\d{17,20}$/;
-const externalAssetType = v.union(
-  v.literal("discord_guild"),
-  v.literal("vrchat_group"),
-  v.literal("vrchat_user"),
-);
+const externalAssetType = v.union(v.literal("discord_guild"), v.literal("vrchat_group"), v.literal("vrchat_user"));
 const linkRole = v.union(v.literal("primary"), v.literal("secondary"));
 
 /** Asset types a given profile type is allowed to hold. */
-function assetTypeAllowedForProfile(
-  assetType: ExternalAssetType,
-  profileType: "person" | "community",
-): boolean {
+function assetTypeAllowedForProfile(assetType: ExternalAssetType, profileType: "person" | "community"): boolean {
   return assetType === "vrchat_user" ? profileType === "person" : profileType === "community";
-}
-
-async function requireProfileFromSlug(db: Parameters<typeof getProfileBySlug>[0], slug: string) {
-  const validation = validateProfileSlug(slug);
-
-  if (!validation.ok) {
-    throw claimError("INVALID_PROFILE_SLUG");
-  }
-
-  const profile = await getProfileBySlug(db, validation.slug);
-
-  if (profile === null) {
-    throw claimError("PROFILE_NOT_FOUND");
-  }
-
-  return profile;
-}
-
-/**
- * Resolve a slug for an owner-only mutation, refusing in a way that says
- * nothing about listings the public cannot see.
- *
- * `NOT_PROFILE_OWNER` for a hidden slug and `PROFILE_NOT_FOUND` for an unused
- * one told a prober that a draft, opted-out, or suppressed listing exists. A
- * publicly readable profile is different: its existence is not a secret, so a
- * non-owner still gets the accurate `NOT_PROFILE_OWNER` there.
- */
-async function requireOwnedProfileFromSlug(
-  db: Parameters<typeof getProfileBySlug>[0],
-  slug: string,
-  userId: Id<"users">,
-) {
-  const profile = await requireProfileFromSlug(db, slug);
-
-  if (!(await userOwnsProfile(db, profile._id, userId))) {
-    throw claimError(canReadProfile("public", profile) ? "NOT_PROFILE_OWNER" : "PROFILE_NOT_FOUND");
-  }
-
-  return profile;
 }
 
 /**
@@ -112,9 +61,10 @@ export const listProfileConnections = query({
       return null;
     }
 
-    const links = isManager || isProfileFieldVisible(profile, "outboundLinks", "profile_page")
-      ? await getActiveProfileLinks(ctx.db, profile._id)
-      : [];
+    const links =
+      isManager || isProfileFieldVisible(profile, "outboundLinks", "profile_page")
+        ? await getActiveProfileLinks(ctx.db, profile._id)
+        : [];
     const verifications = await getProfileConnectionVerifications(ctx.db, profile._id, links);
 
     return {
@@ -169,34 +119,7 @@ export const claimCommunityWithVerifiedGuild = mutation({
   },
   handler: async (ctx, args) => {
     const { subject, user } = await requireVerifiedActiveBrowserSession(ctx);
-    const profile = await requireProfileFromSlug(ctx.db, args.profileSlug);
-
-    // Visibility first, before anything that could answer a question about the
-    // profile. Every claim *query* gates on public readability; this mutation
-    // did not, so knowing or guessing the slug of an unowned draft, opted-out,
-    // or suppressed community was enough to take ownership of it with any guild
-    // the caller manages — past the UI's not-found boundary and past the
-    // moderation state that hid it.
-    //
-    // Ordered ahead of the type and proof checks, not merely present: those
-    // throw distinct structured codes, so a hidden community answered
-    // `CONTROL_NOT_VERIFIED` and a hidden person `WRONG_PROFILE_TYPE`, while a
-    // slug that does not exist answered `PROFILE_NOT_FOUND`. That difference is
-    // the existence and type of a listing the public query deliberately hides.
-    // An existing owner still gets through, since they can already see it.
-    const activeOwner = await getActiveProfileOwner(ctx.db, profile._id);
-
-    if (activeOwner?.userId !== user._id && !canReadProfile("public", profile)) {
-      throw claimError("PROFILE_NOT_FOUND");
-    }
-
-    if (profile.profileType !== "community") {
-      throw claimError("WRONG_PROFILE_TYPE");
-    }
-
-    if (activeOwner !== null && activeOwner.userId !== user._id) {
-      throw claimError("PROFILE_ALREADY_OWNED");
-    }
+    const { profile, activeOwner } = await guildClaimTarget(ctx, args.profileSlug, user._id);
 
     const proof = await requireControlProof(
       ctx.db,
@@ -214,7 +137,10 @@ export const claimCommunityWithVerifiedGuild = mutation({
     // self-satisfying on the second attempt.
     const associatedGuilds = await getActiveProfileLinks(ctx.db, profile._id, "discord_guild");
     const guildBacksThisProfile = associatedGuilds.some(
-      (link) => link.assetExternalId === args.guildId && link.provenance !== "directory_reference" && link.linkedByUserId !== user._id,
+      (link) =>
+        link.assetExternalId === args.guildId &&
+        link.provenance !== "directory_reference" &&
+        link.linkedByUserId !== user._id,
     );
 
     // Attaching the guild is idempotent and has to happen either way — a
@@ -224,9 +150,7 @@ export const claimCommunityWithVerifiedGuild = mutation({
         profileId: profile._id,
         assetType: "discord_guild",
         assetExternalId: args.guildId,
-        ...(proof.assetDisplayName !== undefined
-          ? { assetDisplayName: proof.assetDisplayName }
-          : {}),
+        ...(proof.assetDisplayName !== undefined ? { assetDisplayName: proof.assetDisplayName } : {}),
         linkedByUserId: user._id,
         verifiedByProofId,
         now,
@@ -239,7 +163,11 @@ export const claimCommunityWithVerifiedGuild = mutation({
     // writes. An unverified owner whose guild *is* on record still falls
     // through, since that is exactly the upgrade this mutation exists to do.
     const wouldUpgrade = profile.claimState !== "claimed_verified" && guildBacksThisProfile;
-    const analytics = claimAnalyticsContext(args.analyticsJourneyId, args.analyticsEntrySource, args.analyticsBrowserRestriction);
+    const analytics = claimAnalyticsContext(
+      args.analyticsJourneyId,
+      args.analyticsEntrySource,
+      args.analyticsBrowserRestriction,
+    );
 
     if (activeOwner !== null && !wouldUpgrade) {
       await linkGuild(proof._id);
@@ -262,17 +190,10 @@ export const claimCommunityWithVerifiedGuild = mutation({
     }
 
     const claimRequestId = await ctx.db.insert("profileClaimRequests", {
-      profileId: profile._id,
-      profileSlug: profile.slug,
-      profileType: "community",
-      requestedDisplayName: profile.displayName,
-      userId: user._id,
-      method: "discord_community_admin",
+      ...guildClaimFields(profile, user._id),
       state: "approved",
       discordGuildId: args.guildId,
-      ...(proof.assetDisplayName !== undefined
-        ? { discordGuildName: proof.assetDisplayName }
-        : {}),
+      ...(proof.assetDisplayName !== undefined ? { discordGuildName: proof.assetDisplayName } : {}),
       evidenceSource: proof.evidenceSource,
       evidenceSummary: guildBacksThisProfile
         ? (proof.evidenceSummary ?? "Discord control verified through OAuth.")
@@ -297,43 +218,20 @@ export const claimCommunityWithVerifiedGuild = mutation({
     // Reached with no owner, or with an owner whose profile this claim upgrades.
     // `approveProfileClaimForUser` is idempotent for an existing owner and only
     // advances the claim state.
-    {
-      await approveProfileClaimForUser(ctx.db, {
-        profile,
-        profileId: profile._id,
-        userId: user._id,
-        grantedByClaimRequestId: claimRequestId,
-        verified: guildBacksThisProfile,
-        now,
-        actor: subject,
-        note: guildBacksThisProfile
-          ? `Discord ${proof.controlLevel} access verified for guild ${args.guildId}, which already backed this profile.`
-          : `Discord ${proof.controlLevel} access verified for guild ${args.guildId}. The guild did not already back this profile, so ownership is unverified.`,
-      });
-    }
-
-    const updatedProfile = await ctx.db.get(profile._id);
-
-    if (updatedProfile !== null) {
-      await upsertSearchDocument(ctx.db, createProfileSearchDocument(updatedProfile));
-    }
-
-    await enqueueClaimAnalyticsEvent(ctx, analytics, {
-      event: "claim_resolved",
-      profileType: "community",
-      method: "discord",
-      outcome: guildBacksThisProfile ? "claimed_verified" : "claimed_unverified",
-      connectionOnly: false,
-      timeToResolutionBucket: "under_1m",
-      occurredAt: now,
+    await approveProfileClaimForUser(ctx.db, {
+      profile,
+      profileId: profile._id,
+      userId: user._id,
+      grantedByClaimRequestId: claimRequestId,
+      verified: guildBacksThisProfile,
+      now,
+      actor: subject,
+      note: guildBacksThisProfile
+        ? `Discord ${proof.controlLevel} access verified for guild ${args.guildId}, which already backed this profile.`
+        : `Discord ${proof.controlLevel} access verified for guild ${args.guildId}. The guild did not already back this profile, so ownership is unverified.`,
     });
 
-    return {
-      claimRequestId,
-      profileId: profile._id,
-      claimState: updatedProfile?.claimState ?? profile.claimState,
-      profilePath: `/${profile.slug}`,
-    };
+    return resolvedDiscordClaim(ctx, profile, claimRequestId, analytics, guildBacksThisProfile, now);
   },
 });
 
@@ -357,21 +255,13 @@ export const addVerifiedConnection = mutation({
     }
 
     const required = args.assetType === "vrchat_user" ? "self" : MINIMUM_COMMUNITY_CONTROL_LEVEL;
-    const proof = await requireControlProof(
-      ctx.db,
-      user._id,
-      args.assetType,
-      args.assetExternalId,
-      required,
-    );
+    const proof = await requireControlProof(ctx.db, user._id, args.assetType, args.assetExternalId, required);
     const now = Date.now();
     const linkId = await linkProfileToAsset(ctx, {
       profileId: profile._id,
       assetType: args.assetType,
       assetExternalId: args.assetExternalId,
-      ...(proof.assetDisplayName !== undefined
-        ? { assetDisplayName: proof.assetDisplayName }
-        : {}),
+      ...(proof.assetDisplayName !== undefined ? { assetDisplayName: proof.assetDisplayName } : {}),
       ...(args.linkRole !== undefined ? { linkRole: args.linkRole } : {}),
       linkedByUserId: user._id,
       verifiedByProofId: proof._id,
@@ -407,12 +297,8 @@ export const setPrimaryConnection = mutation({
       assetExternalId: args.assetExternalId,
       linkRole: "primary",
       provenance: existing.provenance,
-      ...(existing.linkedByUserId !== undefined
-        ? { linkedByUserId: existing.linkedByUserId }
-        : {}),
-      ...(existing.verifiedByProofId !== undefined
-        ? { verifiedByProofId: existing.verifiedByProofId }
-        : {}),
+      ...(existing.linkedByUserId !== undefined ? { linkedByUserId: existing.linkedByUserId } : {}),
+      ...(existing.verifiedByProofId !== undefined ? { verifiedByProofId: existing.verifiedByProofId } : {}),
       now,
     });
 
@@ -431,13 +317,7 @@ export const removeConnection = mutation({
     const profile = await requireOwnedProfileFromSlug(ctx.db, args.profileSlug, user._id);
 
     const now = Date.now();
-    const linkId = await removeProfileLink(
-      ctx,
-      profile._id,
-      args.assetType,
-      args.assetExternalId,
-      now,
-    );
+    const linkId = await removeProfileLink(ctx, profile._id, args.assetType, args.assetExternalId, now);
 
     return { linkId };
   },
@@ -471,10 +351,7 @@ export const listAvailableConnections = query({
     // Every sibling query gates the lookup this way. Without it, a non-empty
     // result is an existence-and-type oracle for draft and suppressed profiles
     // that `listProfileConnections` and the claim queries deliberately hide.
-    if (
-      !canReadProfile("public", profile) &&
-      !(await userOwnsProfile(ctx.db, profile._id, user._id))
-    ) {
+    if (!canReadProfile("public", profile) && !(await userOwnsProfile(ctx.db, profile._id, user._id))) {
       return [];
     }
 
@@ -492,7 +369,10 @@ export const listAvailableConnections = query({
     // One asset may have a proof per verifying identity, so key the offer by the
     // asset and keep the strongest. Offering it twice would show the same server
     // as two options that attach to the same link.
-    const offers = new Map<string, { assetType: string; assetExternalId: string; assetDisplayName?: string; controlLevel: ExternalControlLevel }>();
+    const offers = new Map<
+      string,
+      { assetType: string; assetExternalId: string; assetDisplayName?: string; controlLevel: ExternalControlLevel }
+    >();
 
     for (const proof of proofs) {
       const key = `${proof.assetType}:${proof.assetExternalId}`;
@@ -512,8 +392,7 @@ export const listAvailableConnections = query({
 
       if (
         incumbent === undefined ||
-        externalControlLevelRank(proof.controlLevel) >
-          externalControlLevelRank(incumbent.controlLevel)
+        externalControlLevelRank(proof.controlLevel) > externalControlLevelRank(incumbent.controlLevel)
       ) {
         offers.set(key, {
           assetType: proof.assetType,
@@ -579,9 +458,7 @@ export const recordOperatorAssociation = internalMutation({
       profileId: profile._id,
       assetType: args.assetType,
       assetExternalId,
-      ...(args.assetDisplayName !== undefined
-        ? { assetDisplayName: args.assetDisplayName }
-        : {}),
+      ...(args.assetDisplayName !== undefined ? { assetDisplayName: args.assetDisplayName } : {}),
       now: Date.now(),
     });
 
@@ -607,14 +484,10 @@ export const markOverdueControlProofsStale = internalMutation({
     const now = Date.now();
     const overdue = await ctx.db
       .query("externalControlProofs")
-      .withIndex("by_state_revalidateAfter", (q) =>
-        q.eq("state", "active").lte("revalidateAfter", now),
-      )
+      .withIndex("by_state_revalidateAfter", (q) => q.eq("state", "active").lte("revalidateAfter", now))
       .take(OVERDUE_PROOF_BATCH);
 
-    await Promise.all(
-      overdue.map((proof) => ctx.db.patch(proof._id, { state: "stale", updatedAt: now })),
-    );
+    await Promise.all(overdue.map((proof) => ctx.db.patch(proof._id, { state: "stale", updatedAt: now })));
 
     // Every proof shares one 30-day revalidation window and a single OAuth pass
     // records one per manageable guild, so overdue proofs arrive in bursts. A
@@ -624,3 +497,31 @@ export const markOverdueControlProofsStale = internalMutation({
     return { stale: overdue.length, saturated: overdue.length === OVERDUE_PROOF_BATCH };
   },
 });
+
+async function guildClaimTarget(ctx: MutationCtx, profileSlug: string, userId: Id<"users">) {
+  const profile = await requireProfileFromSlug(ctx.db, profileSlug);
+
+  // Visibility first, before anything that could answer a question about the
+  // profile. Every claim *query* gates on public readability; this mutation
+  // did not, so knowing or guessing the slug of an unowned draft, opted-out,
+  // or suppressed community was enough to take ownership of it with any guild
+  // the caller manages — past the UI's not-found boundary and past the
+  // moderation state that hid it.
+  //
+  // Ordered ahead of the type and proof checks, not merely present: those
+  // throw distinct structured codes, so a hidden community answered
+  // `CONTROL_NOT_VERIFIED` and a hidden person `WRONG_PROFILE_TYPE`, while a
+  // slug that does not exist answered `PROFILE_NOT_FOUND`. That difference is
+  // the existence and type of a listing the public query deliberately hides.
+  // An existing owner still gets through, since they can already see it.
+  const activeOwner = await getActiveProfileOwner(ctx.db, profile._id);
+  requireClaimableVisibility(profile, activeOwner, userId);
+  if (profile.profileType !== "community") {
+    throw claimError("WRONG_PROFILE_TYPE");
+  }
+
+  if (activeOwner !== null && activeOwner.userId !== userId) {
+    throw claimError("PROFILE_ALREADY_OWNED");
+  }
+  return { profile, activeOwner };
+}

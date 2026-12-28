@@ -202,13 +202,11 @@ export function signOAuthAccessToken(claims: OAuthAccessTokenClaims) {
   return `${signingInput}.${signature.toString("base64url")}`;
 }
 
-export function verifyOAuthAccessToken(token: string, options: { audience: string; issuer: string; now?: number }) {
-  const [encodedHeader, encodedPayload, encodedSignature, ...extra] = token.split(".");
-
-  if (!encodedHeader || !encodedPayload || !encodedSignature || extra.length > 0) {
-    throw new Error("OAuth access token must be a compact JWT.");
-  }
-
+function verifyAccessSignature(
+  encodedHeader: string,
+  encodedPayload: string,
+  encodedSignature: string,
+) {
   const header = base64UrlDecodeJson(encodedHeader);
 
   if (header.alg !== signingAlgorithm) {
@@ -240,6 +238,16 @@ export function verifyOAuthAccessToken(token: string, options: { audience: strin
   if (!isValid) {
     throw new Error("OAuth access token signature is invalid.");
   }
+}
+
+export function verifyOAuthAccessToken(token: string, options: { audience: string; issuer: string; now?: number }) {
+  const [encodedHeader, encodedPayload, encodedSignature, ...extra] = token.split(".");
+
+  if (!encodedHeader || !encodedPayload || !encodedSignature || extra.length > 0) {
+    throw new Error("OAuth access token must be a compact JWT.");
+  }
+
+  verifyAccessSignature(encodedHeader, encodedPayload, encodedSignature);
 
   const claims = base64UrlDecodeJson(encodedPayload) as Partial<OAuthAccessTokenClaims>;
   const nowSeconds = Math.floor((options.now ?? Date.now()) / 1000);

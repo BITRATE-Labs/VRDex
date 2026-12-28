@@ -58,6 +58,45 @@ function carriedReturnTo(error: unknown): string {
   );
 }
 
+async function redirectWithoutCode(request: NextRequest, state: string | null, token: string) {
+  // Discord also omits `code` for provider and configuration errors such as
+  // `temporarily_unavailable` or `invalid_request`. Reporting those as
+  // "declined" would tell the user they refused something they did not.
+  const oauthError = request.nextUrl.searchParams.get("error");
+  const status = oauthError === null || oauthError === "access_denied" ? "declined" : "failed";
+  let declinedReturnTo = "/account";
+  let analyticsJourneyId: string | undefined;
+
+  if (state) {
+    try {
+      ({ returnTo: declinedReturnTo, analyticsJourneyId } = await fetchAction(
+        api.discordVerification.abandonGuildVerification,
+        { state },
+        { token },
+      ));
+    } catch (error) {
+      // A session revoked or expired while the user sat on Discord's consent
+      // screen still leaves a cached JWT that made `token` truthy above, so
+      // it surfaces here. Redirecting past it leaves the stale auth cookies
+      // in place; the successful-code branch clears them, and a
+      // declined one is no different.
+      if (isUnauthenticatedError(error)) {
+        return unauthenticatedRedirectResponse(request, carriedReturnTo(error));
+      }
+
+      // An unknown or expired state is not worth surfacing: the user simply
+      // lands on their account page.
+    }
+  }
+
+  return NextResponse.redirect(
+    resolveSameOriginUrl(
+      withStatus(declinedReturnTo, status, undefined, analyticsJourneyId),
+      request.nextUrl.origin,
+    ),
+  );
+}
+
 export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code");
   const state = request.nextUrl.searchParams.get("state");
@@ -91,43 +130,7 @@ export async function GET(request: NextRequest) {
   // `code`. Consume the row so it is not stranded, and return the user to the
   // page they started from rather than dropping them on /account.
   if (!code) {
-    // Discord also omits `code` for provider and configuration errors such as
-    // `temporarily_unavailable` or `invalid_request`. Reporting those as
-    // "declined" would tell the user they refused something they did not.
-    const oauthError = request.nextUrl.searchParams.get("error");
-    const status =
-      oauthError === null || oauthError === "access_denied" ? "declined" : "failed";
-    let declinedReturnTo = "/account";
-    let analyticsJourneyId: string | undefined;
-
-    if (state) {
-      try {
-        ({ returnTo: declinedReturnTo, analyticsJourneyId } = await fetchAction(
-          api.discordVerification.abandonGuildVerification,
-          { state },
-          { token },
-        ));
-      } catch (error) {
-        // A session revoked or expired while the user sat on Discord's consent
-        // screen still leaves a cached JWT that made `token` truthy above, so
-        // it surfaces here. Redirecting past it leaves the stale auth cookies
-        // in place; the successful-code branch below clears them, and a
-        // declined one is no different.
-        if (isUnauthenticatedError(error)) {
-          return unauthenticatedRedirectResponse(request, carriedReturnTo(error));
-        }
-
-        // An unknown or expired state is not worth surfacing: the user simply
-        // lands on their account page.
-      }
-    }
-
-    return NextResponse.redirect(
-      resolveSameOriginUrl(
-        withStatus(declinedReturnTo, status, undefined, analyticsJourneyId),
-        request.nextUrl.origin,
-      ),
-    );
+    return redirectWithoutCode(request, state, token);
   }
 
   if (!state) {

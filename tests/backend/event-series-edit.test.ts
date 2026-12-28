@@ -1,22 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, it, type TestContext } from "node:test";
 
-import { convexTest } from "convex-test";
+import type { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
-import { NOW, occurrence, seedSeriesCommunity, seedUser, seriesModules, slotsFor, type SeriesOwner } from "./_eventSeriesFixture";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
+import { NOW, enableRecurringEvents, occurrence, seedUser, seriesModules, setupSeriesCommunity, slotsFor } from "./_eventSeriesFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 type T = ReturnType<typeof convexTest>;
 
 const modules = { ...seriesModules, "../../convex/eventCorrections.ts": () => import("../../convex/eventCorrections") };
 
-beforeEach(() => {
-  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
-  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
-});
+beforeEach(enableRecurringEvents);
 
 function insertWorld(t: T, slug: string) {
   return t.run(ctx => ctx.db.insert("worlds", {
@@ -28,9 +24,7 @@ function insertWorld(t: T, slug: string) {
 
 // Fridays from 2026-11-06 at 20:00 New York, converted from a published Harbor Night with summary "Weekly".
 async function setup(test: TestContext, { worldSlug, repeat = { frequency: "weekly" as const } }: { worldSlug?: string; repeat?: { frequency: "weekly"; count?: number } } = {}) {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules });
-  const owner: SeriesOwner = await seedSeriesCommunity(t);
+  const { t, owner } = await setupSeriesCommunity(test, modules);
   if (worldSlug) for (const slug of [worldSlug, "other-world"]) await insertWorld(t, slug);
   const event = await t.withIdentity(owner.identity).mutation(api.events.createCommunityEvent, {
     title: "Harbor Night", summary: "Weekly", timezone: "America/New_York", communitySlug: "faceless", published: true,
@@ -268,24 +262,85 @@ it("rejects a non-manager, a reset of a field that is not overridden, and a disa
   assert.equal((await t.run(ctx => ctx.db.get(seriesId)))!.summary, "Weekly");
 });
 
-it("moving a night to another community detaches it, so the series can no longer write to it", async (test) => {
-  const { t, owner, seriesId, n20 } = await setup(test);
+async function moveFixture(test: TestContext) {
+  const fixture = await setup(test);
+  const { t, owner, n20 } = fixture;
   const other = await t.run(async ctx => {
-    const profileId = await ctx.db.insert("profiles", {
-      slug: "elsewhere", displayName: "Elsewhere", sortName: "elsewhere", aliases: [], tags: [], claimState: "claimed_verified",
-      publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: NOW, profileType: "community", community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", { profileId, userId: owner.userId, roleKey: "owner", state: "active", grantedAt: NOW, updatedAt: NOW });
+    const profileId = await ctx.db.insert("profiles", publishedCommunity("elsewhere", "Elsewhere", "elsewhere", NOW));
+    await ctx.db.insert("profileOwners", activeOwner(profileId, owner.userId, NOW));
     return profileId;
   });
-  await t.mutation(internal.events.updateCommunityEventForApiOwner, {
+  const move = () => t.mutation(internal.events.updateCommunityEventForApiOwner, {
     actorKind: "personal_api_token", ownerUserId: owner.userId, currentSlug: n20.slug!, communitySlug: "elsewhere", summary: "Moved",
   } as never);
+  return { ...fixture, other, move };
+}
+
+it("moving a night to another community detaches it, so the series can no longer write to it", async (test) => {
+  const { t, owner, seriesId, n20, other, move } = await moveFixture(test);
+  await move();
   const moved = (await t.run(ctx => ctx.db.get(n20._id)))!;
   assert.deepEqual([moved.communityProfileId, moved.seriesId, moved.occurrenceDate, moved.overrides], [other, undefined, undefined, undefined]);
   await t.withIdentity(owner.identity).mutation(api.eventSeries.update, { seriesId, summary: "Series edit" });
   assert.equal((await t.run(ctx => ctx.db.get(n20._id)))!.summary, "Moved");
 });
+
+it("moving a night with a draft broadcast leaves media permissions at the old club", async test => {
+  const { t, owner, n20, move } = await moveFixture(test);
+  const { getOrCreateEventMediaProgram } = await import("../../convex/events");
+  const { canManageEventMedia } = await import("../../convex/_eventBroadcastAuthority");
+  const delegate = await seedUser(t, "Broadcast");
+  const { subject, issuer, tokenIdentifier } = delegate.identity;
+  await t.run(async ({ db }) => {
+    await getOrCreateEventMediaProgram(db, n20, NOW);
+    await db.insert("communityAuthorities", {
+      communityProfileId: owner.profileId, subjectTokenIdentifier: tokenIdentifier, subject: { subject, issuer, tokenIdentifier },
+      capabilities: ["manage_event_media"], state: "active", grantedAt: NOW, updatedAt: NOW,
+    });
+  });
+  const canManage = () => t.run(async ({ db }) =>
+    canManageEventMedia(db, (await db.get(n20._id))!, delegate.identity, delegate.userId));
+  assert.equal(await canManage(), true);
+  await move();
+  assert.equal(await canManage(), false);
+});
+
+for (const scenario of ["empty", "configured", "live", "ambiguous"] as const) {
+  it(`indexes only an unused broadcast under the new community after moving a night (${scenario})`, async test => {
+    const { t, owner, n20, other, move } = await moveFixture(test);
+    const { getOrCreateEventMediaProgram } = await import("../../convex/events");
+    const programId = await t.run(async ({ db }) => {
+      const id = await getOrCreateEventMediaProgram(db, n20, NOW);
+      if (scenario === "configured") {
+        await db.insert("eventMediaOutputs", {
+          eventId: n20._id, programId: id, key: "primary", type: "vrcdn", accountModel: "operator_owned",
+          state: "ready", label: "Output", credential: { storage: "operator_secret_store", secretRef: "vrcdn/main" },
+          playbackLinks: [], createdAt: NOW, updatedAt: NOW,
+        });
+      } else if (scenario === "live") {
+        await db.patch(id, { state: "live" });
+      } else if (scenario === "ambiguous") {
+        await db.insert("eventMediaPrograms", {
+          eventId: n20._id, communityProfileId: owner.profileId, state: "draft",
+          publicLinks: [], directFallbackLinks: [], createdAt: NOW, updatedAt: NOW,
+        });
+      }
+      return id;
+    });
+    await move();
+    const event = (await t.run(ctx => ctx.db.get(n20._id)))!;
+    assert.equal(event.communityProfileId, other);
+    const program = (await t.run(ctx => ctx.db.get(programId)))!;
+    assert.equal(program.communityProfileId, scenario === "empty" ? other : owner.profileId);
+    if (scenario === "configured") {
+      const { eventOutputIsAuthorized } = await import("../../convex/_eventOutputSetup");
+      const output = (await t.run(({ db }) => db.query("eventMediaOutputs")
+        .withIndex("by_programId_key", q => q.eq("programId", programId)).unique()))!;
+      assert.equal(eventOutputIsAuthorized(n20, output), true);
+      assert.equal(eventOutputIsAuthorized(event, output), false);
+    }
+  });
+}
 
 it("the editor read carries the night's series and overrides", async (test) => {
   const { t, owner, seriesId, n13 } = await setup(test);

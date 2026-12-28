@@ -4,33 +4,13 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
+import { unclaimedPerson } from "./_profileRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/slugAudit.ts": () => import("../../convex/slugAudit"),
 };
-
-const schema = (
-  schemaModule as unknown as { default?: typeof schemaModule }
-).default ?? schemaModule;
-
-function profileRow(slug: string, displayName: string) {
-  return {
-    profileType: "person" as const,
-    slug,
-    displayName,
-    sortName: displayName.toLowerCase(),
-    aliases: [],
-    tags: [],
-    claimState: "unclaimed" as const,
-    publicationState: "published" as const,
-    publicSurfacingState: "public" as const,
-    creationSource: "concierge" as const,
-    person: { roleTags: [] },
-    updatedAt: 1,
-  };
-}
 
 function worldRow(slug: string, displayName: string) {
   return {
@@ -59,7 +39,7 @@ describe("slug conflict audit", () => {
     const t = convexTest({ schema, modules });
 
     await t.run(async (ctx) => {
-      await ctx.db.insert("profiles", profileRow("neon-harbor", "Neon Harbor"));
+      await ctx.db.insert("profiles", unclaimedPerson("neon-harbor", "Neon Harbor"));
       await ctx.db.insert("worlds", worldRow("neon-harbor", "Neon Harbor World"));
       await ctx.db.insert("worlds", worldRow("quiet-room", "Quiet Room"));
     });
@@ -91,8 +71,8 @@ describe("slug conflict audit", () => {
       // The old per-entity reservation lists did not hold `lookup`, so a row could
       // legitimately have taken it. Next matches the route first, so this profile
       // has no reachable public page at all now.
-      await ctx.db.insert("profiles", profileRow("lookup", "Lookup"));
-      await ctx.db.insert("profiles", profileRow("dj-aurora", "DJ Aurora"));
+      await ctx.db.insert("profiles", unclaimedPerson("lookup", "Lookup"));
+      await ctx.db.insert("profiles", unclaimedPerson("dj-aurora", "DJ Aurora"));
     });
 
     const report = await t.query(internal.slugAudit.conflicts, {});
@@ -111,7 +91,7 @@ describe("slug conflict audit", () => {
       // `/handoff` falls through to `[slug]` and renders this profile fine, which
       // is exactly why it is easy to miss: `/handoff/edit` is matched by
       // `app/handoff/[token]` instead of the profile editor.
-      await ctx.db.insert("profiles", profileRow("handoff", "Handoff"));
+      await ctx.db.insert("profiles", unclaimedPerson("handoff", "Handoff"));
     });
 
     const report = await t.query(internal.slugAudit.conflicts, {});

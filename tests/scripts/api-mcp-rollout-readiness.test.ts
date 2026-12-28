@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
+import { matrixCopies, removeLocalStdioCoverage } from "./_mcp-matrix";
+
+const writeMatrixCopy = matrixCopies("vrdex-api-mcp-rollout-");
 
 function runRolloutCheck(args: string[] = [], env: Record<string, string> = {}) {
   return spawnSync(
@@ -18,17 +19,6 @@ function runRolloutCheck(args: string[] = [], env: Record<string, string> = {}) 
       },
     },
   );
-}
-
-async function writeMatrixCopy(name: string, mutate: (matrix: any) => void) {
-  const directory = await mkdtemp(join(tmpdir(), `vrdex-api-mcp-rollout-${name}-`));
-  const matrix = JSON.parse(await readFile("docs/developers/mcp-client-smoke-results.json", "utf8"));
-  const path = join(directory, "matrix.json");
-
-  mutate(matrix);
-  await writeFile(path, `${JSON.stringify(matrix, null, 2)}\n`);
-
-  return { directory, path };
 }
 
 describe("API/MCP rollout readiness checker", () => {
@@ -63,72 +53,52 @@ describe("API/MCP rollout readiness checker", () => {
     );
   });
 
-  it("keeps minimum representative transport coverage fail-closed", async () => {
-    const { directory, path } = await writeMatrixCopy("weak-client-coverage", (matrix) => {
-      for (const client of matrix.clients) {
-        for (const check of client.checks) {
-          if (check.surface === "local_stdio") {
-            check.requiredForExternalReadiness = false;
-          }
-        }
-      }
-    });
+  it("keeps minimum representative transport coverage fail-closed", async (t) => {
+    const { path } = await writeMatrixCopy(t, "weak-client-coverage", removeLocalStdioCoverage);
 
-    try {
-      const result = runRolloutCheck(["--require-ready"], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
+    const result = runRolloutCheck(["--require-ready"], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
 
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /representative local_stdio coverage requires 2 clients; found 0/);
-    } finally {
-      await rm(directory, { force: true, recursive: true });
-    }
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /representative local_stdio coverage requires 2 clients; found 0/);
   });
 
-  it("rejects token-shaped manual matrix evidence", async () => {
-    const { directory, path } = await writeMatrixCopy("sensitive-client-evidence", (matrix) => {
-      const client = matrix.clients.find((entry: { id: string }) => entry.id === "mcp-inspector");
-      const check = client?.checks.find((entry: { id: string }) => entry.id === "hosted-anonymous-read");
+  it("rejects token-shaped manual matrix evidence", async (t) => {
+    const { path } = await writeMatrixCopy(t, "sensitive-client-evidence", (matrix) => {
+      const client = matrix.clients.find((entry) => entry.id === "mcp-inspector");
+      const check = client?.checks.find((entry) => entry.id === "hosted-anonymous-read");
 
       assert.ok(check);
       check.manualEvidence = "curl output included Authorization: Bearer vrdx_mcp_token_abcdefghijklmnopqrstuvwxyz";
     });
 
-    try {
-      const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
+    const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
 
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /MCP Inspector\/hosted-anonymous-read manualEvidence appears to contain a token/i);
-    } finally {
-      await rm(directory, { force: true, recursive: true });
-    }
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /MCP Inspector\/hosted-anonymous-read manualEvidence appears to contain a token/i);
   });
 
-  it("rejects token-shaped hosted readiness evidence", async () => {
-    const { directory, path } = await writeMatrixCopy("sensitive-hosted-evidence", (matrix) => {
+  it("rejects token-shaped hosted readiness evidence", async (t) => {
+    const { path } = await writeMatrixCopy(t, "sensitive-hosted-evidence", (matrix) => {
       const check = matrix.hostedReadiness?.checks.find(
-        (entry: { id: string }) => entry.id === "hosted-data-backed-anonymous-read",
+        (entry) => entry.id === "hosted-data-backed-anonymous-read",
       );
 
       assert.ok(check);
       check.evidence = "workflow transcript included client_secret=abcdefghijklmnopqrstuvwxyz";
     });
 
-    try {
-      const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
+    const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
 
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /hostedReadiness\/hosted-data-backed-anonymous-read evidence appears to contain a token/i);
-    } finally {
-      await rm(directory, { force: true, recursive: true });
-    }
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /hostedReadiness\/hosted-data-backed-anonymous-read evidence appears to contain a token/i);
   });
 
-  it("rejects stale hosted data-backed readiness pass evidence", async () => {
-    const { directory, path } = await writeMatrixCopy("stale-hosted-data-evidence", (matrix) => {
+  it("rejects stale hosted data-backed readiness pass evidence", async (t) => {
+    const { path } = await writeMatrixCopy(t, "stale-hosted-data-evidence", (matrix) => {
       matrix.readinessMode = "repo-protocol-smoked-hosted-staging-data-backed-client-smokes-open";
       matrix.targetEnvironment = "production-like staging https://staging.vrdex.net/mcp";
       const check = matrix.hostedReadiness?.checks.find(
-        (entry: { id: string }) => entry.id === "hosted-data-backed-anonymous-read",
+        (entry) => entry.id === "hosted-data-backed-anonymous-read",
       );
 
       assert.ok(check);
@@ -136,17 +106,13 @@ describe("API/MCP rollout readiness checker", () => {
       check.evidence = "corepack pnpm smoke:mcp-compat passed hosted data-backed anonymous vrdex_search and search only";
     });
 
-    try {
-      const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
+    const result = runRolloutCheck([], { VRDEX_MCP_CLIENT_MATRIX_PATH: path });
 
-      assert.notEqual(result.status, 0);
-      assert.match(
-        result.stderr,
-        /hostedReadiness\/hosted-data-backed-anonymous-read evidence must mention fetch evidence/,
-      );
-    } finally {
-      await rm(directory, { force: true, recursive: true });
-    }
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /hostedReadiness\/hosted-data-backed-anonymous-read evidence must mention fetch evidence/,
+    );
   });
 
   it("tracks late-slice API and matrix-recorder requirements in the aggregate gate", async () => {
@@ -298,8 +264,8 @@ describe("API/MCP rollout readiness checker", () => {
     }
   });
 
-  it("requires external evidence to match the selected hosted target and revision", async () => {
-    const { directory, path } = await writeMatrixCopy("target-revision", (matrix) => {
+  it("requires external evidence to match the selected hosted target and revision", async (t) => {
+    const { path } = await writeMatrixCopy(t, "target-revision", (matrix) => {
       matrix.readinessMode = "staging-hosted-data-dcr-cimd-pass-client-smokes-open";
 
       for (const check of matrix.hostedReadiness.checks) {
@@ -307,31 +273,27 @@ describe("API/MCP rollout readiness checker", () => {
       }
 
       matrix.hostedReadiness.checks.find(
-        (entry: { id: string }) => entry.id === "hosted-data-backed-anonymous-read",
-      ).evidence = "Hosted data smoke passed vrdex_search, search, and fetch with non-empty document text.";
+        (entry) => entry.id === "hosted-data-backed-anonymous-read",
+      )!.evidence = "Hosted data smoke passed vrdex_search, search, and fetch with non-empty document text.";
       matrix.hostedReadiness.checks.find(
-        (entry: { id: string }) => entry.id === "hosted-dynamic-client-registration",
-      ).evidence = "Dynamic Client Registration returned HTTP 201 for a constrained public MCP client with mcp:read.";
+        (entry) => entry.id === "hosted-dynamic-client-registration",
+      )!.evidence = "Dynamic Client Registration returned HTTP 201 for a constrained public MCP client with mcp:read.";
       matrix.hostedReadiness.checks.find(
-        (entry: { id: string }) => entry.id === "hosted-client-id-metadata-document",
-      ).evidence = "Client ID Metadata Document authorization accepted public metadata and redirected to sign-in.";
+        (entry) => entry.id === "hosted-client-id-metadata-document",
+      )!.evidence = "Client ID Metadata Document authorization accepted public metadata and redirected to sign-in.";
     });
 
-    try {
-      const result = runRolloutCheck([], {
-        VRDEX_API_MCP_EXPECT_TARGET: "https://staging.vrdex.net/mcp",
-        VRDEX_API_MCP_EXPECT_REVISION: "0123456789abcdef",
-        VRDEX_MCP_CLIENT_MATRIX_PATH: path,
-      });
+    const result = runRolloutCheck([], {
+      VRDEX_API_MCP_EXPECT_TARGET: "https://staging.vrdex.net/mcp",
+      VRDEX_API_MCP_EXPECT_REVISION: "0123456789abcdef",
+      VRDEX_MCP_CLIENT_MATRIX_PATH: path,
+    });
 
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(
-        result.stdout,
-        /Production-like hosted MCP evidence \| yes \| pending \| .*targetEnvironment does not name selected revision 0123456789abcdef/,
-      );
-    } finally {
-      await rm(directory, { force: true, recursive: true });
-    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      /Production-like hosted MCP evidence \| yes \| pending \| .*targetEnvironment does not name selected revision 0123456789abcdef/,
+    );
   });
 
   it("keeps rollout checklist terminology aligned with open matrix rows", async () => {

@@ -2,6 +2,7 @@
 
 import { useLayoutEffect } from "react";
 import { eventEditorHistoryPosition } from "@/lib/event-editor-history";
+import { clickedLocalLink, updateHistoryEntry } from "./navigation-links";
 
 const historyKey = "vrdexDiscoveryResultFocus";
 const scrollKey = "vrdexDiscoveryResultScroll";
@@ -22,13 +23,18 @@ let restoreMountedDiscovery: (() => void) | undefined;
 
 function captureDiscoveryReturn(event: PopStateEvent) {
   pendingDiscoveryReturn?.input.abort();
-  pendingDiscoveryReturn = undefined;
-  const position = eventEditorHistoryPosition(event.state);
+  pendingDiscoveryReturn = readDiscoveryReturn(event.state);
+  // A cached return can mount Discovery before this listener receives popstate.
+  if (pendingDiscoveryReturn) restoreMountedDiscovery?.();
+}
+
+function readDiscoveryReturn(state: Record<string, unknown> | null): DiscoveryReturn | undefined {
+  const position = eventEditorHistoryPosition(state);
   if (position === undefined) return;
   const saved = categoryPositions.get(position);
   const href = location.href;
-  const scroll: unknown = event.state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
-  const result: unknown = event.state?.[historyKey];
+  const scroll: unknown = state?.[scrollKey] ?? (saved?.href === href ? saved.scroll : undefined);
+  const result: unknown = state?.[historyKey];
   if (typeof scroll !== "number" && typeof result !== "string") return;
 
   const input = new AbortController();
@@ -38,21 +44,11 @@ function captureDiscoveryReturn(event: PopStateEvent) {
   for (const type of ["pointerdown", "wheel", "keydown"]) {
     window.addEventListener(type, cancelOnInput, { capture: true, passive: true, signal: input.signal });
   }
-  pendingDiscoveryReturn = {
+  return {
     href, position, input,
     scroll: typeof scroll === "number" ? scroll : undefined,
     result: typeof result === "string" ? result : undefined,
   };
-  // A cached return can mount Discovery before this listener receives popstate.
-  restoreMountedDiscovery?.();
-}
-
-function updateHistoryEntry(state: Record<string, unknown>) {
-  try {
-    history.replaceState(state, "");
-  } catch {
-    // Focus restoration is optional if the browser rejects the history update.
-  }
 }
 
 function matchesEntry(entry: DiscoveryReturn) {
@@ -76,10 +72,14 @@ function restoreOffset(entry: DiscoveryReturn) {
   const observer = new ResizeObserver(align);
   observer.observe(document.body, { box: "border-box" });
   const timeout = window.setTimeout(() => input.abort(), 1000);
-  input.signal.addEventListener("abort", () => {
-    observer.disconnect();
-    window.clearTimeout(timeout);
-  }, { once: true });
+  input.signal.addEventListener(
+    "abort",
+    () => {
+      observer.disconnect();
+      window.clearTimeout(timeout);
+    },
+    { once: true },
+  );
 }
 
 export function DiscoveryResultFocus() {
@@ -88,13 +88,9 @@ export function DiscoveryResultFocus() {
     if (!container) return;
 
     const save = (event: MouseEvent) => {
-      if (!event.isTrusted || event.button !== 0 || event.defaultPrevented
-        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = event.target instanceof Element
-        ? event.target.closest<HTMLAnchorElement>(`${resultSelector}, ${categorySelector}`)
-        : null;
-      if (!link || !container.contains(link) || link.origin !== location.origin
-        || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      if (!event.isTrusted) return;
+      const link = clickedLocalLink(event, `${resultSelector}, ${categorySelector}`, container);
+      if (!link) return;
 
       const position = eventEditorHistoryPosition(history.state);
       if (link.matches(categorySelector)) {
@@ -114,7 +110,8 @@ export function DiscoveryResultFocus() {
       if (keyboard) state[historyKey] = link.dataset.discoveryResult;
       else delete state[historyKey];
       // A router refresh can replace custom state even after Discovery has remounted.
-      if (fromCategory && position !== undefined) categoryPositions.set(position, { href: location.href, scroll });
+      if (fromCategory && position !== undefined)
+        categoryPositions.set(position, { href: location.href, scroll });
       // A route refresh can drop the focus key before the returning results mount.
       window.addEventListener("popstate", captureDiscoveryReturn, true);
       updateHistoryEntry(state);
@@ -122,9 +119,23 @@ export function DiscoveryResultFocus() {
 
     let scrollFrame = 0;
     let settling: AbortController | undefined;
+    let pending: MutationObserver | undefined;
     const restore = () => {
+      if (container.querySelector("[data-discovery-pending]")) {
+        // A full document return loses the popstate capture. Save the entry
+        // before a router refresh can replace it while favorites hydrate.
+        pendingDiscoveryReturn ??= readDiscoveryReturn(history.state);
+        pending ??= new MutationObserver(restore);
+        pending.observe(container, { childList: true, subtree: true });
+        return;
+      }
+      pending?.disconnect();
+      restoreEntry();
+    };
+    const restoreEntry = () => {
       const state = { ...history.state };
-      const captured = pendingDiscoveryReturn && matchesEntry(pendingDiscoveryReturn) ? pendingDiscoveryReturn : undefined;
+      const captured =
+        pendingDiscoveryReturn && matchesEntry(pendingDiscoveryReturn) ? pendingDiscoveryReturn : undefined;
       const scroll: unknown = captured?.scroll ?? state[scrollKey];
       const key: unknown = captured?.result ?? state[historyKey];
       // Preserve category offsets across repeat visits. Other offsets belong to this return only.
@@ -137,10 +148,12 @@ export function DiscoveryResultFocus() {
       const focusResult = () => {
         if (typeof key !== "string" || captured?.input.signal.aborted) return;
         const active = document.activeElement;
-        const atCategory = active?.matches("h2[id]") && container.contains(active) && location.hash === `#${active.id}`;
+        const atCategory =
+          active?.matches("h2[id]") && container.contains(active) && location.hash === `#${active.id}`;
         if (active !== document.body && !atCategory) return;
-        const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector))
-          .find((candidate) => candidate.dataset.discoveryResult === key);
+        const link = Array.from(container.querySelectorAll<HTMLAnchorElement>(resultSelector)).find(
+          (candidate) => candidate.dataset.discoveryResult === key,
+        );
         link?.focus({ preventScroll: true });
       };
       if (!captured) {
@@ -170,6 +183,7 @@ export function DiscoveryResultFocus() {
     window.addEventListener("pageshow", restore);
     return () => {
       if (restoreMountedDiscovery === restore) restoreMountedDiscovery = undefined;
+      pending?.disconnect();
       cancelAnimationFrame(scrollFrame);
       settling?.abort();
       container.removeEventListener("click", save, true);

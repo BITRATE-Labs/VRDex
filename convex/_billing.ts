@@ -115,15 +115,13 @@ export function normalizeBillingEntitlementStatus(input: unknown): BillingEntitl
   return "inactive";
 }
 
-export function deriveBillingEntitlementStatus(
-  input: BillingEntitlementDerivationInput,
-): BillingEntitlementStatus {
+function billingPeriodExpired(currentPeriodEnd: number | undefined, now: number) {
+  return typeof currentPeriodEnd === "number" && Number.isFinite(currentPeriodEnd) && currentPeriodEnd <= now;
+}
+export function deriveBillingEntitlementStatus(input: BillingEntitlementDerivationInput): BillingEntitlementStatus {
   const subscriptionStatus = normalizeStripeSubscriptionStatus(input.subscriptionStatus);
   const now = input.now ?? Date.now();
-  const expired =
-    typeof input.currentPeriodEnd === "number" &&
-    Number.isFinite(input.currentPeriodEnd) &&
-    input.currentPeriodEnd <= now;
+  const expired = billingPeriodExpired(input.currentPeriodEnd, now);
 
   switch (subscriptionStatus) {
     case "active":

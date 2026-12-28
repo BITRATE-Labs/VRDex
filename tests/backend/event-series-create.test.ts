@@ -1,36 +1,24 @@
 import assert from "node:assert/strict";
-import { beforeEach, it, type TestContext } from "node:test";
+import { beforeEach, it } from "node:test";
 
-import { convexTest } from "convex-test";
+import type { convexTest } from "convex-test";
 
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import schemaModule from "../../convex/schema";
 import {
   NOW,
   occurrence,
   occurrences,
-  seedSeriesCommunity,
+  enableRecurringEvents,
   seedUser,
-  seriesModules,
+  setupSeriesCommunity as setup,
   slotsFor,
   type SeriesOwner,
 } from "./_eventSeriesFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 type T = ReturnType<typeof convexTest>;
 
-beforeEach(() => {
-  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
-  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
-});
-
-async function setup(test: TestContext) {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules: seriesModules });
-  const owner = await seedSeriesCommunity(t);
-  return { t, owner };
-}
+beforeEach(enableRecurringEvents);
 
 async function createEvent(
   t: T,
@@ -139,9 +127,7 @@ it("rejects creation when the flag is off", async (test) => {
 });
 
 it("copies the source label to the series and new nights, without fanning it out", async (test) => {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules: seriesModules });
-  const owner = await seedSeriesCommunity(t);
+  const { t, owner } = await setup(test);
   const me = t.withIdentity(owner.identity);
   const event = await me.mutation(api.events.createCommunityEvent, {
     title: "Harbor Night", timezone: "America/New_York", communitySlug: "faceless", published: true,

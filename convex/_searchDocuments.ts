@@ -1,15 +1,13 @@
+import { eventPathForSlugs } from "./_eventPaths";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import type { Doc } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "./_generated/server";
-import type { PublicProfileMediaKit } from "./_profileAssets";
-import { eventPathForSlugs } from "./_eventPaths";
-import type { toProfileLookupResult } from "./_profileLookup";
 import { visibleProfileField, visibleProfileList } from "./_profileFieldVisibility";
-import { firstSafeHttpsUrl, firstSafePublicImageUrl, optionalField, safeHttpsUrl } from "./_publicFields";
+import { profileNameSearchFields } from "./_profileNameSearch";
 import { canReadProfile } from "./_profilePermissions";
-import type { ProfileTrustLabel } from "./_profileStates";
 import { getProfileBySlug } from "./_profileSlugs";
-import { profileNameMatchRank, profileNameSearchFields } from "./_profileNameSearch";
+import { firstSafePublicImageUrl, optionalField, safeHttpsUrl } from "./_publicFields";
+import { createSearchToken, normalizeInlineText } from "./_searchDocuments.results";
 import {
   collectVocabularyKeys,
   createVocabularyCandidates,
@@ -19,56 +17,22 @@ import {
   type VocabularyCandidate,
 } from "./_vocabulary";
 
-export type SearchEntityType = Doc<"searchDocuments">["entityType"];
-export type PublicSearchResult = {
-  entityType: SearchEntityType;
-  profileType?: "person" | "community";
-  slug: string;
-  routePath: string;
-  title: string;
-  subtitle?: string;
-  summary?: string;
-  imageUrl?: string;
-  profileImageUrl?: string;
-  logoImageUrl?: string;
-  avatarAppearance?: PublicProfileMediaKit["avatarAppearance"];
-  trustLabel?: ProfileTrustLabel;
-  source?: {
-    sourceType: Doc<"searchDocuments">["sourceType"];
-    label: string;
-  };
-  person?: NonNullable<ReturnType<typeof toProfileLookupResult>>;
-  claimEligible?: boolean;
-  startsAt?: number;
-  endAt?: number;
-  eventDate?: string;
-  scheduleKind?: "timed" | "date_only";
-  score: number;
-};
+export {
+  type SearchEntityType,
+  type PublicSearchResult,
+  normalizeSearchQuery,
+  createSearchToken,
+  toPublicSearchResult,
+  sortSearchResults,
+} from "./_searchDocuments.results";
 
 type SearchDocumentInput = Omit<Doc<"searchDocuments">, "_id" | "_creationTime">;
+
 type ProfileGenre = NonNullable<Doc<"profiles">["genres"]>[number];
+
 type WorldSearchDocumentOptions = {
   hiddenProfileKeys?: Set<string>;
 };
-
-const ENTITY_TYPE_WEIGHT: Record<SearchEntityType, number> = {
-  event: 18,
-  profile: 12,
-  world: 10,
-};
-
-function normalizeInlineText(input: string | undefined): string {
-  return (input ?? "").trim().replace(/\s+/g, " ");
-}
-
-export function normalizeSearchQuery(input: string): string {
-  return normalizeInlineText(input).slice(0, 120);
-}
-
-export function createSearchToken(input: string): string {
-  return createVocabularyKey(input).replace(/_/g, " ");
-}
 
 function compact<T>(values: Array<T | undefined>): T[] {
   return values.filter((value): value is T => value !== undefined);
@@ -111,9 +75,7 @@ function visibleProfileGenres(profile: Doc<"profiles">): ProfileGenre[] {
 }
 
 function profileGenreSearchLabels(genres: ProfileGenre[]): string[] {
-  return genres.flatMap((genre) =>
-    compact([genre.displayName, genre.displayLabel, ...(genre.aliases ?? [])]),
-  );
+  return genres.flatMap((genre) => compact([genre.displayName, genre.displayLabel, ...(genre.aliases ?? [])]));
 }
 
 function trustRankForProfile(profile: Doc<"profiles">): number {
@@ -141,18 +103,6 @@ function publicProfileImageUrl(profile: Doc<"profiles">): string | undefined {
     safeHttpsUrl(visibleProfileField(profile, "avatarImageUrl", profile.avatarImageUrl, "discovery")) ??
     safeHttpsUrl(visibleProfileField(profile, "bannerImageUrl", profile.bannerImageUrl, "discovery"))
   );
-}
-
-type RuntimeSearchDocument = Doc<"searchDocuments"> & Pick<Doc<"events">, "endAt">;
-
-function effectiveFeaturedRank(document: RuntimeSearchDocument): number {
-  if (document.entityType === "event" &&
-      (document.scheduleKind === "date_only" || document.startsAt !== undefined) &&
-      eventSortEndAt({ ...document, startAt: document.startsAt }) < Date.now()) {
-    return Math.min(document.featuredRank, 8);
-  }
-
-  return document.featuredRank;
 }
 
 function sourceForProfile(profile: Doc<"profiles">): Pick<SearchDocumentInput, "sourceType" | "sourceLabel"> {
@@ -234,12 +184,7 @@ export function createProfileSearchDocument(profile: Doc<"profiles">): SearchDoc
       ? visibleProfileList(profile, "personRoleTags", profile.person.roleTags, "discovery")
       : compact([
           visibleProfileField(profile, "communitySubtype", profile.community.subtype, "discovery"),
-          ...visibleProfileList(
-            profile,
-            "communityCategoryTags",
-            profile.community.categoryTags,
-            "discovery",
-          ),
+          ...visibleProfileList(profile, "communityCategoryTags", profile.community.categoryTags, "discovery"),
         ]);
   const source = sourceForProfile(profile);
   const vocabulary = vocabularyForProfile(profile);
@@ -380,12 +325,38 @@ export function createWorldSearchDocument(
 }
 
 export function vocabularyForEvent(event: Doc<"events">, roleLabels: string[] = []): VocabularyCandidate[] {
-  const inferredTags = [event.communityName, event.timezone, eventSortEndAt(event) >= Date.now() ? "Upcoming" : undefined];
+  const inferredTags = [
+    event.communityName,
+    event.timezone,
+    eventSortEndAt(event) >= Date.now() ? "Upcoming" : undefined,
+  ];
 
   return [
     ...createVocabularyCandidates("event_tag", inferredTags),
     ...createVocabularyCandidates("event_participant_role", roleLabels),
   ];
+}
+
+function indexedEventRoute(event: Doc<"events">, indexedCommunity: Doc<"profiles"> | undefined) {
+  // Keep published events eligible in the index across community visibility
+  // changes. Public search rechecks the live community before returning a row,
+  // so restoring a community works without an unbounded event reindex sweep.
+  const routePath =
+    event.slug === undefined || indexedCommunity === undefined
+      ? "/"
+      : eventPathForSlugs(indexedCommunity.slug, event.slug);
+  const publicState: SearchDocumentInput["publicState"] =
+    event.publicationState === "published" &&
+    event.eventStatus === "scheduled" &&
+    event.slug !== undefined &&
+    indexedCommunity !== undefined
+      ? "public"
+      : "hidden";
+  return { routePath, publicState } as const;
+}
+
+function eventTrustRank(event: Doc<"events">) {
+  return event.sourceType === "manual" ? 30 : event.sourceType === "community" ? 20 : 16;
 }
 
 export function createEventSearchDocument(
@@ -395,38 +366,29 @@ export function createEventSearchDocument(
   const sourceUrl = safeHttpsUrl(event.sourceUrl);
   const vocabulary = vocabularyForEvent(event, context.roleLabels ?? []);
   const worldTerms = context.world ? [context.world.displayName, ...context.world.tags] : [];
-  const indexedCommunity = context.community?.profileType === "community"
-    ? context.community
-    : undefined;
-  // Keep published events eligible in the index across community visibility
-  // changes. Public search rechecks the live community before returning a row,
-  // so restoring a community works without an unbounded event reindex sweep.
-  const routePath = event.slug === undefined || indexedCommunity === undefined
-    ? "/"
-    : eventPathForSlugs(indexedCommunity.slug, event.slug);
+  const indexedCommunity = context.community?.profileType === "community" ? context.community : undefined;
+  const { routePath, publicState } = indexedEventRoute(event, indexedCommunity);
+  const roleLabels = context.roleLabels ?? [];
   const isUpcoming = eventSortEndAt(event) >= Date.now();
 
   return {
     entityType: "event",
-    publicState:
-      event.publicationState === "published" &&
-      event.eventStatus === "scheduled" &&
-      event.slug !== undefined &&
-      indexedCommunity !== undefined
-        ? "public"
-        : "hidden",
+    publicState,
     eventId: event._id,
     slug: event.slug ?? String(event._id),
     routePath,
     title: event.title,
     subtitle: event.communityName ?? indexedCommunity?.displayName ?? "Event",
     ...optionalField("summary", event.summary),
-    ...optionalField("imageUrl", firstSafePublicImageUrl(event.thumbnailImageUrl, event.posterImageUrl, event.bannerImageUrl)),
+    ...optionalField(
+      "imageUrl",
+      firstSafePublicImageUrl(event.thumbnailImageUrl, event.posterImageUrl, event.bannerImageUrl),
+    ),
     searchText: weightedCorpus([
       { values: [event.title, event.slug], weight: 8 },
       { values: [event.communityName, indexedCommunity?.displayName], weight: 5 },
       { values: worldTerms, weight: 4 },
-      { values: context.roleLabels ?? [], weight: 3 },
+      { values: roleLabels, weight: 3 },
       { values: [event.summary, event.venueLabel, event.timezone, sourceUrl], weight: 1 },
     ]),
     exactTokens: exactTokens([
@@ -435,10 +397,10 @@ export function createEventSearchDocument(
       event.communityName,
       indexedCommunity?.displayName,
       ...worldTerms,
-      ...(context.roleLabels ?? []),
+      ...roleLabels,
     ]),
     vocabularyKeys: collectVocabularyKeys(vocabulary),
-    trustRank: event.sourceType === "manual" ? 30 : event.sourceType === "community" ? 20 : 16,
+    trustRank: eventTrustRank(event),
     freshnessAt: eventSortAt(event),
     featuredRank: isUpcoming ? 42 : 8,
     sourceType: event.sourceType,
@@ -449,6 +411,44 @@ export function createEventSearchDocument(
     ...optionalField("scheduleKind", event.scheduleKind),
     updatedAt: event.updatedAt,
   };
+}
+
+async function reconcileVocabulary(
+  db: DatabaseWriter,
+  beforeKeys: Set<string>,
+  afterKeys: Set<string>,
+  candidates: VocabularyCandidate[],
+  now: number,
+) {
+  // Deduplicated by scoped key before recording, same as the world path: two
+  // candidates can share one key, the document stores it once, and recording
+  // both would increment twice against a single later release.
+  const addedCandidates = new Map<string, VocabularyCandidate>();
+  // Keys this profile already held, split out rather than skipped. Two spellings
+  // canonicalize to one key -- "Drum & Bass" and "Drum and Bass" -- so correcting
+  // one is a label change with nothing to add to the count. Dropping the
+  // candidate entirely left the search document carrying the corrected text while
+  // `vocabularyTerms.label` kept the old wording, and discovery reads the term
+  // list, so the correction never reached the surface it was made for.
+  const retainedCandidates = new Map<string, VocabularyCandidate>();
+  for (const candidate of candidates) {
+    const scopedKey = `${candidate.scope}:${createVocabularyKey(candidate.label ?? "")}`;
+    const into = beforeKeys.has(scopedKey) ? retainedCandidates : addedCandidates;
+
+    if (!into.has(scopedKey)) {
+      into.set(scopedKey, candidate);
+    }
+  }
+  await recordVocabularyTerms(db, [...addedCandidates.values()], now);
+  await recordVocabularyTerms(db, [...retainedCandidates.values()], now, {
+    incrementUsage: false,
+  });
+
+  const removedKeys = [...beforeKeys].filter((key) => !afterKeys.has(key));
+
+  if (removedKeys.length > 0) {
+    await releaseVocabularyKeys(db, removedKeys, now);
+  }
 }
 
 export async function reindexEventSearchDocument(
@@ -462,120 +462,26 @@ export async function reindexEventSearchDocument(
     .withIndex("by_eventId", (query) => query.eq("eventId", event._id))
     .unique();
   const nextDocument = createEventSearchDocument(event, context);
-  const beforeKeys = new Set(
-    existingDocument?.publicState === "public" ? (existingDocument.vocabularyKeys ?? []) : [],
-  );
-  const afterKeys = new Set(
-    nextDocument.publicState === "public" ? (nextDocument.vocabularyKeys ?? []) : [],
-  );
+  const beforeKeys = new Set(existingDocument?.publicState === "public" ? (existingDocument.vocabularyKeys ?? []) : []);
+  const afterKeys = new Set(nextDocument.publicState === "public" ? (nextDocument.vocabularyKeys ?? []) : []);
 
   await upsertSearchDocument(db, nextDocument);
 
-  const addedCandidates = new Map<string, VocabularyCandidate>();
-  const retainedCandidates = new Map<string, VocabularyCandidate>();
-  if (nextDocument.publicState === "public") {
-    for (const candidate of vocabularyForEvent(event, context.roleLabels ?? [])) {
-      const scopedKey = `${candidate.scope}:${createVocabularyKey(candidate.label ?? "")}`;
-      const into = beforeKeys.has(scopedKey) ? retainedCandidates : addedCandidates;
-      if (!into.has(scopedKey)) into.set(scopedKey, candidate);
-    }
-  }
-
-  await recordVocabularyTerms(db, [...addedCandidates.values()], now);
-  await recordVocabularyTerms(db, [...retainedCandidates.values()], now, {
-    incrementUsage: false,
-  });
-
-  const removedKeys = [...beforeKeys].filter((key) => !afterKeys.has(key));
-  if (removedKeys.length > 0) await releaseVocabularyKeys(db, removedKeys, now);
-}
-
-export function toPublicSearchResult(
-  document: RuntimeSearchDocument,
-  query: string | undefined,
-  mediaKit?: PublicProfileMediaKit,
-): PublicSearchResult {
-  const queryToken = createSearchToken(query ?? "");
-  const exactBoost = queryToken && document.exactTokens.includes(queryToken) ? 200 : 0;
-  const vocabularyBoost = queryToken
-    ? document.vocabularyKeys.some((key) => key.endsWith(`:${queryToken.replace(/\s+/g, "_")}`))
-      ? 80
-      : 0
-    : 0;
-  const freshnessBoost = document.startsAt !== undefined &&
-    eventSortEndAt({ ...document, startAt: document.startsAt }) >= Date.now() ? 30 : 0;
-  const identityRank = profileNameMatchRank(
-    document.searchNames ?? [document.title, document.slug], query ?? "",
-  );
-  // Exact identities beat taxonomy keywords; exact keywords still beat partial
-  // profiles. Full identity names are independent of the suffix-index budget.
-  const nameRank = identityRank === 6 ? 7 : Math.max(
-    exactBoost > 0 ? 6 : 0,
-    document.entityType === "profile" ? identityRank : 0,
-  );
-  const score =
-    nameRank * 1_000 +
-    exactBoost +
-    vocabularyBoost +
-    freshnessBoost +
-    document.trustRank +
-    effectiveFeaturedRank(document) +
-    ENTITY_TYPE_WEIGHT[document.entityType];
-
-  const profileImageUrl = mediaKit?.profileImage?.imageUrl;
-  const logoImageUrl = mediaKit?.primaryLogo?.imageUrl;
-  const preferredProfileImageUrl =
-    mediaKit?.compactDisplay === "logo" ? logoImageUrl ?? profileImageUrl : profileImageUrl ?? logoImageUrl;
-  const imageUrl = document.entityType === "profile"
-    ? preferredProfileImageUrl ?? mediaKit?.automaticAvatarImageUrl ?? document.imageUrl
-    : document.imageUrl;
-
-  return {
-    entityType: document.entityType,
-    ...optionalField("profileType", document.profileType),
-    slug: document.slug,
-    // Profiles and worlds still derive their root path so documents indexed under
-    // retired prefixes do not keep dead links. Event paths carry community context,
-    // so their indexed route must be preserved.
-    //
-    // Slugless events keep `String(event._id)` as their slug, but the constructor
-    // marks those `hidden`, so they never reach this public projection.
-    routePath: document.entityType === "event" ? document.routePath : `/${document.slug}`,
-    title: document.title,
-    ...optionalField("subtitle", document.subtitle),
-    ...optionalField("summary", document.summary),
-    ...optionalField("imageUrl", imageUrl),
-    ...optionalField("profileImageUrl", profileImageUrl),
-    ...optionalField("logoImageUrl", logoImageUrl),
-    ...(document.entityType === "profile" && mediaKit
-      ? { avatarAppearance: mediaKit.avatarAppearance }
-      : {}),
-    ...optionalField("startsAt", document.scheduleKind === "date_only" ? undefined : document.startsAt),
-    ...optionalField("endAt", document.scheduleKind === "date_only" ? undefined : document.endAt),
-    ...optionalField("eventDate", document.eventDate),
-    ...optionalField("scheduleKind", document.scheduleKind),
-    source:
-      document.sourceType && document.sourceLabel
-        ? { sourceType: document.sourceType, label: document.sourceLabel }
-        : undefined,
-    score,
-  };
-}
-
-export function sortSearchResults(results: PublicSearchResult[]): PublicSearchResult[] {
-  return [...results].sort((first, second) => {
-    if (second.score !== first.score) {
-      return second.score - first.score;
-    }
-
-    return first.title.localeCompare(second.title);
-  });
+  const candidates = nextDocument.publicState === "public" ? vocabularyForEvent(event, context.roleLabels ?? []) : [];
+  await reconcileVocabulary(db, beforeKeys, afterKeys, candidates, now);
 }
 
 export async function upsertSearchDocument(db: DatabaseWriter, input: SearchDocumentInput) {
-  const patch = input.entityType === "event"
-    ? { ...input, startsAt: input.startsAt, eventDate: input.eventDate, scheduleKind: input.scheduleKind, sortAt: input.sortAt }
-    : input;
+  const patch =
+    input.entityType === "event"
+      ? {
+          ...input,
+          startsAt: input.startsAt,
+          eventDate: input.eventDate,
+          scheduleKind: input.scheduleKind,
+          sortAt: input.sortAt,
+        }
+      : input;
   const existingById = input.profileId
     ? await db
         .query("searchDocuments")
@@ -600,9 +506,7 @@ export async function upsertSearchDocument(db: DatabaseWriter, input: SearchDocu
 
   const existing = await db
     .query("searchDocuments")
-    .withIndex("by_entityType_slug", (query) =>
-      query.eq("entityType", input.entityType).eq("slug", input.slug),
-    )
+    .withIndex("by_entityType_slug", (query) => query.eq("entityType", input.entityType).eq("slug", input.slug))
     .unique();
 
   if (existing) {
@@ -627,11 +531,7 @@ export async function upsertSearchDocument(db: DatabaseWriter, input: SearchDocu
  * snapshot the caller takes, so no caller can forget to take one and a profile
  * that has never been indexed starts from empty on its own.
  */
-export async function reindexProfileSearchDocument(
-  db: DatabaseWriter,
-  profile: Doc<"profiles">,
-  now: number,
-) {
+export async function reindexProfileSearchDocument(db: DatabaseWriter, profile: Doc<"profiles">, now: number) {
   const existingDocument = await db
     .query("searchDocuments")
     .withIndex("by_profileId", (query) => query.eq("profileId", profile._id))
@@ -648,45 +548,13 @@ export async function reindexProfileSearchDocument(
 
   await upsertSearchDocument(db, nextDocument);
 
-  // Deduplicated by scoped key before recording, same as the world path: two
-  // candidates can share one key, the document stores it once, and recording
-  // both would increment twice against a single later release.
-  //
   // Nothing is recorded for a profile the public cannot read. `vocabularyForProfile`
   // honours per-field visibility but knows nothing about surfacing state, so an
   // opted-out or suppressed profile would otherwise push its tags into the
   // discovery term list while its own search document stayed hidden -- a term
   // offered to everyone, sourced from a record withdrawn from everyone.
-  const addedCandidates = new Map<string, VocabularyCandidate>();
-  // Keys this profile already held, split out rather than skipped. Two spellings
-  // canonicalize to one key -- "Drum & Bass" and "Drum and Bass" -- so correcting
-  // one is a label change with nothing to add to the count. Dropping the
-  // candidate entirely left the search document carrying the corrected text while
-  // `vocabularyTerms.label` kept the old wording, and discovery reads the term
-  // list, so the correction never reached the surface it was made for.
-  const retainedCandidates = new Map<string, VocabularyCandidate>();
-
-  if (isPublic) {
-    for (const candidate of vocabularyForProfile(profile)) {
-      const scopedKey = `${candidate.scope}:${createVocabularyKey(candidate.label ?? "")}`;
-      const into = beforeKeys.has(scopedKey) ? retainedCandidates : addedCandidates;
-
-      if (!into.has(scopedKey)) {
-        into.set(scopedKey, candidate);
-      }
-    }
-  }
-
-  await recordVocabularyTerms(db, [...addedCandidates.values()], now);
-  await recordVocabularyTerms(db, [...retainedCandidates.values()], now, {
-    incrementUsage: false,
-  });
-
-  const removedKeys = [...beforeKeys].filter((key) => !afterKeys.has(key));
-
-  if (removedKeys.length > 0) {
-    await releaseVocabularyKeys(db, removedKeys, now);
-  }
+  const candidates = isPublic ? vocabularyForProfile(profile) : [];
+  await reconcileVocabulary(db, beforeKeys, afterKeys, candidates, now);
 }
 
 /**
@@ -698,11 +566,7 @@ export async function reindexProfileSearchDocument(
  * appeared and releases only what went away, which is what makes a rebuild safe to
  * run repeatedly.
  */
-export async function reindexWorldSearchDocument(
-  db: DatabaseWriter,
-  world: Doc<"worlds">,
-  now: number,
-) {
+export async function reindexWorldSearchDocument(db: DatabaseWriter, world: Doc<"worlds">, now: number) {
   const hiddenProfileKeys = await getHiddenWorldAttributionProfileKeys(db, world);
   const existingDocument = await db
     .query("searchDocuments")
@@ -714,33 +578,5 @@ export async function reindexWorldSearchDocument(
 
   await upsertSearchDocument(db, nextDocument);
 
-  // Deduplicated by scoped key before recording. Two attributions sharing a role
-  // produce two candidates for one key, and the document stores that key once, so
-  // recording both would increment twice while a later release decrements once --
-  // permanently inflating the term.
-  const addedCandidates = new Map<string, VocabularyCandidate>();
-  // Retained keys reconciled rather than skipped, the same as the profile path
-  // above and for the same reason: a spelling correction that keeps the key is a
-  // label change, and dropping it left discovery showing the old wording.
-  const retainedCandidates = new Map<string, VocabularyCandidate>();
-
-  for (const candidate of vocabularyForWorld(world, { hiddenProfileKeys })) {
-    const scopedKey = `${candidate.scope}:${createVocabularyKey(candidate.label ?? "")}`;
-    const into = beforeKeys.has(scopedKey) ? retainedCandidates : addedCandidates;
-
-    if (!into.has(scopedKey)) {
-      into.set(scopedKey, candidate);
-    }
-  }
-
-  await recordVocabularyTerms(db, [...addedCandidates.values()], now);
-  await recordVocabularyTerms(db, [...retainedCandidates.values()], now, {
-    incrementUsage: false,
-  });
-
-  const removedKeys = [...beforeKeys].filter((key) => !afterKeys.has(key));
-
-  if (removedKeys.length > 0) {
-    await releaseVocabularyKeys(db, removedKeys, now);
-  }
+  await reconcileVocabulary(db, beforeKeys, afterKeys, vocabularyForWorld(world, { hiddenProfileKeys }), now);
 }

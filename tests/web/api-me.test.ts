@@ -1,231 +1,67 @@
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 
-function runMeRouteProbe(script: string) {
-  return execFileSync(process.execPath, ["--import", "tsx", "-e", script], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      TSX_TSCONFIG_PATH: "apps/web/tsconfig.json",
-      VRDEX_RATE_LIMIT_STORE: "memory",
+import {
+  type ApiRoute,
+  type QueryCredential,
+  assertBearerRequired,
+  assertQueryTokenRejected,
+} from "./_apiRouteProbe";
+
+const event = { title: "Club Night", communitySlug: "club-name", startAt: 1770000000000 };
+const artist = { slug: "artist-name" };
+
+const callerRoutes: Array<ApiRoute & { label: string; query: QueryCredential }> = [
+  { label: "", method: "GET", route: "me", query: "token" },
+  ...["me/profiles", "me/communities", "me/events"].map((route) => ({
+    label: `/api/v0/${route}`, method: "GET" as const, route, query: "access_token" as const,
+  })),
+  {
+    label: "event creation",
+    method: "POST",
+    route: "events",
+    body: event,
+    query: "token",
+  },
+  {
+    label: "event updates",
+    method: "PATCH",
+    route: "events/[slug]",
+    params: { slug: "club-night" },
+    body: event,
+    query: "api_token",
+  },
+  {
+    label: "profile updates",
+    method: "PATCH",
+    route: "profiles/[slug]",
+    params: artist,
+    body: { headline: "Updated profile" },
+    query: "token",
+  },
+  {
+    label: "profile asset upload intents",
+    method: "POST",
+    route: "profiles/[slug]/assets/upload-intent",
+    params: artist,
+    body: {
+      originalFileName: "logo.png",
+      mimeType: "image/png",
+      byteSize: 1024,
+      placements: ["primary_logo"],
     },
-  });
-}
+    query: "access_token",
+  },
+];
 
 describe("current API caller route", () => {
-  it("requires a bearer credential", () => {
-    const output = runMeRouteProbe(`
-      import { GET } from "./apps/web/src/app/api/v0/me/route.ts";
-
-      const response = await GET(new Request("https://app.example.test/api/v0/me"));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters", () => {
-    const output = runMeRouteProbe(`
-      import { GET } from "./apps/web/src/app/api/v0/me/route.ts";
-
-      const response = await GET(new Request("https://app.example.test/api/v0/me?token=secret"));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
-
-  for (const route of [
-    "me/profiles",
-    "me/communities",
-    "me/events",
-  ]) {
-    it(`requires a bearer credential for /api/v0/${route}`, () => {
-      const output = runMeRouteProbe(`
-        import { GET } from "./apps/web/src/app/api/v0/${route}/route.ts";
-
-        const response = await GET(new Request("https://app.example.test/api/v0/${route}"));
-        console.log(response.status);
-        console.log(JSON.stringify(await response.json()));
-      `);
-
-      assert.match(output, /^401/m);
-      assert.match(output, /"title":"Bearer token required"/);
+  for (const route of callerRoutes) {
+    const suffix = route.label ? ` for ${route.label}` : "";
+    it(`requires a bearer credential${suffix}`, () => {
+      assertBearerRequired(route);
     });
 
-    it(`rejects bearer-token query parameters for /api/v0/${route}`, () => {
-      const output = runMeRouteProbe(`
-        import { GET } from "./apps/web/src/app/api/v0/${route}/route.ts";
-
-        const response = await GET(new Request("https://app.example.test/api/v0/${route}?access_token=secret"));
-        console.log(response.status);
-        console.log(JSON.stringify(await response.json()));
-      `);
-
-      assert.match(output, /^400/m);
-      assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
+    it(`rejects bearer-token query parameters${suffix}`, () => {
+      assertQueryTokenRejected(route, route.query);
     });
   }
-
-  it("requires a bearer credential for event creation", () => {
-    const output = runMeRouteProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/events/route.ts";
-
-      const response = await POST(new Request("https://app.example.test/api/v0/events", {
-        method: "POST",
-        body: JSON.stringify({ title: "Club Night", communitySlug: "club-name", startAt: 1770000000000 }),
-      }));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters for event creation", () => {
-    const output = runMeRouteProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/events/route.ts";
-
-      const response = await POST(new Request("https://app.example.test/api/v0/events?token=secret", {
-        method: "POST",
-        body: JSON.stringify({ title: "Club Night", communitySlug: "club-name", startAt: 1770000000000 }),
-      }));
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
-
-  it("requires a bearer credential for event updates", () => {
-    const output = runMeRouteProbe(`
-      import { PATCH } from "./apps/web/src/app/api/v0/events/[slug]/route.ts";
-
-      const response = await PATCH(
-        new Request("https://app.example.test/api/v0/events/club-night", {
-          method: "PATCH",
-          body: JSON.stringify({ title: "Club Night", communitySlug: "club-name", startAt: 1770000000000 }),
-        }),
-        { params: Promise.resolve({ slug: "club-night" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters for event updates", () => {
-    const output = runMeRouteProbe(`
-      import { PATCH } from "./apps/web/src/app/api/v0/events/[slug]/route.ts";
-
-      const response = await PATCH(
-        new Request("https://app.example.test/api/v0/events/club-night?api_token=secret", {
-          method: "PATCH",
-          body: JSON.stringify({ title: "Club Night", communitySlug: "club-name", startAt: 1770000000000 }),
-        }),
-        { params: Promise.resolve({ slug: "club-night" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
-
-  it("requires a bearer credential for profile updates", () => {
-    const output = runMeRouteProbe(`
-      import { PATCH } from "./apps/web/src/app/api/v0/profiles/[slug]/route.ts";
-
-      const response = await PATCH(
-        new Request("https://app.example.test/api/v0/profiles/artist-name", {
-          method: "PATCH",
-          body: JSON.stringify({ headline: "Updated profile" }),
-        }),
-        { params: Promise.resolve({ slug: "artist-name" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters for profile updates", () => {
-    const output = runMeRouteProbe(`
-      import { PATCH } from "./apps/web/src/app/api/v0/profiles/[slug]/route.ts";
-
-      const response = await PATCH(
-        new Request("https://app.example.test/api/v0/profiles/artist-name?token=secret", {
-          method: "PATCH",
-          body: JSON.stringify({ headline: "Updated profile" }),
-        }),
-        { params: Promise.resolve({ slug: "artist-name" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
-
-  it("requires a bearer credential for profile asset upload intents", () => {
-    const output = runMeRouteProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/profiles/[slug]/assets/upload-intent/route.ts";
-
-      const response = await POST(
-        new Request("https://app.example.test/api/v0/profiles/artist-name/assets/upload-intent", {
-          method: "POST",
-          body: JSON.stringify({
-            originalFileName: "logo.png",
-            mimeType: "image/png",
-            byteSize: 1024,
-            placements: ["primary_logo"],
-          }),
-        }),
-        { params: Promise.resolve({ slug: "artist-name" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^401/m);
-    assert.match(output, /"title":"Bearer token required"/);
-  });
-
-  it("rejects bearer-token query parameters for profile asset upload intents", () => {
-    const output = runMeRouteProbe(`
-      import { POST } from "./apps/web/src/app/api/v0/profiles/[slug]/assets/upload-intent/route.ts";
-
-      const response = await POST(
-        new Request("https://app.example.test/api/v0/profiles/artist-name/assets/upload-intent?access_token=secret", {
-          method: "POST",
-          body: JSON.stringify({
-            originalFileName: "logo.png",
-            mimeType: "image/png",
-            byteSize: 1024,
-            placements: ["primary_logo"],
-          }),
-        }),
-        { params: Promise.resolve({ slug: "artist-name" }) },
-      );
-      console.log(response.status);
-      console.log(JSON.stringify(await response.json()));
-    `);
-
-    assert.match(output, /^400/m);
-    assert.match(output, /"title":"Bearer token query parameters are not allowed"/);
-  });
 });

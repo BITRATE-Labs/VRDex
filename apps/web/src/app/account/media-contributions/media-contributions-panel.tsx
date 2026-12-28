@@ -12,8 +12,13 @@ import { Card, SectionTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
 
 function hasPendingPublication(submissionId: string) {
-  try { return typeof window !== "undefined" && sessionStorage.getItem(`vrdex:publication:${submissionId}`) !== null; }
-  catch { return false; }
+  try {
+    return (
+      typeof window !== "undefined" && sessionStorage.getItem(`vrdex:publication:${submissionId}`) !== null
+    );
+  } catch {
+    return false;
+  }
 }
 
 const statusLabel = {
@@ -26,10 +31,74 @@ const statusLabel = {
   superseded: "Superseded",
 } as const;
 
-export function MediaContributionsPanel() {
-  const [pendingPublications, setPendingPublications] = useState<Set<string>>(
-    new Set(),
+type Contribution = import("convex/server").FunctionReturnType<
+  typeof api.profileMediaSubmissions.listMinePage
+>["page"][number];
+function ContributionSummary({ submission }: { submission: Contribution }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          {submission.profileIsPublic ? (
+            <Link className="text-lg font-semibold hover:underline" href={`/${submission.profileSlug}`}>
+              {submission.profileDisplayName}
+            </Link>
+          ) : (
+            <p className="text-lg font-semibold">{submission.profileDisplayName}</p>
+          )}
+          <p className="mt-1 text-sm text-muted">{statusLabel[submission.status]}</p>
+        </div>
+        <WithdrawButton
+          submissionId={submission.submissionId}
+          reviewVersion={submission.reviewVersion}
+          available={["upload_pending", "submitted", "under_review"].includes(submission.status)}
+        />
+      </div>
+      <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-muted">Requested use</dt>
+          <dd>
+            {submission.requestedPlacement === "gallery"
+              ? "Media kit"
+              : submission.requestedPlacement === "profile_image"
+                ? "Profile image"
+                : "Primary logo"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Credit</dt>
+          <dd>{submission.credit}</dd>
+        </div>
+      </dl>
+    </>
   );
+}
+function ReviewOutcome({ submission }: { submission: Contribution }) {
+  return (
+    <>
+      {submission.status === "approved" && submission.requestKind !== "identity_placement" ? (
+        <PublishedContributionCard submissionId={submission.submissionId} />
+      ) : null}
+      {submission.status === "approved" ? (
+        <p className="mt-3 text-sm text-muted">
+          {submission.publicationMethod === "trusted_publisher"
+            ? "Trusted publication"
+            : submission.publicationMethod === "independent_review"
+              ? "Independent review"
+              : "Legacy approval"}
+        </p>
+      ) : null}
+      {submission.publicDisposition ? (
+        <Notice className="mt-5" variant={submission.status === "rejected" ? "warning" : "info"}>
+          {submission.publicDisposition}
+        </Notice>
+      ) : null}
+    </>
+  );
+}
+
+export function MediaContributionsPanel() {
+  const [pendingPublications, setPendingPublications] = useState<Set<string>>(new Set());
   function retainPublication(submissionId: string, pending: boolean) {
     setPendingPublications((previous) => {
       const next = new Set(previous);
@@ -39,11 +108,7 @@ export function MediaContributionsPanel() {
     });
   }
   const access = useQuery(api.profileMediaSubmissions.getReviewAccess);
-  const inventory = usePaginatedQuery(
-    api.profileMediaSubmissions.listMinePage,
-    {},
-    { initialNumItems: 20 },
-  );
+  const inventory = usePaginatedQuery(api.profileMediaSubmissions.listMinePage, {}, { initialNumItems: 20 });
   const submissions = inventory.results;
 
   return (
@@ -57,50 +122,8 @@ export function MediaContributionsPanel() {
       <div className="grid gap-4">
         {submissions?.map((submission) => (
           <Card key={submission.submissionId}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                {submission.profileIsPublic ? (
-                  <Link
-                    className="text-lg font-semibold hover:underline"
-                    href={`/${submission.profileSlug}`}
-                  >
-                    {submission.profileDisplayName}
-                  </Link>
-                ) : (
-                  <p className="text-lg font-semibold">
-                    {submission.profileDisplayName}
-                  </p>
-                )}
-                <p className="mt-1 text-sm text-muted">
-                  {statusLabel[submission.status]}
-                </p>
-              </div>
-              <WithdrawButton
-                submissionId={submission.submissionId}
-                reviewVersion={submission.reviewVersion}
-                available={[
-                  "upload_pending",
-                  "submitted",
-                  "under_review",
-                ].includes(submission.status)}
-              />
-            </div>
-            <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="text-muted">Requested use</dt>
-                <dd>
-                  {submission.requestedPlacement === "gallery"
-                    ? "Media kit"
-                    : submission.requestedPlacement === "profile_image"
-                    ? "Profile image"
-                    : "Primary logo"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted">Credit</dt>
-                <dd>{submission.credit}</dd>
-              </div>
-            </dl>
+            <ContributionSummary submission={submission} />
+
             {pendingPublications.has(submission.submissionId) ||
             hasPendingPublication(submission.submissionId) ||
             (access?.canPublishMedia &&
@@ -108,29 +131,11 @@ export function MediaContributionsPanel() {
               ["submitted", "under_review"].includes(submission.status)) ? (
               <PublicationCard
                 submissionId={submission.submissionId}
-                onPendingChange={(pending) =>
-                  retainPublication(submission.submissionId, pending)
-                }
+                onPendingChange={(pending) => retainPublication(submission.submissionId, pending)}
               />
             ) : null}
-            {submission.status === "approved" && submission.requestKind !== "identity_placement" ? <PublishedContributionCard submissionId={submission.submissionId} /> : null}
-            {submission.status === "approved" ? (
-              <p className="mt-3 text-sm text-muted">
-                {submission.publicationMethod === "trusted_publisher"
-                  ? "Trusted publication"
-                  : submission.publicationMethod === "independent_review"
-                    ? "Independent review"
-                    : "Legacy approval"}
-              </p>
-            ) : null}
-            {submission.publicDisposition ? (
-              <Notice
-                className="mt-5"
-                variant={submission.status === "rejected" ? "warning" : "info"}
-              >
-                {submission.publicDisposition}
-              </Notice>
-            ) : null}
+
+            <ReviewOutcome submission={submission} />
           </Card>
         ))}
       </div>
@@ -186,12 +191,7 @@ function WithdrawButton({
   return (
     <div>
       {available || pending ? (
-        <Button
-          disabled={busy}
-          onClick={() => void run()}
-          type="button"
-          variant="ghost"
-        >
+        <Button disabled={busy} onClick={() => void run()} type="button" variant="ghost">
           {pending ? "Retry" : "Withdraw"}
         </Button>
       ) : null}

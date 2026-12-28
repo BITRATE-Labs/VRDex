@@ -1,8 +1,4 @@
 import { tool, type Plugin } from "@opencode-ai/plugin"
-import { exec, execFile } from "node:child_process"
-import fs from "node:fs/promises"
-import path from "node:path"
-import { promisify } from "node:util"
 import {
   buildPrimaryUserAwarenessEnvelope,
   buildSupervisorEnvelope,
@@ -15,425 +11,36 @@ import {
   parseMode,
 } from "./supervisor-loop-core.mjs"
 
-const STATE_VERSION = 1
+import { pollTarget } from "./supervisor-loop/events"
+import {
+  type Link,
+  nowIso,
+  readState,
+  writeState,
+  appendInbox,
+  readTail,
+  getStatePath,
+  getInboxPath,
+  shouldPollLink,
+  resolveLinkTarget,
+  updateTrackedPrimaryUser,
+} from "./supervisor-loop/state"
+import {
+  safeToast,
+  appLog,
+  sessionPromptCompat,
+  sessionMessagesCompat,
+  summarizeRecentMessages,
+  summarizePromptAck,
+  makeInternalTextPart,
+  makeVisiblePrimaryInstructionPart,
+} from "./supervisor-loop/transport"
+
 const POLL_TICK_MS = 30000
 const EVENT_POLL_THROTTLE_MS = 1500
-const SUPERVISOR_LOOP_SOURCE = "supervisor-loop"
-const INTERNAL_VISIBILITY = "internal"
-const execAsync = promisify(exec)
-const execFileAsync = promisify(execFile)
 
-type RelayMode = "nudge" | "act"
-
-type Link = {
-  id: string
-  primarySessionID: string
-  supervisorSessionID: string
-  mode: RelayMode
-  enabled: boolean
-  historyCount: number
-  lastRelayedPrimaryMessageID?: string
-  lastObservedPrimaryUserMessageID?: string
-  lastObservedPrimaryUserText?: string
-  lastAwarePrimaryUserMessageID?: string
-  createdAt: string
-  updatedAt: string
-  lastRelayedAt?: string
-}
-
-type LoopState = {
-  version: number
-  links: Link[]
-}
-
-function nowIso(): string {
-  return new Date().toISOString()
-}
-
-function getStatePath(projectDir: string): string {
-  return path.join(projectDir, ".opencode", "state", "supervisor-loop.json")
-}
-
-function getInboxPath(projectDir: string): string {
-  return path.join(projectDir, ".opencode", "state", "supervisor-loop-inbox.md")
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object"
-}
-
-async function readState(projectDir: string): Promise<LoopState> {
-  const filePath = getStatePath(projectDir)
-  try {
-    const raw = await fs.readFile(filePath, "utf8")
-    const parsed = JSON.parse(raw)
-    if (!isObject(parsed)) return { version: STATE_VERSION, links: [] }
-
-    const linksRaw = Array.isArray(parsed.links) ? parsed.links : []
-    const links: Link[] = []
-
-    for (const row of linksRaw) {
-      if (!isObject(row)) continue
-      const primarySessionID = normalizeName(row.primarySessionID)
-      const supervisorSessionID = normalizeName(row.supervisorSessionID)
-      if (!primarySessionID || !supervisorSessionID) continue
-      if (primarySessionID === supervisorSessionID) continue
-
-      links.push({
-        id: makeLinkID(primarySessionID, supervisorSessionID),
-        primarySessionID,
-        supervisorSessionID,
-        mode: parseMode(row.mode),
-        enabled: row.enabled !== false,
-        historyCount: clampHistoryCount(Number(row.historyCount)),
-        lastRelayedPrimaryMessageID: normalizeName(row.lastRelayedPrimaryMessageID) || undefined,
-        lastObservedPrimaryUserMessageID: normalizeName(row.lastObservedPrimaryUserMessageID) || undefined,
-        lastObservedPrimaryUserText: normalizeName(row.lastObservedPrimaryUserText) || undefined,
-        lastAwarePrimaryUserMessageID: normalizeName(row.lastAwarePrimaryUserMessageID) || undefined,
-        createdAt: typeof row.createdAt === "string" ? row.createdAt : nowIso(),
-        updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : nowIso(),
-        lastRelayedAt: typeof row.lastRelayedAt === "string" ? row.lastRelayedAt : undefined,
-      })
-    }
-
-    return {
-      version: STATE_VERSION,
-      links,
-    }
-  } catch {
-    return { version: STATE_VERSION, links: [] }
-  }
-}
-
-async function writeState(projectDir: string, state: LoopState): Promise<void> {
-  const filePath = getStatePath(projectDir)
-  await fs.mkdir(path.dirname(filePath), { recursive: true })
-  await fs.writeFile(filePath, JSON.stringify(state, null, 2) + "\n", "utf8")
-}
-
-async function appendInbox(projectDir: string, header: string, body: string): Promise<void> {
-  const filePath = getInboxPath(projectDir)
-  await fs.mkdir(path.dirname(filePath), { recursive: true })
-  const text = `\n\n## ${nowIso()} ${header}\n\n${String(body || "").trim()}\n\n---\n`
-  await fs.appendFile(filePath, text, "utf8")
-}
-
-async function readTail(filePath: string, maxBytes: number): Promise<string> {
-  try {
-    const buf = await fs.readFile(filePath)
-    const tail = buf.length <= maxBytes ? buf : buf.subarray(buf.length - maxBytes)
-    return tail.toString("utf8")
-  } catch {
-    return ""
-  }
-}
-
-async function safeToast(
-  client: any,
-  message: string,
-  variant: "info" | "success" | "warning" | "error"
-): Promise<void> {
-  try {
-    await client.tui.publish({
-      body: {
-        type: "tui.toast.show",
-        properties: {
-          message,
-          variant,
-          duration: 2600,
-        },
-      },
-    })
-  } catch {
-    // ignore
-  }
-}
-
-async function appLog(
-  client: any,
-  level: "debug" | "info" | "warn" | "error",
-  message: string,
-  extra?: Record<string, unknown>
-): Promise<void> {
-  try {
-    await client.app.log({
-      body: {
-        service: "supervisor-loop",
-        level,
-        message,
-        extra,
-      },
-    })
-  } catch {
-    // ignore
-  }
-}
-
-async function sessionPromptCompat(
-  client: any,
-  serverUrl: URL,
-  directory: string,
-  sessionID: string,
-  body: { parts: any[]; noReply?: boolean }
-): Promise<any> {
-  try {
-    const response = await client.session.prompt({ path: { id: sessionID }, query: { directory }, body })
-    const summary = summarizePromptAck(response)
-    if (summary.infoID || summary.partsCount) return { ...(isObject(response) ? response : {}), __via: "sdk:path:id" }
-  } catch {
-    // continue
-  }
-
-  try {
-    const response = await client.session.prompt({ path: { sessionID }, query: { directory }, body })
-    const summary = summarizePromptAck(response)
-    if (summary.infoID || summary.partsCount)
-      return { ...(isObject(response) ? response : {}), __via: "sdk:path:sessionID" }
-  } catch {
-    // continue
-  }
-
-  try {
-    const response = await client.session.prompt({ sessionID, directory, ...body })
-    const summary = summarizePromptAck(response)
-    if (summary.infoID || summary.partsCount) return { ...(isObject(response) ? response : {}), __via: "sdk:flat" }
-  } catch {
-    // continue
-  }
-
-  const url = new URL(`/session/${encodeURIComponent(sessionID)}/message`, serverUrl)
-  url.searchParams.set("directory", directory)
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(process.env.OPENCODE_SERVER_USERNAME && process.env.OPENCODE_SERVER_PASSWORD
-        ? {
-            Authorization: `Basic ${Buffer.from(
-              `${process.env.OPENCODE_SERVER_USERNAME}:${process.env.OPENCODE_SERVER_PASSWORD}`
-            ).toString("base64")}`,
-          }
-        : process.env.OPENCODE_SERVER_PASSWORD
-          ? { Authorization: `Bearer ${process.env.OPENCODE_SERVER_PASSWORD}` }
-          : {}),
-      "x-opencode-directory": encodeURIComponent(directory),
-    },
-    body: JSON.stringify(body),
-  })
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => "")
-    throw new Error(`direct session message POST failed: ${response.status} ${text.slice(0, 300)}`)
-  }
-
-  const text = await response.text().catch(() => "")
-  let parsed: any = null
-  try {
-    parsed = text ? JSON.parse(text) : null
-  } catch {
-    parsed = { __rawText: text.slice(0, 500) }
-  }
-
-  if (isObject(parsed)) {
-    parsed.__via = "direct:http"
-    parsed.__httpStatus = response.status
-  }
-
-  return parsed
-}
-
-function makeTextPart(
-  text: string,
-  kind: string,
-  options?: { internal?: boolean; synthetic?: boolean }
-): Record<string, unknown> {
-  const internal = options?.internal !== false
-  const synthetic = options?.synthetic !== false
-  return {
-    type: "text",
-    text,
-    synthetic,
-    metadata: {
-      source: SUPERVISOR_LOOP_SOURCE,
-      ...(internal ? { visibility: INTERNAL_VISIBILITY } : {}),
-      kind,
-    },
-  }
-}
-
-function makeInternalTextPart(text: string, kind: string): Record<string, unknown> {
-  return makeTextPart(text, kind, { internal: true, synthetic: true })
-}
-
-function makeVisiblePrimaryInstructionPart(text: string): Record<string, unknown> {
-  const value = normalizeName(text)
-  const visibleText = value.startsWith("[Supervisor]") ? value : `[Supervisor] ${value}`
-  return makeTextPart(visibleText, "primary-instruction", { internal: false, synthetic: false })
-}
-
-function summarizePromptAck(response: any): Record<string, unknown> {
-  const data = response?.data ?? response?.fields ?? response
-  return {
-    via: normalizeName(data?.__via),
-    httpStatus: data?.__httpStatus,
-    infoSessionID: normalizeName(data?.info?.sessionID),
-    infoID: normalizeName(data?.info?.id),
-    infoRole: normalizeName(data?.info?.role),
-    partsCount: Array.isArray(data?.parts) ? data.parts.length : 0,
-    topLevelKeys: isObject(data) ? Object.keys(data).slice(0, 12) : [],
-  }
-}
-
-function unwrapResponse<T>(response: any): T {
-  const unwrapped = response?.data ?? response?.fields ?? response
-  return (unwrapped?.messages ?? unwrapped) as T
-}
-
-function extractJsonObject(text: string): any {
-  if (typeof text !== "string") return null
-  const start = text.indexOf("{")
-  if (start < 0) return null
-  try {
-    return JSON.parse(text.slice(start))
-  } catch {
-    return null
-  }
-}
-
-async function sessionMessagesExportFallback(directory: string, sessionID: string): Promise<any[]> {
-  try {
-    const stdout =
-      process.platform === "win32"
-        ? (
-            await execAsync(`opencode export ${sessionID}`, {
-              cwd: directory,
-              encoding: "utf8",
-              windowsHide: true,
-              maxBuffer: 128 * 1024 * 1024,
-            })
-          ).stdout
-        : (
-            await execFileAsync("opencode", ["export", sessionID], {
-              cwd: directory,
-              encoding: "utf8",
-              windowsHide: true,
-              maxBuffer: 128 * 1024 * 1024,
-            })
-          ).stdout
-
-    const parsed = extractJsonObject(stdout)
-    const messages = parsed?.messages
-    const out = Array.isArray(messages) ? messages : []
-    try {
-      await appendInbox(
-        directory,
-        `debug export-fallback ${sessionID}`,
-        JSON.stringify(
-          {
-            ok: true,
-            count: out.length,
-          },
-          null,
-          2
-        )
-      )
-    } catch {
-      // ignore
-    }
-    return out
-  } catch (error) {
-    try {
-      await appendInbox(
-        directory,
-        `debug export-fallback ${sessionID}`,
-        JSON.stringify(
-          {
-            error: error instanceof Error ? error.message : String(error),
-          },
-          null,
-          2
-        )
-      )
-    } catch {
-      // ignore
-    }
-    return []
-  }
-}
-
-function summarizeRecentMessages(messages: any[]): Array<{ id: string; role: string; parts: number }> {
-  if (!Array.isArray(messages)) return []
-  return messages.slice(-5).map((message) => ({
-    id: normalizeName(message?.info?.id),
-    role: normalizeName(message?.info?.role),
-    parts: Array.isArray(message?.parts) ? message.parts.length : 0,
-  }))
-}
-
-async function sessionMessagesCompat(client: any, directory: string, sessionID: string, limit = 300): Promise<any[]> {
-  try {
-    const response = await client.session.messages({ path: { id: sessionID }, query: { directory, limit } })
-    const data = unwrapResponse<any[]>(response)
-    if (Array.isArray(data)) return data
-  } catch {
-    // continue
-  }
-
-  try {
-    const response = await client.session.messages({ path: { sessionID }, query: { directory, limit } })
-    const data = unwrapResponse<any[]>(response)
-    if (Array.isArray(data)) return data
-  } catch {
-    // continue
-  }
-
-  try {
-    const response = await client.session.messages({ sessionID, directory, limit })
-    const data = unwrapResponse<any[]>(response)
-    if (Array.isArray(data)) return data
-  } catch {
-    // continue
-  }
-
-  const exported = await sessionMessagesExportFallback(directory, sessionID)
-  if (exported.length <= limit) return exported
-  return exported.slice(-limit)
-}
-
-function resolveLinkTarget(
-  args: any,
-  contextSessionID: string
-): { primarySessionID: string; supervisorSessionID: string; ok: true } | { ok: false; error: string } {
-  const providedPrimary = normalizeName(args.primarySessionID)
-  const providedSupervisor = normalizeName(args.supervisorSessionID)
-
-  if (!providedPrimary && !providedSupervisor) {
-    return {
-      ok: false,
-      error: "provide at least one of primarySessionID or supervisorSessionID (the other defaults to current session)",
-    }
-  }
-
-  const primarySessionID = providedPrimary || contextSessionID
-  const supervisorSessionID = providedSupervisor || contextSessionID
-
-  if (!primarySessionID || !supervisorSessionID) {
-    return { ok: false, error: "primarySessionID and supervisorSessionID are required" }
-  }
-
-  if (primarySessionID === supervisorSessionID) {
-    return {
-      ok: false,
-      error: "primarySessionID and supervisorSessionID must be different sessions",
-    }
-  }
-
-  return {
-    ok: true,
-    primarySessionID,
-    supervisorSessionID,
-  }
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) => {
@@ -462,21 +69,6 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
     void work.finally(() => {
       if (backgroundSends.get(key) === work) backgroundSends.delete(key)
     })
-  }
-
-  function updateTrackedPrimaryUser(link: Link, message: { id: string; text: string } | null): boolean {
-    if (!message?.id) return false
-    const nextText = normalizeName(message.text)
-    if (
-      link.lastObservedPrimaryUserMessageID === message.id &&
-      normalizeName(link.lastObservedPrimaryUserText) === nextText
-    ) {
-      return false
-    }
-    link.lastObservedPrimaryUserMessageID = message.id
-    link.lastObservedPrimaryUserText = nextText || undefined
-    link.updatedAt = nowIso()
-    return true
   }
 
   async function relayPrimaryUserAwareness(
@@ -593,26 +185,15 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
 
     await appendInbox(projectDir, `${link.primarySessionID} -> ${link.supervisorSessionID}`, envelope)
 
-    if (link.mode === "act") {
-      const ack = await sessionPromptCompat(client, serverUrl, projectDir, link.supervisorSessionID, {
-        parts: [makeInternalTextPart(envelope, "relay-report")],
-      })
-      await appendInbox(
-        projectDir,
-        `debug prompt-ack ${link.supervisorSessionID}`,
-        JSON.stringify(summarizePromptAck(ack), null, 2)
-      )
-    } else {
-      const ack = await sessionPromptCompat(client, serverUrl, projectDir, link.supervisorSessionID, {
-        noReply: true,
-        parts: [makeInternalTextPart(envelope, "relay-report")],
-      })
-      await appendInbox(
-        projectDir,
-        `debug prompt-ack ${link.supervisorSessionID}`,
-        JSON.stringify(summarizePromptAck(ack), null, 2)
-      )
-    }
+    const ack = await sessionPromptCompat(client, serverUrl, projectDir, link.supervisorSessionID, {
+      ...(link.mode === "act" ? {} : { noReply: true }),
+      parts: [makeInternalTextPart(envelope, "relay-report")],
+    })
+    await appendInbox(
+      projectDir,
+      `debug prompt-ack ${link.supervisorSessionID}`,
+      JSON.stringify(summarizePromptAck(ack), null, 2)
+    )
 
     link.lastRelayedPrimaryMessageID = assistant.id
     link.lastRelayedAt = nowIso()
@@ -657,8 +238,7 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
       const errors: Array<{ linkID: string; error: string }> = []
 
       for (const link of state.links) {
-        if (!link.enabled) continue
-        if (targetPrimarySessionID && link.primarySessionID !== targetPrimarySessionID) continue
+        if (!shouldPollLink(link, targetPrimarySessionID)) continue
         checked += 1
 
         try {
@@ -666,7 +246,7 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
           if (result.relayed) relayed += 1
           if (result.changed) changed = true
         } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err)
+          const msg = errorMessage(err)
           failed += 1
           errors.push({ linkID: link.id, error: msg })
           await appLog(client, "warn", "Supervisor relay failed", {
@@ -908,7 +488,7 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
               JSON.stringify(summarizePromptAck(ack), null, 2)
             )
           })().catch(async (error: unknown) => {
-            const msg = error instanceof Error ? error.message : String(error)
+            const msg = errorMessage(error)
             await appLog(client, "warn", "Supervisor send to primary failed", {
               primarySessionID,
               error: msg,
@@ -957,91 +537,26 @@ export const SupervisorLoop: Plugin = async ({ client, directory, serverUrl }) =
     },
     event: async ({ event }: any) => {
       const eventType = normalizeName(event?.type)
-
-      if (eventType.startsWith("message.")) {
-        const role =
-          normalizeName(event?.properties?.info?.role) ||
-          normalizeName(event?.properties?.message?.info?.role) ||
-          normalizeName(event?.properties?.role)
-        const sessionID =
-          normalizeName(event?.properties?.info?.sessionID) ||
-          normalizeName(event?.properties?.message?.info?.sessionID) ||
-          normalizeName(event?.properties?.sessionID) ||
-          normalizeName(event?.properties?.sessionId)
-
-        if (role === "user" && sessionID) {
-          if (shouldThrottleEventPoll("user-awareness", sessionID || undefined)) return
-          try {
-            await refreshPrimaryUserStateForSession(directory, sessionID)
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err)
-            await appLog(client, "warn", "Supervisor user-awareness update failed", {
-              eventType,
-              sessionID,
-              role,
-              error: msg,
-            })
-          }
-          return
-        }
-
-        if (!role && sessionID) {
-          if (shouldThrottleEventPoll("ambiguous-awareness", sessionID || undefined)) return
-          try {
-            await refreshPrimaryUserStateForSession(directory, sessionID)
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err)
-            await appLog(client, "warn", "Supervisor ambiguous-message awareness update failed", {
-              eventType,
-              sessionID,
-              error: msg,
-            })
-          }
-          return
-        }
-
-        const shouldPoll = role === "assistant"
-
-        if (shouldPoll) {
-          if (shouldThrottleEventPoll("assistant-relay", sessionID || undefined)) return
-          try {
-            if (sessionID) {
-              const first = await poll("event", sessionID)
-              if (first.checked === 0) await poll("event")
-            } else {
-              await poll("event")
-            }
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err)
-            await appLog(client, "warn", "Supervisor message-event poll failed", {
-              eventType,
-              sessionID,
-              role,
-              error: msg,
-            })
-          }
-        }
-      }
-
-      const isIdle =
-        eventType === "session.idle" ||
-        (eventType === "session.status" && normalizeName(event?.properties?.status?.type).toLowerCase() === "idle")
-
-      if (!isIdle) return
-
-      const sessionID =
-        normalizeName(event?.properties?.sessionID) ||
-        normalizeName(event?.properties?.sessionId) ||
-        normalizeName(event?.properties?.id)
-
+      const target = pollTarget(eventType, event)
+      if (!target) return
+      const { sessionID, throttle } = target
+      if (throttle && shouldThrottleEventPoll(throttle, sessionID || undefined)) return
       try {
+        if (target.kind === "awareness") {
+          await refreshPrimaryUserStateForSession(directory, sessionID)
+          return
+        }
         const first = await poll("event", sessionID || undefined)
         if (sessionID && first.checked === 0) {
           await poll("event")
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        await appLog(client, "warn", "Supervisor event poll failed", { eventType, sessionID, error: msg })
+        await appLog(client, "warn", target.error, {
+          eventType,
+          sessionID,
+          ...target.details,
+          error: errorMessage(err),
+        })
       }
     },
   }

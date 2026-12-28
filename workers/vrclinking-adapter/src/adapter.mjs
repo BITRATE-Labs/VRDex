@@ -4,8 +4,7 @@ import { SecretResolutionError } from "./secret-resolver.mjs";
 import { VrclinkingProviderError } from "./vrclinking-client.mjs";
 
 // VRChat user ids are the only claim target this adapter attests.
-const VRCHAT_USER_ID_PATTERN =
-  /^usr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VRCHAT_USER_ID_PATTERN = /^usr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Discord user and guild ids are both snowflakes.
 const DISCORD_SNOWFLAKE_PATTERN = /^\d{17,20}$/;
 // Bounds provider calls per request so one claim cannot fan out across every
@@ -156,10 +155,7 @@ export function validateRequest(body) {
     return { ok: false, error: "invalid_discord_user_id" };
   }
 
-  if (
-    typeof body.targetExternalId !== "string" ||
-    !VRCHAT_USER_ID_PATTERN.test(body.targetExternalId)
-  ) {
+  if (typeof body.targetExternalId !== "string" || !VRCHAT_USER_ID_PATTERN.test(body.targetExternalId)) {
     return { ok: false, error: "invalid_target_external_id" };
   }
 
@@ -194,6 +190,91 @@ export function validateRequest(body) {
       targetExternalId: body.targetExternalId,
       delegations: usable.slice(0, MAX_DELEGATIONS),
     },
+  };
+}
+
+function recordSecretFailure(error, failures) {
+  failures.push(error instanceof SecretResolutionError ? error.reason : "secret_resolution_failed");
+}
+
+function recordLookupFailure({ error, delegation, index, resolveSecret, failures, consultedIndexes }) {
+  const reason = error instanceof VrclinkingProviderError ? error.reason : "provider_error";
+
+  // A rejected token, a rate limit, or a malformed payload all mean
+  // VRCLinking received the request and answered it, so the key was
+  // genuinely queried and the operator's "last queried" stamp should say
+  // so. Only failures that never reached the provider — a network error, a
+  // timeout, our own page cap — leave it untouched.
+  if (
+    error instanceof VrclinkingProviderError &&
+    ["credential_rejected", "rate_limited", "provider_error", "schema_drift"].includes(reason)
+  ) {
+    consultedIndexes.push(index);
+  }
+
+  // A rejected token is stale by definition. Leaving it cached makes a key
+  // rotation take the full cache TTL to take effect, and every attempt in
+  // that window burns the claimant's cooldown for nothing.
+  if (reason === "credential_rejected") {
+    resolveSecret.invalidate?.(delegation.secretRef, delegation.generation);
+  }
+
+  failures.push(reason);
+}
+
+function memberAttestation(member, request) {
+  if (member === null || member === undefined) {
+    // A usable answer: the provider looked and reports no such linked member.
+    return false;
+  }
+
+  // The provider returned this exact member, so its attestation fields have
+  // to be readable. A missing or non-boolean `isVerified`, or a `vrcId` that
+  // is not a VRChat id, is schema drift — reporting it as a definitive
+  // non-match would leave every check telling the claimant their link was not
+  // found when the provider never made a usable statement about it.
+  if (
+    typeof member.isVerified !== "boolean" ||
+    (member.isVerified && !VRCHAT_USER_ID_PATTERN.test(String(member.vrcId ?? "")))
+  ) {
+    return undefined;
+  }
+  return member.isVerified === true && member.vrcId === request.targetExternalId;
+}
+
+function verifiedLink(delegation, index, consultedIndexes) {
+  return {
+    verified: true,
+    evidenceSource: "vrclinking",
+    // Naming the matching guild lets the control plane stamp only the
+    // delegation that actually answered, instead of every one consulted.
+    matchedGuildId: delegation.guildId,
+    // Index, not just the guild id: two communities may delegate for the
+    // same guild, and the control plane must stamp the one that answered.
+    matchedDelegationIndex: index,
+    consultedDelegationIndexes: consultedIndexes,
+    evidenceSummary: `VRCLinking reports a verified link for this Discord account in guild ${delegation.guildId}.`,
+  };
+}
+
+function unverifiedLink(failures, consulted, consultedIndexes) {
+  // Distinguish "we could not ask" from "we asked and the answer was no", so a
+  // credential problem is not reported to the user as a failed claim.
+  //
+  // Unavailable means nothing could be asked at all. Any failure reason counts
+  // rather than an allow-list, because a new reason must not silently become
+  // "VRCLinking says no" — but a delegation that did answer makes the result a
+  // real negative even if another credential alongside it was broken.
+  const unavailable = failures.length > 0 && !consulted;
+
+  return {
+    verified: false,
+    evidenceSource: "vrclinking",
+    evidenceSummary: unavailable
+      ? "VRCLinking could not be consulted for any delegated server."
+      : "VRCLinking does not report a verified link for this Discord account.",
+    consultedDelegationIndexes: consultedIndexes,
+    ...(unavailable ? { unavailable: true } : {}),
   };
 }
 
@@ -255,9 +336,7 @@ export async function verifyLinkage({
         deadline - now(),
       );
     } catch (error) {
-      failures.push(
-        error instanceof SecretResolutionError ? error.reason : "secret_resolution_failed",
-      );
+      recordSecretFailure(error, failures);
       continue;
     }
 
@@ -276,28 +355,7 @@ export async function verifyLinkage({
         remainingMs: deadline - now(),
       });
     } catch (error) {
-      const reason = error instanceof VrclinkingProviderError ? error.reason : "provider_error";
-
-      // A rejected token, a rate limit, or a malformed payload all mean
-      // VRCLinking received the request and answered it, so the key was
-      // genuinely queried and the operator's "last queried" stamp should say
-      // so. Only failures that never reached the provider — a network error, a
-      // timeout, our own page cap — leave it untouched.
-      if (
-        error instanceof VrclinkingProviderError &&
-        ["credential_rejected", "rate_limited", "provider_error", "schema_drift"].includes(reason)
-      ) {
-        consultedIndexes.push(index);
-      }
-
-      // A rejected token is stale by definition. Leaving it cached makes a key
-      // rotation take the full cache TTL to take effect, and every attempt in
-      // that window burns the claimant's cooldown for nothing.
-      if (reason === "credential_rejected") {
-        resolveSecret.invalidate?.(delegation.secretRef, delegation.generation);
-      }
-
-      failures.push(reason);
+      recordLookupFailure({ error, delegation, index, resolveSecret, failures, consultedIndexes });
       continue;
     }
 
@@ -306,22 +364,8 @@ export async function verifyLinkage({
     // different claim — that the provider made a statement this adapter can
     // read — and is set below, once that is actually known.
     consultedIndexes.push(index);
-
-    if (member === null || member === undefined) {
-      // A usable answer: the provider looked and reports no such linked member.
-      consulted = true;
-      continue;
-    }
-
-    // The provider returned this exact member, so its attestation fields have
-    // to be readable. A missing or non-boolean `isVerified`, or a `vrcId` that
-    // is not a VRChat id, is schema drift — reporting it as a definitive
-    // non-match would leave every check telling the claimant their link was not
-    // found when the provider never made a usable statement about it.
-    if (
-      typeof member.isVerified !== "boolean" ||
-      (member.isVerified && !VRCHAT_USER_ID_PATTERN.test(String(member.vrcId ?? "")))
-    ) {
+    const verified = memberAttestation(member, request);
+    if (verified === undefined) {
       failures.push("schema_drift");
       continue;
     }
@@ -332,39 +376,7 @@ export async function verifyLinkage({
     // the claimant was told no server confirmed their account — the exact
     // outcome the check exists to prevent.
     consulted = true;
-
-    if (member.isVerified === true && member.vrcId === request.targetExternalId) {
-      return {
-        verified: true,
-        evidenceSource: "vrclinking",
-        // Naming the matching guild lets the control plane stamp only the
-        // delegation that actually answered, instead of every one consulted.
-        matchedGuildId: delegation.guildId,
-        // Index, not just the guild id: two communities may delegate for the
-        // same guild, and the control plane must stamp the one that answered.
-        matchedDelegationIndex: index,
-        consultedDelegationIndexes: consultedIndexes,
-        evidenceSummary: `VRCLinking reports a verified link for this Discord account in guild ${delegation.guildId}.`,
-      };
-    }
+    if (verified) return verifiedLink(delegation, index, consultedIndexes);
   }
-
-  // Distinguish "we could not ask" from "we asked and the answer was no", so a
-  // credential problem is not reported to the user as a failed claim.
-  //
-  // Unavailable means nothing could be asked at all. Any failure reason counts
-  // rather than an allow-list, because a new reason must not silently become
-  // "VRCLinking says no" — but a delegation that did answer makes the result a
-  // real negative even if another credential alongside it was broken.
-  const unavailable = failures.length > 0 && !consulted;
-
-  return {
-    verified: false,
-    evidenceSource: "vrclinking",
-    evidenceSummary: unavailable
-      ? "VRCLinking could not be consulted for any delegated server."
-      : "VRCLinking does not report a verified link for this Discord account.",
-    consultedDelegationIndexes: consultedIndexes,
-    ...(unavailable ? { unavailable: true } : {}),
-  };
+  return unverifiedLink(failures, consulted, consultedIndexes);
 }

@@ -19,15 +19,9 @@ import {
   type ProviderReadResult,
 } from "@/app/account/communities/[slug]/club-provider-read";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { clubQueryWatch } from "./club-query-watch";
 
-type Mode =
-  | "succeeded"
-  | "pending"
-  | "running"
-  | "failed"
-  | "stale"
-  | "denied"
-  | "expired";
+type Mode = "succeeded" | "pending" | "running" | "failed" | "stale" | "denied" | "expired";
 
 // Model Convex's argument-keyed cache and a server clock independent of Date.now.
 // Remounts share this client, so missing attempt nonces really do replay old TTLs.
@@ -74,55 +68,39 @@ class ReadFixtureClient extends ConvexReactClient {
   hold() {
     this.holdNewEvaluations = true;
   }
+  private providerRead(): ProviderReadResult | Error | null {
+    const remainingFreshMs = Math.max(0, this.observedAt + 60_000 - this.serverNow());
+    if (this.mode === "denied") return new Error("Read access expired.");
+    if (this.mode === "expired") return null;
+    return {
+      state: this.mode === "stale" ? "succeeded" : this.mode,
+      result: ["succeeded", "stale", "failed"].includes(this.mode)
+        ? {
+            items: [{ id: "member" }],
+            nextOffset: null,
+            observedAt: this.observedAt,
+          }
+        : null,
+      errorCode: this.mode === "failed" ? "provider_read_failed" : null,
+      // Deliberately optimistic duration for stale/failed evidence tests.
+      fresh: this.mode !== "stale" && remainingFreshMs > 0,
+      remainingFreshMs,
+    };
+  }
   override watchQuery<Query extends FunctionReference<"query">>(
     query: Query,
     ...args: ArgsAndOptions<Query, WatchQueryOptions>
   ): Watch<FunctionReturnType<Query>> {
-    if (getFunctionName(query) !== "clubProviderReads:get")
-      throw new Error("Unexpected query");
+    if (getFunctionName(query) !== "clubProviderReads:get") throw new Error("Unexpected query");
     const key = JSON.stringify(args[0]);
-    return {
-      onUpdate: (callback) => {
-        this.fixtureListeners.add(callback);
-        return () => this.fixtureListeners.delete(callback);
-      },
-      localQueryResult: () => {
-        if (this.holdNewEvaluations && !this.evaluatedKeys.has(key))
-          return undefined;
-        this.evaluatedKeys.add(key);
-        if (!this.cache.has(key)) {
-          const remainingFreshMs = Math.max(
-            0,
-            this.observedAt + 60_000 - this.serverNow(),
-          );
-          const result: ProviderReadResult | Error | null =
-            this.mode === "denied"
-              ? new Error("Read access expired.")
-              : this.mode === "expired"
-                ? null
-                : {
-                    state: this.mode === "stale" ? "succeeded" : this.mode,
-                    result: ["succeeded", "stale", "failed"].includes(this.mode)
-                      ? {
-                          items: [{ id: "member" }],
-                          nextOffset: null,
-                          observedAt: this.observedAt,
-                        }
-                      : null,
-                    errorCode:
-                      this.mode === "failed" ? "provider_read_failed" : null,
-                    // Deliberately optimistic duration for stale/failed evidence tests.
-                    fresh: this.mode !== "stale" && remainingFreshMs > 0,
-                    remainingFreshMs,
-                  };
-          this.cache.set(key, result);
-        }
-        const result = this.cache.get(key);
-        if (result instanceof Error) throw result;
-        return result as FunctionReturnType<Query>;
-      },
-      journal: () => undefined,
-    };
+    return clubQueryWatch<FunctionReturnType<Query>>(this.fixtureListeners, () => {
+      if (this.holdNewEvaluations && !this.evaluatedKeys.has(key)) return undefined;
+      this.evaluatedKeys.add(key);
+      if (!this.cache.has(key)) this.cache.set(key, this.providerRead());
+      const result = this.cache.get(key);
+      if (result instanceof Error) throw result;
+      return result as FunctionReturnType<Query>;
+    });
   }
   override async mutation<Mutation extends FunctionReference<"mutation">>(
     mutation: Mutation,
@@ -168,9 +146,7 @@ function Fixture({ initialAgeMs = 45_000 }: { initialAgeMs?: number }) {
       <button onClick={() => setOffset(null)}>Clear params</button>
       <button onClick={() => client.change("pending")}>Pending</button>
       <button onClick={() => client.change("running")}>Running</button>
-      <button onClick={() => client.change("succeeded", true)}>
-        Complete read
-      </button>
+      <button onClick={() => client.change("succeeded", true)}>Complete read</button>
       <button onClick={() => client.hold()}>Hold evaluation</button>
       <button onClick={() => client.release()}>Release evaluation</button>
       <button onClick={() => client.change("stale")}>Server stale</button>

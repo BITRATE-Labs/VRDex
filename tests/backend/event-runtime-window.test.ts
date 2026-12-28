@@ -41,32 +41,72 @@ it("keeps no-end events in actual discovery and listings through the existing si
   const previous = process.env.EVENT_DATE_ONLY_ENABLED;
   let runtimeNow = startAt - 1;
   context.mock.method(Date, "now", () => runtimeNow);
+  async function checkNoEndWindow(enabled: string, offset: number, activeSearchScore: number) {
+    const now = startAt + offset;
+    runtimeNow = now;
+    const expected = offset <= 6 * hour ? ["window-event"] : [];
+    const message = `switch=${enabled}, offset=${offset}`;
+    assert.deepEqual(
+      (await t.query(api.search.listDiscovery, { now })).upcomingEvents.map((event) => event.slug),
+      expected,
+      `discovery ${message}`,
+    );
+    assert.deepEqual(
+      (await t.query(api.events.listPublicUpcoming, { now })).map((event) => event.slug),
+      expected,
+      `upcoming ${message}`,
+    );
+    assert.deepEqual(
+      (await t.run((ctx) => getPublicCommunityHostedEvents(ctx.db, ids.community, now))).map((event) => event.slug),
+      expected,
+      `community ${message}`,
+    );
+    assert.deepEqual(
+      (await t.run((ctx) => getPublicPersonUpcomingEvents(ctx.db, ids.person, now))).map((event) => event.slug),
+      expected,
+      `person ${message}`,
+    );
+    const world = await t.run(async (ctx) => {
+      const get = context.mock.method(ctx.db, "get");
+      const result = await getPublicWorldEventContext(ctx.db, ids.world, now);
+      assert.equal(
+        get.mock.calls.filter((call) => call.arguments[0] === ids.event).length,
+        1,
+        `world event reads ${message}`,
+      );
+      assert.equal(
+        get.mock.calls.filter((call) => call.arguments[0] === ids.community).length,
+        1,
+        `world community reads ${message}`,
+      );
+      return result;
+    });
+    assert.deepEqual(
+      world.upcoming.map((event) => event.slug),
+      expected,
+      `world ${message}`,
+    );
+    assert.deepEqual(
+      (await t.run((ctx) => getPublicActiveWorlds(ctx.db, now, 8))).map((world) => world.nextEvent.slug),
+      expected,
+      `active world ${message}`,
+    );
+    const results = await t.query(api.search.searchUniversal, { query: "Window Event", entityType: "event" });
+    assert.equal(results[0]?.endAt, undefined);
+    // Live hydration keeps search ranking until runtime expiry, with no stored end.
+    assert.equal(
+      results[0]?.score,
+      offset <= 6 * hour ? activeSearchScore : activeSearchScore - 64,
+      `search score ${message}`,
+    );
+  }
+
   try {
     const activeSearchScore = (await t.query(api.search.searchUniversal, { query: "Window Event", entityType: "event" }))[0].score;
     for (const enabled of ["false", "true"]) {
       process.env.EVENT_DATE_ONLY_ENABLED = enabled;
       for (const offset of [-1, 0, 1, 6 * hour, 6 * hour + 1]) {
-        const now = startAt + offset;
-        runtimeNow = now;
-        const expected = offset <= 6 * hour ? ["window-event"] : [];
-        const message = `switch=${enabled}, offset=${offset}`;
-        assert.deepEqual((await t.query(api.search.listDiscovery, { now })).upcomingEvents.map(event => event.slug), expected, `discovery ${message}`);
-        assert.deepEqual((await t.query(api.events.listPublicUpcoming, { now })).map(event => event.slug), expected, `upcoming ${message}`);
-        assert.deepEqual((await t.run(ctx => getPublicCommunityHostedEvents(ctx.db, ids.community, now))).map(event => event.slug), expected, `community ${message}`);
-        assert.deepEqual((await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, ids.person, now))).map(event => event.slug), expected, `person ${message}`);
-        const world = await t.run(async ctx => {
-          const get = context.mock.method(ctx.db, "get");
-          const result = await getPublicWorldEventContext(ctx.db, ids.world, now);
-          assert.equal(get.mock.calls.filter(call => call.arguments[0] === ids.event).length, 1, `world event reads ${message}`);
-          assert.equal(get.mock.calls.filter(call => call.arguments[0] === ids.community).length, 1, `world community reads ${message}`);
-          return result;
-        });
-        assert.deepEqual(world.upcoming.map(event => event.slug), expected, `world ${message}`);
-        assert.deepEqual((await t.run(ctx => getPublicActiveWorlds(ctx.db, now, 8))).map(world => world.nextEvent.slug), expected, `active world ${message}`);
-        const results = await t.query(api.search.searchUniversal, { query: "Window Event", entityType: "event" });
-        assert.equal(results[0]?.endAt, undefined);
-        // Live hydration keeps search ranking until runtime expiry, with no stored end.
-        assert.equal(results[0]?.score, offset <= 6 * hour ? activeSearchScore : activeSearchScore - 64, `search score ${message}`);
+        await checkNoEndWindow(enabled, offset, activeSearchScore);
       }
     }
     const event = await t.run(ctx => ctx.db.get(ids.event));

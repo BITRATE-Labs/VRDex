@@ -5,6 +5,18 @@ import { eventDjTarget } from "@/lib/event-dj-target";
 import { getEventSourceStatuses } from "@/lib/server/event-source-status";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
+
+function requestedSources(request: Request) {
+  const query = new URL(request.url).searchParams;
+  const raw = query.get("ids") ?? "";
+  if ([...query.keys()].some((key) => key !== "ids") || query.getAll("ids").length > 1 || raw.length > 1024)
+    return null;
+  const ids = raw ? raw.split(",") : [];
+  if (ids.length > 4 || new Set(ids).size !== ids.length || ids.some((id) => !id || id.length > 128))
+    return null;
+  return ids;
+}
+
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ slug: string; eventSlug: string }> },
@@ -14,31 +26,15 @@ export async function GET(
   if (!token) return Response.json({}, { status: 401, headers });
   let status;
   try {
-    status = await fetchQuery(
-      api.events.getEventMediaControlStatus,
-      { currentSlug: eventSlug },
-      { token },
-    );
+    status = await fetchQuery(api.events.getEventMediaControlStatus, { currentSlug: eventSlug }, { token });
   } catch {
     return Response.json({}, { status: 404, headers });
   }
-  if (status.eventPath !== `/${slug}/events/${eventSlug}`)
-    return Response.json({}, { status: 404, headers });
-  const query = new URL(request.url).searchParams;
-  const raw = query.get("ids") ?? "";
-  if (
-    [...query.keys()].some((key) => key !== "ids") ||
-    query.getAll("ids").length > 1 ||
-    raw.length > 1024
-  )
-    return Response.json({}, { status: 400, headers });
-  const ids = raw ? raw.split(",") : [];
-  if (
-    ids.length > 4 ||
-    new Set(ids).size !== ids.length ||
-    ids.some((id) => !id || id.length > 128)
-  )
-    return Response.json({}, { status: 400, headers });
+  if (status.eventPath !== `/${slug}/events/${eventSlug}`) return Response.json({}, { status: 404, headers });
+
+  const ids = requestedSources(request);
+  if (!ids) return Response.json({}, { status: 400, headers });
+
   const sources = [];
   for (const id of ids) {
     const source = status.sources.find((row) => row.sourceId === id);

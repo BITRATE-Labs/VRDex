@@ -2,130 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
-import { RequestBudget, failureDisposition } from "./runtime.mjs";
+import { RequestBudget } from "./runtime.mjs";
+import { harness } from "./assignment-collection.fixture.mjs";
 import { executeClubOperation } from "./club-operation-jobs.mjs";
 import { VrchatProviderError } from "./vrchat-client.mjs";
 import { collectMembershipPage } from "./membership-collection.mjs";
-import { recoverMembershipPage } from "./membership-recovery.mjs";
 import { refreshClubAuthority } from "./club-authority.mjs";
 const source = readFileSync(
   new URL("./worker.mjs", import.meta.url),
   "utf8",
 ).replaceAll("\r\n", "\n");
-const collectSource = source.slice(
-  source.indexOf("async function collect(assignment)"),
-  source.indexOf(
-    "/**\n * Hands back",
-    source.indexOf("async function collect(assignment)"),
-  ),
-);
-function harness({
-  state = "active",
-  features = ["analytics", "posts"],
-  error,
-  ingestError,
-  membershipState = "active",
-  requestsPerMinute = 100,
-  namedMembershipCollectionEnabled,
-  publicationPolicy,
-} = {}) {
-  const calls = [];
-  const failures = [];
-  let now = 1000000;
-  let connection = state;
-  const sandbox = {
-    Date: { now: () => now },
-    RequestBudget,
-    failureDisposition,
-    integrationBudgets: new Map(),
-    attempts: new Map(),
-    stopping: false,
-    accountBudget: new RequestBudget(100),
-    secret: { vrchatUserId: "bot" },
-    COLLECTOR_PROTOCOL_VERSION: "test",
-    randomPollDelayMs: () => 60000,
-    pollId: () => "poll",
-    boundedProviderCategory: (x) => x,
-    collectorAuthRequiredEvent: () => ({}),
-    logEvent: () => {},
-    reportDeadSession: async () => {
-      sandbox.stopping = true;
-    },
-    pauseWithHeartbeats: async () => {},
-    budgetedClubProvider: () => ({}),
-    control: {
-      send: async (op, args) => {
-        calls.push(op);
-        if (op === "membership") connection = args.state;
-        if (op === "ingest" && ingestError)
-          throw new Error("Control plane 400: malformed snapshot");
-        if (op === "failure") {
-          failures.push(args);
-          if (!args.telemetryOnly) connection = "degraded";
-        }
-        if (op === "membership_recovery_claim") return null;
-        return { granted: true };
-      },
-    },
-    provider: {
-      connectGroup: async () => {
-        calls.push("connect");
-        return { state: membershipState };
-      },
-      leaveGroup: async () => {
-        calls.push("leave");
-      },
-      readAggregateSnapshot: async () => {
-        calls.push("aggregate");
-        if (error) throw error;
-        return { observedAt: now, group: { memberCount: 1 }, instances: [] };
-      },
-    },
-    checkClubOperations: async (assignment, budget, deadline) => {
-      calls.push("operation");
-      assert.equal(assignment.state, "active");
-      assert.ok(deadline > now);
-      assert.ok(now < 1000000 + 15 * 60000, "work is reached before cutoff");
-    },
-    checkClubReads: async (assignment) => {
-      assert.equal(assignment.state, "active");
-      calls.push("read");
-    },
-    refreshClubAuthority: async ({ assignment }) => {
-      assert.equal(assignment.state, "active");
-      calls.push("authority");
-      return {};
-    },
-    collectMembershipPage: async () => {
-      calls.push("history");
-    },
-    recoverMembershipPage: args => recoverMembershipPage({ ...args, clock: () => now }),
-  };
-  const collect = runInNewContext(collectSource + "\ncollect;", sandbox);
-  return {
-    calls,
-    failures,
-    sandbox,
-    advance: (ms) => {
-      now += ms;
-    },
-    clock: () => now,
-    pass: async () => {
-      await collect({
-        integrationId: "club",
-        vrchatGroupId: "grp_00000000-0000-0000-0000-000000000001",
-        fencingToken: 1,
-        epochStartedAt: 1,
-        requestsPerMinute,
-        state: connection,
-        enabledFeatures: features ?? undefined,
-        namedMembershipCollectionEnabled,
-        publicationPolicy,
-      });
-      now += 60000;
-    },
-  };
-}
 
 test("supplemental recovery runs after collection and ordinary repair failures do not downgrade it", async () => {
   for (const category of ["transient", "schema_drift", "authentication", "rate_limit"]) {

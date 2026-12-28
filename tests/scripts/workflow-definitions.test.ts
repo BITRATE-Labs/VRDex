@@ -263,13 +263,8 @@ describe("fork-aware preview workflows", () => {
 
 describe("optional browser and visual evidence contract", () => {
   const workflow = parseYaml(readFileSync(".github/workflows/baseline-checks.yml", "utf8"));
-  it("selects browser consumers individually without changing normal triggers or deploy controls", () => {
-    assert.deepEqual(workflow.on.pull_request.types, ["opened", "synchronize", "reopened", "ready_for_review"]);
-    assert.equal(workflow.on.workflow_dispatch, undefined);
-    assert.equal(workflow.jobs["visual-selection"].outputs.browsers, "${{ steps.selection.outputs.browsers }}");
-    assert.equal(workflow.jobs["visual-selection"].outputs.visuals, "${{ steps.selection.outputs.visuals }}");
-    const selectable = new Set(["playwright-data-flow", "playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
-    assert.ok(workflow.jobs["ci-selector"].if.includes("github.run_attempt == '1'"));
+
+  function assertSelectableBrowserJobs(selectable: Set<string>) {
     for (const name of selectable) {
       const job = workflow.jobs[name];
       assert.ok(job.if.includes("!cancelled()"), name);
@@ -299,6 +294,9 @@ describe("optional browser and visual evidence contract", () => {
       assert.ok(job.if.includes(`contains(fromJSON(needs.browser-job-plan.outputs.jobs || '[]'), '${name}')`), name);
       assert.equal(job["continue-on-error"], undefined);
     }
+  }
+
+  function assertRequiredCheckDependencies() {
     for (const name of ["lint-web", "verify-docs", "verify-api-mcp", "typecheck-web", "typecheck-backend", "verify-backend-local", "restream-local-checks", "build-web", "build-storybook"]) {
       assert.ok(workflow.jobs["pr-verification-report"].needs.includes(name), name);
       if (name !== "build-storybook") {
@@ -308,6 +306,9 @@ describe("optional browser and visual evidence contract", () => {
         assert.equal((workflow.jobs[name].needs ?? []).includes("visual-selection"), ["verify-api-mcp", "restream-local-checks"].includes(name), name);
       }
     }
+  }
+
+  function assertProductionDeployment() {
     const productionDeploy = workflow.jobs["deploy-convex-production"];
     assert.deepEqual(productionDeploy.needs, ["build-web", "verify-script-contracts"]);
     assert.equal(
@@ -318,6 +319,9 @@ describe("optional browser and visual evidence contract", () => {
         ...productionDeploy.needs.map((job: string) => `needs.${job}.result == 'success'`),
       ].join(" && ") + " }}",
     );
+  }
+
+  function assertCandidatePreview() {
     const candidate = workflow.jobs["playwright-hosted-data-flow"];
     assert.deepEqual(candidate.needs, ["build-web", "visual-selection", "verify-script-contracts"]);
     assert.equal(
@@ -379,6 +383,19 @@ describe("optional browser and visual evidence contract", () => {
     assert.ok(steps.some((step: { run?: string }) => step.run === "pnpm test:e2e:hosted:account-visual"));
     assert.ok(steps.some((step: { run?: string }) => step.run?.includes("--check-captures apps/web/playwright-artifacts/screenshots")));
     assert.equal(new Set(steps.map((step: { env?: Record<string,string> }) => step.env?.PLAYWRIGHT_JSON_REPORT_FILE).filter(Boolean)).size, 3);
+  }
+
+  it("selects browser consumers individually without changing normal triggers or deploy controls", () => {
+    assert.deepEqual(workflow.on.pull_request.types, ["opened", "synchronize", "reopened", "ready_for_review"]);
+    assert.equal(workflow.on.workflow_dispatch, undefined);
+    assert.equal(workflow.jobs["visual-selection"].outputs.browsers, "${{ steps.selection.outputs.browsers }}");
+    assert.equal(workflow.jobs["visual-selection"].outputs.visuals, "${{ steps.selection.outputs.visuals }}");
+    const selectable = new Set(["playwright-data-flow", "playwright-public-smoke", "playwright-public-preview", "storybook-component-preview", "build-storybook", "playwright-image-diff", "storybook-image-diff"]);
+    assert.ok(workflow.jobs["ci-selector"].if.includes("github.run_attempt == '1'"));
+    assertSelectableBrowserJobs(selectable);
+    assertRequiredCheckDependencies();
+    assertProductionDeployment();
+    assertCandidatePreview();
   });
   it("waives Restream on eligible PRs while preserving Build Web prerequisites", () => {
     const selector = workflow.jobs["ci-selector"];

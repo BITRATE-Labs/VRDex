@@ -37,22 +37,14 @@ export function dashboardLocation(
   const fromDate = parseLocalDate(search.get("from"));
   const toDate = parseLocalDate(search.get("to"));
   const valid =
-    fromDate &&
-    toDate &&
-    fromDate <= toDate &&
-    (toDate.getTime() - fromDate.getTime()) / 86400_000 < 91;
-  const range = valid
-    ? { from: localDateKey(fromDate), to: localDateKey(toDate) }
-    : fallback;
+    fromDate && toDate && fromDate <= toDate && (toDate.getTime() - fromDate.getTime()) / 86400_000 < 91;
+  const range = valid ? { from: localDateKey(fromDate), to: localDateKey(toDate) } : fallback;
   const day = search.get("day");
   const member = search.get("member");
   const eventType = search.get("eventType");
   return {
     ...range,
-    day:
-      parseLocalDate(day) && day! >= range.from && day! <= range.to
-        ? day
-        : null,
+    day: parseLocalDate(day) && day! >= range.from && day! <= range.to ? day : null,
     instance: search.get("instance") || null,
     member: member && validUserId(member) ? member.toLowerCase() : null,
     eventType: eventType && eventType.length <= 200 ? eventType : null,
@@ -102,21 +94,28 @@ export const homeWidgetLabels = {
 } as const;
 export type HomeWidget = keyof typeof homeWidgetLabels;
 
-export function moveWidget(
-  widgets: readonly string[],
-  widget: string,
-  direction: -1 | 1,
-) {
+export function moveWidget(widgets: readonly string[], widget: string, direction: -1 | 1) {
   const result = [...widgets];
   const index = result.indexOf(widget);
   const destination = index + direction;
-  if (index < 0 || destination < 0 || destination >= result.length)
-    return result;
+  if (index < 0 || destination < 0 || destination >= result.length) return result;
   [result[index], result[destination]] = [result[destination]!, result[index]!];
   return result;
 }
 
 type MembershipInterval = { startAt: number; endAt: number };
+
+function membershipGaps(startAt: number, endAt: number, intervals: readonly MembershipInterval[]) {
+  let cursor = startAt;
+  const gaps: MembershipInterval[] = [];
+  for (const interval of intervals) {
+    if (interval.endAt <= cursor || interval.startAt >= endAt) continue;
+    if (interval.startAt > cursor) gaps.push({ startAt: cursor, endAt: interval.startAt });
+    cursor = Math.max(cursor, interval.endAt);
+  }
+  if (cursor < endAt) gaps.push({ startAt: cursor, endAt: endAt });
+  return gaps;
+}
 
 export function membershipChartPoints(
   observations: readonly { at: number; value: number; coverage: string }[],
@@ -132,15 +131,7 @@ export function membershipChartPoints(
   for (const [index, point] of observations.entries()) {
     const previous = observations[index - 1];
     if (previous && previous.at < point.at) {
-      let cursor = previous.at;
-      const gaps: MembershipInterval[] = [];
-      for (const interval of intervals) {
-        if (interval.endAt <= cursor || interval.startAt >= point.at) continue;
-        if (interval.startAt > cursor)
-          gaps.push({ startAt: cursor, endAt: interval.startAt });
-        cursor = Math.max(cursor, interval.endAt);
-      }
-      if (cursor < point.at) gaps.push({ startAt: cursor, endAt: point.at });
+      const gaps = membershipGaps(previous.at, point.at, intervals);
       for (const gap of gaps) {
         // Keep both real observations even when coverage begins/ends at them.
         const inset = Math.min(1, (point.at - previous.at) / 3);
@@ -174,12 +165,14 @@ export function membershipRangePoints(
   liveCoverageFresh = true,
 ) {
   const continuous = (bucket: (typeof buckets)[number]) =>
-    bucket.membership?.continuous &&
-    (bucket.membership.continuousUntil == null || liveCoverageFresh);
+    bucket.membership?.continuous && (bucket.membership.continuousUntil == null || liveCoverageFresh);
   const pointAt = (bucket: (typeof buckets)[number]) => {
     const observedAt = bucket.membership?.observedAt;
-    return observedAt != null && observedAt >= bucket.startAt && observedAt < (bucket.endAt ?? bucket.startAt + 86400_000)
-      ? observedAt : bucket.startAt;
+    return observedAt != null &&
+      observedAt >= bucket.startAt &&
+      observedAt < (bucket.endAt ?? bucket.startAt + 86400_000)
+      ? observedAt
+      : bucket.startAt;
   };
   const points: Array<{ at: number; value: number | null; label: string }> = [];
   for (const [index, bucket] of buckets.entries()) {
@@ -205,7 +198,13 @@ export function membershipRangePoints(
 
 export function markMembershipMilestones(
   points: readonly { at: number; value: number | null; label: string }[],
-  { groupCreatedAt, latestObservedAt, startAt, endAt, now }: {
+  {
+    groupCreatedAt,
+    latestObservedAt,
+    startAt,
+    endAt,
+    now,
+  }: {
     groupCreatedAt?: number;
     latestObservedAt?: number;
     startAt: number;
@@ -213,19 +212,37 @@ export function markMembershipMilestones(
     now: number;
   },
 ) {
-  const today = latestObservedAt !== undefined && latestObservedAt <= now && now - latestObservedAt <= 48 * 3600_000;
-  const marked = points.map((point) => ({ ...point, today: today && point.value !== null && point.at === latestObservedAt, founding: false }));
+  const today =
+    latestObservedAt !== undefined && latestObservedAt <= now && now - latestObservedAt <= 48 * 3600_000;
+  const marked = points.map((point) => ({
+    ...point,
+    today: today && point.value !== null && point.at === latestObservedAt,
+    founding: false,
+  }));
   if (groupCreatedAt === undefined || groupCreatedAt < startAt || groupCreatedAt >= endAt) return marked;
   const existing = marked.find((point) => point.at === groupCreatedAt && point.value !== null);
   if (existing) existing.founding = true;
-  else marked.push({
-    at: groupCreatedAt, value: 1, label: new Date(groupCreatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-    founding: true, today: false,
-  });
+  else
+    marked.push({
+      at: groupCreatedAt,
+      value: 1,
+      label: new Date(groupCreatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      founding: true,
+      today: false,
+    });
   marked.sort((a, b) => a.at - b.at);
   const firstObserved = marked.find((point) => point.at > groupCreatedAt && point.value !== null);
-  if (firstObserved && !marked.some((point) => point.value === null && point.at > groupCreatedAt && point.at < firstObserved.at)) {
-    marked.splice(marked.indexOf(firstObserved), 0, { at: (groupCreatedAt + firstObserved.at) / 2, value: null, label: "", founding: false, today: false });
+  if (
+    firstObserved &&
+    !marked.some((point) => point.value === null && point.at > groupCreatedAt && point.at < firstObserved.at)
+  ) {
+    marked.splice(marked.indexOf(firstObserved), 0, {
+      at: (groupCreatedAt + firstObserved.at) / 2,
+      value: null,
+      label: "",
+      founding: false,
+      today: false,
+    });
   }
   return marked;
 }

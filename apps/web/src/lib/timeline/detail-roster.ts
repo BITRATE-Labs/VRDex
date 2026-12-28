@@ -54,6 +54,34 @@ export function createDetailRosterController(
     state = next;
     listeners.forEach((fn) => fn());
   };
+  function reportFailure(eventId: string, error: unknown) {
+    publish(
+      state.kind === "available"
+        ? { ...state, loading: false, failed: true }
+        : { kind: "error", eventId, error },
+    );
+  }
+
+  function appendPage(page: TimelineRosterPage, eventId: string, budget: number) {
+    if (page.detail?.kind !== "available") {
+      rows = [];
+      publish({ kind: "unavailable", eventId });
+      return false;
+    }
+    rows.push(...page.detail.rows);
+    cursor = page.cursor ?? undefined;
+    publish({
+      kind: "available",
+      eventId,
+      rows: detailRows(rows),
+      host: page.detail.host,
+      complete: page.complete,
+      loading: !page.complete && budget < 9,
+      failed: false,
+    });
+    return true;
+  }
+
   async function more() {
     if (
       running ||
@@ -71,31 +99,11 @@ export function createDetailRosterController(
       for (let budget = 0; budget < 10; budget++) {
         const page = await read({ eventId, cursor });
         if (token !== generation) return;
-        if (page.detail?.kind !== "available") {
-          rows = [];
-          publish({ kind: "unavailable", eventId });
-          return;
-        }
-        rows.push(...page.detail.rows);
-        cursor = page.cursor ?? undefined;
-        publish({
-          kind: "available",
-          eventId,
-          rows: detailRows(rows),
-          host: page.detail.host,
-          complete: page.complete,
-          loading: !page.complete && budget < 9,
-          failed: false,
-        });
+        if (!appendPage(page, eventId, budget)) return;
         if (page.complete) break;
       }
     } catch (error) {
-      if (token === generation)
-        publish(
-          state.kind === "available"
-            ? { ...state, loading: false, failed: true }
-            : { kind: "error", eventId, error },
-        );
+      if (token === generation) reportFailure(eventId, error);
     } finally {
       if (token === generation) running = false;
     }

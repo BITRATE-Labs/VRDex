@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import { createAssignmentCollector } from "../../workers/group-telemetry/assignment-collection.mjs";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
 import httpModule from "../../convex/http";
 import { recoverMembershipPage } from "../../workers/group-telemetry/membership-recovery.mjs";
-import { RequestBudget, failureDisposition } from "../../workers/group-telemetry/runtime.mjs";
+import { RequestBudget } from "../../workers/group-telemetry/runtime.mjs";
 import { refreshClubAuthority } from "../../workers/group-telemetry/club-authority.mjs";
 import { collectMembershipPage } from "../../workers/group-telemetry/membership-collection.mjs";
 import { VrchatProviderError } from "../../workers/group-telemetry/vrchat-client.mjs";
@@ -110,12 +109,11 @@ for (const initialPhase of ["verify", "complete"]) test(`real quiet four-RPM sca
     if (op === "failure") assert.fail(JSON.stringify(body));
     return { granted: true };
   } };
-  const source = readFileSync("workers/group-telemetry/worker.mjs", "utf8").replaceAll("\r\n", "\n");
-  const start = source.indexOf("async function collect(assignment)");
-  const collect = runInNewContext(source.slice(start, source.indexOf("/**\n * Hands back", start)) + "\ncollect;", {
-    Date, RequestBudget, failureDisposition, integrationBudgets: new Map(), attempts: new Map(), stopping: false,
-    accountBudget: new RequestBudget(30), secret: { vrchatUserId: A }, COLLECTOR_PROTOCOL_VERSION: "test", randomPollDelayMs: () => 180000,
-    pollId: () => "synthetic", boundedProviderCategory: (value: unknown) => value, collectorAuthRequiredEvent: () => ({}), logEvent: () => {},
+  let stopping = false;
+  const collect = createAssignmentCollector({
+    clock: () => Date.now(), shouldStop: () => stopping, stopAccount: () => { stopping = true; },
+    integrationBudgets: new Map(), attempts: new Map(), expectedUserId: A, collectorVersion: "test",
+    accountBudget: new RequestBudget(30), randomPollDelayMs: () => 180000, pollId: () => "synthetic", logEvent: () => {},
     checkClubOperations: async () => {}, checkClubReads: async () => {}, refreshClubAuthority, collectMembershipPage, recoverMembershipPage,
     provider, control, pauseWithHeartbeats: async (ms: number) => test.mock.timers.tick(ms),
   });

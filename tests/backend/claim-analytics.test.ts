@@ -11,6 +11,7 @@ import {
 } from "../../convex/claimAnalyticsDelivery";
 import { claimAnalyticsContext, enqueueClaimAnalyticsEvent } from "../../convex/_claimAnalytics";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { pendingUserProof, unclaimedPerson } from "./_profileRecords";
 
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -300,21 +301,13 @@ describe("claim analytics outbox", () => {
         clerkUserId: newClerkUserId(),
         email: "lifecycle-retention@example.test",
       });
-      const profileId = await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "lifecycle-retention",
-        displayName: "Lifecycle Retention",
-        sortName: "lifecycle retention",
-        aliases: [], tags: [], claimState: "unclaimed",
-        publicationState: "published", publicSurfacingState: "public",
-        creationSource: "concierge", person: { roleTags: [] }, updatedAt: now,
-      });
-      const attemptId = await ctx.db.insert("profileVerificationAttempts", {
-        profileId, userId, method: "vrchat_user_proof", targetType: "vrchat_user",
+      const profileId = await ctx.db.insert("profiles", unclaimedPerson("lifecycle-retention", "Lifecycle Retention", now));
+      const attemptId = await ctx.db.insert("profileVerificationAttempts", pendingUserProof(profileId, userId, {
         targetExternalId: "usr_01234567-89ab-cdef-0123-456789abcdef",
-        proofCode: "VRDEX-RETENTION", state: "pending",
-        createdAt: now, updatedAt: now, expiresAt: now + 60_000,
-      });
+        proofCode: "VRDEX-RETENTION",
+        createdAt: now,
+        expiresAt: now + 60_000,
+      }));
       const base = {
         profileId, attemptId, method: "vrchat_user_proof" as const,
         targetType: "vrchat_user" as const, event: "attempt_created" as const,
@@ -352,20 +345,7 @@ describe("claim analytics outbox", () => {
         email: "claim-analytics@example.test",
         emailVerificationTime: now,
       });
-      await ctx.db.insert("profiles", {
-        profileType: "person",
-        slug: "claim-analytics-target",
-        displayName: "Claim Analytics Target",
-        sortName: "claim analytics target",
-        aliases: [],
-        tags: [],
-        claimState: "unclaimed",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "concierge",
-        person: { roleTags: [] },
-        updatedAt: now,
-      });
+      await ctx.db.insert("profiles", unclaimedPerson("claim-analytics-target", "Claim Analytics Target", now));
     });
     const identity = {
       subject: clerkUserId,

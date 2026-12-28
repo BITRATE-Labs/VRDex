@@ -1,7 +1,9 @@
+import type { DatabaseWriter } from "../../convex/_generated/server";
 import assert from "node:assert/strict";
 import { convexTest } from "convex-test";
 import { api, internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { activeOwner } from "./_communityRecords";
+import { schema } from "./_convexTestSchema";
 import { newClerkUserId } from "./_clerkTestIdentity";
 export const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -10,9 +12,7 @@ export const modules = {
     import("../../convex/profileMediaSubmissions"),
   "../../convex/mcpToolEvents.ts": () => import("../../convex/mcpToolEvents"),
 };
-export const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
+export { schema };
 export const NOW = Date.parse("2026-08-26T12:00:00.000Z");
 export const FIRST_REVIEW_PAGE = {
   paginationOpts: { numItems: 40, cursor: null },
@@ -21,6 +21,27 @@ export const TARGET_PROFILE_SNAPSHOT = {
   targetProfileSlug: "community-dj",
   targetProfileDisplayName: "Community DJ",
 } as const;
+
+export function contributionUploadEnvironment() {
+  return {
+    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
+    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
+    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
+    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
+    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
+  } as const;
+}
+
+export function enableMediaSubmissions() {
+  process.env.VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED = "true";
+  process.env.VRDEX_PROFILE_MEDIA_DIRECT_UPLOAD_ENABLED = "true";
+  process.env.VRDEX_PROFILE_MEDIA_KIT_ENABLED = "true";
+}
+
+export async function createMediaReviewFixture() {
+  const t = convexTest({ schema, modules });
+  return { t, seeded: await seed(t) };
+}
 
 export async function seed(
   t: ReturnType<typeof convexTest>,
@@ -89,6 +110,16 @@ export async function seed(
   });
 }
 
+export function processedProposalImage(contentSha256: string) {
+  return {
+    mimeType: "image/webp" as const,
+    byteSize: 512,
+    contentSha256,
+    width: 800,
+    height: 800,
+  };
+}
+
 export async function createAndUpload(
   t: ReturnType<typeof convexTest>,
   seeded: Awaited<ReturnType<typeof seed>>,
@@ -130,12 +161,111 @@ export async function createAndUpload(
       intentId: intent.intentId,
       uploadToken: intent.uploadToken,
       processingToken,
-      mimeType: "image/webp",
-      byteSize: 512,
-      contentSha256: hash,
-      width: 800,
-      height: 800,
+      ...processedProposalImage(hash),
     },
   );
   return { intent, completed, pendingExpiresAt: pendingSubmission?.expiresAt };
+}
+
+type ReviewUsers = Awaited<ReturnType<typeof seed>>;
+
+export function profileImageSubmission(seeded: ReviewUsers) {
+  const { tokenIdentifier, issuer, subject } = seeded.contributorIdentity;
+  return {
+    profileId: seeded.profileId,
+    ...TARGET_PROFILE_SNAPSHOT,
+    submitterUserId: seeded.contributorUserId,
+    submitter: { tokenIdentifier, issuer, subject },
+    requestedPlacement: "profile_image" as const,
+  };
+}
+
+export async function claimReviewProfile(
+  t: ReturnType<typeof convexTest>,
+  seeded: ReviewUsers,
+  email: string,
+) {
+  const subject = newClerkUserId();
+  const ownerUserId = await t.run(async ({ db }) => {
+    const userId = await db.insert("users", { clerkUserId: subject, email, emailVerificationTime: NOW });
+    await db.patch(seeded.profileId, { claimState: "claimed_verified", updatedAt: NOW + 1 });
+    await db.insert("profileOwners", activeOwner(seeded.profileId, userId, NOW + 1));
+    return userId;
+  });
+  return {
+    subject, email, emailVerified: true, issuer: "test", tokenIdentifier: `test|${ownerUserId}`,
+  };
+}
+
+export async function assignMediaReview(
+  db: DatabaseWriter,
+  s: ReviewUsers,
+  intent: Awaited<ReturnType<typeof createAndUpload>>["intent"],
+) {
+  const batchId = await db.insert("contributionBatches", {
+    actorUserId: s.contributorUserId,
+    idempotencyKey: "collection",
+    label: "Collection",
+    archived: false,
+    rowCount: 1,
+    createdAt: NOW,
+  });
+  const revisionId = await db.insert("contributionItemRevisions", {
+    actorUserId: s.contributorUserId,
+    batchId,
+    itemKey: "one",
+    revision: 1,
+    payload: JSON.stringify({ kind: "media" }),
+    bytes: 10,
+    createdAt: NOW,
+  });
+  await db.insert("contributionItemAttempts", {
+    actorUserId: s.contributorUserId,
+    revisionId,
+    oauthClientId: "fixture",
+    submissionId: intent.submissionId,
+    intentId: intent.intentId,
+    receipt: { operationId: "one", operationState: "committed" },
+    createdAt: NOW,
+  });
+  const assignmentId = await db.insert("contributionBatchReviewers", {
+    batchId,
+    reviewerUserId: s.moderatorUserId,
+    active: true,
+    expiresAt: Date.now() + 600000,
+  });
+  return { batchId, assignmentId };
+}
+
+export function completedImageUpload() {
+  return {
+    mimeType: "image/webp",
+    byteSize: 100,
+    contentSha256: "b".repeat(64),
+    width: 10,
+    height: 10,
+    sourceMimeType: "image/png",
+    sourceByteSize: 512,
+    sourceContentSha256: "a".repeat(64),
+    downloadMimeType: "image/png",
+    downloadByteSize: 200,
+    downloadContentSha256: "b".repeat(64),
+  };
+}
+
+export function profileImageIntent(
+  seeded: ReviewUsers,
+  originalFileName: string,
+  { credit = "Artist press kit", sourceUrl = "https://artist.example/press" } = {},
+) {
+  return {
+    profileId: seeded.profileId,
+    requestedPlacement: "profile_image" as const,
+    originalFileName,
+    mimeType: "image/webp" as const,
+    byteSize: 512,
+    sourceUrl,
+    credit,
+    expectedProfileUpdatedAt: NOW,
+  };
 }

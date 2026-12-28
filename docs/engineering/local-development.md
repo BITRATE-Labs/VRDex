@@ -96,6 +96,32 @@ purpose.
 `pnpm verify` runs most of what CI runs on a pull request. Beyond Node it
 needs Python 3, for the `test:temporal-inference` lane it ends with.
 
+The quality ratchet runs separately from `pnpm verify`. It compares JavaScript
+and TypeScript, including tests, with the PR merge base. Use the
+[pinned CLI](https://github.com/BASIC-BIT/quality-ratchet/blob/394db0993b260c864603507c87fad991512d2d63/docs/local-use.md)
+to reproduce a finding locally. The
+[refactor guide](https://github.com/BASIC-BIT/quality-ratchet/blob/394db0993b260c864603507c87fad991512d2d63/.agents/skills/quality-refactor/SKILL.md)
+explains how to review a repeated fixture or test body.
+
+When a file reaches 1,000 lines, record the commit that triggered the check.
+Split the file by responsibility and keep each result below 800 lines. For
+example, the home discovery suite kept its Playwright entry point and moved
+its schedule and dense timeline cases into two modules. Run this from the
+VRDex root after committing the split, with the tool in a sibling checkout.
+Replace `TRIGGER_SHA` and the paths for your change.
+
+```sh
+node ../quality-ratchet/bin/quality-ratchet.mjs verify-split \
+  --repo . --base TRIGGER_SHA \
+  --path apps/web/e2e/home-discovery.flow.spec.ts \
+  --destination apps/web/e2e/home-discovery-schedule.ts \
+  --destination apps/web/e2e/home-discovery-dense.ts
+```
+
+Include every file that received code, even small fixture helpers. For test
+splits, compare the collected case names and check that every CI job that
+selected the original suite still runs those cases.
+
 The restream `proof:restream:*` and `check:restream:*` scripts need FFmpeg,
 because they run `ffprobe` over the recorded playlist. They are not part of
 `verify`. Only the path-gated `Restream Local Checks` CI lane runs them, and

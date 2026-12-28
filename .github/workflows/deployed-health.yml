@@ -107,15 +107,15 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Install Chromium system dependencies
-        if: steps.gate.outputs.enabled == 'true'
-        timeout-minutes: 6
-        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         if: steps.gate.outputs.enabled == 'true'
         working-directory: apps/web
         timeout-minutes: 4
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Check Chromium and repair missing dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        timeout-minutes: 6
+        run: bash .github/scripts/install-browser-deps.sh functional
 
       - name: Run hosted mutation-backed profile submission flow
         if: steps.gate.outputs.enabled == 'true'
@@ -311,15 +311,15 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Install Chromium system dependencies
-        if: steps.gate.outputs.enabled == 'true'
-        timeout-minutes: 6
-        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         if: steps.gate.outputs.enabled == 'true'
         working-directory: apps/web
         timeout-minutes: 4
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Check Chromium and repair missing dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        timeout-minutes: 6
+        run: bash .github/scripts/install-browser-deps.sh functional
 
       - name: Run production read-only route smoke
         if: steps.gate.outputs.enabled == 'true'
@@ -525,15 +525,15 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Install Chromium system dependencies
-        if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.generate_oauth_credentials == 'true'
-        timeout-minutes: 6
-        run: bash .github/scripts/install-browser-deps.sh chromium
       - name: Install Playwright Chromium
         if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.generate_oauth_credentials == 'true'
         working-directory: apps/web
         timeout-minutes: 4
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Check Chromium and repair missing dependencies
+        if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.generate_oauth_credentials == 'true'
+        timeout-minutes: 6
+        run: bash .github/scripts/install-browser-deps.sh functional
 
       - name: Prepare hosted MCP OAuth smoke credentials
         if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.generate_oauth_credentials == 'true'

@@ -1,5 +1,6 @@
 import type { PublicEventShareCard } from "../../../../../convex/_eventShareCard";
 import { eventShareTitleFontSize } from "@/lib/event-share-card";
+import { ShareCardAccent, ShareCardWordmark } from "./share-card-branding";
 
 export function EventShareCardImage({
   artworkImageUrl,
@@ -56,18 +57,7 @@ export function EventShareCardImage({
           padding: hasArtwork ? "58px 64px 62px" : "60px 68px 64px",
         }}
       >
-        <div
-          style={{
-            alignItems: "center",
-            display: "flex",
-            fontSize: 25,
-            fontWeight: 700,
-            letterSpacing: "0.18em",
-          }}
-        >
-          <span style={{ color: "#8ed8ff", display: "flex" }}>VR</span>
-          <span style={{ display: "flex" }}>DEX</span>
-        </div>
+        <ShareCardWordmark />
 
         <div style={{ alignItems: "flex-start", display: "flex", flexDirection: "column", maxWidth: hasArtwork ? 600 : 1000 }}>
           {event?.status === "cancelled" ? (
@@ -114,7 +104,7 @@ export function EventShareCardImage({
           ) : null}
         </div>
 
-        <div style={{ background: "#8ed8ff", display: "flex", height: 4, width: 76 }} />
+        <ShareCardAccent />
       </div>
     </div>
   );

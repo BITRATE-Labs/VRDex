@@ -1,16 +1,16 @@
 import { fixtureCapacityResolver } from "../scripts/_event-allocation-fixture.mjs";
 import { loadEventsWithFixtureCapacity } from "./_eventCapacityFixture";
 import { syntheticInputs } from '../../scripts/event-proof-fixtures.mjs';
-import { bindVrcdnTestAccount } from "./_eventOutputAccountFixture";
+import { broadcastPerformer, createSchedulableProgram } from "./_broadcastProgramFixture";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import { schema } from "./_convexTestSchema";
 import { newClerkUserId } from "./_clerkTestIdentity";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const worker = (name: string) => makeFunctionReference<"mutation">(`eventMediaWorker:${name}`);
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
@@ -22,28 +22,7 @@ process.env.VRDEX_EVENT_MEDIA_BRIDGE_TOKEN = bridgeToken;
 
 async function setupFixture() {
   const t = convexTest({ schema, modules });
-  const subject = newClerkUserId();
-  await t.run(async ({ db }) => {
-    const now = Date.now();
-    const userId = await db.insert("users", { clerkUserId: subject, name: "Owner", email: "owner@example.test", emailVerificationTime: now });
-    const profileId = await db.insert("profiles", { slug: "club", displayName: "Club", sortName: "club", aliases: [], tags: [], claimState: "claimed_verified", publicationState: "published", publicSurfacingState: "public", creationSource: "self", updatedAt: now, profileType: "community", community: { categoryTags: [] } });
-    bindVrcdnTestAccount(profileId, "event-media/vrcdn/main");
-    await db.insert("profileOwners", { profileId, userId, roleKey: "owner", state: "active", grantedAt: now, updatedAt: now });
-  });
-  const owner = t.withIdentity({ subject, emailVerified: true, issuer: "test", tokenIdentifier: `test|${subject}` });
-  const event = await owner.mutation(api.events.createCommunityEvent, { title: "Worker event", communitySlug: "club", startAt: Date.now() + 600_000, timezone: "UTC" });
-  const output = await owner.mutation(api.events.configureVrcdnOutput, { currentSlug: event.slug, key: "main", label: "Main", credentialRef: "event-media/vrcdn/main", sourceConsentAccepted: true, destinationAuthorityAccepted: true, providerRulesAccepted: true, rightsClearedMediaAccepted: true, playbackLinks: [{ platform: "browser", url: "https://example.test/watch" }] });
-  async function schedule() {
-    const scheduled = await owner.mutation(api.events.scheduleEventMediaWorker, { currentSlug: event.slug });
-    // Make the scheduled start eligible without replacing Convex's clock.
-    await t.run(async ctx => {
-      await ctx.db.patch(scheduled.sessionId, { scheduledStartAt: Date.now() - 1000 });
-      if (scheduled.startCommandId) await ctx.db.patch(scheduled.startCommandId, { availableAt: Date.now() - 1000 });
-    });
-    const args = { protocolVersion: 2, bridgeToken, eventId: event.eventId, sessionId: scheduled.sessionId, workerId: "worker-a", epoch: 0 };
-    return { scheduled, args };
-  }
-  return {t, owner, event, output, schedule};
+  return createSchedulableProgram(t, bridgeToken);
 }
 async function fixture() {
   const f=await setupFixture();
@@ -361,7 +340,7 @@ for (const capability of ["view_event_operations", "manage_events"] as const) it
 it("operator_stops_offering_revoked_profile_source_before_worker_refresh", async () => {
   const { t, owner, event, args } = await fixture();
   const person = await t.run(async ({db}) => {
-    const id = await db.insert("profiles", { slug: "operator-dj", displayName: "DJ", sortName: "dj", aliases: [], tags: [], claimState: "unclaimed", publicationState: "published", publicSurfacingState: "public", creationSource: "community", updatedAt: Date.now(), profileType: "person", person: { roleTags: [] }, outboundLinks: [{ type: "other", label: "Stream", source: "owner_authored", url: "vrcdn:alpha" }] });
+    const id = await db.insert("profiles", broadcastPerformer("operator-dj", "vrcdn:alpha"));
     await db.insert("eventSlots", { eventId: event.eventId, position: 0, startAt: Date.now(), personProfileId: id, selectedStreamId: "alpha", displayLabel: "DJ", roleLabel: "DJ", sourceType: "manual", sourceLabel: "Owner", confidence: 1, reviewState: "confirmed", updatedAt: Date.now() });
     return id;
   });
@@ -428,8 +407,8 @@ it("Twitch registry isolates two destination owners and rechecks explicit commun
   const ownerBId = await f.t.run(async ({db}) => {
     const now=Date.now();
     const userId=await db.insert("users",{clerkUserId:subjectB,name:"B",email:"b@example.test",emailVerificationTime:now});
-    const profileId=await db.insert("profiles",{slug:"club-b",displayName:"B",sortName:"b",aliases:[],tags:[],claimState:"claimed_verified",publicationState:"published",publicSurfacingState:"public",creationSource:"self",updatedAt:now,profileType:"community",community:{categoryTags:[]}});
-    await db.insert("profileOwners",{profileId,userId,roleKey:"owner",state:"active",grantedAt:now,updatedAt:now});
+    const profileId=await db.insert("profiles",publishedCommunity("club-b", "B", "b", now));
+    await db.insert("profileOwners",activeOwner(profileId, userId, now));
     return profileId;
   });
   const ownerB=f.t.withIdentity({subject:subjectB,emailVerified:true,issuer:"test",tokenIdentifier:`test|${subjectB}`});

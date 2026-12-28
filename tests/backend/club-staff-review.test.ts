@@ -1,88 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
 import { api } from "../../convex/_generated/api";
 import { CLUB_CATEGORIES } from "../../convex/_clubModel";
+import { privateMetrics } from "./_communityRecords";
+import {
+  acceptEventStaffRole,
+  inviteAsDelegatedAdmin,
+  setupClubStaff,
+  staffModules,
+  verifiedIdentity,
+} from "./_clubStaffFixture";
 
-const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
 const modules = {
   "../../convex/clubAnalytics.ts": () => import("../../convex/clubAnalytics"),
-  "../../convex/clubStaff.ts": () => import("../../convex/clubStaff"),
-  "../../convex/communityTelemetry.ts": () =>
-    import("../../convex/communityTelemetry"),
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
+  ...staffModules,
 };
-const identity = (name: string) => ({
-  subject: `user_${name}`,
-  issuer: "https://club-test.clerk.accounts.dev",
-  tokenIdentifier: `https://club-test.clerk.accounts.dev|user_${name}`,
-});
-const verifiedIdentity = (subject: ReturnType<typeof identity>) => ({
-  ...subject,
-  email: `${subject.subject}@example.com`,
-  emailVerified: true,
-});
-async function setup() {
-  const t = convexTest({ schema, modules });
-  const owner = identity("owner"),
-    delegate = identity("delegate"),
-    recipient = identity("recipient");
-  const communityProfileId = await t.run(async (ctx) => {
-    const ownerId = await ctx.db.insert("users", {
-      clerkUserId: owner.subject,
-    });
-    for (const subject of [delegate, recipient])
-      await ctx.db.insert("users", {
-        clerkUserId: subject.subject,
-        email: `${subject.subject}@example.com`,
-      });
-    const id = await ctx.db.insert("profiles", {
-      slug: "test-club",
-      displayName: "Test club",
-      sortName: "test club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: Date.now(),
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: id,
-      userId: ownerId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-    return id;
-  });
-  const ownerClient = t.withIdentity(owner);
-  await ownerClient.mutation(api.clubStaff.seedPresetRoles, {
-    communitySlug: "test-club",
-  });
-  const workspace = await ownerClient.query(api.clubStaff.getWorkspace, {
-    communitySlug: "test-club",
-  });
-  const admin = workspace!.roles.find((r) => r.presetKey === "admin")!,
-    event = workspace!.roles.find((r) => r.presetKey === "event_staff")!;
-  return {
-    t,
-    owner,
-    delegate,
-    recipient,
-    ownerClient,
-    communityProfileId,
-    admin,
-    event,
-  };
-}
+const setup = () => setupClubStaff(modules);
 
 describe("independent staff boundary checks", () => {
   it("projects published recaps separately from event management records", async () => {
@@ -325,31 +258,9 @@ describe("independent staff boundary checks", () => {
       );
     });
   it("revalidates inviter permission removal while assignable roles remain", async () => {
-    const { t, ownerClient, delegate, recipient, admin, event } = await setup();
-    await ownerClient.mutation(api.clubStaff.saveRole, {
-      communitySlug: "test-club",
-      roleId: admin._id,
-      expectedUpdatedAt: admin.updatedAt,
-      label: "Admin",
-      permissions: ["manage_staff"],
-      assignableRoleIds: [event._id],
-    });
-    const first = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [admin._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(delegate))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: first.token,
-      });
-    const invite = await t
-      .withIdentity(verifiedIdentity(delegate))
-      .mutation(api.clubStaff.createStaffInvitation, {
-        communitySlug: "test-club",
-        roleIds: [event._id],
-      });
+    const staff = await setup();
+    const { t, ownerClient, recipient, admin, event } = staff;
+    const invite = await inviteAsDelegatedAdmin(staff);
     await ownerClient.mutation(api.clubStaff.saveRole, {
       communitySlug: "test-club",
       roleId: admin._id,
@@ -374,18 +285,9 @@ describe("independent staff boundary checks", () => {
     );
   });
   it("omits selected-role history and collector data for current-only staff", async () => {
-    const { t, ownerClient, recipient, communityProfileId, admin, event } =
-      await setup();
-    const invite = await ownerClient.mutation(
-      api.clubStaff.createStaffInvitation,
-      { communitySlug: "test-club", roleIds: [event._id] },
-    );
-    await t
-      .withIdentity(verifiedIdentity(recipient))
-      .action(api.clubStaff.acceptStaffInvitation, {
-        communitySlug: "test-club",
-        token: invite.token,
-      });
+    const staff = await setup();
+    const { t, ownerClient, recipient, communityProfileId, admin, event } = staff;
+    await acceptEventStaffRole(staff);
     for (const category of CLUB_CATEGORIES)
       await ownerClient.mutation(api.clubStaff.setCategoryVisibility, {
         communitySlug: "test-club",
@@ -421,13 +323,7 @@ describe("independent staff boundary checks", () => {
         killSwitchEnabled: false,
         requestsPerMinute: 30,
         leaseGeneration: 0,
-        publicMetrics: {
-          currentPopulation: false,
-          populationHistory: false,
-          groupMemberCount: false,
-          groupMemberGrowth: false,
-          eventRecaps: false,
-        },
+        publicMetrics: privateMetrics(),
         consecutiveFailures: 0,
         assignedCollectorAccountId: collector,
         lastSuccessfulObservationAt: now,

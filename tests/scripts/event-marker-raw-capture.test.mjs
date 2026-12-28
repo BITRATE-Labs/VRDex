@@ -28,21 +28,52 @@ test('record primary error is immutable and capture errors remain secondary',()=
  const large=createRecordFailure({recordKey:'twitch',inputSHA:'2'.repeat(64)}).record({stage:'decode',completedPrerequisites:[],native:{exitCode:1},error:new Error('é'.repeat(3000))});
  assert.equal(large.exactComplete,false);assert.equal(large.reason,'error_repr_overflow');assert.equal(large.error.message.fullBytes,6000);assert(Buffer.byteLength(large.error.message.prefix)<=2048);
 });
-test('primary error final serialization stays within 8192 bytes including escaping and maximum metadata',()=>{
- for(const character of ['"','\\','\u0000'])for(const maximumMetadata of [false,true]) {
-  const recordKey=maximumMetadata?'\u0000'.repeat(128):'program',completedPrerequisites=maximumMetadata?Array(16).fill('\u0000'.repeat(64)):['decode'];
-  const error={name:character.repeat(64),message:character.repeat(2048),stack:character.repeat(4096),code:character.repeat(128)};
-  const envelope=createRecordFailure({recordKey,inputSHA:'3'.repeat(64)}).record({stage:'parse',completedPrerequisites,native:maximumMetadata?{detail:'\u0000'.repeat(512)}:{exit:0},error});
-  assert(Buffer.byteLength(JSON.stringify(envelope))<=8192,`${JSON.stringify(character)}/${maximumMetadata}`);
-  assert.equal(envelope.recordKey,recordKey);assert.equal(envelope.stage,'parse');assert.deepEqual(envelope.completedPrerequisites,completedPrerequisites);
-  assert.equal(envelope.exactComplete,false);assert.equal(envelope.reason,'error_repr_overflow');
-  for(const [field,original] of Object.entries(error)) {
-   const value=envelope.error[field];
-   if(typeof value==='string')assert.equal(value,original);
-   else {assert.equal(value.fullBytes,Buffer.byteLength(original));assert.equal(value.sha256,createHash('sha256').update(original).digest('hex'));assert(original.startsWith(value.prefix));assert(Buffer.byteLength(value.prefix)<={name:64,message:2048,stack:4096,code:128}[field]);}
+
+function captureOverflow(character, maximumMetadata) {
+ const recordKey = maximumMetadata ? '\u0000'.repeat(128) : 'program',
+  completedPrerequisites = maximumMetadata ? Array(16).fill('\u0000'.repeat(64)) : ['decode'];
+ const error = {
+  name: character.repeat(64),
+  message: character.repeat(2048),
+  stack: character.repeat(4096),
+  code: character.repeat(128)
+ };
+ const envelope = createRecordFailure({ recordKey, inputSHA: '3'.repeat(64) }).record({
+  stage: 'parse',
+  completedPrerequisites,
+  native: maximumMetadata ? { detail: '\u0000'.repeat(512) } : { exit: 0 },
+  error
+ });
+ return { recordKey, completedPrerequisites, error, envelope };
+}
+
+test('primary error final serialization stays within 8192 bytes including escaping and maximum metadata', () => {
+ for (const character of ['"', '\\', '\u0000'])
+  for (const maximumMetadata of [false, true]) {
+   const { recordKey, completedPrerequisites, error, envelope } = captureOverflow(character, maximumMetadata);
+   assert(Buffer.byteLength(JSON.stringify(envelope)) <= 8192, `${JSON.stringify(character)}/${maximumMetadata}`);
+   assert.equal(envelope.recordKey, recordKey);
+   assert.equal(envelope.stage, 'parse');
+   assert.deepEqual(envelope.completedPrerequisites, completedPrerequisites);
+   assert.equal(envelope.exactComplete, false);
+   assert.equal(envelope.reason, 'error_repr_overflow');
+   assertRetainedFields(envelope, error);
+  }
+});
+
+function assertRetainedFields(envelope, error) {
+ for (const [field, original] of Object.entries(error)) {
+  const value = envelope.error[field];
+  if (typeof value === 'string') assert.equal(value, original);
+  else {
+   assert.equal(value.fullBytes, Buffer.byteLength(original));
+   assert.equal(value.sha256, createHash('sha256').update(original).digest('hex'));
+   assert(original.startsWith(value.prefix));
+   assert(Buffer.byteLength(value.prefix) <= { name: 64, message: 2048, stack: 4096, code: 128 }[field]);
   }
  }
-});
+}
+
 test('producer overflow replays only its bounded retained prefix and never becomes complete',()=>{
  const raw=Buffer.alloc(65537,17),capture=captureRawMembers(raw,{producerCap:65536,remainingBytes:1000});
  assert.equal(capture.complete,false);assert.equal(capture.observedBytes,65537);assert.equal(capture.retainedBytes,65536);

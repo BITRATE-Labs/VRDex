@@ -103,6 +103,36 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   const club = { communitySlug: "second-club" };
   const profile = { slug: "dj-name" };
 
+  async function linkPerformerAndCheckBroadcast() {
+    await assert.rejects(
+      admin.mutation(api.events.linkExistingSlotPerformer, { ...attach, expectedLabel: "Wrong set" }),
+      /Set changed/,
+    );
+    await admin.mutation(api.events.linkExistingSlotPerformer, attach);
+    const linkedSlot = (await admin.query(api.events.getEditableBySlug, edit))?.slots[0];
+    assert.equal(linkedSlot?.performer?.slug, "dj-name");
+    assert.equal(linkedSlot?.displayLabel, "Sab Nyaps");
+    assert.deepEqual(linkedSlot?.broadcastInput, input);
+    const participants = await t.run(({ db }) =>
+      db
+        .query("eventParticipants")
+        .withIndex("by_eventId", (q) => q.eq("eventId", event.eventId))
+        .collect(),
+    );
+    assert.equal(participants.length, 1);
+    assert.equal(participants[0]?._id, participantId);
+    assert.equal(participants[0]?.confirmationState, "confirmed");
+    const takenOver = await t.run(({ db }) => db.get(event.eventId));
+    assert.equal(takenOver?.contributorEditsClosedAt, now);
+    assert.equal(takenOver?.contributorLockRevision, 1);
+    const persistedSource = await t.run(({ db }) => db.get(sourceId));
+    assert.equal(persistedSource?.eventSlotId, slotKey);
+    assert.equal(persistedSource?.state, "ready");
+    assert.equal(persistedSource?.revision, 3);
+    assert.deepEqual(persistedSource?.input, input);
+    await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, attach), /Set changed/);
+  }
+
   assert.equal(await ordinary.query(api.adminMode.status, {}), null);
   await assert.rejects(ordinary.mutation(api.adminMode.setEnabled, { enabled: true }), /ADMIN_MODE_GRANT_REQUIRED/);
   await assert.rejects(legacy.mutation(api.adminMode.setEnabled, { enabled: true }), /ADMIN_MODE_SESSION_REQUIRED/);
@@ -121,25 +151,8 @@ test("Admin mode is browser-session scoped across clubs, events, broadcasts and 
   assert.equal((await admin.mutation(api.eventCorrections.takeOverContributedEvent, takeoverArgs)).changed, true);
   assert.ok(await admin.query(api.events.getEditableBySlug, edit));
   assert.equal((await admin.query(api.events.getEventMediaControlStatus, operate)).canControl, true);
-  await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, { ...attach, expectedLabel: "Wrong set" }), /Set changed/);
-  await admin.mutation(api.events.linkExistingSlotPerformer, attach);
-  const linked = await admin.query(api.events.getEditableBySlug, edit);
-  assert.equal(linked?.slots[0]?.performer?.slug, "dj-name");
-  assert.equal(linked?.slots[0]?.displayLabel, "Sab Nyaps");
-  assert.deepEqual(linked?.slots[0]?.broadcastInput, input);
-  const participants = await t.run(({ db }) => db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", event.eventId)).collect());
-  assert.equal(participants.length, 1);
-  assert.equal(participants[0]?._id, participantId);
-  assert.equal(participants[0]?.confirmationState, "confirmed");
-  const takenOver = await t.run(({ db }) => db.get(event.eventId));
-  assert.equal(takenOver?.contributorEditsClosedAt, now);
-  assert.equal(takenOver?.contributorLockRevision, 1);
-  const persistedSource = await t.run(({ db }) => db.get(sourceId));
-  assert.equal(persistedSource?.eventSlotId, slotKey);
-  assert.equal(persistedSource?.state, "ready");
-  assert.equal(persistedSource?.revision, 3);
-  assert.deepEqual(persistedSource?.input, input);
-  await assert.rejects(admin.mutation(api.events.linkExistingSlotPerformer, attach), /Set changed/);
+  await linkPerformerAndCheckBroadcast();
+
   const workspace = await admin.query(api.clubStaff.getWorkspace, club);
   assert.ok(workspace?.visibility);
   await admin.mutation(api.clubStaff.setCategoryVisibility, {

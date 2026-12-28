@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { FunctionReturnType } from "convex/server";
+
 import { ConvexError, type GenericId } from "convex/values";
 
 import { ApiProfileAssetUploadIntentCompleteResponseSchema } from "@vrdex/api-contracts";
 import { api, internal } from "@convex-generated-api";
 import { convexAdminHttpClient, convexHttpClient } from "@/lib/server/convex-http";
+import {
+  profileAssetStorageKeys,
+  profileAssetUploadMetadata,
+  storePreparedProfileAsset,
+} from "@/lib/server/profile-asset-upload";
+
 import { fetchProfileAssetSourceUrl } from "@/lib/server/profile-asset-source-import";
 import {
   deleteProfileAssetObjects,
@@ -179,6 +187,73 @@ async function bodyFromDirectUpload(input: {
   };
 }
 
+type UploadIntent = Extract<
+  FunctionReturnType<typeof internal.profileAssets.claimUploadIntentForStorage>,
+  { status: "claimed" }
+>;
+
+async function prepareUpload(request: NextRequest, intent: UploadIntent, uploadToken: string) {
+  const uploadSource = profileAssetUploadSource(
+    request.headers.get("content-type"),
+    intent.sourceUrl !== undefined,
+  );
+  const upload =
+    uploadSource === "multipart"
+      ? await bodyFromFileRequest(request)
+      : uploadSource === "source_url"
+        ? await fetchProfileAssetSourceUrl(intent.sourceUrl!)
+        : await bodyFromDirectUpload({
+            storageKey: intent.quarantineStorageKey,
+            mimeType: intent.mimeType,
+            byteSize: intent.byteSize,
+          });
+
+  validateUploadBody(upload);
+  if (uploadSource !== "source_url" && upload.body.byteLength !== intent.byteSize) {
+    throw new Error("The uploaded image size does not match the upload intent.");
+  }
+  const prepared = await validateAndPrepareProfileAsset(
+    upload.body,
+    uploadSource === "source_url" ? upload.mimeType : intent.mimeType,
+  );
+  assertAllowedByteSize(prepared.source.body.byteLength);
+  assertAllowedByteSize(prepared.download.body.byteLength);
+  assertAllowedByteSize(prepared.display.body.byteLength);
+  const duplicate = await convexHttpClient().query(api.profileAssets.hasDuplicateAssetForUpload, {
+    intentId: intent.intentId,
+    uploadToken,
+    contentSha256: prepared.download.contentSha256,
+  });
+  if (duplicate) {
+    throw new Error("This image already exists in the profile media kit.");
+  }
+  return prepared;
+}
+
+async function releaseFailedUpload(
+  intent: UploadIntent,
+  uploadToken: string,
+  processingToken: string,
+) {
+  const cleanupState = await convexAdminHttpClient()
+    .query(internal.profileAssets.getUploadIntentStateForStorageCleanup, {
+      intentId: intent.intentId,
+      uploadToken,
+      processingToken,
+    })
+    .catch(() => null);
+  if (shouldCleanupFailedProfileAssetUpload(cleanupState)) {
+    await deleteProfileAssetObjects(profileAssetStorageKeys(intent)).catch(() => undefined);
+    await convexAdminHttpClient()
+      .mutation(internal.profileAssets.releaseUploadIntentStorageClaim, {
+        intentId: intent.intentId,
+        uploadToken,
+        processingToken,
+      })
+      .catch(() => false);
+  }
+}
+
 export async function POST(request: NextRequest, context: RouteContext) {
   if (!isProfileAssetStorageConfigured()) {
     return errorResponse("Profile asset storage is not configured.", 501);
@@ -208,84 +283,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
   let finalizationAttempted = false;
 
   try {
-    const uploadSource = profileAssetUploadSource(
-      request.headers.get("content-type"),
-      intent.sourceUrl !== undefined,
-    );
-    const upload = uploadSource === "multipart"
-      ? await bodyFromFileRequest(request)
-      : uploadSource === "source_url"
-        ? await fetchProfileAssetSourceUrl(intent.sourceUrl!)
-        : await bodyFromDirectUpload({
-            storageKey: intent.quarantineStorageKey,
-            mimeType: intent.mimeType,
-            byteSize: intent.byteSize,
-          });
+    const prepared = await prepareUpload(request, intent, uploadToken);
+    await storePreparedProfileAsset(intent, prepared, putProfileAssetObject);
 
-    validateUploadBody(upload);
-    if (uploadSource !== "source_url" && upload.body.byteLength !== intent.byteSize) {
-      throw new Error("The uploaded image size does not match the upload intent.");
-    }
-    const prepared = await validateAndPrepareProfileAsset(
-      upload.body,
-      uploadSource === "source_url" ? upload.mimeType : intent.mimeType,
-    );
-    assertAllowedByteSize(prepared.source.body.byteLength);
-    assertAllowedByteSize(prepared.download.body.byteLength);
-    assertAllowedByteSize(prepared.display.body.byteLength);
-    const duplicate = await convexHttpClient().query(api.profileAssets.hasDuplicateAssetForUpload, {
-      intentId: intent.intentId,
-      uploadToken,
-      contentSha256: prepared.download.contentSha256,
-    });
-    if (duplicate) {
-      throw new Error("This image already exists in the profile media kit.");
-    }
-
-    if (intent.sourceStorageKey !== undefined) {
-      await putProfileAssetObject({
-        storageKey: intent.sourceStorageKey,
-        body: prepared.source.body,
-        contentType: prepared.source.mimeType,
-        cacheControl: "private, no-store",
-      });
-    }
-    if (intent.downloadStorageKey !== undefined) {
-      await putProfileAssetObject({
-        storageKey: intent.downloadStorageKey,
-        body: prepared.download.body,
-        contentType: prepared.download.mimeType,
-      });
-    }
-    await putProfileAssetObject({
-      storageKey: intent.storageKey,
-      body: prepared.display.body,
-      contentType: prepared.display.mimeType,
-    });
     finalizationAttempted = true;
     const completed = await convexAdminHttpClient().mutation(internal.profileAssets.markUploadIntentUploaded, {
       intentId: intent.intentId,
       uploadToken,
       processingToken,
-      mimeType: prepared.display.mimeType,
-      byteSize: prepared.display.body.byteLength,
-      contentSha256: prepared.download.contentSha256,
-      width: prepared.display.width,
-      height: prepared.display.height,
-      ...(intent.sourceStorageKey === undefined
-        ? {}
-        : {
-            sourceMimeType: prepared.source.mimeType,
-            sourceByteSize: prepared.source.body.byteLength,
-            sourceContentSha256: prepared.source.contentSha256,
-          }),
-      ...(intent.downloadStorageKey === undefined
-        ? {}
-        : {
-            downloadMimeType: prepared.download.mimeType,
-            downloadByteSize: prepared.download.body.byteLength,
-            downloadContentSha256: prepared.download.contentSha256,
-          }),
+      ...profileAssetUploadMetadata(intent, prepared),
     });
     if (intent.quarantineStorageKey) {
       await deleteProfileAssetObjects([intent.quarantineStorageKey]).catch(() => undefined);
@@ -302,22 +308,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     return NextResponse.json(responseBody);
   } catch (error) {
     if (shouldInspectFailedProfileAssetUpload(finalizationAttempted, error instanceof ConvexError)) {
-      const cleanupState = await convexAdminHttpClient().query(
-        internal.profileAssets.getUploadIntentStateForStorageCleanup,
-        { intentId: intent.intentId, uploadToken, processingToken },
-      ).catch(() => null);
-      if (shouldCleanupFailedProfileAssetUpload(cleanupState)) {
-        await deleteProfileAssetObjects([
-          ...(intent.sourceStorageKey === undefined ? [] : [intent.sourceStorageKey]),
-          ...(intent.downloadStorageKey === undefined ? [] : [intent.downloadStorageKey]),
-          intent.storageKey,
-        ]).catch(() => undefined);
-        await convexAdminHttpClient().mutation(internal.profileAssets.releaseUploadIntentStorageClaim, {
-          intentId: intent.intentId,
-          uploadToken,
-          processingToken,
-        }).catch(() => false);
-      }
+      await releaseFailedUpload(intent, uploadToken, processingToken);
     }
     const message = error instanceof Error ? error.message : "Profile media upload failed.";
 

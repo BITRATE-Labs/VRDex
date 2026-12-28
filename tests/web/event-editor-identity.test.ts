@@ -11,6 +11,15 @@ import {
   type EventPersonResult,
 } from "../../apps/web/src/lib/event-editor-identity";
 
+function searchHit<T extends "event" | "profile" | "world">(
+  entityType: T,
+  slug: string,
+  title: string,
+  routePath = `/${slug}`,
+) {
+  return { entityType, slug, routePath, title, score: 1 };
+}
+
 const person: EventPersonResult = {
   slug: "aurora-one",
   displayName: "Aurora",
@@ -49,44 +58,22 @@ it("does not manufacture raw-path context when a person has no public context", 
 });
 it("rejects events and unsupported profiles while containing community logos", () => {
   assert.equal(
-    searchIdentityOption({
-      entityType: "event",
-      slug: "event",
-      routePath: "/club/events/event",
-      title: "Aurora",
-      score: 1,
-    }),
+    searchIdentityOption(searchHit("event", "event", "Aurora", "/club/events/event")),
     null,
   );
   assert.equal(
-    searchIdentityOption({
-      entityType: "profile",
-      slug: "unknown",
-      routePath: "/unknown",
-      title: "Unknown",
-      score: 1,
-    }),
+    searchIdentityOption(searchHit("profile", "unknown", "Unknown")),
     null,
   );
   const community = searchIdentityOption({
-    entityType: "profile",
+    ...searchHit("profile", "club", "Club"),
     profileType: "community",
-    slug: "club",
-    routePath: "/club",
-    title: "Club",
     imageUrl: "https://example.test/logo.png",
     logoImageUrl: "https://example.test/logo.png",
-    score: 1,
   });
   assert.equal(community?.imageKind, "logo");
   assert.equal(
-    searchIdentityOption({
-      entityType: "world",
-      slug: "harbor",
-      routePath: "/harbor",
-      title: "Harbor",
-      score: 1,
-    })?.kind,
+    searchIdentityOption(searchHit("world", "harbor", "Harbor"))?.kind,
     "world",
   );
 });

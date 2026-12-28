@@ -4,7 +4,11 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ConvexProviderWithAuth, type ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { localCommunityFixture, localPersonFixtures, localWorldFixture } from "../../../../../../convex/_localFixtures";
+import {
+  localCommunityFixture,
+  localPersonFixtures,
+  localWorldFixture,
+} from "../../../../../../convex/_localFixtures";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 import { EventIntakeFieldsForm } from "../../events/event-intake-form";
 import type { EventIntakeFields } from "../../../../../../packages/api-contracts/src/event-intake";
@@ -21,46 +25,114 @@ const fixtureArtwork: Record<string, string> = {
   "playwright-solaris-and-the-breakbeat-weather-system": "/seed/fixture-avatar-solaris.svg",
 };
 
+type IntakeQuery = {
+  slug?: string;
+  entityType?: string;
+  profileType?: string;
+  query?: string;
+  limit?: number;
+};
+function matchingProfile(args: IntakeQuery) {
+  const profile = [localCommunityFixture, ...localPersonFixtures].find(
+    (profile) =>
+      profile.slug === args.slug && (!args.profileType || profile.profileType === args.profileType),
+  );
+  return profile
+    ? {
+        ...profile,
+        avatarImageUrl: fixtureArtwork[profile.slug],
+        trustLabel: "unclaimed",
+        mediaKit: {},
+      }
+    : null;
+}
+function matchingPeople(args: IntakeQuery) {
+  const query = args.query?.trim().toLowerCase();
+  return query
+    ? localPersonFixtures
+        .filter((person) =>
+          [
+            person.displayName,
+            person.slug,
+            ...person.aliases,
+            ...(person.searchAliases ?? []),
+          ].some((name) => name.toLowerCase().includes(query)),
+        )
+        .slice(0, args.limit ?? 8)
+        .map((person) => ({
+          slug: person.slug,
+          displayName: person.displayName,
+          profilePath: `/${person.slug}`,
+          roleTags: person.person.roleTags,
+          tags: person.tags,
+          avatarImageUrl: fixtureArtwork[person.slug],
+          trustLabel: "unclaimed",
+        }))
+    : [];
+}
+function matchingVenues(args: IntakeQuery) {
+  const text = args.query?.trim().toLowerCase();
+  if (!text) return [];
+  const community = localCommunityFixture;
+  const matchesCommunity =
+    (!args.entityType || args.entityType === "profile") &&
+    (!args.profileType || args.profileType === "community") &&
+    [
+      community.displayName,
+      community.slug,
+      ...community.aliases,
+      ...(community.searchAliases ?? []),
+    ].some((name) => name.toLowerCase().includes(text));
+  const matchesWorld =
+    (!args.entityType || args.entityType === "world") &&
+    !args.profileType &&
+    [localWorldFixture.displayName, localWorldFixture.slug].some((name) =>
+      name.toLowerCase().includes(text),
+    );
+  return [
+    ...(matchesCommunity
+      ? [
+          {
+            entityType: "profile",
+            profileType: "community",
+            slug: community.slug,
+            title: community.displayName,
+            routePath: `/${community.slug}`,
+            imageUrl: fixtureArtwork[community.slug],
+            subtitle: community.community.categoryTags.join(" / "),
+            trustLabel: "unclaimed",
+            score: 1,
+          },
+        ]
+      : []),
+    ...(matchesWorld
+      ? [
+          {
+            entityType: "world",
+            slug: localWorldFixture.slug,
+            title: localWorldFixture.displayName,
+            routePath: `/${localWorldFixture.slug}`,
+            subtitle: localWorldFixture.tags.join(" / "),
+            score: 1,
+          },
+        ]
+      : []),
+  ].slice(0, args.limit ?? 8);
+}
+
 // Like revision-preview, this fixture owns its query transport. CI starts an
 // empty local backend; presentation must not depend on a previous seed:local.
 const fixtureClient = {
   setAuth() {},
   clearAuth() {},
-  async query(query: FunctionReference<"query">, args: { slug?: string; entityType?: string; profileType?: string; query?: string; limit?: number }) {
+  async query(query: FunctionReference<"query">, args: IntakeQuery) {
     switch (getFunctionName(query)) {
-      case "profiles:getPublicBySlug": {
-        const profile = [localCommunityFixture, ...localPersonFixtures].find(profile =>
-          profile.slug === args.slug && (!args.profileType || profile.profileType === args.profileType));
-        return profile ? { ...profile, avatarImageUrl: fixtureArtwork[profile.slug], trustLabel: "unclaimed", mediaKit: {} } : null;
-      }
-      case "profiles:lookupPeople": {
-        const query = args.query?.trim().toLowerCase();
-        return query ? localPersonFixtures.filter(person =>
-          [person.displayName, person.slug, ...person.aliases, ...(person.searchAliases ?? [])]
-            .some(name => name.toLowerCase().includes(query)))
-          .slice(0, args.limit ?? 8)
-          .map(person => ({ slug: person.slug, displayName: person.displayName,
-            profilePath: `/${person.slug}`, roleTags: person.person.roleTags, tags: person.tags,
-            avatarImageUrl: fixtureArtwork[person.slug], trustLabel: "unclaimed" })) : [];
-      }
-      case "search:searchUniversal": {
-        const text = args.query?.trim().toLowerCase();
-        if (!text) return [];
-        const community = localCommunityFixture;
-        const matchesCommunity = (!args.entityType || args.entityType === "profile") &&
-          (!args.profileType || args.profileType === "community") &&
-          [community.displayName, community.slug, ...community.aliases, ...(community.searchAliases ?? [])]
-            .some(name => name.toLowerCase().includes(text));
-        const matchesWorld = (!args.entityType || args.entityType === "world") && !args.profileType &&
-          [localWorldFixture.displayName, localWorldFixture.slug].some(name => name.toLowerCase().includes(text));
-        return [
-          ...(matchesCommunity ? [{ entityType: "profile", profileType: "community", slug: community.slug,
-            title: community.displayName, routePath: `/${community.slug}`, imageUrl: fixtureArtwork[community.slug],
-            subtitle: community.community.categoryTags.join(" / "), trustLabel: "unclaimed", score: 1 }] : []),
-          ...(matchesWorld ? [{ entityType: "world", slug: localWorldFixture.slug, title: localWorldFixture.displayName,
-            routePath: `/${localWorldFixture.slug}`, subtitle: localWorldFixture.tags.join(" / "), score: 1 }] : []),
-        ].slice(0, args.limit ?? 8);
-      }
+      case "profiles:getPublicBySlug":
+        return matchingProfile(args);
+      case "profiles:lookupPeople":
+        return matchingPeople(args);
+      case "search:searchUniversal":
+        return matchingVenues(args);
       case "worlds:getPublicBySlug":
         return args.slug === localWorldFixture.slug ? localWorldFixture : null;
       default:
@@ -71,7 +143,60 @@ const fixtureClient = {
 export function EventIntakePreview() {
   const params = useSearchParams();
   const [fields, setFields] = useState<EventIntakeFields | null>(null);
-  useEffect(() => { queueMicrotask(() => setFields(JSON.parse(sessionStorage.getItem("event-intake-fixture") ?? '{"communitySlug":"playwright-afterglow-social","timeTba":false}'))); }, []);
-  if (params.has("entry")) return <Link href={params.get("entry") === "staff" ? "/playwright/event-lineup?editor&mode=create" : "/playwright/event-intake"}>Open editor</Link>;
-  return <ConvexProviderWithAuth client={fixtureClient} useAuth={useFixtureAuth}><PageShell className="py-10"><PageContainer max="3xl"><PageActions><Link className={buttonVariants({ variant: "secondary" })} href="/account/events">My events</Link></PageActions>{fields ? <EventIntakeFieldsForm heading={<h1 className="text-3xl font-semibold">Add event</h1>} initialFields={fields} newDraft={!fields.timezone} savedTimezonePreference={null} onSave={async value => { sessionStorage.setItem("event-intake-fixture", JSON.stringify(value)); }} onPublish={async value => { sessionStorage.setItem("event-intake-fixture", JSON.stringify(value)); sessionStorage.setItem("event-intake-published", JSON.stringify(value)); return { kind: "published", eventId: "fixture-event" as Id<"events">, eventPath: "/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions" }; }} /> : null}</PageContainer></PageShell></ConvexProviderWithAuth>;
+  useEffect(() => {
+    queueMicrotask(() =>
+      setFields(
+        JSON.parse(
+          sessionStorage.getItem("event-intake-fixture") ??
+            '{"communitySlug":"playwright-afterglow-social","timeTba":false}',
+        ),
+      ),
+    );
+  }, []);
+  if (params.has("entry"))
+    return (
+      <Link
+        href={
+          params.get("entry") === "staff"
+            ? "/playwright/event-lineup?editor&mode=create"
+            : "/playwright/event-intake"
+        }
+      >
+        Open editor
+      </Link>
+    );
+  return (
+    <ConvexProviderWithAuth client={fixtureClient} useAuth={useFixtureAuth}>
+      <PageShell className="py-10">
+        <PageContainer max="3xl">
+          <PageActions>
+            <Link className={buttonVariants({ variant: "secondary" })} href="/account/events">
+              My events
+            </Link>
+          </PageActions>
+          {fields ? (
+            <EventIntakeFieldsForm
+              heading={<h1 className="text-3xl font-semibold">Add event</h1>}
+              initialFields={fields}
+              newDraft={!fields.timezone}
+              savedTimezonePreference={null}
+              onSave={async (value) => {
+                sessionStorage.setItem("event-intake-fixture", JSON.stringify(value));
+              }}
+              onPublish={async (value) => {
+                sessionStorage.setItem("event-intake-fixture", JSON.stringify(value));
+                sessionStorage.setItem("event-intake-published", JSON.stringify(value));
+                return {
+                  kind: "published",
+                  eventId: "fixture-event" as Id<"events">,
+                  eventPath:
+                    "/playwright-afterglow-social/events/playwright-afterglow-harbor-sessions",
+                };
+              }}
+            />
+          ) : null}
+        </PageContainer>
+      </PageShell>
+    </ConvexProviderWithAuth>
+  );
 }

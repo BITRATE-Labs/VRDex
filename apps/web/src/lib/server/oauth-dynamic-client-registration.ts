@@ -108,6 +108,65 @@ async function normalizedRegistrationRateLimitDimensions(registration: Normalize
   ];
 }
 
+function registrationResponse(
+  dynamicClient: RegisteredDynamicMcpClient,
+  resource: string,
+  issuer: string,
+) {
+  return Response.json(
+    {
+      client_id: dynamicClient.clientId,
+      client_id_issued_at: Math.floor(dynamicClient.createdAt / 1_000),
+      client_name: dynamicClient.clientName,
+      grant_types: dynamicClient.grantTypes,
+      redirect_uris: dynamicClient.redirectUris,
+      response_types: dynamicClient.responseTypes,
+      scope: oauthScopeString(dynamicClient.allowedScopes),
+      token_endpoint_auth_method: dynamicClient.tokenEndpointAuthMethod,
+      ...(dynamicClient.clientUri === undefined ? {} : { client_uri: dynamicClient.clientUri }),
+      ...(dynamicClient.logoUri === undefined ? {} : { logo_uri: dynamicClient.logoUri }),
+      ...(dynamicClient.contacts.length === 0 ? {} : { contacts: dynamicClient.contacts }),
+      ...(dynamicClient.softwareId === undefined ? {} : { software_id: dynamicClient.softwareId }),
+      ...(dynamicClient.softwareVersion === undefined
+        ? {}
+        : { software_version: dynamicClient.softwareVersion }),
+      resource,
+      authorization_server: issuer,
+    },
+    {
+      headers: {
+        "cache-control": "no-store",
+        pragma: "no-cache",
+      },
+      status: 201,
+    },
+  );
+}
+
+function mutationInput(
+  registration: NormalizedDynamicMcpClientRegistration,
+  clientId: string,
+  resource: string,
+): DynamicMcpClientMutationInput {
+  return {
+    clientId,
+    clientName: registration.clientName,
+    ...(registration.clientUri === undefined ? {} : { clientUri: registration.clientUri }),
+    ...(registration.logoUri === undefined ? {} : { logoUri: registration.logoUri }),
+    redirectUris: registration.redirectUris,
+    grantTypes: registration.grantTypes,
+    responseTypes: registration.responseTypes,
+    tokenEndpointAuthMethod: registration.tokenEndpointAuthMethod,
+    contacts: registration.contacts,
+    ...(registration.softwareId === undefined ? {} : { softwareId: registration.softwareId }),
+    ...(registration.softwareVersion === undefined
+      ? {}
+      : { softwareVersion: registration.softwareVersion }),
+    allowedScopes: registration.allowedScopes,
+    resource,
+  };
+}
+
 export async function dynamicMcpClientRegistrationResponse(
   request: Request,
   dependencies: DynamicMcpClientRegistrationDependencies = {},
@@ -119,24 +178,27 @@ export async function dynamicMcpClientRegistrationResponse(
   const routeClass = "oauth_dynamic_client_registration";
   const networkIdentity = { kind: "ip" as const, value: clientIpForRequest(request) };
   const policy = apiRateLimitPolicyForRouteClass(routeClass);
-  let rateLimit;
 
-  try {
-    rateLimit = await checkRateLimit({
-      identity: networkIdentity,
-      routeClass,
-    });
-  } catch {
-    return registrationProblem(
-      500,
-      "server_error",
-      "The server is not configured to rate-limit dynamic client registrations.",
-    );
-  }
-
-  if (!rateLimit.allowed) {
+  async function checkRegistrationLimit(identity: ApiRateLimitIdentity, limitMultiplier?: number) {
+    let rateLimit;
+    try {
+      rateLimit = await checkRateLimit({
+        identity,
+        routeClass,
+        ...(limitMultiplier === undefined
+          ? {}
+          : { limitMultiplier, trackRouteClassRequest: false }),
+      });
+    } catch {
+      return registrationProblem(
+        500,
+        "server_error",
+        "The server is not configured to rate-limit dynamic client registrations.",
+      );
+    }
+    if (rateLimit.allowed) return null;
     await recordRateLimitBlockedEvent({
-      identity: networkIdentity,
+      identity,
       quotaTier: "standard",
       rateLimit,
       routeClass,
@@ -146,10 +208,15 @@ export async function dynamicMcpClientRegistrationResponse(
     return registrationProblem(
       429,
       "temporarily_unavailable",
-      "Too many dynamic client registration requests were sent from this network.",
+      limitMultiplier === undefined
+        ? "Too many dynamic client registration requests were sent from this network."
+        : "Too many dynamic client registration requests were sent for this client metadata.",
       apiRateLimitResponseHeaders(rateLimit),
     );
   }
+
+  const networkProblem = await checkRegistrationLimit(networkIdentity);
+  if (networkProblem) return networkProblem;
 
   let body: Record<string, unknown>;
 
@@ -177,37 +244,8 @@ export async function dynamicMcpClientRegistrationResponse(
   }
 
   for (const dimension of await normalizedRegistrationRateLimitDimensions(registration)) {
-    try {
-      rateLimit = await checkRateLimit({
-        identity: dimension.identity satisfies ApiRateLimitIdentity,
-        limitMultiplier: dimension.limitMultiplier,
-        routeClass,
-        trackRouteClassRequest: false,
-      });
-    } catch {
-      return registrationProblem(
-        500,
-        "server_error",
-        "The server is not configured to rate-limit dynamic client registrations.",
-      );
-    }
-
-    if (!rateLimit.allowed) {
-      await recordRateLimitBlockedEvent({
-        identity: dimension.identity,
-        quotaTier: "standard",
-        rateLimit,
-        routeClass,
-        windowMs: policy.windowMs,
-      });
-
-      return registrationProblem(
-        429,
-        "temporarily_unavailable",
-        "Too many dynamic client registration requests were sent for this client metadata.",
-        apiRateLimitResponseHeaders(rateLimit),
-      );
-    }
+    const blocked = await checkRegistrationLimit(dimension.identity, dimension.limitMultiplier);
+    if (blocked) return blocked;
   }
 
   const clientId = createClientId();
@@ -216,21 +254,7 @@ export async function dynamicMcpClientRegistrationResponse(
   let dynamicClient;
 
   try {
-    dynamicClient = await registerDynamicMcpClient({
-      clientId,
-      clientName: registration.clientName,
-      ...(registration.clientUri === undefined ? {} : { clientUri: registration.clientUri }),
-      ...(registration.logoUri === undefined ? {} : { logoUri: registration.logoUri }),
-      redirectUris: registration.redirectUris,
-      grantTypes: registration.grantTypes,
-      responseTypes: registration.responseTypes,
-      tokenEndpointAuthMethod: registration.tokenEndpointAuthMethod,
-      contacts: registration.contacts,
-      ...(registration.softwareId === undefined ? {} : { softwareId: registration.softwareId }),
-      ...(registration.softwareVersion === undefined ? {} : { softwareVersion: registration.softwareVersion }),
-      allowedScopes: registration.allowedScopes,
-      resource,
-    });
+    dynamicClient = await registerDynamicMcpClient(mutationInput(registration, clientId, resource));
   } catch {
     return registrationProblem(
       500,
@@ -241,30 +265,5 @@ export async function dynamicMcpClientRegistrationResponse(
 
   const issuer = oauthIssuerUrl(request);
 
-  return Response.json(
-    {
-      client_id: dynamicClient.clientId,
-      client_id_issued_at: Math.floor(dynamicClient.createdAt / 1_000),
-      client_name: dynamicClient.clientName,
-      grant_types: dynamicClient.grantTypes,
-      redirect_uris: dynamicClient.redirectUris,
-      response_types: dynamicClient.responseTypes,
-      scope: oauthScopeString(dynamicClient.allowedScopes),
-      token_endpoint_auth_method: dynamicClient.tokenEndpointAuthMethod,
-      ...(dynamicClient.clientUri === undefined ? {} : { client_uri: dynamicClient.clientUri }),
-      ...(dynamicClient.logoUri === undefined ? {} : { logo_uri: dynamicClient.logoUri }),
-      ...(dynamicClient.contacts.length === 0 ? {} : { contacts: dynamicClient.contacts }),
-      ...(dynamicClient.softwareId === undefined ? {} : { software_id: dynamicClient.softwareId }),
-      ...(dynamicClient.softwareVersion === undefined ? {} : { software_version: dynamicClient.softwareVersion }),
-      resource,
-      authorization_server: issuer,
-    },
-    {
-      headers: {
-        "cache-control": "no-store",
-        pragma: "no-cache",
-      },
-      status: 201,
-    },
-  );
+  return registrationResponse(dynamicClient, resource, issuer);
 }

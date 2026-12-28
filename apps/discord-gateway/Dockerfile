@@ -6,20 +6,23 @@ WORKDIR /repo
 
 COPY . .
 
-RUN pnpm install --frozen-lockfile --ignore-scripts --filter @vrdex/discord-gateway...
-
-# No --prod: tsx is a devDependency the runtime needs.
-# ponytail: deploy --legacy also carries the root package's deps, none loaded at runtime, about 225 MB; drop when pnpm can deploy a filtered package from the shared lockfile without them.
-RUN pnpm --filter @vrdex/discord-gateway deploy --legacy --ignore-scripts /out
+# Keep pnpm's symlink targets inside the app when copying it to the runtime.
+# A second deploy --legacy re-resolves unrelated workspace dependencies.
+# Include dev dependencies because the gateway starts with tsx.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+    --virtual-store-dir=apps/discord-gateway/node_modules/.pnpm \
+    --filter @vrdex/discord-gateway...
 
 FROM node:24-bookworm-slim AS runtime
 
 WORKDIR /app
 
-COPY --from=build /out .
+COPY --from=build /repo/apps/discord-gateway .
 
 ENV NODE_ENV=production
 
 USER node
+
+RUN --network=none node --import tsx --test src/*.test.ts
 
 CMD ["node", "--import", "tsx", "src/index.ts"]

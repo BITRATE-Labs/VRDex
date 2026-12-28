@@ -9,6 +9,8 @@ import {
   type ClerkTestAccount,
 } from "./clerk-auth";
 import { gotoFlowPage } from "./flow-navigation";
+import { skipUnavailableTestAuth } from "./hosted-auth-fixture";
+import { e2eBrowserToken, e2eRunId } from "./data-flow-fixture";
 
 const clerkTestAuth = clerkTestAuthAvailability();
 
@@ -51,25 +53,6 @@ async function expectApiResponseOk(response: APIResponse, operation: string) {
   throw new Error(`${operation} failed with HTTP ${response.status()}: ${problemSummary(body)}`);
 }
 
-function e2eBrowserToken() {
-  const token = process.env.VRDEX_E2E_BROWSER_TOKEN ?? (process.env.PLAYWRIGHT_BASE_URL ? undefined : "local-playwright-token");
-
-  if (!token) {
-    throw new Error("VRDEX_E2E_BROWSER_TOKEN must be set for hosted Playwright data-flow runs.");
-  }
-
-  return token;
-}
-
-function e2eRunId(testInfo: { project: { name: string }; workerIndex: number; repeatEachIndex: number }) {
-  const prefix = process.env.VRDEX_E2E_RUN_ID ?? "playwright-developer";
-
-  return `${prefix}-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}-${Date.now()}`
-    .replace(/[^a-z0-9]+/gi, "-")
-    .toLowerCase()
-    .slice(0, 120);
-}
-
 async function cleanupE2eAccount(
   request: APIRequestContext,
   e2eToken: string,
@@ -110,20 +93,78 @@ function deriveS256CodeChallenge(verifier: string) {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", async ({ page, request }, testInfo) => {
-  test.setTimeout(150_000);
-  test.skip(clerkTestAuth.available === false, clerkTestAuth.available === false ? clerkTestAuth.reason : "");
-  test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_AUTH_HELPERS !== "true",
-    "Hosted auth E2E helpers are not enabled for this target.",
+async function expectPersonalCredential(
+  apiMeResponse: APIResponse,
+  apiTokenId: string | undefined,
+) {
+  await expectApiResponseOk(apiMeResponse, "Personal API token introspection");
+  const apiMe = (await apiMeResponse.json()) as {
+    credential?: { kind?: string; ownerKind?: string; scopes?: string[]; tokenId?: string };
+    rateLimit?: { routeClass?: string };
+  };
+
+  expect(apiMe.credential?.kind).toBe("api_token");
+  expect(apiMe.credential?.ownerKind).toBe("user");
+  expect(apiMe.credential?.tokenId).toBe(apiTokenId);
+  expect(apiMe.credential?.scopes).toEqual(
+    expect.arrayContaining(["public:read", "developer:read", "developer:write"]),
   );
+  expect(apiMe.rateLimit?.routeClass).toBe("authenticated_public_read");
+}
+async function expectDelegatedCredential(
+  oauthMeResponse: APIResponse,
+  oauthClientId: string | undefined,
+) {
+  await expectApiResponseOk(oauthMeResponse, "OAuth access-token introspection");
+  const oauthMe = (await oauthMeResponse.json()) as {
+    credential?: { clientId?: string; kind?: string; scopes?: string[]; subjectType?: string };
+    rateLimit?: { routeClass?: string };
+  };
+
+  expect(oauthMe.credential?.kind).toBe("oauth");
+  expect(oauthMe.credential?.clientId).toBe(oauthClientId);
+  expect(oauthMe.credential?.subjectType).toBe("user");
+  expect(oauthMe.credential?.scopes).toEqual(["public:read"]);
+  expect(oauthMe.rateLimit?.routeClass).toBe("authenticated_public_read");
+}
+async function expectRateLimit(
+  response: APIResponse,
+  credentialKind: "personal_api_token" | "oauth_client",
+) {
+  const operation =
+    credentialKind === "personal_api_token"
+      ? "Personal API token rate-limit lookup"
+      : "OAuth access-token rate-limit lookup";
+  await expectApiResponseOk(response, operation);
+  const rateLimit = (await response.json()) as {
+    caller?: {
+      authenticated?: boolean;
+      credentialKind?: string;
+      quotaTier?: string;
+      routeClass?: string;
+    };
+  };
+  expect(rateLimit.caller).toEqual({
+    authenticated: true,
+    credentialKind,
+    quotaTier: "standard",
+    routeClass: "authenticated_public_read",
+  });
+}
+test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  skipUnavailableTestAuth(clerkTestAuth);
   test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_DEVELOPER_CREDENTIALS !== "true",
+    Boolean(process.env.PLAYWRIGHT_BASE_URL) &&
+      process.env.VRDEX_ENABLE_E2E_DEVELOPER_CREDENTIALS !== "true",
     "Hosted developer credentials E2E is not enabled for this target.",
   );
 
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright-developer");
   const runSuffix = runId.replace(/^playwright-developer-?/, "").slice(0, 48);
   let account: ClerkTestAccount | undefined;
   let apiTokenValue: string | undefined;
@@ -142,11 +183,7 @@ test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", asyn
     // accounts could never satisfy a password re-prompt, so the step-up was
     // replaced by an in-page confirmation, and token creation now authorizes on
     // the session alone.
-    const tokenResult = await postSessionJson(
-      page,
-      "/api/developer/tokens",
-      tokenPayload,
-    );
+    const tokenResult = await postSessionJson(page, "/api/developer/tokens", tokenPayload);
 
     expectJsonResponseOk(tokenResult, "Personal API token creation");
     const tokenBody = tokenResult.body as {
@@ -158,7 +195,9 @@ test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", asyn
     expect(tokenBody.token?.id).toBeTruthy();
     expect(tokenBody.token?.ownerKind).toBe("user");
     expect(tokenBody.token?.status).toBe("active");
-    expect(tokenBody.token?.scopes).toEqual(expect.arrayContaining(["public:read", "developer:read", "developer:write"]));
+    expect(tokenBody.token?.scopes).toEqual(
+      expect.arrayContaining(["public:read", "developer:read", "developer:write"]),
+    );
     apiTokenValue = tokenBody.tokenValue;
     const apiTokenId = tokenBody.token?.id;
 
@@ -166,33 +205,13 @@ test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", asyn
       headers: bearerHeaders(apiTokenValue!),
     });
 
-    await expectApiResponseOk(apiMeResponse, "Personal API token introspection");
-    const apiMe = (await apiMeResponse.json()) as {
-      credential?: { kind?: string; ownerKind?: string; scopes?: string[]; tokenId?: string };
-      rateLimit?: { routeClass?: string };
-    };
-
-    expect(apiMe.credential?.kind).toBe("api_token");
-    expect(apiMe.credential?.ownerKind).toBe("user");
-    expect(apiMe.credential?.tokenId).toBe(apiTokenId);
-    expect(apiMe.credential?.scopes).toEqual(expect.arrayContaining(["public:read", "developer:read", "developer:write"]));
-    expect(apiMe.rateLimit?.routeClass).toBe("authenticated_public_read");
+    await expectPersonalCredential(apiMeResponse, apiTokenId);
 
     const apiRateLimitResponse = await request.get("/api/v0/usage/rate-limit", {
       headers: bearerHeaders(apiTokenValue!),
     });
 
-    await expectApiResponseOk(apiRateLimitResponse, "Personal API token rate-limit lookup");
-    const apiRateLimit = (await apiRateLimitResponse.json()) as {
-      caller?: { authenticated?: boolean; credentialKind?: string; quotaTier?: string; routeClass?: string };
-    };
-
-    expect(apiRateLimit.caller).toEqual({
-      authenticated: true,
-      credentialKind: "personal_api_token",
-      quotaTier: "standard",
-      routeClass: "authenticated_public_read",
-    });
+    await expectRateLimit(apiRateLimitResponse, "personal_api_token");
 
     const origin = await page.evaluate(() => window.location.origin);
     const redirectUri = `${origin}/oauth/e2e-callback`;
@@ -284,33 +303,13 @@ test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", asyn
       headers: bearerHeaders(oauthToken.access_token!),
     });
 
-    await expectApiResponseOk(oauthMeResponse, "OAuth access-token introspection");
-    const oauthMe = (await oauthMeResponse.json()) as {
-      credential?: { clientId?: string; kind?: string; scopes?: string[]; subjectType?: string };
-      rateLimit?: { routeClass?: string };
-    };
-
-    expect(oauthMe.credential?.kind).toBe("oauth");
-    expect(oauthMe.credential?.clientId).toBe(oauthClientId);
-    expect(oauthMe.credential?.subjectType).toBe("user");
-    expect(oauthMe.credential?.scopes).toEqual(["public:read"]);
-    expect(oauthMe.rateLimit?.routeClass).toBe("authenticated_public_read");
+    await expectDelegatedCredential(oauthMeResponse, oauthClientId);
 
     const oauthRateLimitResponse = await request.get("/api/v0/usage/rate-limit", {
       headers: bearerHeaders(oauthToken.access_token!),
     });
 
-    await expectApiResponseOk(oauthRateLimitResponse, "OAuth access-token rate-limit lookup");
-    const oauthRateLimit = (await oauthRateLimitResponse.json()) as {
-      caller?: { authenticated?: boolean; credentialKind?: string; quotaTier?: string; routeClass?: string };
-    };
-
-    expect(oauthRateLimit.caller).toEqual({
-      authenticated: true,
-      credentialKind: "oauth_client",
-      quotaTier: "standard",
-      routeClass: "authenticated_public_read",
-    });
+    await expectRateLimit(oauthRateLimitResponse, "oauth_client");
 
     const refreshTokenResponse = await request.post("/oauth/token", {
       form: {
@@ -323,7 +322,11 @@ test("developer credentials work with v0 bearer APIs and OAuth PKCE @flow", asyn
     });
 
     await expectApiResponseOk(refreshTokenResponse, "OAuth refresh-token exchange");
-    const refreshedToken = (await refreshTokenResponse.json()) as { access_token?: string; scope?: string; token_type?: string };
+    const refreshedToken = (await refreshTokenResponse.json()) as {
+      access_token?: string;
+      scope?: string;
+      token_type?: string;
+    };
 
     expect(refreshedToken.access_token).toBeTruthy();
     expect(refreshedToken.scope).toBe("public:read");

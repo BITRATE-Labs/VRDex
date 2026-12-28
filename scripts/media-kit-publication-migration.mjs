@@ -5,7 +5,7 @@ import path from "node:path";
 import { convexCliPath, convexTargetEnv, resolveTargetName } from "./convex-target.ts";
 import { readOption, unknownOption } from "./publish-seed-batch.mjs";
 
-export function migrationInput(args) {
+function validateMigrationArguments(args) {
   const values = ["--target", "--cursor", "--limit", "--correction-file"];
   if (unknownOption(args, [...values, "--apply"], values)) throw new Error("Unknown or repeated migration option.");
   for (const name of values) {
@@ -14,6 +14,10 @@ export function migrationInput(args) {
     const value = inline ?? readOption(args, name);
     if (!value?.trim() || value.startsWith("--")) throw new Error(`Missing value for ${name}.`);
   }
+}
+
+export function migrationInput(args) {
+  validateMigrationArguments(args);
   const file = readOption(args, "--correction-file");
   const dryRun = !args.includes("--apply");
   if (file) return { operation: "correctPrimaryToKit", input: { ...JSON.parse(readFileSync(file, "utf8")), dryRun } };

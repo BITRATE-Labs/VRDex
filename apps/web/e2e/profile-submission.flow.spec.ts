@@ -1,27 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 
 import { hostedTargetRunsCurrentRevision } from "./clerk-auth";
 import { gotoFlowPage } from "./flow-navigation";
 import { captureRouteScreenshot } from "./public-routes";
 
-function e2eBrowserToken() {
-  const token = process.env.VRDEX_E2E_BROWSER_TOKEN ?? (process.env.PLAYWRIGHT_BASE_URL ? undefined : "local-playwright-token");
-
-  if (!token) {
-    throw new Error("VRDEX_E2E_BROWSER_TOKEN must be set for hosted Playwright data-flow runs.");
-  }
-
-  return token;
-}
-
-function e2eRunId(testInfo: { project: { name: string }; workerIndex: number; repeatEachIndex: number }) {
-  const prefix = process.env.VRDEX_E2E_RUN_ID ?? "playwright";
-
-  return `${prefix}-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}-${Date.now()}`
-    .replace(/[^a-z0-9]+/gi, "-")
-    .toLowerCase()
-    .slice(0, 120);
-}
+import { e2eBrowserToken, e2eRunId } from "./data-flow-fixture";
 
 function searchResultsSection(page: Page) {
   return page
@@ -30,9 +13,72 @@ function searchResultsSection(page: Page) {
     .first();
 }
 
-test("profile submission writes through to public profile and discovery @flow", async ({ page, request, baseURL }, testInfo) => {
+async function expectSubmittedStream(
+  page: Page,
+  submittedStreamId: string,
+  targetRunsCurrentRevision: boolean,
+) {
+  const questUrl = `https://stream.vrcdn.live/live/${submittedStreamId}.live.ts`;
+  const questCopy = page.getByRole("button", { name: "Copy Quest", exact: true });
+  const vrcdnLink = page.getByRole("link", { exact: true, name: "VRCDN" });
+  const streamShortcut = vrcdnLink.and(page.locator('a[href="#profile-streams"]'));
+  const outboundVrcdnLink = vrcdnLink.and(page.locator('a[href]:not([href^="#"])'));
+  const rendersWatchControls = (await questCopy.count()) > 0;
+
+  if (targetRunsCurrentRevision) {
+    expect(
+      rendersWatchControls,
+      "target runs this revision, so it must render the permanent VRCDN controls",
+    ).toBe(true);
+  }
+
+  if (rendersWatchControls) {
+    await expect(questCopy).toBeVisible();
+    if (targetRunsCurrentRevision)
+      await expect(page.getByRole("link", { name: "Open preview" })).toHaveCount(0);
+    const playbackLinks = page.getByText("Playback links", { exact: true });
+    if (await playbackLinks.count()) await playbackLinks.click();
+    await expect(page.getByText(questUrl, { exact: true })).toBeVisible();
+    if (targetRunsCurrentRevision) {
+      await expect(streamShortcut).toBeVisible();
+      await expect(page.locator("#profile-streams")).toBeVisible();
+    }
+    await expect(outboundVrcdnLink).toHaveCount(0);
+    await expect(page.getByText("Live now", { exact: true })).toHaveCount(0);
+  } else {
+    // Shared staging tracks main, not the pull-request SHA. An older
+    // deployment still renders the generic VRCDN link or the legacy copy
+    // row. Exact-revision targets cannot enter this tolerance branch.
+    const legacyLink = outboundVrcdnLink;
+    if ((await legacyLink.count()) > 0) {
+      await expect(legacyLink).toHaveAttribute("href", questUrl);
+    } else {
+      await expect(page.getByText(questUrl)).toBeVisible();
+    }
+  }
+}
+async function cleanupSubmission(
+  request: APIRequestContext,
+  e2eToken: string,
+  runId: string,
+  createdSlug: string | undefined,
+) {
+  if (createdSlug || runId) {
+    const cleanupResponse = await request.delete("/api/e2e/profile-submissions", {
+      headers: { "x-vrdex-e2e-token": e2eToken },
+      data: createdSlug ? { slug: createdSlug, runId } : { runId },
+    });
+
+    await expect(cleanupResponse).toBeOK();
+  }
+}
+test("profile submission writes through to public profile and discovery @flow", async ({
+  page,
+  request,
+  baseURL,
+}, testInfo) => {
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright");
   const runSuffix = runId.replace(/^playwright-?/, "").slice(0, 48);
   const displayName = `Playwright Flow ${runSuffix}`;
   const streamId = `flow${runSuffix.replace(/[^a-z0-9]+/gi, "")}`.slice(0, 60);
@@ -72,7 +118,11 @@ test("profile submission writes through to public profile and discovery @flow", 
     } else {
       await page.getByLabel("Aliases").fill(`Flow ${runSuffix}`);
     }
-    await page.getByLabel("Tags", { exact: true }).or(page.getByLabel("Shared tags", { exact: true })).first().fill("playwright, data-flow");
+    await page
+      .getByLabel("Tags", { exact: true })
+      .or(page.getByLabel("Shared tags", { exact: true }))
+      .first()
+      .fill("playwright, data-flow");
 
     // Driven by what the page actually renders, not by which revision the target
     // is meant to be on.
@@ -101,7 +151,9 @@ test("profile submission writes through to public profile and discovery @flow", 
       // Roles are checkboxes over a fixed vocabulary with a freeform field
       // beside it. Checking DJ is also what reveals the stream inputs, which is
       // why roles are asked for before links.
-      const streamUrl = page.getByLabel("VRCDN", { exact: true }).or(page.getByLabel("Stream", { exact: true }));
+      const streamUrl = page
+        .getByLabel("VRCDN", { exact: true })
+        .or(page.getByLabel("Stream", { exact: true }));
       await expect(streamUrl).toHaveCount(0);
       await roleCheckbox.check();
       await expect(streamUrl).toBeVisible();
@@ -138,15 +190,15 @@ test("profile submission writes through to public profile and discovery @flow", 
     // response commits. CI traces show that probe alone taking ~4.5 seconds;
     // use the navigation budget before starting the heading assertion budget.
     await Promise.all([
-      page.waitForURL((url) => url.pathname === new URL(href!, page.url()).pathname, { timeout: 15_000 }),
+      page.waitForURL((url) => url.pathname === new URL(href!, page.url()).pathname, {
+        timeout: 15_000,
+      }),
       profileLink.click(),
     ]);
     await expect(page.getByRole("heading", { name: displayName })).toBeVisible();
     if (!process.env.PLAYWRIGHT_BASE_URL) {
       // Unclaimed listings keep ownership clear without submission metadata.
-      await expect(
-        page.getByRole("main").getByText("Unclaimed", { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByRole("main").getByText("Unclaimed", { exact: true })).toBeVisible();
     }
     await expect(page.getByLabel("Verified profile")).toHaveCount(0);
 
@@ -154,70 +206,30 @@ test("profile submission writes through to public profile and discovery @flow", 
     // for its stream id and stored as the `vrcdn:<id>` identifier. A community
     // submission cannot support a liveness claim, but it still gets the
     // permanent compact copy controls, without an external preview link.
-    if (submittedStreamId !== undefined) {
-      const questUrl = `https://stream.vrcdn.live/live/${submittedStreamId}.live.ts`;
-      const questCopy = page.getByRole("button", { name: "Copy Quest", exact: true });
-      const vrcdnLink = page.getByRole("link", { exact: true, name: "VRCDN" });
-      const streamShortcut = vrcdnLink.and(page.locator('a[href="#profile-streams"]'));
-      const outboundVrcdnLink = vrcdnLink.and(page.locator('a[href]:not([href^="#"])'));
-      const rendersWatchControls = (await questCopy.count()) > 0;
-
-      if (targetRunsCurrentRevision) {
-        expect(
-          rendersWatchControls,
-          "target runs this revision, so it must render the permanent VRCDN controls",
-        ).toBe(true);
-      }
-
-      if (rendersWatchControls) {
-        await expect(questCopy).toBeVisible();
-        if (targetRunsCurrentRevision) await expect(page.getByRole("link", { name: "Open preview" })).toHaveCount(0);
-        const playbackLinks = page.getByText("Playback links", { exact: true });
-        if (await playbackLinks.count()) await playbackLinks.click();
-        await expect(page.getByText(questUrl, { exact: true })).toBeVisible();
-        if (targetRunsCurrentRevision) {
-          await expect(streamShortcut).toBeVisible();
-          await expect(page.locator("#profile-streams")).toBeVisible();
-        }
-        await expect(outboundVrcdnLink).toHaveCount(0);
-        await expect(page.getByText("Live now", { exact: true })).toHaveCount(0);
-      } else {
-        // Shared staging tracks main, not the pull-request SHA. An older
-        // deployment still renders the generic VRCDN link or the legacy copy
-        // row. Exact-revision targets cannot enter this tolerance branch.
-        const legacyLink = outboundVrcdnLink;
-        if ((await legacyLink.count()) > 0) {
-          await expect(legacyLink).toHaveAttribute("href", questUrl);
-        } else {
-          await expect(page.getByText(questUrl)).toBeVisible();
-        }
-      }
-    }
+    if (submittedStreamId !== undefined)
+      await expectSubmittedStream(page, submittedStreamId, targetRunsCurrentRevision);
     await captureRouteScreenshot(page, testInfo, "profile-submission-flow-profile");
 
     await gotoFlowPage(page, `/search?q=${encodeURIComponent(displayName)}`);
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
     await captureRouteScreenshot(page, testInfo, "profile-submission-flow-search");
   } finally {
-    if (createdSlug || runId) {
-      const cleanupResponse = await request.delete("/api/e2e/profile-submissions", {
-        headers: { "x-vrdex-e2e-token": e2eToken },
-        data: createdSlug ? { slug: createdSlug, runId } : { runId },
-      });
-
-      await expect(cleanupResponse).toBeOK();
-    }
+    await cleanupSubmission(request, e2eToken, runId, createdSlug);
   }
 });
 
-test("profile field visibility keeps unlisted fields on profiles and out of discovery @flow", async ({ page, request }, testInfo) => {
+test("profile field visibility keeps unlisted fields on profiles and out of discovery @flow", async ({
+  page,
+  request,
+}, testInfo) => {
   test.skip(
-    Boolean(process.env.PLAYWRIGHT_BASE_URL) && process.env.VRDEX_ENABLE_E2E_EXTENDED_PROFILE_FLOW !== "true",
+    Boolean(process.env.PLAYWRIGHT_BASE_URL) &&
+      process.env.VRDEX_ENABLE_E2E_EXTENDED_PROFILE_FLOW !== "true",
     "Hosted extended profile flow is not enabled for this target.",
   );
 
   const e2eToken = e2eBrowserToken();
-  const runId = e2eRunId(testInfo);
+  const runId = e2eRunId(testInfo, "playwright");
   const runSuffix = runId.replace(/^playwright-?/, "").slice(0, 48);
   const displayName = `Playwright Visibility ${runSuffix}`;
   const directOnlyToken = runSuffix.replace(/-/g, "").split("").reverse().join("").slice(0, 20);
@@ -258,12 +270,16 @@ test("profile field visibility keeps unlisted fields on profiles and out of disc
 
     await gotoFlowPage(page, `/search?q=${encodeURIComponent(directOnlyAlias)}`);
     let searchResults = searchResultsSection(page);
-    await expect(searchResults.getByText("No public results matched that search yet.")).toBeVisible();
+    await expect(
+      searchResults.getByText("No public results matched that search yet."),
+    ).toBeVisible();
     await expect(searchResults.getByText(displayName, { exact: true })).toHaveCount(0);
 
     await gotoFlowPage(page, `/search?q=${encodeURIComponent(directOnlyBio)}`);
     searchResults = searchResultsSection(page);
-    await expect(searchResults.getByText("No public results matched that search yet.")).toBeVisible();
+    await expect(
+      searchResults.getByText("No public results matched that search yet."),
+    ).toBeVisible();
     await expect(searchResults.getByText(displayName, { exact: true })).toHaveCount(0);
 
     await gotoFlowPage(page, `/search?q=${encodeURIComponent(publicTag)}`);
@@ -272,14 +288,7 @@ test("profile field visibility keeps unlisted fields on profiles and out of disc
     await expect(searchResults.getByText(directOnlyBio)).toHaveCount(0);
     await expect(searchResults.getByText(privateRole)).toHaveCount(0);
   } finally {
-    if (createdSlug || runId) {
-      const cleanupResponse = await request.delete("/api/e2e/profile-submissions", {
-        headers: { "x-vrdex-e2e-token": e2eToken },
-        data: createdSlug ? { slug: createdSlug, runId } : { runId },
-      });
-
-      await expect(cleanupResponse).toBeOK();
-    }
+    await cleanupSubmission(request, e2eToken, runId, createdSlug);
   }
 });
 

@@ -8,6 +8,7 @@ import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
 import { createNotificationRecipientCache, notificationRecipient } from "../../convex/_clubNotifications";
 import type { Doc } from "../../convex/_generated/dataModel";
+import { activeOwner, publishedCommunity } from "./_communityRecords";
 
 it("records only terminal actionable outcomes and deduplicates each revision/outcome", async () => {
   const rows: any[] = [];
@@ -95,34 +96,14 @@ it("rechecks role access and routes a revoked initiator to the current owner", a
         issuer,
         tokenIdentifier: `${issuer}|staff`,
       };
-      const profile = await ctx.db.insert("profiles", {
-        slug: "notice-club",
-        displayName: "Club",
-        sortName: "club",
-        aliases: [],
-        tags: [],
-        claimState: "claimed_verified",
-        publicationState: "published",
-        publicSurfacingState: "public",
-        creationSource: "self",
-        updatedAt: now,
-        profileType: "community",
-        community: { categoryTags: [] },
-      });
+      const profile = await ctx.db.insert("profiles", publishedCommunity("notice-club", "Club", "club", now));
       const user = await ctx.db.insert("users", {
         clerkUserId: "owner",
         email: "owner@example.com",
         emailVerificationTime: now,
       });
       await ctx.db.insert("users", { clerkUserId: "staff" });
-      await ctx.db.insert("profileOwners", {
-        profileId: profile,
-        userId: user,
-        roleKey: "owner",
-        state: "active",
-        grantedAt: now,
-        updatedAt: now,
-      });
+      await ctx.db.insert("profileOwners", activeOwner(profile, user, now));
       const role = await ctx.db.insert("communityRoles", {
         communityProfileId: profile,
         key: "publisher",

@@ -28,6 +28,23 @@ async function setup() {
   return { f, store, source, fetch };
 }
 
+it("advertises live reads only with a direct observer without disturbing the schedule or mirror", async () => {
+  const { f, source, fetch } = await setup();
+  await f.approve();
+  const before = await (await fetch("display.json")).text();
+  const [group] = WorldDisplayDirectorySchema.parse(JSON.parse(before)).groups;
+  assert.ok(group?.lineup);
+  assert.equal(group.lineup.observed, undefined);
+  const path = filename(group.lineup.bank);
+  const schedule = await (await fetch(path)).text();
+  source.observed = async () => { throw new Error("Directory reads must not poll a live worker."); };
+  const [direct] = WorldDisplayDirectorySchema.parse(await (await fetch("display.json")).json()).groups;
+  assert.deepEqual(direct, { ...group, lineup: { ...group.lineup, observed: true } });
+  assert.equal(await (await fetch(path)).text(), schedule);
+  assert.equal(await (await fetch("pages/display.json")).text(), before);
+  assert.equal(await (await fetch("pages/" + path)).text(), schedule);
+});
+
 it("reads updated public sets at fixed addresses, handles conditional requests and withdraws old content", async () => {
   const { f, fetch } = await setup();
   assert.equal((await fetch("display.json")).status, 404);

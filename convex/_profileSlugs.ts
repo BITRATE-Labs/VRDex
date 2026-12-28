@@ -1,4 +1,4 @@
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import {
   SLUG_MAX_LENGTH,
@@ -73,12 +73,7 @@ export type ProfileReference = {
 function isLoopbackHost(host: string): boolean {
   const hostname = host.replace(/:\d+$/, "").toLowerCase();
 
-  return (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "[::1]" ||
-    hostname === "::1"
-  );
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 }
 
 /**
@@ -93,9 +88,7 @@ function isLoopbackHost(host: string): boolean {
  * `infra/terraform/web-domains` -- so that pair is a fact about this
  * deployment and is written down as one.
  */
-const HOSTED_ORIGIN_ALIASES: ReadonlyArray<readonly string[]> = [
-  ["https://vrdex.net", "https://www.vrdex.net"],
-];
+const HOSTED_ORIGIN_ALIASES: ReadonlyArray<readonly string[]> = [["https://vrdex.net", "https://www.vrdex.net"]];
 
 /**
  * Every origin whose `/p/` and `/c/` paths are this deployment's.
@@ -132,11 +125,7 @@ function allowedOrigins(siteUrl: string): Set<string> {
  * deployment resolved `http://localhost/p/x` against its own data, so a pasted
  * development URL named a production profile.
  */
-function isDeploymentHost(
-  host: string,
-  scheme: string | undefined,
-  siteUrl: string | undefined,
-): boolean {
+function isDeploymentHost(host: string, scheme: string | undefined, siteUrl: string | undefined): boolean {
   if (siteUrl === undefined) {
     return isLoopbackHost(host);
   }
@@ -158,10 +147,77 @@ function isDeploymentHost(
   return allowed.has(`${scheme.toLowerCase()}//${host.toLowerCase()}`);
 }
 
-export function readProfileReferenceFromInput(
-  raw: string,
-  siteUrl?: string,
-): ProfileReference {
+function profilePathReference(path: string, none: ProfileReference): ProfileReference {
+  // Only the two routes that actually name a profile. Any host used to
+  // qualify, so a requester pasting the evidence for their dispute -- a
+  // VRChat page, a Discord invite, a post -- had its last path segment
+  // normalized into a slug-shaped string that passes validation and points at
+  // some other profile, or none. The digest then aimed an operator at the
+  // wrong record while the URL they actually meant was discarded.
+  // Anchored past the slug. Unanchored, `/p/dj-aurora/somewhere-else`
+  // matched and reported `dj-aurora`, so a URL that does not resolve to the
+  // profile page silently named a real profile anyway -- the same substitution
+  // the segment validation above exists to stop, one path segment further
+  // along. A trailing slash, query, or fragment still belongs to the route.
+  // Case-sensitive, unlike the scheme and host above it. Only `/p` and `/c`
+  // are routes, so `/P/dj-aurora` is a 404 and names no profile -- accepting
+  // it resolved the real lowercase-route listing from a link that does not
+  // work, which is the same rescue the segment case check already refuses.
+  // Profiles render from the site root now, so the link someone pastes is
+  // `/dj-aurora`. The retired `/p/` and `/c/` forms still parse, because an
+  // old link or bookmark still names a profile and still carries the type
+  // assertion that stops `/c/foo` from resolving the person holding `foo`.
+  const prefixedPath = /^\/(p|c)\/([^/?#]+)\/?(?:[?#].*)?$/.exec(path);
+  const rootPath = /^\/([^/?#]+)\/?(?:[?#].*)?$/.exec(path);
+  const profilePath = prefixedPath ?? rootPath;
+
+  if (profilePath === null) {
+    return none;
+  }
+
+  // A single root segment naming a real page is that page, not a profile named
+  // after one: `/support` and `/lookup` are routes.
+  //
+  // Route names only, not every reserved name. A premium name is withheld from
+  // self-serve but an operator can grant it, so refusing the whole reserved set
+  // here would reject `vrdex.net/basic` from the owner of `basic` -- dropping the
+  // identifier off their dispute, which is the failure this parser exists to
+  // prevent.
+  //
+  // A slug that simply holds no profile needs no check: `/neon-harbor` may be a
+  // world, and getRequestedProfile resolves it to nothing when it reads the table.
+  if (prefixedPath === null && isLiveRouteSlug(decodeUrlSegment(profilePath[1] ?? ""))) {
+    return none;
+  }
+
+  // Validated as written, not normalized into shape. Slug generation maps
+  // `dj_aurora` onto `dj-aurora`, so a pasted URL naming one thing quietly
+  // resolved to a different real listing, and the digest then showed the
+  // substitute while discarding the URL actually given. A link is a precise
+  // identifier or it is nothing.
+  //
+  // Percent-encoding is the one exception, because a browser may hand back an
+  // encoded path for the same address.
+  //
+  // Case is not. `/p/DJ-Aurora` is a 404 on the site, since the public route
+  // validates the segment as written, so lowercasing it here resolved a real
+  // profile from a link that does not work -- and on a suppression stored that
+  // profile's id, showing the operator a valid target the requester never
+  // reached.
+  const segment = decodeUrlSegment((prefixedPath === null ? profilePath[1] : profilePath[2]) ?? "");
+
+  return PROFILE_SLUG_PATTERN.test(segment)
+    ? {
+        slug: segment,
+        // No prefix, no assertion about which kind was meant. That is the same
+        // `null` a typed-in bare slug produces, and getRequestedProfile already
+        // treats it as "whatever the record says".
+        profileType: prefixedPath === null ? null : prefixedPath[1] === "c" ? "community" : "person",
+      }
+    : none;
+}
+
+export function readProfileReferenceFromInput(raw: string, siteUrl?: string): ProfileReference {
   const trimmed = raw.trim();
   const none: ProfileReference = { slug: "", profileType: null };
 
@@ -174,85 +230,12 @@ export function readProfileReferenceFromInput(
   // could not paste the link its own form asks for.
   const path = profileUrlPath(trimmed, siteUrl);
 
-  if (path !== null) {
-    // Only the two routes that actually name a profile. Any host used to
-    // qualify, so a requester pasting the evidence for their dispute -- a
-    // VRChat page, a Discord invite, a post -- had its last path segment
-    // normalized into a slug-shaped string that passes validation and points at
-    // some other profile, or none. The digest then aimed an operator at the
-    // wrong record while the URL they actually meant was discarded.
-    // Anchored past the slug. Unanchored, `/p/dj-aurora/somewhere-else`
-    // matched and reported `dj-aurora`, so a URL that does not resolve to the
-    // profile page silently named a real profile anyway -- the same substitution
-    // the segment validation above exists to stop, one path segment further
-    // along. A trailing slash, query, or fragment still belongs to the route.
-    // Case-sensitive, unlike the scheme and host above it. Only `/p` and `/c`
-    // are routes, so `/P/dj-aurora` is a 404 and names no profile -- accepting
-    // it resolved the real lowercase-route listing from a link that does not
-    // work, which is the same rescue the segment case check already refuses.
-    // Profiles render from the site root now, so the link someone pastes is
-    // `/dj-aurora`. The retired `/p/` and `/c/` forms still parse, because an
-    // old link or bookmark still names a profile and still carries the type
-    // assertion that stops `/c/foo` from resolving the person holding `foo`.
-    const prefixedPath = /^\/(p|c)\/([^/?#]+)\/?(?:[?#].*)?$/.exec(path);
-    const rootPath = /^\/([^/?#]+)\/?(?:[?#].*)?$/.exec(path);
-    const profilePath = prefixedPath ?? rootPath;
-
-    if (profilePath === null) {
-      return none;
-    }
-
-    // A single root segment naming a real page is that page, not a profile named
-    // after one: `/support` and `/lookup` are routes.
-    //
-    // Route names only, not every reserved name. A premium name is withheld from
-    // self-serve but an operator can grant it, so refusing the whole reserved set
-    // here would reject `vrdex.net/basic` from the owner of `basic` -- dropping the
-    // identifier off their dispute, which is the failure this parser exists to
-    // prevent.
-    //
-    // A slug that simply holds no profile needs no check: `/neon-harbor` may be a
-    // world, and getRequestedProfile resolves it to nothing when it reads the table.
-    if (prefixedPath === null && isLiveRouteSlug(decodeUrlSegment(profilePath[1] ?? ""))) {
-      return none;
-    }
-
-    // Validated as written, not normalized into shape. Slug generation maps
-    // `dj_aurora` onto `dj-aurora`, so a pasted URL naming one thing quietly
-    // resolved to a different real listing, and the digest then showed the
-    // substitute while discarding the URL actually given. A link is a precise
-    // identifier or it is nothing.
-    //
-    // Percent-encoding is the one exception, because a browser may hand back an
-    // encoded path for the same address.
-    //
-    // Case is not. `/p/DJ-Aurora` is a 404 on the site, since the public route
-    // validates the segment as written, so lowercasing it here resolved a real
-    // profile from a link that does not work -- and on a suppression stored that
-    // profile's id, showing the operator a valid target the requester never
-    // reached.
-    const segment = decodeUrlSegment(
-      (prefixedPath === null ? profilePath[1] : profilePath[2]) ?? "",
-    );
-
-    return PROFILE_SLUG_PATTERN.test(segment)
-      ? {
-          slug: segment,
-          // No prefix, no assertion about which kind was meant. That is the same
-          // `null` a typed-in bare slug produces, and getRequestedProfile already
-          // treats it as "whatever the record says".
-          profileType:
-            prefixedPath === null ? null : prefixedPath[1] === "c" ? "community" : "person",
-        }
-      : none;
-  }
+  if (path !== null) return profilePathReference(path, none);
 
   // A bare word, typed rather than pasted. Slashes here would mean a path
   // fragment with no host, which names no profile either. No type: a slug on
   // its own says nothing about which route it belongs to.
-  return trimmed.includes("/")
-    ? none
-    : { slug: normalizeProfileSlugInput(trimmed), profileType: null };
+  return trimmed.includes("/") ? none : { slug: normalizeProfileSlugInput(trimmed), profileType: null };
 }
 
 /** A path segment as typed, or unchanged when it is not valid encoding. */
@@ -270,9 +253,7 @@ function profileUrlPath(input: string, siteUrl: string | undefined): string | nu
     try {
       const url = new URL(input);
 
-      return isDeploymentHost(url.host, url.protocol, siteUrl)
-        ? `${url.pathname}${url.search}`
-        : null;
+      return isDeploymentHost(url.host, url.protocol, siteUrl) ? `${url.pathname}${url.search}` : null;
     } catch {
       return null;
     }
@@ -306,10 +287,7 @@ export const INVALID_PROFILE_INPUT_MESSAGE =
  * identifier on a request, without telling the person who typed it, is how a
  * dispute arrives that nobody can act on.
  */
-export function resolveRequestedProfile(
-  raw: string | undefined,
-  siteUrl?: string,
-): ProfileReference | undefined {
+export function resolveRequestedProfile(raw: string | undefined, siteUrl?: string): ProfileReference | undefined {
   const trimmed = (raw ?? "").trim();
   const reference = readProfileReferenceFromInput(trimmed, siteUrl);
 
@@ -381,10 +359,7 @@ export function createProfileSlugCandidate(base: string, attempt: number): strin
  * an assertion about which kind was meant, and one that disagrees with the
  * record resolves to nothing rather than to the wrong thing.
  */
-export async function getRequestedProfile(
-  db: DatabaseReader,
-  requested: ProfileReference | undefined,
-) {
+export async function getRequestedProfile(db: DatabaseReader, requested: ProfileReference | undefined) {
   if (requested === undefined) {
     return null;
   }
@@ -395,9 +370,7 @@ export async function getRequestedProfile(
     return null;
   }
 
-  return requested.profileType === null || requested.profileType === profile.profileType
-    ? profile
-    : null;
+  return requested.profileType === null || requested.profileType === profile.profileType ? profile : null;
 }
 
 export async function checkProfileSlugAvailability(
@@ -418,11 +391,7 @@ export async function findAvailableProfileSlug(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const candidate = createProfileSlugCandidate(base, attempt);
-    const availability = await checkProfileSlugAvailability(
-      db,
-      candidate,
-      options.excludingProfileId,
-    );
+    const availability = await checkProfileSlugAvailability(db, candidate, options.excludingProfileId);
 
     if (availability.available) {
       return availability.slug;
@@ -430,4 +399,26 @@ export async function findAvailableProfileSlug(
   }
 
   throw new Error(`Unable to find an available profile slug for "${base}".`);
+}
+
+export async function profileAtRoute(
+  db: DatabaseReader,
+  args: { slug: string; profileType?: Doc<"profiles">["profileType"] },
+) {
+  const validation = validateProfileSlug(args.slug);
+
+  if (!validation.ok) {
+    return null;
+  }
+
+  const profile = await getProfileBySlug(db, validation.slug);
+
+  if (profile === null) {
+    return null;
+  }
+
+  if (args.profileType !== undefined && profile.profileType !== args.profileType) {
+    return null;
+  }
+  return profile;
 }

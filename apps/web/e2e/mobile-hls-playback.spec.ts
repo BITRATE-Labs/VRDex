@@ -56,6 +56,18 @@ test.afterEach(async ({ page }, info) => {
   }
 });
 
+test("a missing media segment reports the decoded object key without starting a source", async () => {
+  const key = "expired/segment.ts";
+  const response = await fetch(`${origin}/objects/${encodeURIComponent(key)}`);
+  expect(response.status).toBe(404);
+  expect((await api("state")).metrics).toMatchObject({
+    objectRequests: 1,
+    lastObjects: [key],
+    segmentBytes: 0,
+    sourceConnections: 0,
+  });
+});
+
 test("composed grants, decoded media, native controls, retained navigation and source recovery", async ({ page }, info) => {
   test.setTimeout(120000);
   await page.goto("/playwright/mobile-hls-playback");

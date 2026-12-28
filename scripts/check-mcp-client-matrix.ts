@@ -1,56 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-type ManualStatus = "fail" | "not_applicable" | "pass" | "pending";
-type HostedReadinessStatus = "fail" | "pass" | "pending";
-type SmokeSurface =
-  | "hosted_http_anonymous"
-  | "hosted_http_diagnostic"
-  | "hosted_http_oauth"
-  | "local_stdio";
-
-type SmokeCheck = {
-  environment?: string;
-  id: string;
-  lastRunAt?: string;
-  manualEvidence?: string;
-  manualStatus: ManualStatus;
-  notes?: string;
-  repoEvidence?: string;
-  requiredForExternalReadiness: boolean;
-  surface: SmokeSurface;
-};
-
-type ClientEntry = {
-  checks: SmokeCheck[];
-  id: string;
-  name: string;
-};
-
-type HostedReadinessCheck = {
-  environment?: string;
-  evidence?: string;
-  id: string;
-  lastRunAt?: string;
-  notes?: string;
-  requiredForExternalReadiness: boolean;
-  status: HostedReadinessStatus;
-};
-
-type SmokeMatrix = {
-  clients: ClientEntry[];
-  hostedReadiness?: {
-    checks: HostedReadinessCheck[];
-  };
-  lastReviewed: string;
-  readinessMode: string;
-  schemaVersion: 1;
-  targetEnvironment: string | null;
-};
-
-type CheckOptions = {
-  requireReady: boolean;
-};
+import { readinessOptions } from "./lib/mcp-smoke-options";
+import {
+  type ManualStatus, type HostedReadinessStatus, type SmokeSurface,
+  type SmokeCheck, type HostedReadinessCheck, type SmokeMatrix,
+  hostedEvidenceTargetPattern, pendingHostedEvidencePattern, sensitiveEvidencePattern,
+  hostedDataBackedEvidenceTerms, requiredHostedReadinessChecks, minimumLaunchClientsBySurface,
+} from "./lib/mcp-smoke-matrix";
 
 const matrixPath = process.env.VRDEX_MCP_CLIENT_MATRIX_PATH?.trim()
   || "docs/developers/mcp-client-smoke-results.json";
@@ -78,51 +35,9 @@ const allowedSurfaces = new Set<SmokeSurface>([
 
 const allowedManualStatuses = new Set<ManualStatus>(["fail", "not_applicable", "pass", "pending"]);
 const allowedHostedReadinessStatuses = new Set<HostedReadinessStatus>(["fail", "pass", "pending"]);
-const hostedEvidenceTargetPattern = /\b(same-branch|production-like|staging|production)\b/i;
-const pendingHostedEvidencePattern = /\b(pending|need|needs|lack|lacks|skipped|unavailable|not deployed|without data-backed)\b/i;
 const placeholderPattern = /<[^>]+>/;
-const sensitiveEvidencePattern =
-  /\b(authorization\s*:\s*bearer|bearer\s+[a-z0-9._~+/-]{12,}|client_secret\s*[=:]|vrdex_(?:api|mcp)?_?token\s*[=:]|secret\s*[=:]\s*[a-z0-9._~+/-]{12,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})\b/i;
-const hostedDataBackedEvidenceTerms = ["vrdex_search", "search", "fetch"];
-const requiredHostedReadinessChecks = new Map<string, string>([
-  ["hosted-data-backed-anonymous-read", "data-backed anonymous hosted MCP public read"],
-  ["hosted-dynamic-client-registration", "hosted OAuth Dynamic Client Registration"],
-  ["hosted-client-id-metadata-document", "hosted OAuth Client ID Metadata Document"],
-]);
 
-const minimumLaunchClientsBySurface = new Map<SmokeSurface, number>([
-  ["local_stdio", 2],
-  ["hosted_http_anonymous", 2],
-  ["hosted_http_oauth", 1],
-]);
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function parseArgs(argv: string[]): CheckOptions {
-  const options: CheckOptions = {
-    requireReady: envFlag("VRDEX_MCP_CLIENT_MATRIX_REQUIRE_READY"),
-  };
-
-  for (const arg of argv) {
-    switch (arg) {
-      case "--":
-        break;
-      case "--require-ready":
-        options.requireReady = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
-function assertString(value: unknown, label: string) {
+function assertString(value: unknown, label: string): asserts value is string {
   assert.equal(typeof value, "string", `${label} must be a string`);
   assert.notEqual((value as string).trim(), "", `${label} must not be empty`);
 }
@@ -395,7 +310,7 @@ async function validateCompatibilityDocReviewDate(matrix: SmokeMatrix) {
 }
 
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const options = readinessOptions(process.argv.slice(2), "VRDEX_MCP_CLIENT_MATRIX_REQUIRE_READY");
   const matrix = parseSmokeMatrix(await readFile(matrixPath, "utf8"));
   const blockers = validateSmokeMatrix(matrix);
   await validateCompatibilityDocReviewDate(matrix);

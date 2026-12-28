@@ -46,3 +46,20 @@ export function firstSafePublicImageUrl(...urls: Array<string | undefined>): str
 
   return undefined;
 }
+
+export function publicEventUrls(event: {
+  sourceUrl?: string;
+  posterImageUrl?: string;
+  bannerImageUrl?: string;
+  thumbnailImageUrl?: string;
+}) {
+  const sourceUrl = safeHttpsUrl(event.sourceUrl);
+  const posterImageUrl = safePublicImageUrl(event.posterImageUrl);
+  const bannerImageUrl = firstSafePublicImageUrl(event.bannerImageUrl, event.posterImageUrl);
+  const thumbnailImageUrl = firstSafePublicImageUrl(
+    event.thumbnailImageUrl,
+    event.posterImageUrl,
+    event.bannerImageUrl,
+  );
+  return { sourceUrl, posterImageUrl, bannerImageUrl, thumbnailImageUrl };
+}

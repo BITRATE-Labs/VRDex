@@ -29,6 +29,67 @@ function archivalError(code: ProfileArchivalErrorCode, message: string) {
   return new ConvexError({ code, message });
 }
 
+function checkArchive(profile: Doc<"profiles">, confirmClaimed: boolean | undefined) {
+  // Named rather than inferred. A superadmin has complete data authority, so
+  // the gate is not permission -- it is that archiving a *claimed* profile
+  // takes a page away from the person who answers for it, which is a
+  // moderation act wearing a data-quality label. Obvious actions stay one
+  // step; this one has to be said out loud.
+  if (profile.claimState !== "unclaimed" && confirmClaimed !== true) {
+    throw archivalError(
+      "CLAIMED_PROFILE_NEEDS_CONFIRMATION",
+      "This profile is claimed. Re-run with confirmation to archive it anyway.",
+    );
+  }
+
+  // A suppression outranks archival, and archiving over one is how it would
+  // get erased: the state and its reason are overwritten, and then the
+  // `--unarchive` guard sees a plain archival and puts the profile back
+  // public -- undoing an accepted opt-out through a path that never read it.
+  //
+  // Nothing is lost by refusing. The profile is already off every public
+  // surface, which is the whole of what archiving it would achieve.
+  if (profile.publicSurfacingState === "opted_out" || profile.publicSurfacingState === "suppressed") {
+    throw archivalError(
+      "SUPPRESSION_OUTRANKS_ARCHIVAL",
+      `This profile is already hidden as ${profile.publicSurfacingState}. Archiving it would overwrite that decision.`,
+    );
+  }
+}
+async function checkRestore(ctx: MutationCtx, profile: Doc<"profiles">) {
+  // Unarchiving only ever undoes an archival. A profile sitting at
+  // `opted_out` or `suppressed` is hidden because of a request somebody
+  // filed, and restoring it here would resolve that request as a side effect,
+  // through a path with no reviewer and no record of the decision.
+  if (profile.publicSurfacingState !== "archived") {
+    throw archivalError(
+      "NOT_ARCHIVED",
+      profile.publicSurfacingState === "public"
+        ? "This profile is not archived."
+        : `This profile is ${profile.publicSurfacingState}, not archived. Resolve that through suppressions.`,
+    );
+  }
+
+  // Restoring is a republication, and edits made while the profile was hidden
+  // were let through on exactly that promise: `assertProfileEditNotSuppressed`
+  // skips the identity check for a profile that surfaces nothing, on the
+  // written contract that republication re-checks it. Without this an owner
+  // could rename an archived row onto a name somebody already had suppressed,
+  // and the restore would publish the identity they withdrew.
+  //
+  // Every identity key, not just the names. `hasAcceptedSuppression` excludes
+  // a request that names a live profile from its name scan -- it already
+  // resolved to its target, and matching on name too would block an unrelated
+  // namesake -- so a request filed against *this* profile is invisible to a
+  // names-only check. That is the ordinary case: acceptance schedules the
+  // retraction, and a restore running before the worker would have passed.
+  await assertIdentityNotSuppressed(ctx.db, {
+    profileId: profile._id,
+    slugs: [profile.slug],
+    displayNames: surfacedProfileNames(profile),
+    profileType: profile.profileType,
+  });
+}
 /**
  * Archive a profile, or put an archived one back.
  *
@@ -75,69 +136,8 @@ async function applyProfileArchival(
     throw archivalError("PROFILE_NOT_FOUND", "No profile has that slug.");
   }
 
-  if (args.archived) {
-    // Named rather than inferred. A superadmin has complete data authority, so
-    // the gate is not permission -- it is that archiving a *claimed* profile
-    // takes a page away from the person who answers for it, which is a
-    // moderation act wearing a data-quality label. Obvious actions stay one
-    // step; this one has to be said out loud.
-    if (profile.claimState !== "unclaimed" && args.confirmClaimed !== true) {
-      throw archivalError(
-        "CLAIMED_PROFILE_NEEDS_CONFIRMATION",
-        "This profile is claimed. Re-run with confirmation to archive it anyway.",
-      );
-    }
-
-    // A suppression outranks archival, and archiving over one is how it would
-    // get erased: the state and its reason are overwritten, and then the
-    // `--unarchive` guard sees a plain archival and puts the profile back
-    // public -- undoing an accepted opt-out through a path that never read it.
-    //
-    // Nothing is lost by refusing. The profile is already off every public
-    // surface, which is the whole of what archiving it would achieve.
-    if (
-      profile.publicSurfacingState === "opted_out" ||
-      profile.publicSurfacingState === "suppressed"
-    ) {
-      throw archivalError(
-        "SUPPRESSION_OUTRANKS_ARCHIVAL",
-        `This profile is already hidden as ${profile.publicSurfacingState}. Archiving it would overwrite that decision.`,
-      );
-    }
-  } else {
-    // Unarchiving only ever undoes an archival. A profile sitting at
-    // `opted_out` or `suppressed` is hidden because of a request somebody
-    // filed, and restoring it here would resolve that request as a side effect,
-    // through a path with no reviewer and no record of the decision.
-    if (profile.publicSurfacingState !== "archived") {
-      throw archivalError(
-        "NOT_ARCHIVED",
-        profile.publicSurfacingState === "public"
-          ? "This profile is not archived."
-          : `This profile is ${profile.publicSurfacingState}, not archived. Resolve that through suppressions.`,
-      );
-    }
-
-    // Restoring is a republication, and edits made while the profile was hidden
-    // were let through on exactly that promise: `assertProfileEditNotSuppressed`
-    // skips the identity check for a profile that surfaces nothing, on the
-    // written contract that republication re-checks it. Without this an owner
-    // could rename an archived row onto a name somebody already had suppressed,
-    // and the restore would publish the identity they withdrew.
-    //
-    // Every identity key, not just the names. `hasAcceptedSuppression` excludes
-    // a request that names a live profile from its name scan -- it already
-    // resolved to its target, and matching on name too would block an unrelated
-    // namesake -- so a request filed against *this* profile is invisible to a
-    // names-only check. That is the ordinary case: acceptance schedules the
-    // retraction, and a restore running before the worker would have passed.
-    await assertIdentityNotSuppressed(ctx.db, {
-      profileId: profile._id,
-      slugs: [profile.slug],
-      displayNames: surfacedProfileNames(profile),
-      profileType: profile.profileType,
-    });
-  }
+  if (args.archived) checkArchive(profile, args.confirmClaimed);
+  else await checkRestore(ctx, profile);
 
   const nextState = args.archived ? ("archived" as const) : ("public" as const);
 

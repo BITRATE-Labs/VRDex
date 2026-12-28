@@ -26,6 +26,99 @@ function problem(status: 400 | 401 | 403 | 429 | 500 | 503, title: string, detai
   return apiProblemResponse({ type: "about:blank", title, status, detail });
 }
 
+function delegationInput(body: Record<string, unknown>) {
+  const profileSlug = String(body.profileSlug ?? "").trim();
+  const guildId = String(body.guildId ?? "").trim();
+  const apiKey = String(body.apiKey ?? "").trim();
+
+  if (!profileSlug || !guildId) {
+    return problem(400, "Invalid delegation", "A profile and a Discord server are both required.");
+  }
+
+  if (!apiKey) {
+    return problem(400, "Invalid delegation", "Paste the VRCLinking API key for this server.");
+  }
+
+  if (apiKey.length > MAX_API_KEY_LENGTH) {
+    return problem(400, "Invalid delegation", "That does not look like a VRCLinking API key.");
+  }
+  return { profileSlug, guildId, apiKey };
+}
+
+function delegationFailure(error: unknown, operation: "reserve" | "revoke") {
+  if (isUnauthenticatedError(error)) {
+    return unauthenticatedResponse("/account/connections");
+  }
+
+  // Only a refusal is a 403. Mapping every failure to one told an authorized
+  // owner that they lack a control proof whenever Convex was merely
+  // unreachable, and sent them off to re-verify Discord for a problem
+  // re-verifying cannot fix.
+  const code = claimErrorCode(error);
+
+  if (code === null) {
+    return problem(
+      503,
+      operation === "reserve" ? "Delegation is unavailable" : "Revoke is unavailable",
+      "VRDex could not reach its backend. Nothing changed; try again shortly.",
+    );
+  }
+
+  // A time-based limit, not an authorization refusal. Re-verifying Discord
+  // cannot clear it, so sending the owner off to do that is the one piece of
+  // advice guaranteed not to work.
+  if (operation === "reserve" && code === "TOO_MANY_OPEN_PROOFS") {
+    return problem(
+      429,
+      "Too many key changes",
+      "That server's key has been replaced several times just now. Wait a few minutes and try again.",
+    );
+  }
+
+  // The same reason, generalised. `reserveCredential` refuses for its session
+  // and profile checks before it ever reaches the proof: an unverified email,
+  // a slug this owner does not own, a guild id that is not one. Every one of
+  // those arrived here as "go re-verify that Discord server", which unlocks
+  // none of them — and the copy map every other claim surface reads already
+  // holds the right sentence for each code, including the proof ones this
+  // used to hardcode.
+  if (code === "SIGN_IN_REQUIRED") {
+    return problem(401, "Sign in to continue", claimErrorMessage(error));
+  }
+
+  return problem(
+    403,
+    operation === "reserve" ? "Delegation not allowed" : "Revoke not allowed",
+    claimErrorMessage(error),
+  );
+}
+
+async function retireCredentials(
+  convex: ReturnType<typeof convexHttpClient>,
+  profileSlug: string,
+  rows: readonly { secretName: string; credentialId: string }[],
+) {
+  const outcomes = await Promise.allSettled(
+    rows.map(async (row) => {
+      await scheduleVrclinkingDelegationKeyDeletion(row.secretName);
+
+      return row.credentialId as Id<"communityVrclinkingCredentials">;
+    }),
+  );
+  const confirmed = outcomes.flatMap((outcome) =>
+    outcome.status === "fulfilled" ? [outcome.value] : [],
+  );
+
+  if (confirmed.length > 0) {
+    await convex
+      .mutation(api.vrclinkingCredentials.confirmSecretsRetired, {
+        profileSlug,
+        credentialIds: confirmed,
+      })
+      .catch(() => undefined);
+  }
+}
+
 /**
  * Accepts a community's VRCLinking API key, puts it in the operator secret
  * store, and activates the delegation that points at it.
@@ -68,21 +161,9 @@ export async function POST(request: Request) {
     return problem(400, "Invalid JSON", "Send a JSON object when delegating a VRCLinking key.");
   }
 
-  const profileSlug = String(body.profileSlug ?? "").trim();
-  const guildId = String(body.guildId ?? "").trim();
-  const apiKey = String(body.apiKey ?? "").trim();
-
-  if (!profileSlug || !guildId) {
-    return problem(400, "Invalid delegation", "A profile and a Discord server are both required.");
-  }
-
-  if (!apiKey) {
-    return problem(400, "Invalid delegation", "Paste the VRCLinking API key for this server.");
-  }
-
-  if (apiKey.length > MAX_API_KEY_LENGTH) {
-    return problem(400, "Invalid delegation", "That does not look like a VRCLinking API key.");
-  }
+  const input = delegationInput(body);
+  if (input instanceof Response) return input;
+  const { profileSlug, guildId, apiKey } = input;
 
   const convex = convexHttpClient();
 
@@ -100,47 +181,7 @@ export async function POST(request: Request) {
       guildId,
     });
   } catch (error) {
-    if (isUnauthenticatedError(error)) {
-      return unauthenticatedResponse("/account/connections");
-    }
-
-    // Only a refusal is a 403. Mapping every failure to one told an authorized
-    // owner that they lack a control proof whenever Convex was merely
-    // unreachable, and sent them off to re-verify Discord for a problem
-    // re-verifying cannot fix.
-    const code = claimErrorCode(error);
-
-    if (code === null) {
-      return problem(
-        503,
-        "Delegation is unavailable",
-        "VRDex could not reach its backend. Nothing changed; try again shortly.",
-      );
-    }
-
-    // A time-based limit, not an authorization refusal. Re-verifying Discord
-    // cannot clear it, so sending the owner off to do that is the one piece of
-    // advice guaranteed not to work.
-    if (code === "TOO_MANY_OPEN_PROOFS") {
-      return problem(
-        429,
-        "Too many key changes",
-        "That server's key has been replaced several times just now. Wait a few minutes and try again.",
-      );
-    }
-
-    // The same reason, generalised. `reserveCredential` refuses for its session
-    // and profile checks before it ever reaches the proof: an unverified email,
-    // a slug this owner does not own, a guild id that is not one. Every one of
-    // those arrived here as "go re-verify that Discord server", which unlocks
-    // none of them — and the copy map every other claim surface reads already
-    // holds the right sentence for each code, including the proof ones this
-    // used to hardcode.
-    if (code === "SIGN_IN_REQUIRED") {
-      return problem(401, "Sign in to continue", claimErrorMessage(error));
-    }
-
-    return problem(403, "Delegation not allowed", claimErrorMessage(error));
+    return delegationFailure(error, "reserve");
   }
 
   // Keys belonging to reservations that died before activating — a request
@@ -150,25 +191,7 @@ export async function POST(request: Request) {
   // lose the key permanently. Only the confirmed deletions are forgotten, so an
   // unconfirmed one is reported again by the next reservation, which is the
   // retry.
-  const retired = await Promise.allSettled(
-    reservation.abandoned.map(async (row) => {
-      await scheduleVrclinkingDelegationKeyDeletion(row.secretName);
-
-      return row.credentialId as Id<"communityVrclinkingCredentials">;
-    }),
-  );
-  const forgettable = retired.flatMap((outcome) =>
-    outcome.status === "fulfilled" ? [outcome.value] : [],
-  );
-
-  if (forgettable.length > 0) {
-    await convex
-      .mutation(api.vrclinkingCredentials.confirmSecretsRetired, {
-        profileSlug,
-        credentialIds: forgettable,
-      })
-      .catch(() => undefined);
-  }
+  await retireCredentials(convex, profileSlug, reservation.abandoned);
 
   /**
    * Retire the key just written, but only once its row is known not to be live.
@@ -374,28 +397,7 @@ export async function DELETE(request: Request) {
       guildId,
     });
   } catch (error) {
-    if (isUnauthenticatedError(error)) {
-      return unauthenticatedResponse("/account/connections");
-    }
-
-    const code = claimErrorCode(error);
-
-    if (code === null) {
-      return problem(
-        503,
-        "Revoke is unavailable",
-        "VRDex could not reach its backend. Nothing changed; try again shortly.",
-      );
-    }
-
-    // Same collapse as the reserve path above, and the same fix: revoking runs
-    // the same session and profile checks, so "you do not manage that profile"
-    // was the answer to an unverified email and an unknown slug alike.
-    if (code === "SIGN_IN_REQUIRED") {
-      return problem(401, "Sign in to continue", claimErrorMessage(error));
-    }
-
-    return problem(403, "Revoke not allowed", claimErrorMessage(error));
+    return delegationFailure(error, "revoke");
   }
 
   // The row is revoked either way — the delegation is inert the moment it is,
@@ -410,25 +412,7 @@ export async function DELETE(request: Request) {
     // replacement that wrote its key and then crashed has no request left to
     // clean itself up, and after a revocation there may never be another
     // reservation for this guild to sweep it.
-    const outcomes = await Promise.allSettled(
-      result.retired.map(async (row) => {
-        await scheduleVrclinkingDelegationKeyDeletion(row.secretName);
-
-        return row.credentialId as Id<"communityVrclinkingCredentials">;
-      }),
-    );
-    const confirmed = outcomes.flatMap((outcome) =>
-      outcome.status === "fulfilled" ? [outcome.value] : [],
-    );
-
-    if (confirmed.length > 0) {
-      await convex
-        .mutation(api.vrclinkingCredentials.confirmSecretsRetired, {
-          profileSlug,
-          credentialIds: confirmed,
-        })
-        .catch(() => undefined);
-    }
+    await retireCredentials(convex, profileSlug, result.retired);
   }
 
   return Response.json(result, { headers: { "cache-control": "private, no-store" } });

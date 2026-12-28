@@ -20,6 +20,33 @@ function requireAdapterRequest(request: NextRequest) {
   );
 }
 
+function delegationProof(
+  body: Record<string, unknown>,
+  recognizedTarget: boolean,
+  targetExternalId: string,
+) {
+  const delegations = Array.isArray(body.delegations) ? body.delegations : [];
+  const verified = recognizedTarget && delegations.length > 0;
+  const consultedDelegationIndexes = delegations.map((_, index) => index);
+
+  return NextResponse.json({
+    verified,
+    evidenceSource: "vrclinking",
+    evidenceSummary: verified
+      ? `E2E adapter reports a verified VRCLinking link for ${targetExternalId}.`
+      : `E2E adapter reports no verified VRCLinking link for ${targetExternalId}.`,
+    consultedDelegationIndexes,
+    ...(verified
+      ? {
+          matchedDelegationIndex: 0,
+          matchedGuildId: String(
+            (delegations[0] as Record<string, unknown> | undefined)?.guildId ?? "",
+          ),
+        }
+      : {}),
+  });
+}
+
 export async function POST(request: NextRequest) {
   if (!requireAdapterRequest(request)) {
     return adapterError("E2E proof adapter is not enabled for this request.");
@@ -46,26 +73,7 @@ export async function POST(request: NextRequest) {
   // ever answer "not verified", so the hosted lane exercised the entry point
   // and never the grant.
   if (targetType === "vrclinking") {
-    const delegations = Array.isArray(body.delegations) ? body.delegations : [];
-    const verified = recognizedTarget && delegations.length > 0;
-    const consultedDelegationIndexes = delegations.map((_, index) => index);
-
-    return NextResponse.json({
-      verified,
-      evidenceSource: "vrclinking",
-      evidenceSummary: verified
-        ? `E2E adapter reports a verified VRCLinking link for ${targetExternalId}.`
-        : `E2E adapter reports no verified VRCLinking link for ${targetExternalId}.`,
-      consultedDelegationIndexes,
-      ...(verified
-        ? {
-            matchedDelegationIndex: 0,
-            matchedGuildId: String(
-              (delegations[0] as Record<string, unknown> | undefined)?.guildId ?? "",
-            ),
-          }
-        : {}),
-    });
+    return delegationProof(body, recognizedTarget, targetExternalId);
   }
 
   const verified = recognizedTarget && /^(?:VRDEX[0-9]{5}|VRDEX-[A-Z0-9]{6,32})$/.test(proofCode);

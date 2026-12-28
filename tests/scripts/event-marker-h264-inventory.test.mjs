@@ -31,27 +31,65 @@ function nalBits(header,text) {
  const padded=(text+'1').padEnd(Math.ceil((text.length+1)/8)*8,'0'),out=[header];let zeros=0;
  for(let i=0;i<padded.length;i+=8){const byte=parseInt(padded.slice(i,i+8),2);if(zeros===2&&byte<=3){out.push(3);zeros=0;}out.push(byte);zeros=byte===0?zeros+1:0;}return Buffer.from(out);
 }
-function spsFixture({profile=100,id=0,poc=0,frameOnly=1,gaps=0,logFrame=0,cropBottom=4,chroma=1,hrd=false,maxRefs=4,reorder=2,buffering=4,restriction=true,vuiPresent=true,picStruct=false}={}) {
- let text=bits(profile,8)+bits(profile===66?192:profile===77?64:0,8)+bits(31,8)+ue(id);
- if(profile>=100)text+=ue(chroma)+ue(0)+ue(0)+'00';
- text+=ue(logFrame)+ue(poc)+(poc===0?ue(0):'')+ue(maxRefs)+bits(gaps,1)+ue(39)+ue(22)+bits(frameOnly,1)+'11'+ue(0)+ue(0)+ue(0)+ue(cropBottom);
- if(!vuiPresent)return nalBits(0x67,text+'0');
- text+='1'+'1'+bits(1,8)+'000'+'1'+bits(1001,32)+bits(60000,32)+'1';
- text+=hrd?'1'+ue(0)+bits(0,4)+bits(0,4)+ue(99)+ue(199)+'1'+bits(23,5)+bits(23,5)+bits(23,5)+bits(0,5):'0';
- text+='0'+(hrd?'0':'')+bits(Number(picStruct),1)+(restriction?'11'+ue(0)+ue(0)+ue(10)+ue(10)+ue(reorder)+ue(buffering):'0');
- return nalBits(0x67,text);
+function spsFixture(options = {}) {
+  const {
+    profile, id, poc, frameOnly, gaps, logFrame, cropBottom, chroma, hrd,
+    maxRefs, reorder, buffering, restriction, vuiPresent, picStruct,
+  } = {
+    profile: 100, id: 0, poc: 0, frameOnly: 1, gaps: 0, logFrame: 0, cropBottom: 4,
+    chroma: 1, hrd: false, maxRefs: 4, reorder: 2, buffering: 4,
+    restriction: true, vuiPresent: true, picStruct: false,
+    ...options,
+  };
+  const constraints = profile === 66 ? 192 : profile === 77 ? 64 : 0;
+  let text = bits(profile, 8) + bits(constraints, 8) + bits(31, 8) + ue(id);
+  if (profile >= 100) text += ue(chroma) + ue(0) + ue(0) + '00';
+  text += ue(logFrame) + ue(poc) + (poc === 0 ? ue(0) : '') + ue(maxRefs);
+  text += bits(gaps, 1) + ue(39) + ue(22) + bits(frameOnly, 1) + '11';
+  text += ue(0) + ue(0) + ue(0) + ue(cropBottom);
+  if (!vuiPresent) return nalBits(0x67, text + '0');
+
+  text += '11' + bits(1, 8) + '0001' + bits(1001, 32) + bits(60000, 32) + '1';
+  text += hrd
+    ? '1' + ue(0) + bits(0, 4) + bits(0, 4) + ue(99) + ue(199) + '1' + bits(23, 5) + bits(23, 5) + bits(23, 5) + bits(0, 5)
+    : '0';
+  text += '0' + (hrd ? '0' : '') + bits(Number(picStruct), 1);
+  text += restriction ? '11' + ue(0) + ue(0) + ue(10) + ue(10) + ue(reorder) + ue(buffering) : '0';
+  return nalBits(0x67, text);
 }
+
+function profileOptions(profile) {
+  const cabac = profile !== 66;
+  return { cabac: Number(cabac), weighted: Number(cabac), bipred: cabac ? 2 : 0, extension: profile === 100 };
+}
+
 function ppsFixture({id=0,sps=0,groups=0,redundant=0,bipred=2,extension=true,cabac=1,weighted=1,chromaOffset=-2,secondOffset=-2,transform8x8=1}={}) {
  let text=ue(id)+ue(sps)+bits(cabac,1)+'0'+ue(groups)+ue(0)+ue(0)+bits(weighted,1)+bits(bipred,2)+se(0)+se(0)+se(chromaOffset)+'10'+bits(redundant,1);
  if(extension)text+=bits(transform8x8,1)+'0'+se(secondOffset);return nalBits(0x68,text);
 }
 test('H264 parameters preserve progressive geometry POC and VUI/HRD operands with immutable original references',()=>{
- for(const profile of [66,77,100])for(const poc of [0,2]) {
-  const sps=spsFixture({profile,poc,hrd:true}),pps=ppsFixture({cabac:profile===66?0:1,weighted:profile===66?0:1,bipred:profile===66?0:2,extension:profile===100}),raw=annex([sps,pps,sps,pps]),result=parseH264Parameters(raw,{byteCap:raw.length,framing:'annexB'}),parsed=result.sps[0];
-  assert.equal(parsed.profile,profile);assert.equal(parsed.id,0);assert.equal(parsed.pocType,poc);assert.equal(parsed.log2MaxFrameNum,4);assert.equal(parsed.log2MaxPocLsb,poc===0?4:null);
-  assert.equal(parsed.codedWidth,640);assert.equal(parsed.codedHeight,368);assert.equal(parsed.width,640);assert.equal(parsed.height,360);assert.deepEqual(parsed.crop,[0,0,0,4]);
-  assert.deepEqual(parsed.vui.sar,[1,1]);assert.deepEqual(parsed.vui.timing,{numUnitsInTick:1001,timeScale:60000,fixedFrameRate:true});assert.equal(parsed.vui.nalHrd.cpb[0].bitRateValueMinus1,99);assert.equal(parsed.vui.nalHrd.cpbRemovalDelayLength,24);
-  assert.deepEqual(parsed.nalIndices,[0,2]);assert.deepEqual(result.pps[0].nalIndices,[1,3]);assert.equal(result.pps[0].cabac,profile!==66);assert.equal(result.pps[0].weightedBipredIdc,profile===66?0:2);assert.equal(result.pps[0].chromaQpOffset,-2);assert.equal(parsed.bodySHA256,sha(sps));assert(Object.isFrozen(parsed.vui.nalHrd.cpb[0]));
+ for (const profile of [66, 77, 100]) for (const poc of [0, 2]) {
+  const sps=spsFixture({profile,poc,hrd:true}),pps=ppsFixture(profileOptions(profile)),raw=annex([sps,pps,sps,pps]),result=parseH264Parameters(raw,{byteCap:raw.length,framing:'annexB'}),parsed=result.sps[0];
+  assert.equal(parsed.profile,profile);
+  assert.equal(parsed.id,0);
+  assert.equal(parsed.pocType,poc);
+  assert.equal(parsed.log2MaxFrameNum,4);
+  assert.equal(parsed.log2MaxPocLsb,poc===0?4:null);
+  assert.equal(parsed.codedWidth,640);
+  assert.equal(parsed.codedHeight,368);
+  assert.equal(parsed.width,640);
+  assert.equal(parsed.height,360);
+  assert.deepEqual(parsed.crop,[0,0,0,4]);
+  assert.deepEqual(parsed.vui.sar,[1,1]);
+  assert.deepEqual(parsed.vui.timing,{numUnitsInTick:1001,timeScale:60000,fixedFrameRate:true});
+  assert.equal(parsed.vui.nalHrd.cpb[0].bitRateValueMinus1,99);
+  assert.equal(parsed.vui.nalHrd.cpbRemovalDelayLength,24);
+  assert.deepEqual(parsed.nalIndices,[0,2]);
+  assert.deepEqual(result.pps[0].nalIndices,[1,3]);
+  assert.equal(result.pps[0].cabac,profile!==66);
+  assert.equal(result.pps[0].weightedBipredIdc,profile===66?0:2);
+  assert.equal(result.pps[0].chromaQpOffset,-2);
+  assert.equal(parsed.bodySHA256,sha(sps));assert(Object.isFrozen(parsed.vui.nalHrd.cpb[0]));
  }
 });
 test('H264 parameters reject unsupported syntax truncation changed IDs and dangling PPS references',()=>{
@@ -86,33 +124,101 @@ test('SPS buffering covers references without requiring equality or a present re
  const reviewer=Buffer.from('0000000d6764001eacb2850ad00f162ea00000000468ee3248','hex');assert.throws(()=>parseH264Parameters(reviewer,{byteCap:reviewer.length,framing:'avcc'}),/marker_h264_inventory/);
 });
 
-// Synthetic headers followed by opaque data: these are not encoded pictures.
-function sliceFixture({type=7,nalType=5,refIdc=3,firstMb=0,pps=0,frameNum=0,poc=0,pocLsb=0,idrId=0,cabac=true,weighted=true,override=null,reorder0=[],reorder1=[],weights=null,mmco=[],idrFlags='00',cabacInit=0,qpDelta=0,deblock=0,alpha=0,beta=0,alignment='1',payload='10110101'}={}) {
- const kind=type%5;let text=ue(firstMb)+ue(type)+ue(pps)+bits(frameNum,4);
- if(nalType===5)text+=ue(idrId);if(poc===0)text+=bits(pocLsb,4);
- if(kind===1)text+='1';
- if(kind===0||kind===1){text+=override?'1'+ue(override[0]-1)+(kind===1?ue(override[1]-1):''):'0';}
- const list=entries=>entries.length?'1'+entries.map(([idc,arg])=>ue(idc)+ue(arg)).join('')+ue(3):'0';
- if(kind!==2)text+=list(reorder0);if(kind===1)text+=list(reorder1);
- if(kind===0&&weighted){text+=ue(weights?.lumaDenom??0)+ue(weights?.chromaDenom??0);for(let i=0;i<(override?.[0]??1);i++){const w=weights?.entries[i];text+=w?.luma?'1'+w.luma.map(se).join(''):'0';text+=w?.chroma?'1'+w.chroma.flat().map(se).join(''):'0';}}
- if(refIdc){if(nalType===5)text+=idrFlags;else text+=mmco.length?'1'+mmco.map(([op,arg])=>ue(op)+ue(arg)).join('')+ue(0):'0';}
- if(cabac&&kind!==2)text+=ue(cabacInit);text+=se(qpDelta)+ue(deblock);if(deblock!==1)text+=se(alpha)+se(beta);
- const headerBits=text.length;if(cabac)text+=alignment.repeat((8-text.length%8)%8);
- return {body:nalBits((refIdc<<5)|nalType,text+payload),headerBits,dataStartBit:text.length};
+function referenceList(entries) {
+  if (!entries.length) return '0';
+  return '1' + entries.map(([idc, arg]) => ue(idc) + ue(arg)).join('') + ue(3);
+}
+
+function predictionWeights(weights, count) {
+  let text = ue(weights?.lumaDenom ?? 0) + ue(weights?.chromaDenom ?? 0);
+  for (let i = 0; i < count; i++) {
+    const entry = weights?.entries[i];
+    text += entry?.luma ? '1' + entry.luma.map(se).join('') : '0';
+    text += entry?.chroma ? '1' + entry.chroma.flat().map(se).join('') : '0';
+  }
+  return text;
+}
+
+function predictionBits(kind, { override, reorder0, reorder1, weights, weighted }) {
+  let text = kind === 1 ? '1' : '';
+  if (kind === 0 || kind === 1) {
+    text += override ? '1' + ue(override[0] - 1) + (kind === 1 ? ue(override[1] - 1) : '') : '0';
+  }
+  if (kind !== 2) text += referenceList(reorder0);
+  if (kind === 1) text += referenceList(reorder1);
+  if (kind === 0 && weighted) text += predictionWeights(weights, override?.[0] ?? 1);
+  return text;
+}
+
+function referenceMarking({ refIdc, nalType, idrFlags, mmco }) {
+  if (!refIdc) return '';
+  if (nalType === 5) return idrFlags;
+  if (!mmco.length) return '0';
+  return '1' + mmco.map(([op, arg]) => ue(op) + ue(arg)).join('') + ue(0);
+}
+
+// Synthetic slice headers followed by opaque payload bytes.
+function sliceFixture(options = {}) {
+  const fields = {
+    type: 7, nalType: 5, refIdc: 3, firstMb: 0, pps: 0, frameNum: 0, poc: 0,
+    pocLsb: 0, idrId: 0, cabac: true, weighted: true, override: null,
+    reorder0: [], reorder1: [], weights: null, mmco: [], idrFlags: '00',
+    cabacInit: 0, qpDelta: 0, deblock: 0, alpha: 0, beta: 0,
+    alignment: '1', payload: '10110101',
+    ...options,
+  };
+  const {
+    type, nalType, refIdc, firstMb, pps, frameNum, poc, pocLsb, idrId, cabac,
+    cabacInit, qpDelta, deblock, alpha, beta, alignment, payload,
+  } = fields;
+  const kind = type % 5;
+  let text = ue(firstMb) + ue(type) + ue(pps) + bits(frameNum, 4);
+  if (nalType === 5) text += ue(idrId);
+  if (poc === 0) text += bits(pocLsb, 4);
+  text += predictionBits(kind, fields);
+  text += referenceMarking(fields);
+  if (cabac && kind !== 2) text += ue(cabacInit);
+  text += se(qpDelta) + ue(deblock);
+  if (deblock !== 1) text += se(alpha) + se(beta);
+
+  const headerBits = text.length;
+  if (cabac) text += alignment.repeat((8 - text.length % 8) % 8);
+  return {
+    body: nalBits((refIdc << 5) | nalType, text + payload),
+    headerBits,
+    dataStartBit: text.length,
+  };
 }
 const observeSlices=(bodies,framing='avcc')=>{const raw=framing==='avcc'?avcc(bodies):annex(bodies);return observeH264SliceHeaders(raw,{byteCap:raw.length,framing});};
 
 test('H264 slice headers retain I P B operands for POC0/2 and CABAC/CAVLC with original NAL identities',()=>{
- for(const poc of [0,2])for(const profile of [66,77,100]) {
-  const cabac=profile!==66,weighted=cabac,sps=spsFixture({profile,poc}),pps=ppsFixture({cabac:Number(cabac),weighted:Number(weighted),bipred:cabac?2:0,extension:profile===100});
+  for (const poc of [0, 2]) {
+    for (const profile of [66, 77, 100]) checkSliceHeaders(profile, poc);
+  }
+});
+
+function checkSliceHeaders(profile, poc) {
+  const cabac=profile!==66,weighted=cabac,sps=spsFixture({profile,poc}),pps=ppsFixture(profileOptions(profile));
   const specs=[{}, {type:5,nalType:1,refIdc:2,frameNum:1,pocLsb:6}, ...(cabac?[{type:6,nalType:1,refIdc:0,frameNum:2,pocLsb:2}]:[])];
   const fixtures=specs.map(spec=>sliceFixture({...spec,poc,cabac,weighted})),result=observeSlices([sps,pps,...fixtures.map(f=>f.body)]);
-  assert.deepEqual(result.slices.map(s=>s.kind),cabac?['I','P','B']:['I','P']);assert.deepEqual(result.slices.map(s=>s.frameNum),cabac?[0,1,2]:[0,1]);assert.deepEqual(result.slices.map(s=>s.pocLsb),poc===2?fixtures.map(()=>null):cabac?[0,6,2]:[0,6]);
-  for(const [i,slice] of result.slices.entries()){assert.equal(slice.nalIndex,i+2);assert.equal(slice.ppsId,0);assert.equal(slice.spsId,0);assert.equal(slice.headerBits,fixtures[i].headerBits);assert.equal(slice.dataStartBit,fixtures[i].dataStartBit);assert.equal(result.parameters.partition.nals[slice.nalIndex].body.sha256,sha(fixtures[i].body));assert(Object.isFrozen(slice));}
-  assert.equal(result.slices[0].idrPicId,0);assert.equal(result.slices[1].idrPicId,null);assert.equal(result.slices[1].refL0,1);assert.equal(result.slices[1].refL1,0);assert(!Object.hasOwn(result,'accessUnits'));assert(!Object.hasOwn(result,'pictures'));
+  assert.deepEqual(result.slices.map(s=>s.kind),cabac?['I','P','B']:['I','P']);
+  assert.deepEqual(result.slices.map(s=>s.frameNum),cabac?[0,1,2]:[0,1]);
+  assert.deepEqual(result.slices.map(s=>s.pocLsb),poc===2?fixtures.map(()=>null):cabac?[0,6,2]:[0,6]);
+  for(const [i,slice] of result.slices.entries()){assert.equal(slice.nalIndex,i+2);
+  assert.equal(slice.ppsId,0);
+  assert.equal(slice.spsId,0);
+  assert.equal(slice.headerBits,fixtures[i].headerBits);
+  assert.equal(slice.dataStartBit,fixtures[i].dataStartBit);
+  assert.equal(result.parameters.partition.nals[slice.nalIndex].body.sha256,sha(fixtures[i].body));
+  assert(Object.isFrozen(slice));}
+  assert.equal(result.slices[0].idrPicId,0);
+  assert.equal(result.slices[1].idrPicId,null);
+  assert.equal(result.slices[1].refL0,1);
+  assert.equal(result.slices[1].refL1,0);
+  assert(!Object.hasOwn(result,'accessUnits'));
+  assert(!Object.hasOwn(result,'pictures'));
   assert.deepEqual(observeSlices([sps,pps,...fixtures.map(f=>f.body)],'annexB').slices,result.slices);
- }
-});
+}
 
 test('H264 weighted prediction reordering short-term marking and deblocking remain immutable header observations',()=>{
  const weights={lumaDenom:3,chromaDenom:2,entries:[{luma:[-2,7],chroma:[[4,-6],[3,5]]},{}]},p=sliceFixture({type:5,nalType:1,frameNum:3,override:[2],reorder0:[[0,1],[1,2]],weights,mmco:[[1,2],[1,0]],cabacInit:2,qpDelta:-7,deblock:2,alpha:-6,beta:6}),b=sliceFixture({type:6,nalType:1,refIdc:0,override:[2,1],reorder0:[[0,0],[1,1]],reorder1:[[0,2]]});

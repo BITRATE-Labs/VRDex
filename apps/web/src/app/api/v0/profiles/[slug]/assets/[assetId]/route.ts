@@ -1,6 +1,7 @@
 import { PublicProfileMediaDetailsSchema } from "@vrdex/api-contracts";
 import { api } from "@convex-generated-api";
-import { apiJson, publicNotFoundResponse, publicDataUnavailableResponse, rejectBearerTokenQuery, rejectInvalidOrRateLimitedPublicApiRequest } from "@/lib/server/api-v0";
+import { publicReadRejection } from "@/lib/server/api-public-directory";
+import { apiJson, publicNotFoundResponse, publicDataUnavailableResponse } from "@/lib/server/api-v0";
 import { getPlaywrightPublicMediaDetailsFixture } from "@/convex/playwright-fixtures";
 import { convexHttpClient } from "@/lib/server/convex-http";
 
@@ -9,10 +10,8 @@ export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ slug: string; assetId: string }> };
 
 export async function GET(request: Request, context: RouteContext) {
-  const rejected = rejectBearerTokenQuery(request);
+  const rejected = await publicReadRejection(request);
   if (rejected !== null) return rejected;
-  const rejectedBearerToken = await rejectInvalidOrRateLimitedPublicApiRequest(request);
-  if (rejectedBearerToken !== null) return rejectedBearerToken;
   const { slug, assetId } = await context.params;
   try {
     const result = getPlaywrightPublicMediaDetailsFixture(slug, assetId) ?? await convexHttpClient().query(api.profileAssets.getPublicAssetDetails, { slug, assetId });

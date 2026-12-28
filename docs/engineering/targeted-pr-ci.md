@@ -126,7 +126,9 @@ once. Media playback runs independently when selected.
 The PR report checks the plan against the selection and requires evidence
 from every shard and the media runner. A failed runner's diagnostic files
 cannot satisfy that requirement. The report links the artifacts and lists
-any skipped specs.
+any skipped specs. On GitHub Actions, local data-flow shards also annotate
+the failing Playwright assertion on the check. Hosted runs do not publish
+these annotations.
 
 The report validates the immutable selected-job list and records Luna skips. Selected jobs require
 success and current artifacts. Checks waived by the selector appear as

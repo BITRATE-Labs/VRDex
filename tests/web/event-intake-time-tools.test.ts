@@ -225,22 +225,38 @@ it("holds the clock rather than discard conflicts when the evidence budget canno
   assert.ok(result.questions.some(item => item.reason === "time_evidence_limit"));
 });
 
-it("retains an existing event's server-read timezone when an update model drops that context", async () => {
-  const token = "<t:1795217400:t>", text = `Starts ${token}`;
+function completedCandidate(value: EventIntakeCandidate) {
+  return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
+}
+
+function updateFromEventRead(
+  text: string,
+  { start, timezone }: { start: string; timezone: string },
+  { event, fieldPath, excerpt }: { event: Partial<EventIntakeCandidate["event"]>; fieldPath: string; excerpt: string },
+) {
   let turn = 0;
-  const result = await extractEventIntake({ draftId: "fixture", sourceText: text, context: { trigger: "discord", communitySlug: "club" } }, {
+  return extractEventIntake({ draftId: "fixture", sourceText: text, context: { trigger: "discord", communitySlug: "club" } }, {
     authorize: async () => ({ actorUserId: "fixture", version: 1 }), search_people: async () => [], search_communities: async () => [], enabled: true, apiKey: "fixture",
-    list_events: async () => [{ slug: "event", title: "Event", eventDate: "2026-11-20", start: "19:00", lineupSummary: "" }],
-    get_event: async () => ({ eventDate: "2026-11-20", timezone: "America/New_York", start: { time: "19:00" } }),
+    list_events: async () => [{ slug: "event", title: "Event", eventDate: "2026-11-20", start, lineupSummary: "" }],
+    get_event: async () => ({ eventDate: "2026-11-20", timezone, start: { time: start } }),
     fetchImplementation: async () => {
       const tool = (name: string, args: unknown) => Response.json({ status: "completed", output: [{ type: "function_call", name, call_id: String(turn), arguments: JSON.stringify(args) }] });
       if (++turn === 1) return tool("list_events", { limit: 1 });
       if (turn === 2) return tool("get_event", { slug: "event" });
-      const value = blank(); Object.assign(value.event, { start: "00:50", startDate: "2026-11-21", eventDate: "2026-11-21", timezone: "UTC" });
+      const value = blank();
+      Object.assign(value.event, event);
       value.decision = { kind: "update", slug: "event" };
-      value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: token, assessment: "explicit" }];
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
+      value.evidence = [{ fieldPath, origin: "text", excerpt, assessment: "explicit" }];
+      return completedCandidate(value);
     },
+  });
+}
+
+it("retains an existing event's server-read timezone when an update model drops that context", async () => {
+  const token = "<t:1795217400:t>", text = `Starts ${token}`;
+  const result = await updateFromEventRead(text, { start: "19:00", timezone: "America/New_York" }, {
+    event: { start: "00:50", startDate: "2026-11-21", eventDate: "2026-11-21", timezone: "UTC" },
+    fieldPath: "event.start", excerpt: token,
   });
   assert.equal(result.event.timezone, "America/New_York");
   assert.equal(result.event.eventDate, "2026-11-20");
@@ -283,7 +299,7 @@ it("makes failed lineup timing ineligible for a whole-lineup connector replaceme
         { fieldPath: "lineup.0.performerLabel", origin: "text", excerpt: "DJ A", assessment: "explicit" },
         { fieldPath: "lineup.0.start", origin: "text", excerpt: token, assessment: "explicit" },
       ];
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
+      return completedCandidate(value);
     },
   });
   assert.equal(result.lineup[0].start, null);
@@ -293,20 +309,9 @@ it("makes failed lineup timing ineligible for a whole-lineup connector replaceme
 
 it("keeps an existing event's day when only an after-midnight end changes", async () => {
   const token = `<t:${Math.floor(Date.parse("2026-11-21T02:00:00Z") / 1000)}:t>`, text = `Ends ${token}`;
-  let turn = 0;
-  const result = await extractEventIntake({ draftId: "fixture", sourceText: text, context: { trigger: "discord", communitySlug: "club" } }, {
-    authorize: async () => ({ actorUserId: "fixture", version: 1 }), search_people: async () => [], search_communities: async () => [], enabled: true, apiKey: "fixture",
-    list_events: async () => [{ slug: "event", title: "Event", eventDate: "2026-11-20", start: "23:00", lineupSummary: "" }],
-    get_event: async () => ({ eventDate: "2026-11-20", timezone: "UTC", start: { time: "23:00" } }),
-    fetchImplementation: async () => {
-      const tool = (name: string, args: unknown) => Response.json({ status: "completed", output: [{ type: "function_call", name, call_id: String(turn), arguments: JSON.stringify(args) }] });
-      if (++turn === 1) return tool("list_events", { limit: 1 });
-      if (turn === 2) return tool("get_event", { slug: "event" });
-      const value = blank(); Object.assign(value.event, { end: "03:20", endDate: "2026-11-21", eventDate: "2026-11-21" });
-      value.decision = { kind: "update", slug: "event" };
-      value.evidence = [{ fieldPath: "event.end", origin: "text", excerpt: token, assessment: "explicit" }];
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
-    },
+  const result = await updateFromEventRead(text, { start: "23:00", timezone: "UTC" }, {
+    event: { end: "03:20", endDate: "2026-11-21", eventDate: "2026-11-21" },
+    fieldPath: "event.end", excerpt: token,
   });
   assert.equal(result.event.eventDate, "2026-11-20");
   assert.equal(result.event.end, "02:00");
@@ -424,19 +429,9 @@ it("keeps abbreviation zones unconfirmed while preserving the source wall clock"
 
 it("holds a date-only timestamp update rather than silently discarding the announced change", async () => {
   const text = "Date change: now <t:1796000000:D>";
-  let turn = 0;
-  const result = await extractEventIntake({ draftId: "fixture", sourceText: text, context: { trigger: "discord", communitySlug: "club" } }, {
-    authorize: async () => ({ actorUserId: "fixture", version: 1 }), search_people: async () => [], search_communities: async () => [], enabled: true, apiKey: "fixture",
-    list_events: async () => [{ slug: "event", title: "Event", eventDate: "2026-11-20", start: "23:00", lineupSummary: "" }],
-    get_event: async () => ({ eventDate: "2026-11-20", timezone: "UTC", start: { time: "23:00" } }),
-    fetchImplementation: async () => {
-      const tool = (name: string, args: unknown) => Response.json({ status: "completed", output: [{ type: "function_call", name, call_id: String(turn), arguments: JSON.stringify(args) }] });
-      if (++turn === 1) return tool("list_events", { limit: 1 });
-      if (turn === 2) return tool("get_event", { slug: "event" });
-      const value = blank(); value.event.eventDate = "2026-11-29"; value.decision = { kind: "update", slug: "event" };
-      value.evidence = [{ fieldPath: "event.eventDate", origin: "text", excerpt: "<t:1796000000:D>", assessment: "explicit" }];
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
-    },
+  const result = await updateFromEventRead(text, { start: "23:00", timezone: "UTC" }, {
+    event: { eventDate: "2026-11-29" },
+    fieldPath: "event.eventDate", excerpt: "<t:1796000000:D>",
   });
   assert.equal(result.event.eventDate, "2026-11-20");
   assert.ok(result.questions.some(item => item.fieldPath === "event.eventDate" && item.reason === "authored_date_conflict"));
@@ -513,12 +508,17 @@ it("invalid replacement arguments discard an earlier bound anchor", async () => 
   }
 });
 
+function applyStartEvidence(text: string, event: Partial<EventIntakeCandidate["event"]>) {
+  const value = blank();
+  Object.assign(value.event, event);
+  value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: text, assessment: "explicit" }];
+  return createIntakeTimeTools(text, []).apply(value);
+}
+
 it("does not interpret ordinary event names as relative time phrases", () => {
   for (const name of ["AFTER DARK", "After Party", "Last Call", "Next Level"]) {
-    const text = `${name}: Saturday November 21, doors 10 PM`, value = blank();
-    Object.assign(value.event, { eventDate: "2026-11-21", start: "22:00", startDate: "2026-11-21" });
-    value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: text, assessment: "explicit" }];
-    const result = createIntakeTimeTools(text, []).apply(value);
+    const text = `${name}: Saturday November 21, doors 10 PM`;
+    const result = applyStartEvidence(text, { eventDate: "2026-11-21", start: "22:00", startDate: "2026-11-21" });
     assert.equal(result.event.startDate, "2026-11-21");
     assert.equal(result.event.start, "22:00");
     assert.deepEqual(result.questions, []);
@@ -537,7 +537,7 @@ it("holds timing updates when the model skips the existing event context read", 
       const value = blank(); value.decision = { kind: "update", slug: "event" };
       Object.assign(value.event, { start: "04:30", startDate: "2026-11-21", eventDate: "2026-11-21" });
       value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: token, assessment: "explicit" }];
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }] });
+      return completedCandidate(value);
     },
   });
   assert.ok(result.questions.some(item => item.reason === "time_context_required"));
@@ -558,18 +558,16 @@ it("does not project a date-only synthetic noon into a different event calendar 
 
 it("holds unanchored weekday evidence without suppressing absolute dates or exact epochs", () => {
   for (const text of ["Friday 10 PM, Eastern time", "Fri 10 PM, Eastern time", "this Friday 10 PM, Eastern time", "this Fri 10 PM, Eastern time", "this week 10 PM, Eastern time"]) {
-    const value = blank(); Object.assign(value.event, { eventDate: "2026-11-25", start: "22:00", startDate: "2026-11-25", timezone: "America/New_York" });
-    value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: text, assessment: "explicit" }];
-    const result = createIntakeTimeTools(text, []).apply(value);
+    const result = applyStartEvidence(text, { eventDate: "2026-11-25", start: "22:00", startDate: "2026-11-25", timezone: "America/New_York" });
     assert.equal(result.event.start, "22:00");
     assert.equal(result.event.startDate, null);
     assert.ok(result.questions.some(item => item.reason === "source_reference_time_required"));
   }
   for (const text of ["Friday November 20, doors 10 PM", "Friday <t:1795217400:t>"]) {
-    const value = blank(); Object.assign(value.event, { eventDate: "2026-11-20", start: "22:00", startDate: "2026-11-20", timezone: "UTC" });
-    if (text.includes("<t:")) value.event.start = "23:30";
-    value.evidence = [{ fieldPath: "event.start", origin: "text", excerpt: text, assessment: "explicit" }];
-    assert.deepEqual(createIntakeTimeTools(text, []).apply(value).questions, []);
+    const result = applyStartEvidence(text, {
+      eventDate: "2026-11-20", start: text.includes("<t:") ? "23:30" : "22:00", startDate: "2026-11-20", timezone: "UTC",
+    });
+    assert.deepEqual(result.questions, []);
   }
 });
 

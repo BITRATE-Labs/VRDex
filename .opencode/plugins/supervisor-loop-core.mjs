@@ -96,49 +96,42 @@ export function classifyPrimaryStatus(input) {
   return "done"
 }
 
-export function findLastAssistantMessage(messages) {
+function findLastMessage(messages, role, summarize) {
   if (!Array.isArray(messages)) return null
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
-    if (normalizeName(message?.info?.role) !== "assistant") continue
-    if (message?.info?.summary === true) continue
-
-    const id = normalizeName(message?.info?.id)
+    const info = message?.info
+    if (normalizeName(info?.role) !== role || info.summary === true) continue
+    if (role === "user" && isSupervisorControlMessage(message)) continue
+    const id = normalizeName(info.id)
     if (!id) continue
 
-    return {
-      id,
-      sessionID: normalizeName(message?.info?.sessionID),
-      finish: normalizeName(message?.info?.finish),
-      text: extractText(message?.parts),
-      createdAt: normalizeName(message?.info?.time?.created || message?.info?.createdAt),
-    }
+    const entry = summarize(info, id, message.parts)
+    if (entry) return entry
   }
   return null
 }
 
+function createdAt(info) {
+  return normalizeName(info.time?.created || info.createdAt)
+}
+
+export function findLastAssistantMessage(messages) {
+  return findLastMessage(messages, "assistant", (info, id, parts) => ({
+    id,
+    sessionID: normalizeName(info.sessionID),
+    finish: normalizeName(info.finish),
+    text: extractText(parts),
+    createdAt: createdAt(info),
+  }))
+}
+
 export function findLastUserMessage(messages) {
-  if (!Array.isArray(messages)) return null
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]
-    if (normalizeName(message?.info?.role) !== "user") continue
-    if (message?.info?.summary === true) continue
-    if (isSupervisorControlMessage(message)) continue
-
-    const id = normalizeName(message?.info?.id)
-    if (!id) continue
-
-    const text = extractText(message?.parts)
-    if (!collapseWhitespace(text)) continue
-
-    return {
-      id,
-      sessionID: normalizeName(message?.info?.sessionID),
-      text,
-      createdAt: normalizeName(message?.info?.time?.created || message?.info?.createdAt),
-    }
-  }
-  return null
+  return findLastMessage(messages, "user", (info, id, parts) => {
+    const text = extractText(parts)
+    if (!collapseWhitespace(text)) return null
+    return { id, sessionID: normalizeName(info.sessionID), text, createdAt: createdAt(info) }
+  })
 }
 
 function toVisibleEntry(message) {
@@ -189,17 +182,18 @@ function formatVisibleEntries(entries) {
 }
 
 export function buildSupervisorEnvelope(input) {
-  const primarySessionID = normalizeName(input?.primarySessionID)
-  const supervisorSessionID = normalizeName(input?.supervisorSessionID)
-  const relayMode = parseMode(input?.mode)
-  const assistantMessageID = normalizeName(input?.assistantMessageID)
-  const assistantFinish = normalizeName(input?.assistantFinish)
-  const assistantText = normalizeName(input?.assistantText)
-  const lastRelayed = normalizeName(input?.lastRelayedMessageID)
-  const historyCount = clampHistoryCount(input?.historyCount)
-  const visibleEntries = Array.isArray(input?.visibleEntries) ? input.visibleEntries : []
-  const lastUserMessageID = normalizeName(input?.lastUserMessageID)
-  const lastUserMessageText = normalizeName(input?.lastUserMessageText)
+  const report = input ?? {}
+  const primarySessionID = normalizeName(report.primarySessionID)
+  const supervisorSessionID = normalizeName(report.supervisorSessionID)
+  const relayMode = parseMode(report.mode)
+  const assistantMessageID = normalizeName(report.assistantMessageID)
+  const assistantFinish = normalizeName(report.assistantFinish)
+  const assistantText = normalizeName(report.assistantText)
+  const lastRelayed = normalizeName(report.lastRelayedMessageID)
+  const historyCount = clampHistoryCount(report.historyCount)
+  const visibleEntries = Array.isArray(report.visibleEntries) ? report.visibleEntries : []
+  const lastUserMessageID = normalizeName(report.lastUserMessageID)
+  const lastUserMessageText = normalizeName(report.lastUserMessageText)
   const primaryStatus = classifyPrimaryStatus({ assistantText, assistantFinish })
 
   const transcriptBlock = formatVisibleEntries(visibleEntries)

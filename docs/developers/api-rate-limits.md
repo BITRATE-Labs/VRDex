@@ -149,6 +149,12 @@ uses the returned one-time upload token and does not accept bearer credentials.
 Public profile asset file delivery uses `profile_asset_file` so a gallery does
 not consume the shared anonymous API-read budget.
 
+The website's [Selecta room polling](../deployment/convex-environments.md#selecta-set-rooms)
+uses a separate IP limit. It does not count against public API quotas and is
+not a route class in the public usage response. Without a valid
+[trusted client IP](#trusted-client-ip), that website route returns an empty
+list instead of sharing the `unknown` bucket.
+
 The public API also exposes:
 
 - `GET /api/v0/usage/rate-limit`, returning the default route-class policy

@@ -42,7 +42,11 @@ export function CopyValueRow({
   }
 
   if (actionOnly) {
-    const statusIcon = copied ? <Check aria-hidden="true" className="size-4 shrink-0" /> : <Copy aria-hidden="true" className="size-4 shrink-0" />;
+    const statusIcon = copied ? (
+      <Check aria-hidden="true" className="size-4 shrink-0" />
+    ) : (
+      <Copy aria-hidden="true" className="size-4 shrink-0" />
+    );
     return (
       <button
         aria-label={actionLabel}
@@ -55,6 +59,33 @@ export function CopyValueRow({
       </button>
     );
   }
+
+  const renderCopyButton = () => (
+    <button
+      aria-label={actionLabel}
+      className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "size-9 shrink-0 p-0")}
+      title={actionLabel}
+      type="button"
+      onClick={() => void copyValue()}
+    >
+      {showCopyTextOnMobile ? (
+        <span aria-hidden="true" className="text-xs sm:hidden">
+          {copied ? "Copied" : "Copy"}
+        </span>
+      ) : null}
+      {copied ? (
+        <Check
+          aria-hidden="true"
+          className={cn("size-4", showCopyTextOnMobile && "max-sm:hidden")}
+        />
+      ) : (
+        <Copy
+          aria-hidden="true"
+          className={cn("size-4", showCopyTextOnMobile && "max-sm:hidden")}
+        />
+      )}
+    </button>
+  );
 
   return (
     <div
@@ -73,24 +104,15 @@ export function CopyValueRow({
           )}
           title={value}
         >
-          {wrapUrlPath ? value.split(/(?<=[^/]\/)(?!\/)/).map((part, index) => (
-            <span className="inline-block max-w-full align-top" key={index}>{part}</span>
-          )) : value}
+          {wrapUrlPath
+            ? value.split(/(?<=[^/]\/)(?!\/)/).map((part, index) => (
+                <span className="inline-block max-w-full align-top" key={index}>
+                  {part}
+                </span>
+              ))
+            : value}
         </code>
-        <button
-          aria-label={actionLabel}
-          className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "size-9 shrink-0 p-0")}
-          title={actionLabel}
-          type="button"
-          onClick={() => void copyValue()}
-        >
-          {showCopyTextOnMobile ? (
-            <span aria-hidden="true" className="text-xs sm:hidden">{copied ? "Copied" : "Copy"}</span>
-          ) : null}
-          {copied
-            ? <Check aria-hidden="true" className={cn("size-4", showCopyTextOnMobile && "max-sm:hidden")} />
-            : <Copy aria-hidden="true" className={cn("size-4", showCopyTextOnMobile && "max-sm:hidden")} />}
-        </button>
+        {renderCopyButton()}
       </div>
     </div>
   );

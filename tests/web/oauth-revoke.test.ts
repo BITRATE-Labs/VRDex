@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import {
+  clientId,
+  tokenId,
+  refreshToken,
+  oauthRouteFixture,
+  unexpectedMutation,
+} from "./_oauthFixture";
 import { describe, it } from "node:test";
 
 import { createOAuthClientSecretValue } from "../../packages/api-contracts/src/oauth";
@@ -9,76 +15,13 @@ import {
   type OAuthRevokeMutations,
 } from "../../apps/web/src/lib/server/oauth-revoke";
 
-const clientId = "vrdx_app_0123456789abcdef01234567";
-const tokenId = "vrdx_at_0123456789abcdef0123456789abcdef";
-const refreshToken = "vrdx_rt_0123456789abcdef0123456789abcdef0123456789abcdef";
-
-function revokeRequest(params: Record<string, string>, headers: HeadersInit = {}) {
-  return new Request("https://app.example.test/oauth/revoke", {
-    body: new URLSearchParams(params),
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      ...headers,
-    },
-    method: "POST",
-  });
-}
-
-function unexpectedMutation(name: string) {
-  return async () => {
-    throw new Error(`Unexpected ${name} mutation.`);
-  };
-}
+const { request: revokeRequest, withOAuthEnv } = oauthRouteFixture("revoke");
 
 function defaultMutations(): OAuthRevokeMutations {
   return {
     revokeClientAccessToken: unexpectedMutation("revokeClientAccessToken"),
     revokeClientRefreshToken: unexpectedMutation("revokeClientRefreshToken"),
   };
-}
-
-function restoreEnv(name: string, value: string | undefined) {
-  if (value === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = value;
-  }
-}
-
-async function withOAuthEnv<T>(callback: () => Promise<T>) {
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const previousSigningKey = process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY;
-  const previousSigningKid = process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID;
-  const previousAdditionalJwks = process.env.VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS;
-  const previousClientSecretPepper = process.env.VRDEX_OAUTH_CLIENT_SECRET_PEPPER;
-  const previousRefreshTokenPepper = process.env.VRDEX_OAUTH_REFRESH_TOKEN_PEPPER;
-  const previousApiBaseUrl = process.env.VRDEX_PUBLIC_API_BASE_URL;
-  const previousMcpResource = process.env.VRDEX_MCP_RESOURCE_URI;
-  const previousIssuer = process.env.VRDEX_OAUTH_ISSUER_URL;
-
-  process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY = privateKey
-    .export({ format: "pem", type: "pkcs8" })
-    .toString();
-  process.env.VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID = "revoke-route-test";
-  process.env.VRDEX_OAUTH_CLIENT_SECRET_PEPPER = "client-secret-pepper";
-  process.env.VRDEX_OAUTH_REFRESH_TOKEN_PEPPER = "refresh-token-pepper";
-  delete process.env.VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS;
-  delete process.env.VRDEX_PUBLIC_API_BASE_URL;
-  delete process.env.VRDEX_MCP_RESOURCE_URI;
-  delete process.env.VRDEX_OAUTH_ISSUER_URL;
-
-  try {
-    return await callback();
-  } finally {
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KEY", previousSigningKey);
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_SIGNING_KID", previousSigningKid);
-    restoreEnv("VRDEX_OAUTH_ACCESS_TOKEN_ADDITIONAL_PUBLIC_JWKS", previousAdditionalJwks);
-    restoreEnv("VRDEX_OAUTH_CLIENT_SECRET_PEPPER", previousClientSecretPepper);
-    restoreEnv("VRDEX_OAUTH_REFRESH_TOKEN_PEPPER", previousRefreshTokenPepper);
-    restoreEnv("VRDEX_PUBLIC_API_BASE_URL", previousApiBaseUrl);
-    restoreEnv("VRDEX_MCP_RESOURCE_URI", previousMcpResource);
-    restoreEnv("VRDEX_OAUTH_ISSUER_URL", previousIssuer);
-  }
 }
 
 function accessToken(audience = "https://app.example.test/mcp") {
@@ -96,25 +39,58 @@ function accessToken(audience = "https://app.example.test/mcp") {
   });
 }
 
+async function revokeAccess(hint: string) {
+  let mutationInput:
+    | Parameters<OAuthRevokeMutations["revokeClientAccessToken"]>[0]
+    | undefined;
+  const mutations = defaultMutations();
+
+  mutations.revokeClientAccessToken = async (input) => {
+    mutationInput = input;
+
+    return { ok: true };
+  };
+
+  const response = await oauthRevokeResponse(
+    revokeRequest({
+      token: accessToken(),
+      token_type_hint: hint,
+    }),
+    { mutations },
+  );
+  return { response, mutationInput };
+}
+
+async function revokeRefresh(
+  hint: string,
+  params: { client_id?: string },
+  headers?: HeadersInit,
+) {
+  let mutationInput:
+    | Parameters<OAuthRevokeMutations["revokeClientRefreshToken"]>[0]
+    | undefined;
+  const mutations = defaultMutations();
+
+  mutations.revokeClientRefreshToken = async (input) => {
+    mutationInput = input;
+
+    return { ok: true };
+  };
+
+  const response = await oauthRevokeResponse(
+    revokeRequest(
+      { ...params, token: refreshToken, token_type_hint: hint },
+      headers,
+    ),
+    { mutations },
+  );
+  return { response, mutationInput };
+}
+
 describe("OAuth revoke route helper", () => {
   it("revokes JWT access tokens without requiring client credentials", async () => {
     await withOAuthEnv(async () => {
-      let mutationInput: Parameters<OAuthRevokeMutations["revokeClientAccessToken"]>[0] | undefined;
-      const mutations = defaultMutations();
-
-      mutations.revokeClientAccessToken = async (input) => {
-        mutationInput = input;
-
-        return { ok: true };
-      };
-
-      const response = await oauthRevokeResponse(
-        revokeRequest({
-          token: accessToken(),
-          token_type_hint: "access_token",
-        }),
-        { mutations },
-      );
+      const { response, mutationInput } = await revokeAccess("access_token");
 
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("cache-control"), "no-store");
@@ -126,23 +102,9 @@ describe("OAuth revoke route helper", () => {
 
   it("revokes public-client refresh tokens by hash and client id", async () => {
     await withOAuthEnv(async () => {
-      let mutationInput: Parameters<OAuthRevokeMutations["revokeClientRefreshToken"]>[0] | undefined;
-      const mutations = defaultMutations();
-
-      mutations.revokeClientRefreshToken = async (input) => {
-        mutationInput = input;
-
-        return { ok: true };
-      };
-
-      const response = await oauthRevokeResponse(
-        revokeRequest({
-          client_id: clientId,
-          token: refreshToken,
-          token_type_hint: "refresh_token",
-        }),
-        { mutations },
-      );
+      const { response, mutationInput } = await revokeRefresh("refresh_token", {
+        client_id: clientId,
+      });
 
       assert.equal(response.status, 200);
       assert.ok(mutationInput);
@@ -157,26 +119,12 @@ describe("OAuth revoke route helper", () => {
   it("passes confidential-client authentication metadata for refresh-token revocation", async () => {
     await withOAuthEnv(async () => {
       const secret = createOAuthClientSecretValue();
-      let mutationInput: Parameters<OAuthRevokeMutations["revokeClientRefreshToken"]>[0] | undefined;
-      const mutations = defaultMutations();
-
-      mutations.revokeClientRefreshToken = async (input) => {
-        mutationInput = input;
-
-        return { ok: true };
-      };
-
-      const response = await oauthRevokeResponse(
-        revokeRequest(
-          {
-            token: refreshToken,
-            token_type_hint: "refresh_token",
-          },
-          {
-            authorization: `Basic ${Buffer.from(`${clientId}:${secret.secretValue}`).toString("base64")}`,
-          },
-        ),
-        { mutations },
+      const { response, mutationInput } = await revokeRefresh(
+        "refresh_token",
+        {},
+        {
+          authorization: `Basic ${Buffer.from(`${clientId}:${secret.secretValue}`).toString("base64")}`,
+        },
       );
 
       assert.equal(response.status, 200);
@@ -190,22 +138,7 @@ describe("OAuth revoke route helper", () => {
 
   it("falls back to access-token revocation when the hint says refresh token", async () => {
     await withOAuthEnv(async () => {
-      let mutationInput: Parameters<OAuthRevokeMutations["revokeClientAccessToken"]>[0] | undefined;
-      const mutations = defaultMutations();
-
-      mutations.revokeClientAccessToken = async (input) => {
-        mutationInput = input;
-
-        return { ok: true };
-      };
-
-      const response = await oauthRevokeResponse(
-        revokeRequest({
-          token: accessToken(),
-          token_type_hint: "refresh_token",
-        }),
-        { mutations },
-      );
+      const { response, mutationInput } = await revokeAccess("refresh_token");
 
       assert.equal(response.status, 200);
       assert.equal(await response.text(), "");
@@ -215,23 +148,9 @@ describe("OAuth revoke route helper", () => {
 
   it("falls back to refresh-token revocation when the hint says access token", async () => {
     await withOAuthEnv(async () => {
-      let mutationInput: Parameters<OAuthRevokeMutations["revokeClientRefreshToken"]>[0] | undefined;
-      const mutations = defaultMutations();
-
-      mutations.revokeClientRefreshToken = async (input) => {
-        mutationInput = input;
-
-        return { ok: true };
-      };
-
-      const response = await oauthRevokeResponse(
-        revokeRequest({
-          client_id: clientId,
-          token: refreshToken,
-          token_type_hint: "access_token",
-        }),
-        { mutations },
-      );
+      const { response, mutationInput } = await revokeRefresh("access_token", {
+        client_id: clientId,
+      });
 
       assert.equal(response.status, 200);
       assert.equal(await response.text(), "");

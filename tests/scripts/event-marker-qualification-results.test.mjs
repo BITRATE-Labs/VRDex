@@ -96,31 +96,87 @@ test('mass literal derivation rejects original versus copied evidence and conser
  }
 });
 
-test('plain scene and bridge observations remain literal contracts and cannot claim replay admission',()=>{
- for(const kind of ['association','profile']){
-  const inv=authority.invocations.find(i=>i.kind===kind),pins={test:kind},files=new Map(),results=[];
-  for(const [index,row] of inv.rows.entries()){
-   const name=observationName(inv,index);let detail,verdict;
-   if(kind==='association'){
-    detail={observations:['program','program_twitch'].map(path=>({path,observation:{contexts:{}}}))};
-    verdict=matchSceneContract(row.contract,detail.observations[0].observation);assert.equal(verdict.status,'fail');
-   }else{
-    // A labeled source-only pulse table tests the pure bridge matcher; its
-    // hash is a binding operand, never a coded-recording/clock certificate.
-    const record={recordingSha256:'a'.repeat(64),visuals:Array.from({length:8},(_,id)=>({id,start:id*90000,identity:row.contract.source})),episodes:Array.from({length:8},(_,id)=>({id,onset:id*48000,identity:row.contract.source}))};
-    detail={decoded:{record},quality:{fullFrameYuvPsnrDb:30},artifact:{sha256:record.recordingSha256},aacGenerations:row.params.path==='program'?1:2};
-    verdict=evaluateBridgeCase(row,detail,false);assert.equal(verdict.status,'pass');
-    for(const mutate of [x=>x.decoded.record.episodes.pop(),x=>x.decoded.record.episodes[0].identity='unknown',x=>x.decoded.record.episodes[0].onset+=7201,x=>x.quality.fullFrameYuvPsnrDb=27,x=>x.aacGenerations++,x=>x.artifact.sha256='b'.repeat(64)]){const changed=structuredClone(detail);mutate(changed);assert.equal(evaluateBridgeCase(row,changed,false).status,'fail');}
-    const changed=structuredClone(detail);changed.quality.fullFrameYuvPsnrDb=40;assert.notDeepEqual(evaluateBridgeCase(row,changed,false).facts,verdict.facts);
-   }
-   assert.throws(()=>observeVerdict(inv,index,detail),/marker_replay_proof_required/);
-   const bytes=gzipSync(Buffer.from(JSON.stringify(detail)));files.set(name,bytes);
-   results.push({index,prerequisites:prerequisiteStates('pass'),observation:{name,bytes:bytes.length,sha256:hash(bytes)},...verdict});
+function sceneObservation(row) {
+ const detail = {
+  observations: ['program', 'program_twitch'].map((path) => ({ path, observation: { contexts: {} } }))
+ };
+ const verdict = matchSceneContract(row.contract, detail.observations[0].observation);
+ assert.equal(verdict.status, 'fail');
+ return { detail, verdict };
+}
+
+function bridgeObservation(row) {
+ // A labeled source-only pulse table tests the pure bridge matcher; its
+ // hash is a binding operand, never a coded-recording/clock certificate.
+ const record = {
+  recordingSha256: 'a'.repeat(64),
+  visuals: Array.from({ length: 8 }, (_, id) => ({ id, start: id * 90000, identity: row.contract.source })),
+  episodes: Array.from({ length: 8 }, (_, id) => ({ id, onset: id * 48000, identity: row.contract.source }))
+ };
+ const detail = {
+  decoded: { record },
+  quality: { fullFrameYuvPsnrDb: 30 },
+  artifact: { sha256: record.recordingSha256 },
+  aacGenerations: row.params.path === 'program' ? 1 : 2
+ };
+ const verdict = evaluateBridgeCase(row, detail, false);
+ assert.equal(verdict.status, 'pass');
+ for (const mutate of [
+  (x) => x.decoded.record.episodes.pop(),
+  (x) => (x.decoded.record.episodes[0].identity = 'unknown'),
+  (x) => (x.decoded.record.episodes[0].onset += 7201),
+  (x) => (x.quality.fullFrameYuvPsnrDb = 27),
+  (x) => x.aacGenerations++,
+  (x) => (x.artifact.sha256 = 'b'.repeat(64))
+ ]) {
+  const changed = structuredClone(detail);
+  mutate(changed);
+  assert.equal(evaluateBridgeCase(row, changed, false).status, 'fail');
+ }
+ const changed = structuredClone(detail);
+ changed.quality.fullFrameYuvPsnrDb = 40;
+ assert.notDeepEqual(evaluateBridgeCase(row, changed, false).facts, verdict.facts);
+ return { detail, verdict };
+}
+
+test('plain scene and bridge observations remain literal contracts and cannot claim replay admission', () => {
+ for (const kind of ['association', 'profile']) {
+  const inv = authority.invocations.find((i) => i.kind === kind),
+   pins = { test: kind },
+   files = new Map(),
+   results = [];
+  const observe = kind === 'association' ? sceneObservation : bridgeObservation;
+  for (const [index, row] of inv.rows.entries()) {
+   const name = observationName(inv, index);
+   const { detail, verdict } = observe(row);
+   assert.throws(() => observeVerdict(inv, index, detail), /marker_replay_proof_required/);
+   const bytes = gzipSync(Buffer.from(JSON.stringify(detail)));
+   files.set(name, bytes);
+   results.push({
+    index,
+    prerequisites: prerequisiteStates('pass'),
+    observation: { name, bytes: bytes.length, sha256: hash(bytes) },
+    ...verdict
+   });
   }
-  const bundle=makeResultShards(inv,results,pins);assert.throws(()=>validateResultUnion([inv],[bundle],pins,n=>files.get(n)),/qualification_result_program_replay/);
-  const changed=structuredClone(bundle),shard=changed.shards[0],parsed=JSON.parse(unzip(shard.bytes));
-  if(kind==='association'){parsed.rows[0].status='pass';delete parsed.rows[0].reason;}else parsed.rows[0].facts.visualPsnrDb=40;
-  shard.bytes=zip(Buffer.from(JSON.stringify(parsed)));shard.length=shard.bytes.length;shard.sha256=hash(shard.bytes);
-  assert.throws(()=>validateResultUnion([inv],[changed],pins,n=>files.get(n)),/qualification_result_program_replay/);
+  const bundle = makeResultShards(inv, results, pins);
+  assert.throws(
+   () => validateResultUnion([inv], [bundle], pins, (n) => files.get(n)),
+   /qualification_result_program_replay/
+  );
+  const changed = structuredClone(bundle),
+   shard = changed.shards[0],
+   parsed = JSON.parse(unzip(shard.bytes));
+  if (kind === 'association') {
+   parsed.rows[0].status = 'pass';
+   delete parsed.rows[0].reason;
+  } else parsed.rows[0].facts.visualPsnrDb = 40;
+  shard.bytes = zip(Buffer.from(JSON.stringify(parsed)));
+  shard.length = shard.bytes.length;
+  shard.sha256 = hash(shard.bytes);
+  assert.throws(
+   () => validateResultUnion([inv], [changed], pins, (n) => files.get(n)),
+   /qualification_result_program_replay/
+  );
  }
 });

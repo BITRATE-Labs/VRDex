@@ -61,6 +61,39 @@ it("fixture refuses hosted deployment and malformed run ownership", async () => 
   }
   await assert.rejects(t.mutation(seed, { runId: "../unsafe" }), /runId/);
 });
+
+function assertMigratedHistory(after: FunctionReturnType<typeof inspect>) {
+  const byCase = new Map(after.sessions.map((row) => [row.case, row]));
+  for (const name of ["automatic", "explicit"])
+    assert.deepEqual(byCase.get(name)?.committedIntent, {
+      kind: "automatic",
+    });
+  for (const name of ["manual-one", "manual-observed", "internal"])
+    assert.equal(byCase.get(name)?.committedIntent?.kind, "manual");
+  for (const name of [
+    "hold",
+    "manual-ambiguous",
+    "manual-stale",
+    "disabled",
+    "removed-link",
+    "hidden-link",
+    "hidden-profile",
+    "missing",
+    "foreign",
+  ])
+    assert.deepEqual(byCase.get(name)?.committedIntent, {
+      kind: "slate",
+    });
+  assert.equal(byCase.get("explicit")?.intentSequence, 99);
+  assert.ok(
+    after.commands
+      .filter((row: { case: string }) => row.case.startsWith("pending-"))
+      .every((row) => row.status === "cancelled" && row.controlOutcome === "superseded"),
+  );
+  assert.equal(after.commands.find((row) => row.case === "completed")?.status, "succeeded");
+  assert.equal(after.sources.find((row) => row.key === "disabled")?.state, "disabled");
+}
+
 it("real migration rejects all open and legacy ownership blockers, then preserves history with one-row replay", async () => {
   const t = convexTest({ schema, modules });
   const manifest = await t.mutation(seed, { runId });
@@ -138,44 +171,7 @@ it("real migration rejects all open and legacy ownership blockers, then preserve
   }
   assert.equal(phases.size, 3);
   const after = await t.query(inspect, { runId });
-  const byCase = new Map(after.sessions.map((row) => [row.case, row]));
-  for (const name of ["automatic", "explicit"])
-    assert.deepEqual(byCase.get(name)?.committedIntent, {
-      kind: "automatic",
-    });
-  for (const name of ["manual-one", "manual-observed", "internal"])
-    assert.equal(byCase.get(name)?.committedIntent?.kind, "manual");
-  for (const name of [
-    "hold",
-    "manual-ambiguous",
-    "manual-stale",
-    "disabled",
-    "removed-link",
-    "hidden-link",
-    "hidden-profile",
-    "missing",
-    "foreign",
-  ])
-    assert.deepEqual(byCase.get(name)?.committedIntent, {
-      kind: "slate",
-    });
-  assert.equal(byCase.get("explicit")?.intentSequence, 99);
-  assert.ok(
-    after.commands
-      .filter((row: { case: string }) => row.case.startsWith("pending-"))
-      .every(
-        (row) =>
-          row.status === "cancelled" && row.controlOutcome === "superseded",
-      ),
-  );
-  assert.equal(
-    after.commands.find((row) => row.case === "completed")?.status,
-    "succeeded",
-  );
-  assert.equal(
-    after.sources.find((row) => row.key === "disabled")?.state,
-    "disabled",
-  );
+  assertMigratedHistory(after);
   for (const phase of [
     "eventMediaSources",
     "eventMediaSessions",

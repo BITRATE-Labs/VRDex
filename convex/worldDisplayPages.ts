@@ -18,11 +18,14 @@ export function orbitPagesEnabled() {
 }
 
 export async function queuePagesRefresh(
-  ctx: MutationCtx, previous: Channel | undefined, next: Selection,
+  ctx: MutationCtx,
+  previous: Channel | undefined,
+  next: Selection,
 ): Promise<Id<"_scheduled_functions"> | undefined> {
   if (next.display !== "orbit-spawn" || !orbitPagesEnabled()) return;
   const pending = previous?.pagesRefreshJob;
-  const changed = !!previous?.shareOnPages !== !!next.shareOnPages ||
+  const changed =
+    !!previous?.shareOnPages !== !!next.shareOnPages ||
     !!previous?.sharePostersOnPages !== !!next.sharePostersOnPages ||
     (next.sharePostersOnPages && next.prints.some((id, i) => id !== previous?.prints[i]));
   return changed ? requestRefresh(ctx, pending) : pending;
@@ -41,9 +44,11 @@ async function requestRefresh(ctx: QueueContext, pending: Channel["pagesRefreshJ
 // Only one of the eight permanent Orbit slots can belong to a given club.
 export async function refreshClubPages(ctx: QueueContext, communityProfileId: Id<"profiles">) {
   if (!orbitPagesEnabled()) return;
-  const channel = await ctx.db.query("worldDisplayConnections")
-    .withIndex("by_community_enabled", q => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
-    .filter(q => q.eq(q.field("display"), "orbit-spawn")).first();
+  const channel = await ctx.db
+    .query("worldDisplayConnections")
+    .withIndex("by_community_enabled", (q) => q.eq("communityProfileId", communityProfileId).eq("enabled", true))
+    .filter((q) => q.eq(q.field("display"), "orbit-spawn"))
+    .first();
   if (!channel?.mirrorApproved || !(channel.shareOnPages || channel.sharePostersOnPages)) return;
   const pagesRefreshJob = await requestRefresh(ctx, channel.pagesRefreshJob);
   if (pagesRefreshJob !== channel.pagesRefreshJob) await ctx.db.patch(channel._id, { pagesRefreshJob });
@@ -51,19 +56,27 @@ export async function refreshClubPages(ctx: QueueContext, communityProfileId: Id
 
 // GitHub uses 403 for both insufficient access and throttling. Only retry
 // the latter. https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api
+function rateLimitResponse(result: BoundedResponse, retryAfter: number, exhausted: boolean) {
+  const { body, status } = result;
+  const message = body && typeof body === "object" && "message" in body ? body.message : undefined;
+  return (
+    status === 429 ||
+    (status === 403 && (exhausted || retryAfter > 0 || (typeof message === "string" && /rate limit/i.test(message))))
+  );
+}
 function retryDelay(result: BoundedResponse | null) {
   if (!result) return 60_000;
-  const { status, headers, body } = result;
+  const { status, headers } = result;
   const retryAfter = Number(headers.get("retry-after"));
   const exhausted = headers.get("x-ratelimit-remaining") === "0";
-  const message = body && typeof body === "object" && "message" in body ? body.message : undefined;
-  const rateLimited = status === 429 || (status === 403 && (
-    exhausted || retryAfter > 0 || (typeof message === "string" && /rate limit/i.test(message))
-  ));
+  const rateLimited = rateLimitResponse(result, retryAfter, exhausted);
   if (!rateLimited && status !== 408 && status < 500) return;
   const resetAt = exhausted ? Number(headers.get("x-ratelimit-reset")) * 1000 : 0;
-  return Math.max(60_000, Number.isSafeInteger(retryAfter) ? retryAfter * 1000 : 0,
-    Number.isSafeInteger(resetAt) ? resetAt - Date.now() : 0);
+  return Math.max(
+    60_000,
+    Number.isSafeInteger(retryAfter) ? retryAfter * 1000 : 0,
+    Number.isSafeInteger(resetAt) ? resetAt - Date.now() : 0,
+  );
 }
 
 export const refresh = internalAction({
@@ -76,7 +89,8 @@ export const refresh = internalAction({
     const result = await boundedFetch(
       "https://api.github.com/repos/BITRATE-Labs/vrdex-displays/actions/workflows/pages.yml/dispatches",
       {
-        method: "POST", redirect: "error",
+        method: "POST",
+        redirect: "error",
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${token}`,

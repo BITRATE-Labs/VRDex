@@ -1,34 +1,16 @@
 import { queueProfileLinkDestinations } from "./_profileLinkDestinationCache";
 import { v } from "convex/values";
 
-import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, type MutationCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { mutation, type MutationCtx } from "./_generated/server";
 import { recordExternalControlProof } from "./_externalControl";
 import { profileLinkInputValidator } from "./_profileLinks";
 import { findAvailableProfileSlug, getProfileBySlug } from "./_profileSlugs";
 import { sanitizeCommunitySubmissionProfileInput } from "./_profileSubmissions";
 import { createProfileSearchDocument, upsertSearchDocument } from "./_searchDocuments";
+import { fieldVisibility } from "./schema.fields";
 
 const profileType = v.union(v.literal("person"), v.literal("community"));
-const fieldVisibilityState = v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"));
-const fieldVisibility = v.object({
-  aliases: v.optional(fieldVisibilityState),
-  tags: v.optional(fieldVisibilityState),
-  genres: v.optional(fieldVisibilityState),
-  headline: v.optional(fieldVisibilityState),
-  bio: v.optional(fieldVisibilityState),
-  about: v.optional(fieldVisibilityState),
-  avatarImageUrl: v.optional(fieldVisibilityState),
-  bannerImageUrl: v.optional(fieldVisibilityState),
-  outboundLinks: v.optional(fieldVisibilityState),
-  region: v.optional(fieldVisibilityState),
-  timezone: v.optional(fieldVisibilityState),
-  personPronouns: v.optional(fieldVisibilityState),
-  personRoleTags: v.optional(fieldVisibilityState),
-  communitySubtype: v.optional(fieldVisibilityState),
-  communityCategoryTags: v.optional(fieldVisibilityState),
-  mediaKit: v.optional(fieldVisibilityState),
-});
 
 function optionalText(value: string | undefined, maxLength = 500) {
   const trimmed = value?.trim();

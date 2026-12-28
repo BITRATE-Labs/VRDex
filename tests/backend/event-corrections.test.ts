@@ -109,12 +109,7 @@ it("staff canonical lineup changes retain the slot and authorized stream on unre
 
 it("staff content-only edits leave contributed performer links unconfirmed", async () => {
   const { t, staff, contributor, event } = await fixture();
-  await t.run(({ db }) => db.insert("profiles", {
-    slug: "guest", displayName: "Guest", sortName: "guest", profileType: "person",
-    person: { roleTags: [] }, aliases: [], tags: [], claimState: "unclaimed",
-    publicationState: "published", publicSurfacingState: "public",
-    creationSource: "community", updatedAt: Date.now(),
-  }));
+  await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   await contributor.mutation(command("updateOwnContributedEvent"), {
     eventId: event._id, expectedUpdatedAt: event.updatedAt,
     patch: { lineup: [{ clientKey: "dj", position: 0, performerLabel: "DJ", personSlug: "guest" }] },
@@ -129,12 +124,7 @@ it("staff content-only edits leave contributed performer links unconfirmed", asy
 
 it("staff schedule-only edits preserve performer confirmation while rebasing slots", async () => {
   const { t, staff, contributor, event } = await fixture();
-  await t.run(({ db }) => db.insert("profiles", {
-    slug: "guest", displayName: "Guest", sortName: "guest", profileType: "person",
-    person: { roleTags: [] }, aliases: [], tags: [], claimState: "unclaimed",
-    publicationState: "published", publicSurfacingState: "public",
-    creationSource: "community", updatedAt: Date.now(),
-  }));
+  await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   await contributor.mutation(command("updateOwnContributedEvent"), {
     eventId: event._id, expectedUpdatedAt: event.updatedAt,
     patch: { lineup: [{ clientKey: "dj", position: 0, performerLabel: "DJ", personSlug: "guest" }] },
@@ -282,6 +272,17 @@ it("browser controls expose own editing, scoped staff takeover, and post-takeove
   assert.equal(closed.canCorrect, false);
   assert.equal(closed.canSuggest, true);
 });
+
+function guestPerformer() {
+  return {
+    slug: "guest", displayName: "Guest", sortName: "guest",
+    profileType: "person" as const, person: { roleTags: [] }, aliases: [], tags: [],
+    claimState: "unclaimed" as const, publicationState: "published" as const,
+    publicSurfacingState: "public" as const, creationSource: "community" as const,
+    updatedAt: Date.now(),
+  };
+}
+
 async function fixture() {
   process.env.EVENT_DATE_ONLY_ENABLED = "true";
   const t = convexTest({ schema, modules: {
@@ -327,12 +328,7 @@ it("allows only original contributor scoped edits without manage_events and reco
 });
 it("unrelated corrections retain a performer match that became private", async () => {
   const { t, contributor, event } = await fixture();
-  const personId = await t.run(({ db }) => db.insert("profiles", {
-    slug: "guest", displayName: "Guest", sortName: "guest", profileType: "person",
-    person: { roleTags: [] }, aliases: [], tags: [], claimState: "unclaimed",
-    publicationState: "published", publicSurfacingState: "public",
-    creationSource: "community", updatedAt: Date.now(),
-  }));
+  const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   await contributor.mutation(command("updateOwnContributedEvent"), {
     eventId: event._id, expectedUpdatedAt: event.updatedAt,
     patch: { lineup: [{ clientKey: "dj", position: 0, performerLabel: "DJ", personSlug: "guest" }] },

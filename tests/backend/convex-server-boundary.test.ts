@@ -34,10 +34,21 @@ describe("server-only Convex boundary", () => {
     for (const name of ["createPreviewDynamicMcpClient", "upsertPreviewClientMetadataDocumentMcpClient"]) {
       expectGuardedMutation("convex/oauthApps.ts", name, "requirePreviewPersistenceBridge");
     }
-    assert.match(
-      source("convex/oauthApps.ts"),
-      /query\("oauthDynamicClients"\)[\s\S]*existingApplication !== null \|\| existingDynamicClient !== null/,
-    );
+    const clients = source("convex/oauthApps.clients.ts");
+    const applications = source("convex/oauthApps.applications.ts");
+    const lookup = clients.match(/export async function registeredClients\([\s\S]*?\n\}/)?.[0];
+    assert.ok(lookup);
+    assert.match(lookup, /const existingApplication = await ctx\.db\s*\.query\("oauthApplications"\)/);
+    assert.match(lookup, /const existingDynamicClient = await ctx\.db\s*\.query\("oauthDynamicClients"\)/);
+    assert.equal(lookup.match(/\.withIndex\("by_clientId", \(index\) => index\.eq\("clientId", clientId\)\)\s*\.unique\(\)/g)?.length, 2);
+    assert.match(lookup, /return \{ existingApplication, existingDynamicClient \}/);
+    assert.match(applications, /import \{ registeredClients \} from "\.\/oauthApps\.clients"/);
+    for (const file of [clients, applications]) {
+      assert.match(
+        file,
+        /const \{ existingApplication, existingDynamicClient \} = await registeredClients\(ctx, clientId\);\s*if \(existingApplication !== null \|\| existingDynamicClient !== null\)/,
+      );
+    }
     expectGuardedMutation(
       "convex/oauthApps.ts",
       "issuePreviewClientCredentialsAccessToken",

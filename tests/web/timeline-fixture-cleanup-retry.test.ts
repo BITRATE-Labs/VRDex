@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { it } from "node:test";
 import { withTimelineFixtureLease } from "../../apps/web/e2e/home-timeline-lease";
+import { runTimelineFixture } from "./_timelineFixtureProbe";
 
 for (const scenario of ["default", "detail"] as const) {
   for (const fault of [
@@ -120,36 +115,14 @@ for (const scenario of ["default", "detail"] as const) {
                 ),
           );
         });
-        server.listen(0, "127.0.0.1");
-        await once(server, "listening");
-        const address = server.address();
-        assert.ok(address && typeof address !== "string");
-        const backend = `http://127.0.0.1:${address.port}`;
-        const leasePath = join(
-          tmpdir(),
-          `vrdex-home-timeline-${createHash("sha256").update(backend).digest("hex")}.lock`,
-        );
-        const directory = await mkdtemp(
-          join(tmpdir(), "timeline-cleanup-retry-"),
-        );
-        let child: ReturnType<typeof spawn> | undefined;
-        try {
-          await writeFile(
-            join(directory, "playwright.config.mjs"),
-            `export default ${JSON.stringify({
-              testDir: directory,
-              timeout: 5000,
-              workers: 1,
-              retries: 0,
-              reporter: "list",
-              outputDir: join(directory, "results"),
-              use: { baseURL: backend },
-            })};`,
-          );
-          await writeFile(
-            join(directory, "cleanup.spec.ts"),
-            `
-          import { test } from ${JSON.stringify(resolve("apps/web/e2e/home-timeline-fixture.ts"))};
+        await runTimelineFixture(
+          {
+            server,
+            prefix: "timeline-cleanup-retry-",
+            specFile: "cleanup.spec.ts",
+            timeout: 20_000,
+            token: "cleanup-retry-test-token",
+            spec: `
           test.use({ timelineScenario: ${JSON.stringify(scenario)} });
           test('owned cleanup', async ({ timelineFixture }) => {
             if (timelineFixture.eventIds.length !== 8 ||
@@ -157,85 +130,51 @@ for (const scenario of ["default", "detail"] as const) {
                 timelineFixture.slotIds.length !== ${counts.slots}) throw Error('invalid synthetic fixture');
             console.log('fixture body completed');
           });
-        `,
-          );
-          child = spawn(
-            process.execPath,
-            [
-              resolve("apps/web/node_modules/@playwright/test/cli.js"),
-              "test",
-              "--config",
-              join(directory, "playwright.config.mjs"),
-            ],
-            {
-              env: {
-                ...process.env,
-                PLAYWRIGHT_CONVEX_URL: backend,
-                VRDEX_HOME_FIXTURE_MANIFEST_DIR: join(directory, "manifests"),
-                VRDEX_E2E_BROWSER_TOKEN: "cleanup-retry-test-token",
-              },
-              stdio: ["ignore", "pipe", "pipe"],
-              timeout: 20_000,
-            },
-          );
-          let output = "";
-          child.stdout?.on("data", (chunk) => {
-            output += String(chunk);
-          });
-          child.stderr?.on("data", (chunk) => {
-            output += String(chunk);
-          });
-          const [exitCode, signal] = await once(child, "close");
-          assert.equal(signal, null, output);
-          assert.equal(exitCode, fault.exitCode, output);
-          assert.equal(postAttempts, 1, output);
-          assert.equal(deleteRunIds.length, fault.deletes, output);
-          assert.match(createdRunId ?? "", /^playwright-timeline-/);
-          assert.ok(
-            deleteRunIds.every((id) => id === createdRunId),
-            output,
-          );
-          assert.match(output, /fixture body completed/);
-          assert.equal(
-            records,
-            fault.kind === "persistent-reset" || fault.kind === "http-error"
-              ? 8
-              : 0,
-          );
-          if (fault.error) {
-            assert.match(output, fault.error);
-            await assert.rejects(
-              withTimelineFixtureLease(
-                backend,
-                async () => {
-                  assert.fail("blocked lease admitted another fixture");
-                },
-                { timeoutMs: 100 },
-              ),
-              /Timeline fixture cleanup failed/,
+          `,
+          },
+          async ({ backend, output, status: [exitCode, signal] }) => {
+            assert.equal(signal, null, output);
+            assert.equal(exitCode, fault.exitCode, output);
+            assert.equal(postAttempts, 1, output);
+            assert.equal(deleteRunIds.length, fault.deletes, output);
+            assert.match(createdRunId ?? "", /^playwright-timeline-/);
+            assert.ok(
+              deleteRunIds.every((id) => id === createdRunId),
+              output,
             );
-          } else {
+            assert.match(output, /fixture body completed/);
             assert.equal(
-              await withTimelineFixtureLease(backend, async () => "released", {
-                timeoutMs: 100,
-              }),
-              "released",
+              records,
+              fault.kind === "persistent-reset" || fault.kind === "http-error"
+                ? 8
+                : 0,
             );
-          }
-        } finally {
-          if (child && child.exitCode === null && child.signalCode === null) {
-            child.kill();
-            await once(child, "close");
-          }
-          const closed = once(server, "close");
-          server.close();
-          server.closeAllConnections();
-          await closed;
-          await Promise.all([
-            rm(directory, { recursive: true, force: true }),
-            rm(leasePath, { force: true }),
-          ]);
-        }
+            if (fault.error) {
+              assert.match(output, fault.error);
+              await assert.rejects(
+                withTimelineFixtureLease(
+                  backend,
+                  async () => {
+                    assert.fail("blocked lease admitted another fixture");
+                  },
+                  { timeoutMs: 100 },
+                ),
+                /Timeline fixture cleanup failed/,
+              );
+            } else {
+              assert.equal(
+                await withTimelineFixtureLease(
+                  backend,
+                  async () => "released",
+                  {
+                    timeoutMs: 100,
+                  },
+                ),
+                "released",
+              );
+            }
+          },
+        );
       },
     );
   }

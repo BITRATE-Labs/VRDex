@@ -12,6 +12,35 @@ type ReadInput = { actorUserId: Id<"users">; posterAssetId: Id<"eventPosterSourc
 // Convex fetches the link straight away. The copy sits under the quarantine prefix, whose bucket lifecycle rule deletes it within two days.
 const READ_LINK_SECONDS = 60;
 
+async function readPosterBytes(response: Response, expectedBytes: number) {
+  if (!response.ok) throw new Error("POSTER_FETCH_FAILED");
+  const declared = response.headers.get("content-length");
+  if (declared !== null && Number(declared) !== expectedBytes)
+    throw new Error("POSTER_SOURCE_MISMATCH");
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("POSTER_FETCH_FAILED");
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > expectedBytes) {
+      await reader.cancel();
+      throw new Error("POSTER_SOURCE_MISMATCH");
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.length;
+  }
+  if (body.byteLength !== expectedBytes) throw new Error("POSTER_SOURCE_MISMATCH");
+  return body;
+}
+
 /** Moves Discord poster bytes into private storage for Convex runs, which cannot reach the bucket themselves. */
 export function createDiscordPosterBridge(deps: {
   authorize?: (input: StoreInput) => Promise<void>;
@@ -34,24 +63,7 @@ export function createDiscordPosterBridge(deps: {
         // Discord attachment URLs are signed; never echo the request or its error.
         throw new Error("POSTER_FETCH_FAILED");
       }
-      if (!response.ok) throw new Error("POSTER_FETCH_FAILED");
-      const declared = response.headers.get("content-length");
-      if (declared !== null && Number(declared) !== input.byteLength) throw new Error("POSTER_SOURCE_MISMATCH");
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("POSTER_FETCH_FAILED");
-      const chunks: Uint8Array[] = [];
-      let length = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        length += value.byteLength;
-        if (length > input.byteLength) { await reader.cancel(); throw new Error("POSTER_SOURCE_MISMATCH"); }
-        chunks.push(value);
-      }
-      const body = new Uint8Array(length);
-      let offset = 0;
-      for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length; }
-      if (body.byteLength !== input.byteLength) throw new Error("POSTER_SOURCE_MISMATCH");
+      const body = await readPosterBytes(response, input.byteLength);
       await deps.authorize?.(input);
       const reserved = await (deps.admin ?? convexAdminHttpClient()).mutation(internal.eventIntakeSources.beginPosterUpload, {
         actorUserId: input.actorUserId, draftId: input.draftId, contentType: input.contentType, byteLength: input.byteLength, sha256: profileAssetUploadChecksum(body),

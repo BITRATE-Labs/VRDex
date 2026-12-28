@@ -1,10 +1,7 @@
+import { boundedTextFields, normalizeProfileInlineText } from "./_profileSubmissions.text";
 import { parseProfileLinkDestination } from "./_profileLinkDestination";
 import { ConvexError } from "convex/values";
-import {
-  type NormalizedProfileLink,
-  type ProfileLinkSource,
-  sanitizeProfileLinks,
-} from "./_profileLinks";
+import { type NormalizedProfileLink, type ProfileLinkSource, sanitizeProfileLinks } from "./_profileLinks";
 
 /**
  * A rejection the writer can act on, in a form that survives production.
@@ -78,9 +75,7 @@ export type SanitizedCommunitySubmissionProfileInput =
       };
     };
 
-export function normalizeProfileInlineText(input: string): string {
-  return input.trim().replace(/\s+/g, " ");
-}
+export { normalizeProfileInlineText };
 
 export function createProfileSortName(displayName: string): string {
   const asciiSortName = normalizeProfileInlineText(
@@ -94,46 +89,7 @@ export function createProfileSortName(displayName: string): string {
   return asciiSortName || normalizeProfileInlineText(displayName).toLowerCase();
 }
 
-function requireBoundedText(
-  input: string,
-  fieldName: string,
-  minLength: number,
-  maxLength: number,
-): string {
-  const value = normalizeProfileInlineText(input);
-
-  if (value.length < minLength) {
-    throw profileInputError(`${fieldName} must be at least ${minLength} characters.`);
-  }
-
-  if (value.length > maxLength) {
-    throw profileInputError(`${fieldName} must be ${maxLength} characters or fewer.`);
-  }
-
-  return value;
-}
-
-function optionalBoundedText(
-  input: string | undefined,
-  fieldName: string,
-  maxLength: number,
-): string | undefined {
-  if (input === undefined) {
-    return undefined;
-  }
-
-  const value = normalizeProfileInlineText(input);
-
-  if (value.length === 0) {
-    return undefined;
-  }
-
-  if (value.length > maxLength) {
-    throw profileInputError(`${fieldName} must be ${maxLength} characters or fewer.`);
-  }
-
-  return value;
-}
+export const { requireBoundedText, optionalBoundedText } = boundedTextFields(profileInputError);
 
 export function sanitizeProfileTextList(
   input: string[] | undefined,
@@ -174,14 +130,11 @@ function hasPersonSubmissionFields(input: CommunitySubmissionProfileInput["perso
   return (input?.roleTags ?? []).some((value) => normalizeProfileInlineText(value).length > 0);
 }
 
-function hasCommunitySubmissionFields(
-  input: CommunitySubmissionProfileInput["community"],
-): boolean {
+function hasCommunitySubmissionFields(input: CommunitySubmissionProfileInput["community"]): boolean {
   const subtype = normalizeProfileInlineText(input?.subtype ?? "");
 
   return (
-    subtype.length > 0 ||
-    (input?.categoryTags ?? []).some((value) => normalizeProfileInlineText(value).length > 0)
+    subtype.length > 0 || (input?.categoryTags ?? []).some((value) => normalizeProfileInlineText(value).length > 0)
   );
 }
 
@@ -240,11 +193,7 @@ export function sanitizeCommunitySubmissionProfileInput(
     throw profileInputError("Person fields cannot be submitted for a community profile.");
   }
 
-  const subtype = optionalBoundedText(
-    input.community?.subtype,
-    "Community subtype",
-    PROFILE_SUBTYPE_MAX_LENGTH,
-  );
+  const subtype = optionalBoundedText(input.community?.subtype, "Community subtype", PROFILE_SUBTYPE_MAX_LENGTH);
 
   return {
     ...shared,
@@ -260,11 +209,31 @@ export function sanitizeCommunitySubmissionProfileInput(
   };
 }
 
-export function sanitizePrimaryGroupUrl(value: string | null | undefined, profileType: string, links: { url: string }[]) {
+export function sanitizePrimaryGroupUrl(
+  value: string | null | undefined,
+  profileType: string,
+  links: { url: string }[],
+) {
   if (!value?.trim()) return undefined;
   const target = parseProfileLinkDestination(value.trim());
-  if (profileType !== "community" || target?.kind !== "vrchat_group") throw profileInputError("Outbound links are invalid.");
-  const link = links.find(link => parseProfileLinkDestination(link)?.key === target.key);
+  if (profileType !== "community" || target?.kind !== "vrchat_group")
+    throw profileInputError("Outbound links are invalid.");
+  const link = links.find((link) => parseProfileLinkDestination(link)?.key === target.key);
   if (!link) throw profileInputError("Outbound links are invalid.");
   return link.url;
+}
+
+export function submittedProfileFields(input: SanitizedCommunitySubmissionProfileInput, slug: string, now: number) {
+  return {
+    slug,
+    displayName: input.displayName,
+    sortName: input.sortName,
+    aliases: input.aliases,
+    tags: input.tags,
+    outboundLinks: input.outboundLinks,
+    claimState: "unclaimed" as const,
+    publicationState: "published" as const,
+    publicSurfacingState: "public" as const,
+    publicSurfacingUpdatedAt: now,
+  };
 }

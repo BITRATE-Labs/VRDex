@@ -14,6 +14,27 @@ import type { EventIdentityOption } from "@/lib/event-editor-identity";
 
 type Assignment = FunctionReturnType<typeof api.conciergeOwnership.previewAssignment>;
 
+async function assignOwnership(preview: Assignment, values: FormData) {
+  const response = await fetch("/api/account/concierge-ownership", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      slug: preview.slug,
+      email: preview.email,
+      expectedProfileId: preview.profileId,
+      expectedUserId: preview.userId,
+      reason: String(values.get("reason") ?? ""),
+    }),
+  });
+  const result = (await response.json()) as { slug?: unknown; error?: unknown };
+  if (!response.ok || typeof result.slug !== "string") {
+    throw new ConvexError({
+      message: typeof result.error === "string" ? result.error : "Could not complete the assignment.",
+    });
+  }
+  return result.slug;
+}
+
 export function ConciergeOwnershipPanel() {
   const convex = useConvex();
   const [preview, setPreview] = useState<Assignment | null>(null);
@@ -33,27 +54,15 @@ export function ConciergeOwnershipPanel() {
     setAssigned("");
     try {
       if (!preview) {
-        setPreview(await convex.query(api.conciergeOwnership.previewAssignment, {
-          slug: profile?.slug ?? "",
-          email: String(values.get("email") ?? ""),
-        }));
-      } else {
-        const response = await fetch("/api/account/concierge-ownership", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            slug: preview.slug,
-            email: preview.email,
-            expectedProfileId: preview.profileId,
-            expectedUserId: preview.userId,
-            reason: String(values.get("reason") ?? ""),
+        setPreview(
+          await convex.query(api.conciergeOwnership.previewAssignment, {
+            slug: profile?.slug ?? "",
+            email: String(values.get("email") ?? ""),
           }),
-        });
-        const result = await response.json() as { slug?: unknown; error?: unknown };
-        if (!response.ok || typeof result.slug !== "string") {
-          throw new ConvexError({ message: typeof result.error === "string" ? result.error : "Could not complete the assignment." });
-        }
-        setAssigned(result.slug);
+        );
+      } else {
+        setAssigned(await assignOwnership(preview, values));
+
         setPreview(null);
         setProfile(null);
         form.reset();
@@ -67,14 +76,25 @@ export function ConciergeOwnershipPanel() {
   }
 
   return (
-    <section aria-labelledby="concierge-ownership-heading" className="border-t border-border py-8 ph-no-capture" data-ph-no-capture>
-      <h2 id="concierge-ownership-heading" className="text-2xl font-semibold">Assign profile ownership</h2>
+    <section
+      aria-labelledby="concierge-ownership-heading"
+      className="border-t border-border py-8 ph-no-capture"
+      data-ph-no-capture
+    >
+      <h2 id="concierge-ownership-heading" className="text-2xl font-semibold">
+        Assign profile ownership
+      </h2>
       <form onSubmit={submit} className="mt-5 grid max-w-2xl gap-4">
         {preview ? (
           <>
             <Notice className="[overflow-wrap:anywhere]">
-              <p className="font-medium">{preview.profileName} · {preview.slug}</p>
-              <p>{preview.recipientName ? <>{preview.recipientName} · </> : null}{preview.email}</p>
+              <p className="font-medium">
+                {preview.profileName} · {preview.slug}
+              </p>
+              <p>
+                {preview.recipientName ? <>{preview.recipientName} · </> : null}
+                {preview.email}
+              </p>
             </Notice>
             <Field>
               Reason
@@ -86,17 +106,28 @@ export function ConciergeOwnershipPanel() {
             <div className="grid min-w-0 gap-3">
               <Field>
                 Profile type
-                <Select value={profileKind} disabled={busy} onChange={(event) => {
-                  setProfileKind(event.currentTarget.value === "person" ? "person" : "community");
-                  setProfile(null);
-                }}>
+                <Select
+                  value={profileKind}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setProfileKind(event.currentTarget.value === "person" ? "person" : "community");
+                    setProfile(null);
+                  }}
+                >
                   <option value="community">Community</option>
                   <option value="person">Person</option>
                 </Select>
               </Field>
-              <EventIdentityPicker key={profileKind} kind={profileKind} label="Profile"
-                selectedSlug={profile?.slug} selectedOption={profile} disabled={busy}
-                onSelect={setProfile} onClear={() => setProfile(null)} />
+              <EventIdentityPicker
+                key={profileKind}
+                kind={profileKind}
+                label="Profile"
+                selectedSlug={profile?.slug}
+                selectedOption={profile}
+                disabled={busy}
+                onSelect={setProfile}
+                onClear={() => setProfile(null)}
+              />
             </div>
             <Field>
               Recipient’s verified email
@@ -105,11 +136,33 @@ export function ConciergeOwnershipPanel() {
           </div>
         )}
         <div className="flex gap-2">
-          <Button type="submit" disabled={busy || (!preview && !profile)}>{preview ? "Assign owner" : "Review assignment"}</Button>
-          {preview ? <Button type="button" variant="secondary" disabled={busy} onClick={() => { setPreview(null); setError(""); }}>Back</Button> : null}
+          <Button type="submit" disabled={busy || (!preview && !profile)}>
+            {preview ? "Assign owner" : "Review assignment"}
+          </Button>
+          {preview ? (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setPreview(null);
+                setError("");
+              }}
+            >
+              Back
+            </Button>
+          ) : null}
         </div>
-        {error ? <Notice role="alert" variant="error">{error}</Notice> : null}
-        {assigned ? <Notice role="status" variant="success">Owner assigned to {assigned}.</Notice> : null}
+        {error ? (
+          <Notice role="alert" variant="error">
+            {error}
+          </Notice>
+        ) : null}
+        {assigned ? (
+          <Notice role="status" variant="success">
+            Owner assigned to {assigned}.
+          </Notice>
+        ) : null}
       </form>
     </section>
   );

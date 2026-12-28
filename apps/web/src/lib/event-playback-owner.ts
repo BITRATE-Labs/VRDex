@@ -175,11 +175,7 @@ export class EventPlaybackOwner {
     this.adapter?.dispose();
     this.adapter = undefined;
   }
-  async play(request: PlaybackRequest) {
-    this.beginInteraction();
-    const same =
-      this.state.request &&
-      playbackSourceKey(this.state.request) === playbackSourceKey(request);
+  private canPlay(request: PlaybackRequest, same: boolean) {
     if (
       (!same || !this.started) &&
       !("profileId" in request) &&
@@ -187,10 +183,92 @@ export class EventPlaybackOwner {
     ) {
       if (same && this.state.request) {
         this.unavailable = true;
-        this.emit({ status: "unavailable", unavailableReason: Date.now() > timedEventRuntimeEndAt(request) ? "ended" : undefined });
+        this.emit({
+          status: "unavailable",
+          unavailableReason: Date.now() > timedEventRuntimeEndAt(request) ? "ended" : undefined,
+        });
       }
-      return;
+      return false;
     }
+    return true;
+  }
+
+  private needsAdapter(same: boolean) {
+    return !same || !this.adapter || (this.unavailable && !this.adapter.retry);
+  }
+
+  private configureAdapter(request: PlaybackRequest, continuing: boolean): boolean {
+    this.release();
+    this.started = continuing;
+    const generation = this.generation;
+    this.emit({
+      request,
+      status: "loading",
+      lineup: undefined,
+      metadata: undefined,
+      unavailableReason: undefined,
+    });
+    let configuring = true;
+    try {
+      this.adapter = this.create(
+        request,
+        (patch) => {
+          if (generation !== this.generation) return;
+          if (patch.status === "paused" && this.modeAttempt === this.attempt) {
+            const details = { ...patch };
+            delete details.status;
+            this.emit(details);
+            return;
+          }
+          if (patch.status === "paused" && !configuring) foregroundPlayback.release(this);
+          if (patch.status === "unavailable") this.unavailable = true;
+          if (patch.status === "playing") {
+            this.unavailable = false;
+            // Browser/native controls can resume without calling owner.play().
+            foregroundPlayback.acquire(this, () => this.pause());
+            this.started = true;
+          }
+          this.emit(
+            patch.status === "playing" ? { ...patch, unavailableReason: undefined } : patch,
+          );
+        },
+        this.state.mode,
+      );
+      this.adapter.setVolume(this.state.volume);
+      this.adapter.setMuted(this.state.muted);
+      configuring = false;
+    } catch {
+      configuring = false;
+      foregroundPlayback.release(this);
+      this.unavailable = true;
+      this.emit({ status: "unavailable" });
+      return false;
+    }
+    return true;
+  }
+
+  private finishPlay(attempt: number, accepted: boolean) {
+    if (attempt === this.attempt && this.state.status === "loading") {
+      if (accepted) {
+        this.started = true;
+        this.unavailable = false;
+      }
+      this.emit({ status: accepted ? "playing" : "blocked" });
+    }
+  }
+
+  private finishModeSwitch(adapter: PlaybackAdapter, accepted: boolean) {
+    const paused = this.state.lineup?.paused ?? adapter.media?.paused;
+    if (accepted && paused !== true) foregroundPlayback.acquire(this, () => this.pause());
+    else foregroundPlayback.release(this);
+    this.emit({ status: accepted ? (paused ? "paused" : "playing") : "blocked" });
+  }
+
+  async play(request: PlaybackRequest) {
+    this.beginInteraction();
+    const same = Boolean(this.state.request &&
+      playbackSourceKey(this.state.request) === playbackSourceKey(request));
+    if (!this.canPlay(request, same)) return;
     foregroundPlayback.acquire(this, () => this.pause());
     if (
       same &&
@@ -198,52 +276,8 @@ export class EventPlaybackOwner {
       ["playing", "loading"].includes(this.state.status)
     )
       return;
-    if (!same || !this.adapter || (this.unavailable && !this.adapter.retry)) {
-      const continuing = same && this.started;
-      this.release();
-      this.started = Boolean(continuing);
-      const generation = this.generation;
-      this.emit({
-        request,
-        status: "loading",
-        lineup: undefined,
-        metadata: undefined,
-        unavailableReason: undefined,
-      });
-      let configuring = true;
-      try {
-        this.adapter = this.create(
-          request,
-          (patch) => {
-            if (generation !== this.generation) return;
-            if (patch.status === "paused" && this.modeAttempt === this.attempt) {
-              const details = { ...patch };
-              delete details.status;
-              this.emit(details);
-              return;
-            }
-            if (patch.status === "paused" && !configuring) foregroundPlayback.release(this);
-            if (patch.status === "unavailable") this.unavailable = true;
-            if (patch.status === "playing") {
-              this.unavailable = false;
-              // Browser/native controls can resume without calling owner.play().
-              foregroundPlayback.acquire(this, () => this.pause());
-              this.started = true;
-            }
-            this.emit(patch.status === "playing" ? { ...patch, unavailableReason: undefined } : patch);
-          },
-          this.state.mode,
-        );
-        this.adapter.setVolume(this.state.volume);
-        this.adapter.setMuted(this.state.muted);
-        configuring = false;
-      } catch {
-        configuring = false;
-        foregroundPlayback.release(this);
-        this.unavailable = true;
-        this.emit({ status: "unavailable" });
-        return;
-      }
+    if (this.needsAdapter(same)) {
+      if (!this.configureAdapter(request, same && this.started)) return;
     }
     const attempt = ++this.attempt;
     this.emit({ status: "loading", unavailableReason: undefined });
@@ -251,13 +285,7 @@ export class EventPlaybackOwner {
       const accepted = await (this.unavailable && this.adapter!.retry
         ? this.adapter!.retry()
         : this.adapter!.play());
-      if (attempt === this.attempt && this.state.status === "loading") {
-        if (accepted) {
-          this.started = true;
-          this.unavailable = false;
-        }
-        this.emit({ status: accepted ? "playing" : "blocked" });
-      }
+      this.finishPlay(attempt, accepted);
     } catch {
       if (attempt === this.attempt && this.state.status === "loading") {
         foregroundPlayback.release(this);
@@ -294,10 +322,7 @@ export class EventPlaybackOwner {
       const deadline = new Promise<never>((_, reject) => { modeTimer = setTimeout(() => reject(Error("Playback mode switch timed out")), 10_000); });
       const accepted = await Promise.race([this.adapter.setMode(mode), deadline]);
       if (attempt === this.attempt && playing) {
-        const paused = this.state.lineup?.paused ?? this.adapter.media?.paused;
-        if (accepted && paused !== true) foregroundPlayback.acquire(this, () => this.pause());
-        else foregroundPlayback.release(this);
-        this.emit({ status: accepted ? (paused ? "paused" : "playing") : "blocked" });
+        this.finishModeSwitch(this.adapter, accepted);
       }
     } catch {
       if (attempt === this.attempt) { this.pause(); this.emit({ status: "blocked" }); }

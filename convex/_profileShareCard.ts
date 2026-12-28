@@ -15,23 +15,28 @@ export type PublicProfileShareCard = {
   bannerImageUrl?: string;
 };
 
-function visibleLegacyImage(
-  profile: Doc<"profiles">,
-  key: "avatarImageUrl" | "bannerImageUrl",
-): string | undefined {
+function visibleLegacyImage(profile: Doc<"profiles">, key: "avatarImageUrl" | "bannerImageUrl"): string | undefined {
   return safeHttpsUrl(visibleProfileField(profile, key, profile[key], "discovery"));
 }
 
-function rasterManagedImageUrl(
-  asset: PublicProfileMediaKit["profileImage"],
-): string | undefined {
-  return asset?.mimeType === "image/png" ||
-    asset?.mimeType === "image/jpeg" ||
-    asset?.mimeType === "image/webp"
+function rasterManagedImageUrl(asset: PublicProfileMediaKit["profileImage"]): string | undefined {
+  return asset?.mimeType === "image/png" || asset?.mimeType === "image/jpeg" || asset?.mimeType === "image/webp"
     ? asset.imageUrl
     : undefined;
 }
 
+function shareAvatar(
+  mediaKit: PublicProfileMediaKit,
+  managedProfileImage: string | undefined,
+  legacyProfileImage: string | undefined,
+) {
+  const logoImage = rasterManagedImageUrl(mediaKit.primaryLogo);
+  if (logoImage && mediaKit.compactDisplay === "logo") return { imageUrl: logoImage, kind: "logo" as const };
+  if (managedProfileImage) return { imageUrl: managedProfileImage, kind: "profile" as const };
+  if (logoImage) return { imageUrl: logoImage, kind: "logo" as const };
+  const imageUrl = legacyProfileImage || mediaKit.automaticAvatarImageUrl;
+  return imageUrl ? { imageUrl, kind: "profile" as const } : undefined;
+}
 /**
  * The intentionally small projection used outside the profile page itself.
  *
@@ -60,26 +65,7 @@ export function toPublicProfileShareCard(
     rasterManagedImageUrl(mediaKit.banner) ?? visibleLegacyImage(profile, "bannerImageUrl"),
     "discovery",
   );
-  const logoImage = rasterManagedImageUrl(mediaKit.primaryLogo);
-  const prefersLogo = mediaKit.compactDisplay === "logo";
-  const authoredAvatarImage = prefersLogo
-    ? logoImage
-      ? { imageUrl: logoImage, kind: "logo" as const }
-      : managedProfileImage
-        ? { imageUrl: managedProfileImage, kind: "profile" as const }
-        : legacyProfileImage
-          ? { imageUrl: legacyProfileImage, kind: "profile" as const }
-          : undefined
-    : managedProfileImage
-      ? { imageUrl: managedProfileImage, kind: "profile" as const }
-      : logoImage
-        ? { imageUrl: logoImage, kind: "logo" as const }
-        : legacyProfileImage
-          ? { imageUrl: legacyProfileImage, kind: "profile" as const }
-          : undefined;
-  const avatarImage = authoredAvatarImage ?? (mediaKit.automaticAvatarImageUrl
-    ? { imageUrl: mediaKit.automaticAvatarImageUrl, kind: "profile" as const }
-    : undefined);
+  const avatarImage = shareAvatar(mediaKit, managedProfileImage, legacyProfileImage);
 
   return {
     profileType: profile.profileType,

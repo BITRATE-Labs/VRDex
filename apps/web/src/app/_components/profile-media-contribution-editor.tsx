@@ -22,9 +22,10 @@ type ContributionProfile = {
 };
 
 function safeMessage(error: unknown) {
-  const data = error instanceof ConvexError && typeof error.data === "object"
-    ? error.data as { code?: unknown; message?: unknown }
-    : null;
+  const data =
+    error instanceof ConvexError && typeof error.data === "object"
+      ? (error.data as { code?: unknown; message?: unknown })
+      : null;
   const safeCodes = new Set([
     "MEDIA_EMAIL_UNVERIFIED",
     "MEDIA_INPUT_INVALID",
@@ -33,11 +34,7 @@ function safeMessage(error: unknown) {
     "MEDIA_TARGET_CLAIMED",
     "MEDIA_TARGET_UNAVAILABLE",
   ]);
-  if (
-    typeof data?.code === "string" &&
-    safeCodes.has(data.code) &&
-    typeof data.message === "string"
-  ) {
+  if (typeof data?.code === "string" && safeCodes.has(data.code) && typeof data.message === "string") {
     return data.message;
   }
 
@@ -60,9 +57,18 @@ function safeMessage(error: unknown) {
     /The image upload failed\./,
   ];
 
-  return safePatterns.some((pattern) => pattern.test(normalized))
-    ? normalized
-    : "Submission failed";
+  return safePatterns.some((pattern) => pattern.test(normalized)) ? normalized : "Submission failed";
+}
+
+function contributionDetails(data: FormData) {
+  return {
+    sourceUrl: String(data.get("sourceUrl") ?? ""),
+    label: String(data.get("label") ?? "") || undefined,
+    altText: String(data.get("altText") ?? "") || undefined,
+    credit: String(data.get("credit") ?? ""),
+    creditUrl: String(data.get("creditUrl") ?? "") || undefined,
+    contributorNote: String(data.get("contributorNote") ?? "") || undefined,
+  };
 }
 
 export function ProfileMediaContributionEditor({
@@ -103,12 +109,9 @@ export function ProfileMediaContributionEditor({
         originalFileName: file.name,
         mimeType: profileMediaMimeType(file.type, file.name) ?? file.type,
         byteSize: file.size,
-        sourceUrl: String(data.get("sourceUrl") ?? ""),
-        label: String(data.get("label") ?? "") || undefined,
-        altText: String(data.get("altText") ?? "") || undefined,
-        credit: String(data.get("credit") ?? ""),
-        creditUrl: String(data.get("creditUrl") ?? "") || undefined,
-        contributorNote: String(data.get("contributorNote") ?? "") || undefined,
+
+        ...contributionDetails(data),
+
         expectedProfileUpdatedAt,
       });
       submissionId = intent.submissionId;
@@ -133,7 +136,15 @@ export function ProfileMediaContributionEditor({
     }
   }
 
-  return <ProfileMediaContributionEditorView available={available} autoFocus={autoFocus} busy={busy} onSubmit={submit} status={status} />;
+  return (
+    <ProfileMediaContributionEditorView
+      available={available}
+      autoFocus={autoFocus}
+      busy={busy}
+      onSubmit={submit}
+      status={status}
+    />
+  );
 }
 
 export function ProfileMediaContributionEditorView({
@@ -164,7 +175,12 @@ export function ProfileMediaContributionEditorView({
         <form className="grid gap-5" onSubmit={onSubmit}>
           <Field>
             Image
-            <Input accept=".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml" name="file" required type="file" />
+            <Input
+              accept=".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml"
+              name="file"
+              required
+              type="file"
+            />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
@@ -192,7 +208,11 @@ export function ProfileMediaContributionEditorView({
             Note for reviewer
             <Textarea maxLength={500} name="contributorNote" rows={3} />
           </Field>
-          {status ? <Notice role="status" variant="error">{status}</Notice> : null}
+          {status ? (
+            <Notice role="status" variant="error">
+              {status}
+            </Notice>
+          ) : null}
           <Button disabled={busy} type="submit" variant="primary">
             {busy ? "Submitting…" : "Submit for review"}
           </Button>

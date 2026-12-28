@@ -266,17 +266,21 @@ describe("linkage verification", () => {
     assert.equal(result.verified, false);
   });
 
-  it("reports a rejected credential as unavailable, not as a failed claim", async () => {
+  async function expectUnavailableProvider(reason, message) {
     const result = await verifyLinkage({
       request,
       resolveSecret,
       getGuildMemberByDiscordId: async () => {
-        throw new VrclinkingProviderError("nope", { reason: "credential_rejected" });
+        throw new VrclinkingProviderError(message, { reason });
       },
     });
 
     assert.equal(result.verified, false);
     assert.equal(result.unavailable, true);
+  }
+
+  it("reports a rejected credential as unavailable, not as a failed claim", async () => {
+    await expectUnavailableProvider("credential_rejected", "nope");
   });
 
   // A broken credential must not be reported as "VRCLinking says no", which
@@ -297,16 +301,7 @@ describe("linkage verification", () => {
   });
 
   it("treats malformed provider JSON as unavailable", async () => {
-    const result = await verifyLinkage({
-      request,
-      resolveSecret,
-      getGuildMemberByDiscordId: async () => {
-        throw new VrclinkingProviderError("bad json", { reason: "schema_drift" });
-      },
-    });
-
-    assert.equal(result.verified, false);
-    assert.equal(result.unavailable, true);
+    await expectUnavailableProvider("schema_drift", "bad json");
   });
 
   // Drift in the member's own fields, rather than in the response envelope. The

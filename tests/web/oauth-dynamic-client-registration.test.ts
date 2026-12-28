@@ -153,63 +153,44 @@ describe("OAuth dynamic client registration", () => {
     };
   }
 
-  it("accepts event-write scopes with no deployment switch in front of them", async () => {
-    const harness = registrationHarness("vrdx_app_1123456789abcdef01234567");
-    const response = await dynamicMcpClientRegistrationResponse(
-      registrationRequest({
-        client_name: "Codex",
-        redirect_uris: ["http://localhost:1455/callback"],
-        scope: "mcp:read mcp:write events:write",
-      }),
-      harness.dependencies,
-    );
+  for (const { title, clientId, clientName, scope, expected } of [
+    {
+      title: "accepts event-write scopes with no deployment switch in front of them",
+      clientId: "vrdx_app_1123456789abcdef01234567",
+      clientName: "Codex",
+      scope: "mcp:read mcp:write events:write",
+      expected: ["mcp:read", "mcp:write", "events:write"],
+    },
+    {
+      title: "accepts profile writes without dragging event writes along",
+      clientId: "vrdx_app_4123456789abcdef01234567",
+      clientName: "Set Link Agent",
+      scope: "mcp:read mcp:write profile:write",
+      expected: ["mcp:read", "mcp:write", "profile:write"],
+    },
+    {
+      title: "accepts profile media writes without dragging other resource writes along",
+      clientId: "vrdx_app_5123456789abcdef01234567",
+      clientName: "Profile Media Agent",
+      scope: "mcp:read profile:read mcp:write assets:write",
+      expected: ["mcp:read", "profile:read", "mcp:write", "assets:write"],
+    },
+  ]) {
+    it(title, async () => {
+      const harness = registrationHarness(clientId);
+      const response = await dynamicMcpClientRegistrationResponse(
+        registrationRequest({
+          client_name: clientName,
+          redirect_uris: ["http://localhost:1455/callback"],
+          scope,
+        }),
+        harness.dependencies,
+      );
 
-    assert.equal(response.status, 201);
-    assert.deepEqual(harness.mutationInputs[0]?.allowedScopes, [
-      "mcp:read",
-      "mcp:write",
-      "events:write",
-    ]);
-  });
-
-  it("accepts profile writes without dragging event writes along", async () => {
-    const harness = registrationHarness("vrdx_app_4123456789abcdef01234567");
-    const response = await dynamicMcpClientRegistrationResponse(
-      registrationRequest({
-        client_name: "Set Link Agent",
-        redirect_uris: ["http://localhost:1455/callback"],
-        scope: "mcp:read mcp:write profile:write",
-      }),
-      harness.dependencies,
-    );
-
-    assert.equal(response.status, 201);
-    assert.deepEqual(harness.mutationInputs[0]?.allowedScopes, [
-      "mcp:read",
-      "mcp:write",
-      "profile:write",
-    ]);
-  });
-
-  it("accepts profile media writes without dragging other resource writes along", async () => {
-    const harness = registrationHarness("vrdx_app_5123456789abcdef01234567");
-    const response = await dynamicMcpClientRegistrationResponse(
-      registrationRequest({
-        client_name: "Profile Media Agent",
-        redirect_uris: ["http://localhost:1455/callback"],
-        scope: "mcp:read profile:read mcp:write assets:write",
-      }),
-      harness.dependencies,
-    );
-
-    assert.equal(response.status, 201);
-    assert.deepEqual(harness.mutationInputs[0]?.allowedScopes, [
-      "mcp:read",
-      "profile:read",
-      "mcp:write",
-      "assets:write",
-    ]);
-  });
+      assert.equal(response.status, 201);
+      assert.deepEqual(harness.mutationInputs[0]?.allowedScopes, expected);
+    });
+  }
 
   it("accepts the media-contribution scope with read, write, or both transports", async () => {
     for (const [index, scope] of [
@@ -359,56 +340,44 @@ describe("OAuth dynamic client registration", () => {
     });
   });
 
-  it("refuses a transport write scope with no resource to write", async () => {
-    let mutationCalled = false;
-    const response = await dynamicMcpClientRegistrationResponse(
-      registrationRequest({
-        client_name: "OpenClaw",
-        redirect_uris: ["http://localhost:18789/callback"],
-        scope: "mcp:read mcp:write",
-      }),
-      {
-        checkRateLimit: async () => allowedRateLimit,
-        registerDynamicMcpClient: async (input) => {
-          mutationCalled = true;
-          return { ...input, createdAt: 1 };
-        },
-      },
-    );
-
-    assert.equal(response.status, 400);
-    assert.equal(mutationCalled, false);
-    assert.deepEqual(await response.json(), {
-      error: "invalid_client_metadata",
-      error_description:
+  for (const { title, scope, expectedError } of [
+    {
+      title: "refuses a transport write scope with no resource to write",
+      scope: "mcp:read mcp:write",
+      expectedError:
         "Dynamic MCP write clients must request mcp:write and at least one of assets:write, assets:review:write, assets:publish, assets:contribute, events:contribute, events:write, profile:write, profile:contribute.",
-    });
-  });
-
-  it("rejects a scope that is not an API scope at all", async () => {
-    let mutationCalled = false;
-    const response = await dynamicMcpClientRegistrationResponse(
-      registrationRequest({
-        client_name: "OpenClaw",
-        redirect_uris: ["http://localhost:18789/callback"],
-        scope: "mcp:read profiles:writeall",
-      }),
-      {
-        checkRateLimit: async () => allowedRateLimit,
-        registerDynamicMcpClient: async (input) => {
-          mutationCalled = true;
-          return { ...input, createdAt: 1 };
+    },
+    {
+      title: "rejects a scope that is not an API scope at all",
+      scope: "mcp:read profiles:writeall",
+      expectedError: "Unsupported OAuth scope: profiles:writeall",
+    },
+  ]) {
+    it(title, async () => {
+      let mutationCalled = false;
+      const response = await dynamicMcpClientRegistrationResponse(
+        registrationRequest({
+          client_name: "OpenClaw",
+          redirect_uris: ["http://localhost:18789/callback"],
+          scope,
+        }),
+        {
+          checkRateLimit: async () => allowedRateLimit,
+          registerDynamicMcpClient: async (input) => {
+            mutationCalled = true;
+            return { ...input, createdAt: 1 };
+          },
         },
-      },
-    );
+      );
 
-    assert.equal(response.status, 400);
-    assert.equal(mutationCalled, false);
-    assert.deepEqual(await response.json(), {
-      error: "invalid_client_metadata",
-      error_description: "Unsupported OAuth scope: profiles:writeall",
+      assert.equal(response.status, 400);
+      assert.equal(mutationCalled, false);
+      assert.deepEqual(await response.json(), {
+        error: "invalid_client_metadata",
+        error_description: expectedError,
+      });
     });
-  });
+  }
 
   it("returns OAuth rate-limit metadata when registration is temporarily unavailable", async () => {
     const blockedEvents: unknown[] = [];

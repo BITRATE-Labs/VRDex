@@ -25,38 +25,112 @@ function parseAppearance(value: unknown): SearchSuggestion["avatarAppearance"] {
   };
 }
 
-function parseSuggestion(value: unknown): SearchSuggestion | null {
-  if (!isRecord(value)) return null;
-  const { entityType, profileType, slug, routePath, title, subtitle, imageUrl, profileImageUrl, logoImageUrl, trustLabel } = value;
-  if (entityType !== "profile" && entityType !== "event" && entityType !== "world") return null;
-  if (entityType === "profile"
-    ? profileType !== "person" && profileType !== "community"
-    : profileType !== undefined) return null;
-  if (typeof slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
-    typeof title !== "string" || !title.trim() || typeof routePath !== "string") return null;
+function matchesSuggestionPath(entityType: string, slug: string, routePath: string) {
   // Match the public canonical route grammar, including the result's own slug.
   // No URL parsing/normalization that could turn an unsafe path into a target.
   if (entityType === "event") {
-    const match = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/events\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(routePath);
-    if (!match || match[2] !== slug) return null;
-  } else if (routePath !== `/${slug}`) return null;
-  if ((subtitle !== undefined && typeof subtitle !== "string") ||
-    (imageUrl !== undefined && typeof imageUrl !== "string") ||
-    (profileImageUrl !== undefined && typeof profileImageUrl !== "string") ||
-    (logoImageUrl !== undefined && typeof logoImageUrl !== "string")) return null;
-  if (trustLabel !== undefined && trustLabel !== "community_submitted" && trustLabel !== "unclaimed" &&
-    trustLabel !== "claimed_unverified" && trustLabel !== "claimed_verified") return null;
-  const avatarAppearance = parseAppearance(value.avatarAppearance);
-  if (value.avatarAppearance !== undefined && avatarAppearance === undefined) return null;
+    const match = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/events\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(
+      routePath,
+    );
+    if (!match || match[2] !== slug) return false;
+  } else if (routePath !== `/${slug}`) return false;
+  return true;
+}
 
+function suggestionDestination(
+  entityType: unknown,
+  profileType: unknown,
+  slug: unknown,
+  title: unknown,
+  routePath: unknown,
+) {
+  if (entityType !== "profile" && entityType !== "event" && entityType !== "world") return null;
+  if (
+    entityType === "profile"
+      ? profileType !== "person" && profileType !== "community"
+      : profileType !== undefined
+  )
+    return null;
+  if (
+    typeof slug !== "string" ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
+    typeof title !== "string" ||
+    !title.trim() ||
+    typeof routePath !== "string"
+  )
+    return null;
+  if (!matchesSuggestionPath(entityType, slug, routePath)) return null;
   return {
-    entityType, slug, routePath, title,
-    ...(profileType === "person" || profileType === "community" ? { profileType } : {}),
+    entityType,
+    slug,
+    routePath,
+    title,
+    ...(profileType === "person" || profileType === "community" ? ({ profileType } as const) : {}),
+  } as const;
+}
+
+function optionalText(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+function validTrustLabel(value: unknown): value is SearchSuggestion["trustLabel"] {
+  return (
+    value === undefined ||
+    value === "community_submitted" ||
+    value === "unclaimed" ||
+    value === "claimed_unverified" ||
+    value === "claimed_verified"
+  );
+}
+
+function suggestionDetails(
+  subtitle: unknown,
+  imageUrl: unknown,
+  profileImageUrl: unknown,
+  logoImageUrl: unknown,
+  trustLabel: unknown,
+) {
+  if (
+    !optionalText(subtitle) ||
+    !optionalText(imageUrl) ||
+    !optionalText(profileImageUrl) ||
+    !optionalText(logoImageUrl) ||
+    !validTrustLabel(trustLabel)
+  )
+    return null;
+  return {
     ...(subtitle !== undefined ? { subtitle } : {}),
     ...(imageUrl !== undefined ? { imageUrl } : {}),
     ...(profileImageUrl !== undefined ? { profileImageUrl } : {}),
     ...(logoImageUrl !== undefined ? { logoImageUrl } : {}),
     ...(trustLabel !== undefined ? { trustLabel } : {}),
+  };
+}
+
+function parseSuggestion(value: unknown): SearchSuggestion | null {
+  if (!isRecord(value)) return null;
+  const {
+    entityType,
+    profileType,
+    slug,
+    routePath,
+    title,
+    subtitle,
+    imageUrl,
+    profileImageUrl,
+    logoImageUrl,
+    trustLabel,
+  } = value;
+  const destination = suggestionDestination(entityType, profileType, slug, title, routePath);
+  if (!destination) return null;
+  const details = suggestionDetails(subtitle, imageUrl, profileImageUrl, logoImageUrl, trustLabel);
+  if (!details) return null;
+  const avatarAppearance = parseAppearance(value.avatarAppearance);
+  if (value.avatarAppearance !== undefined && avatarAppearance === undefined) return null;
+
+  return {
+    ...destination,
+    ...details,
     ...(avatarAppearance !== undefined ? { avatarAppearance } : {}),
   };
 }

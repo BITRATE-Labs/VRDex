@@ -99,15 +99,33 @@ export function hashTemporalRequest(body: TemporalParseRequest) {
     .digest("hex");
 }
 
+type TemporalRange = {
+  start: { epoch: number; canonical: unknown };
+  end: { epoch: number; canonical: unknown };
+};
+
+function temporalRange(range: TemporalRange | undefined) {
+  return range === undefined
+    ? {}
+    : {
+        range: {
+          start: { epoch: range.start.epoch, canonical: range.start.canonical },
+          end: { epoch: range.end.epoch, canonical: range.end.canonical },
+        },
+      };
+}
+
+function failedTemporalJob(job: TemporalJob) {
+  const timeout = job.errorCode === "inference_timeout";
+  return problem(
+    timeout ? 504 : 503,
+    timeout ? "Temporal inference timed out" : "Temporal inference unavailable",
+    job.errorDetail ?? "The parser could not produce a validated result. Retry later.",
+  );
+}
+
 export function completedTemporalResponse(job: TemporalJob) {
-  if (job.status === "failed") {
-    const timeout = job.errorCode === "inference_timeout";
-    return problem(
-      timeout ? 504 : 503,
-      timeout ? "Temporal inference timed out" : "Temporal inference unavailable",
-      job.errorDetail ?? "The parser could not produce a validated result. Retry later.",
-    );
-  }
+  if (job.status === "failed") return failedTemporalJob(job);
 
   if (job.result === undefined) {
     return problem(
@@ -122,10 +140,7 @@ export function completedTemporalResponse(job: TemporalJob) {
     kind?: "instant" | "time_range";
     epoch?: number;
     canonical?: unknown;
-    range?: {
-      start: { epoch: number; canonical: unknown };
-      end: { epoch: number; canonical: unknown };
-    };
+    range?: TemporalRange;
     confidence?: number;
     assumptions?: string[];
     clarificationQuestion?: string;
@@ -135,10 +150,7 @@ export function completedTemporalResponse(job: TemporalJob) {
       epoch: number;
       confidence: number;
       canonical: unknown;
-      range?: {
-        start: { epoch: number; canonical: unknown };
-        end: { epoch: number; canonical: unknown };
-      };
+      range?: TemporalRange;
     }>;
     ambiguity?: string[];
   };
@@ -152,14 +164,7 @@ export function completedTemporalResponse(job: TemporalJob) {
       method: "trained_plan",
       ...(source.epoch === undefined ? {} : { epoch: source.epoch }),
       ...(source.canonical === undefined ? {} : { canonical: source.canonical }),
-      ...(source.range === undefined
-        ? {}
-        : {
-            range: {
-              start: { epoch: source.range.start.epoch, canonical: source.range.start.canonical },
-              end: { epoch: source.range.end.epoch, canonical: source.range.end.canonical },
-            },
-          }),
+      ...temporalRange(source.range),
       assumptions: source.assumptions ?? [],
     });
   }
@@ -175,20 +180,7 @@ export function completedTemporalResponse(job: TemporalJob) {
         epoch: alternative.epoch,
         confidence: alternative.confidence,
         canonical: alternative.canonical,
-        ...(alternative.range === undefined
-          ? {}
-          : {
-              range: {
-                start: {
-                  epoch: alternative.range.start.epoch,
-                  canonical: alternative.range.start.canonical,
-                },
-                end: {
-                  epoch: alternative.range.end.epoch,
-                  canonical: alternative.range.end.canonical,
-                },
-              },
-            }),
+        ...temporalRange(alternative.range),
       })),
     });
   }

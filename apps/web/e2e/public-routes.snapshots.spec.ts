@@ -1,3 +1,4 @@
+import { decodeVisualImages } from "./image-readiness";
 import { expect, test } from "@playwright/test";
 
 import {
@@ -8,6 +9,7 @@ import {
 import { test as homeTest } from "./home-timeline-fixture";
 import { initializeDiscovery, usableDiscovery } from "./home-discovery-fixture";
 import { AUTH_UNAVAILABLE_COPY } from "../src/lib/auth-copy";
+import { fullPageSnapshotOptions } from "./visual-page";
 
 test.beforeEach(async ({ page }) => {
   await prepareVisualPage(page);
@@ -44,16 +46,7 @@ for (const route of capturedRoutes) {
             exact: true,
           }),
         ).toBeVisible();
-        await discover.locator("img").evaluateAll(async (images) => {
-          await Promise.all(
-            images.map(async (image) => {
-              if (image instanceof HTMLImageElement) {
-                image.loading = "eager";
-                await image.decode();
-              }
-            }),
-          );
-        });
+        await decodeVisualImages(discover.locator("img"));
         await waitForVisualReady(page);
         expect(
           await page
@@ -61,14 +54,7 @@ for (const route of capturedRoutes) {
             .evaluate((element) => getComputedStyle(element).colorScheme),
         ).toBe("light");
         await page.evaluate(() => window.scrollTo(0, 0));
-        await expect(page).toHaveScreenshot("home.png", {
-          animations: "disabled",
-          caret: "hide",
-          fullPage: true,
-          maxDiffPixelRatio: 0.002,
-          scale: "css",
-          threshold: 0.2,
-        });
+        await expect(page).toHaveScreenshot("home.png", fullPageSnapshotOptions());
       });
     });
     continue;
@@ -81,16 +67,7 @@ for (const route of capturedRoutes) {
       const images = page
         .locator('article[id^="media-"] img')
         .or(page.getByRole("img", { name: "DJ Aurora display image" }));
-      await images.evaluateAll(async (images) => {
-          await Promise.all(
-            images.map(async (image) => {
-              if (image instanceof HTMLImageElement) {
-                image.loading = "eager";
-                await image.decode();
-              }
-            }),
-          );
-        });
+      await decodeVisualImages(images);
       for (const image of await images.all()) {
         await expect(image).toHaveCSS("opacity", "1");
       }
@@ -121,13 +98,6 @@ for (const route of capturedRoutes) {
       `${route.name} renders the auth-unavailable notice: this lane runs against a local deployment with no Clerk credentials, which is deliberate.`,
     );
 
-    await expect(page).toHaveScreenshot(`${route.name}.png`, {
-      animations: "disabled",
-      caret: "hide",
-      fullPage: true,
-      maxDiffPixelRatio: 0.002,
-      scale: "css",
-      threshold: 0.2,
-    });
+    await expect(page).toHaveScreenshot(`${route.name}.png`, fullPageSnapshotOptions());
   });
 }

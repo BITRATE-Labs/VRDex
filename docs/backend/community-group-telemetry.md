@@ -161,7 +161,9 @@ Category visibility takes precedence over legacy `publicMetrics` booleans once a
 
 Public community profile reads include `telemetry.populationSeries` when population history is public. Automatic groups use the strict `PublicAutomaticGroupStatisticsSchema`: counts, bounded population series and aggregate hourly rollups, with no worlds, instance sessions, events or named membership details. Managed groups retain their existing category permissions and managed rollup schema. `populationHistory` remains the longer hourly view; the new series does not replace it.
 
-On the public profile, changing the population range refreshes Activity from the current public projection. Withdrawn values disappear after a successful response. A failed read keeps the last successful view. The Member growth card shows the dates used to calculate the published value.
+Club pages request summary data. The member count and history switches work
+independently. Net change uses up to 30 days, labels the measured span and
+requires a full day and a fresh poll, even if the count stayed the same.
 
 The existing `profiles.getPublicBySlug`, REST profile GET routes, hosted `vrdex_get_profile`, and stdio tool share `PublicStatisticsRangeInputSchema` through `PublicProfileReadInputSchema`. Omit both `statisticsStartAt` and `statisticsEndAt` for the last 24 elapsed hours. Explicit bounds must be paired nonnegative integers, ordered, no more than 24 elapsed hours apart, and end no later than now. A 25-hour DST calendar day is therefore invalid. Person-profile reads keep their default behavior and reject statistics ranges.
 
@@ -169,7 +171,13 @@ Series use half-open `[startAt, endAt)` windows with at most 720 chronological b
 
 Span `startAt` and `endAt` name the first and last in-window observations of the complete continuous segment. Every bucket fragment of that segment repeats those bounds while retaining only its own bucket's points. Public charts join fragments only when both bounds match. Distinct spans remain separate even across neighboring buckets with a short failure between them. Bounds never identify an out-of-window sample.
 
-The existing public community Activity section renders this safe series with Recharts, explicit people/instance units, actual observation timestamps and a keyboard observation slider. Empty buckets retain their time positions in the model and chart domain. Only observations and segment separators participate in tooltip selection, so a missing bucket cannot capture the pointer over a measured point. The default request omits both range arguments. Inspect day uses local midnight endpoints and the existing paired epoch inputs; future-ended or over-24-hour local days are rejected. Current population expires in the mounted page after six minutes. Membership appearance controls and managed category permissions remain independent of this graph.
+The statistics API and operator charts retain population history. Public clubs
+show fresh activity, prioritize an active event over the next one and show recent
+events instead of an empty schedule. Peaks need measured data in a confirmed
+public recap. Scheduled credits link separately. Back restores the exact credit.
+
+Club options includes Add event and eligible claim and edit actions. Imported
+clubs show Unverified. Only community submissions show Community submitted.
 
 Reads use the canonical group policy, immutable integration identity and public-history boundary. A single indexed page reads at most 5,000 observations, including the six-minute integration margins; a nonterminal page rejects the request instead of truncating the graph. Coverage reads are separately bounded and also reject overflow. Current population still expires after six minutes; historical ranges do not redefine current freshness.
 

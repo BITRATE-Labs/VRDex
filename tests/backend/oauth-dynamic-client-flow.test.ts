@@ -187,40 +187,27 @@ describe("OAuth dynamic client authorization", () => {
       return { transactionId, userId };
     });
 
-    const bindingRejected = await t.mutation(internal.oauthApps.completeAuthorizationConsent, {
-      transactionHash,
-      userId,
-      decision: "approve",
-      codeHash: "c".repeat(64),
-      expiresAt: now + 60_000,
-    });
-
+    const approveConsent = (codeHash: string) =>
+      t.mutation(internal.oauthApps.completeAuthorizationConsent, {
+        transactionHash,
+        userId,
+        decision: "approve",
+        codeHash,
+        expiresAt: now + 60_000,
+      });
+    const bindingRejected = await approveConsent("c".repeat(64));
     assert.equal(bindingRejected.ok, false);
     assert.equal(bindingRejected.reason, "invalid_redirect_uri");
     assert.notEqual(await t.run(async (ctx) => await ctx.db.get(transactionId)), null);
 
     await t.run(async (ctx) => await ctx.db.patch(transactionId, { redirectUri }));
 
-    const approved = await t.mutation(internal.oauthApps.completeAuthorizationConsent, {
-      transactionHash,
-      userId,
-      decision: "approve",
-      codeHash: "d".repeat(64),
-      expiresAt: now + 60_000,
-    });
-
+    const approved = await approveConsent("d".repeat(64));
     assert.equal(approved.ok, true);
     assert.equal(approved.approved, true);
     assert.equal(await t.run(async (ctx) => await ctx.db.get(transactionId)), null);
 
-    const replay = await t.mutation(internal.oauthApps.completeAuthorizationConsent, {
-      transactionHash,
-      userId,
-      decision: "approve",
-      codeHash: "e".repeat(64),
-      expiresAt: now + 60_000,
-    });
-
+    const replay = await approveConsent("e".repeat(64));
     assert.deepEqual(replay, { ok: false, reason: "invalid_transaction" });
     const authorizationCodes = await t.run(async (ctx) => await ctx.db.query("oauthAuthorizationCodes").collect());
     assert.equal(authorizationCodes.length, 1);

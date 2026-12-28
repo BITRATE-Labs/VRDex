@@ -6,6 +6,24 @@ import { api, internal } from "@convex-generated-api";
 import { convexAuthToken } from "@/lib/server/auth";
 import { convexAdminHttpClient } from "@/lib/server/convex-http";
 
+function assignmentFields(raw: string) {
+  if (raw.length > 4096) return null;
+  const { slug, email, expectedProfileId, expectedUserId, reason } = JSON.parse(raw) as Record<
+    string,
+    unknown
+  >;
+  if (
+    typeof slug !== "string" ||
+    typeof email !== "string" ||
+    typeof reason !== "string" ||
+    typeof expectedProfileId !== "string" ||
+    typeof expectedUserId !== "string"
+  ) {
+    return null;
+  }
+  return { slug, email, expectedProfileId, expectedUserId, reason };
+}
+
 export async function POST(request: Request) {
   const headers = { "cache-control": "private, no-store" };
   const reject = (error: string, status: number) => Response.json({ error }, { headers, status });
@@ -17,12 +35,9 @@ export async function POST(request: Request) {
 
   try {
     const raw = await request.text();
-    if (raw.length > 4096) return reject("Invalid assignment request.", 400);
-    const { slug, email, expectedProfileId, expectedUserId, reason } = JSON.parse(raw) as Record<string, unknown>;
-    if (typeof slug !== "string" || typeof email !== "string" || typeof reason !== "string" ||
-        typeof expectedProfileId !== "string" || typeof expectedUserId !== "string") {
-      return reject("Invalid assignment request.", 400);
-    }
+    const fields = assignmentFields(raw);
+    if (!fields) return reject("Invalid assignment request.", 400);
+    const { slug, email, expectedProfileId, expectedUserId, reason } = fields;
     const target = await fetchQuery(api.conciergeOwnership.prepareAssignment, { slug, email }, { token });
     if (target.profileId !== expectedProfileId || target.recipientId !== expectedUserId) {
       return reject("Profile or account changed. Review the assignment again.", 409);

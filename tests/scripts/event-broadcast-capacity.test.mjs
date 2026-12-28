@@ -1,4 +1,5 @@
 import { sourceMarkerFixture } from "../fixtures/source-marker-literal.mjs";
+import { capacityArgs, syntheticCapacityReceipt } from "../../scripts/event-proof-fixtures.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -148,23 +149,14 @@ test("metadata compares real task vCPU/GiB and container CPU units/MiB independe
 import {
   parseCapacityArguments,
   validateCapacityReceipt,
-  validateOutputFacts,
 } from "../../scripts/event-capacity-contracts.mjs";
-const args = [
-  "--preset",
-  "1080p60",
-  "--cpu",
-  "4096",
-  "--memory",
-  "8192",
-  "--duration-seconds",
-  "300",
-  "--simulcast",
-  "true",
-  "--output-dir",
-  "/tmp/event-capacity-test",
-];
+
+function receipt() {
+  return syntheticCapacityReceipt(parseCapacityArguments(capacityArgs()), sourceMarkerFixture);
+}
+
 test("benchmark arguments have no production authority or arbitrary shape/URL", () => {
+  const args = capacityArgs();
   assert.equal(parseCapacityArguments(args).durationSeconds, 300);
   for (const bad of [
     [...args, "--cpu", "8192"],
@@ -174,50 +166,6 @@ test("benchmark arguments have no production authority or arbitrary shape/URL", 
   ])
     assert.throws(() => parseCapacityArguments(bad));
 });
-function receipt() {
-  const request = parseCapacityArguments(args);
-  return {
-    schemaVersion: 1,
-    terminal: true,
-    request,
-    cleanup: { closed: true, liveChildren: 0, liveGroups: 0 },
-    steady: {
-      durationMs: 300000,
-      dualDecodeMs: 300000,
-      readinessLosses: 0,
-      samples: 300,
-      maxSampleGapMs: 1100,
-    },
-    resources: {
-      cpuP95Percent: 70,
-      sampleCoverageMs: 300000,
-      memoryPeakBytes: 1000000,
-    },
-    maxCompressedBufferBytes: 3000000,
-    maxDecoders: 2,
-    maxAcquisitions: 2,
-    artifacts: ["vrcdn", "twitch"].map(destination => ({ name: `${destination}.ts`, sha256: "a".repeat(64), bytes: 1, complete: true })),
-    outputs: ["vrcdn", "twitch"].map((destination) => ({
-      destination,
-      videoCodec: "h264",
-      width: 1920,
-      height: 1080,
-      fps: 60,
-      pixelFormat: "yuv420p",
-      audioCodec: "aac",
-      channels: 2,
-      sampleRate: 48000,
-      audioKbps: destination === "vrcdn" ? 320 : 160,
-      maxGop: destination === "vrcdn" ? 1 : 2,
-      maxGap: 0.03,
-      monotonic: true,
-      identities: ["a", "b", "slate"],
-      visualPsnrDb: 35,
-      ...sourceMarkerFixture(),
-      internalDelayMs: 100,
-    })),
-  };
-}
 test("accepts only complete terminal measured contracts", () =>
   assert.equal(validateCapacityReceipt(receipt()).terminal, true));
 for (const [name, mutate] of Object.entries({

@@ -85,27 +85,76 @@ export function createRelayPlaybackAdapter({
     }
     return result;
   };
+  function applyRefreshedGrant(current: Admission, adapter: PlaybackAdapter) {
+    if (current.kind === "ready") expiresAt = current.grant.expiresAt;
+    else {
+      adapter.dispose();
+      native = undefined;
+      if (current.kind !== "preparing") {
+        release(grantId!);
+        grantId = undefined;
+      }
+    }
+  }
+
+  function playAdmittedSource(result: Extract<Admission, { kind: "ready" }>) {
+    expiresAt = result.grant.expiresAt;
+    notify({ metadata: result.metadata });
+    native = createNative({
+      grant: result,
+      mode,
+      mount,
+      notify: (patch) => {
+        if (!disposed) notify(patch);
+      },
+    });
+    native.update(request);
+    native.setVolume(volume);
+    native.setMuted(muted);
+    return native.play();
+  }
+
+  function waitForGrant(delay: number) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(
+        () => {
+          wake = undefined;
+          resolve();
+        },
+        Math.min(3000, delay),
+      );
+      wake = () => {
+        clearTimeout(timer);
+        wake = undefined;
+        resolve();
+      };
+    });
+  }
+
+  function notifyUnavailable(result: Admission) {
+    notify({
+      status: "unavailable",
+      unavailableReason:
+        result.kind === "unavailable" && result.reason === "unsupported"
+          ? "unsupported"
+          : undefined,
+    });
+  }
+
   async function play(): Promise<boolean> {
     intent = true;
     const token = ++version;
+    const isCurrent = () => !disposed && intent && token === version;
     if (native && grantId && Date.now() >= expiresAt) {
       // A foreground refresh during recovery may have extended the server grant
       // without returning ready metadata. Resolve it before requesting a new one.
       const current = AdmissionSchema.parse(await client.get(grantId));
-      if (disposed || !intent || token !== version) return false;
-      if (current.kind === "ready") expiresAt = current.grant.expiresAt;
-      else {
-        native.dispose();
-        native = undefined;
-        if (current.kind !== "preparing") {
-          release(grantId);
-          grantId = undefined;
-        }
-      }
+      if (!isCurrent()) return false;
+      applyRefreshedGrant(current,native);
     }
     if (native) return native.play();
     const deadline = Date.now() + 30_000;
-    while (!disposed && intent && token === version) {
+    while (isCurrent()) {
       const pending = admission ?? (admission = read());
       let result: Admission;
       try {
@@ -113,47 +162,13 @@ export function createRelayPlaybackAdapter({
       } finally {
         if (admission === pending) admission = undefined;
       }
-      if (disposed || !intent || token !== version) return false;
-      if (result.kind === "ready") {
-        expiresAt = result.grant.expiresAt;
-        notify({ metadata: result.metadata });
-        native = createNative({
-          grant: result,
-          mode,
-          mount,
-          notify: (patch) => {
-            if (!disposed) notify(patch);
-          },
-        });
-        native.update(request);
-        native.setVolume(volume);
-        native.setMuted(muted);
-        return native.play();
-      }
+      if (!isCurrent()) return false;
+      if (result.kind === "ready") return playAdmittedSource(result);
       if (result.kind !== "preparing" || Date.now() >= deadline) {
-        notify({
-          status: "unavailable",
-          unavailableReason:
-            result.kind === "unavailable" && result.reason === "unsupported"
-              ? "unsupported"
-              : undefined,
-        });
+        notifyUnavailable(result);
         return false;
       }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(
-          () => {
-            wake = undefined;
-            resolve();
-          },
-          Math.min(3000, result.retryAfterMs),
-        );
-        wake = () => {
-          clearTimeout(timer);
-          wake = undefined;
-          resolve();
-        };
-      });
+      await waitForGrant(result.retryAfterMs);
     }
     return false;
   }

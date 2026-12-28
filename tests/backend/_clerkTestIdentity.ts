@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { Id } from "../../convex/_generated/dataModel";
+import type { MutationCtx } from "../../convex/_generated/server";
 
 /**
  * Clerk is the identity provider, so a test subject is a Clerk user id that
@@ -21,5 +23,20 @@ export function clerkTestIdentity(clerkUserId: string) {
     emailVerified: true,
     issuer: "https://test.clerk.accounts.dev",
     tokenIdentifier: `https://test.clerk.accounts.dev|${clerkUserId}`,
+  };
+}
+
+export async function webSessionIdentity({ db }: Pick<MutationCtx, "db">, userId: Id<"users">) {
+  const user = await db.get(userId);
+
+  if (user === null) {
+    throw new Error("Seeded user was not found.");
+  }
+
+  return {
+    subject: user.clerkUserId,
+    emailVerified: true,
+    issuer: "test",
+    tokenIdentifier: `test|${user.clerkUserId}`,
   };
 }

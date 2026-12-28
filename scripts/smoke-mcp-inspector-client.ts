@@ -1,10 +1,10 @@
+import { nonEmpty, envFlag, applySmokeArguments, hostedDataFlags, hostedAuthValues, redactSensitiveOutput } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { spawn as spawnClient } from "cross-spawn";
+import { type RunResult as InspectorResult, runSmokeProcess, runSmokeCli } from "./lib/mcp-smoke-project";
 
 import {
-  fetchMcpOAuthClientCredentialsToken,
-  hasAnyMcpOAuthClientCredentials,
+  resolveHostedOAuthToken,
   mcpOAuthClientCredentialsFromEnv,
   mcpOAuthClientCredentialsFromOptions,
 } from "./mcp-oauth-client-credentials";
@@ -22,12 +22,6 @@ type InspectorOptions = {
     query: string;
     type: "all" | "community" | "event" | "person" | "profile" | "world";
   };
-};
-
-type InspectorResult = {
-  code: number | null;
-  stderr: string;
-  stdout: string;
 };
 
 type ToolDescriptor = {
@@ -53,26 +47,6 @@ const searchTypes = new Set<InspectorOptions["search"]["type"]>([
   "profile",
   "world",
 ]);
-
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
 
 function parseSearchType(value: string | undefined): InspectorOptions["search"]["type"] {
   const normalized = nonEmpty(value) ?? "all";
@@ -112,57 +86,17 @@ function parseArgs(argv: string[]): InspectorOptions {
     },
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--hosted-data":
-      case "--hosted-data-public-reads":
-        options.hostedDataPublicReads = true;
-        break;
-      case "--hosted-url":
-        options.hostedUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--inspector-command":
-        options.inspectorCommand = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--oauth-token":
-        options.hostedOAuthToken = nonEmpty(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--oauth-client-id":
-        options.hostedOAuthClientId = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--oauth-client-secret-env": {
-        const envName = takeValue(argv, index, arg);
-        const secret = nonEmpty(process.env[envName]);
-
-        assert.ok(secret, `${arg} ${envName} did not resolve to a non-empty environment variable.`);
-        options.hostedOAuthClientSecret = secret;
-        index += 1;
-        break;
-      }
-      case "--limit":
-        options.search.limit = parseLimit(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--query":
-        options.search.query = takeValue(argv, index, arg).trim();
-        index += 1;
-        break;
-      case "--type":
-        options.search.type = parseSearchType(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: hostedDataFlags(options),
+    values: {
+      ...hostedAuthValues(options),
+      "--hosted-url": (value) => { options.hostedUrl = value; },
+      "--inspector-command": (value) => { options.inspectorCommand = value; },
+      "--limit": (value) => { options.search.limit = parseLimit(value); },
+      "--query": (value) => { options.search.query = value.trim(); },
+      "--type": (value) => { options.search.type = parseSearchType(value); },
+    },
+  });
 
   if (options.hostedDataPublicReads && !options.search.query) {
     options.search.query = "club";
@@ -177,49 +111,17 @@ function parseArgs(argv: string[]): InspectorOptions {
   return options;
 }
 
-function runInspector(options: InspectorOptions, args: string[]) {
-  return new Promise<InspectorResult>((resolve, reject) => {
-    const command = inspectorSpawn(options, args);
-    const child = spawn(command.command, command.args, {
+export function runInspector(options: Pick<InspectorOptions, "inspectorCommand">, args: string[]) {
+  return runSmokeProcess(
+    // Pass headers and search text as literal arguments, including through Windows shims.
+    () => spawnClient(options.inspectorCommand, args, {
       cwd: process.cwd(),
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
-    });
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error(`${options.inspectorCommand} timed out after 120000ms.`));
-    }, 120_000);
-    const stderr: Buffer[] = [];
-    const stdout: Buffer[] = [];
-
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      resolve({
-        code,
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-      });
-    });
-  });
-}
-
-function redactSensitiveOutput(text: string, options: InspectorOptions) {
-  let redacted = text.replace(/Authorization:\s*Bearer\s+[^\s"'\\]+/gi, "Authorization: Bearer [REDACTED]");
-
-  if (options.hostedOAuthToken !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthToken, "[REDACTED]");
-  }
-  if (options.hostedOAuthClientSecret !== undefined) {
-    redacted = redacted.replaceAll(options.hostedOAuthClientSecret, "[REDACTED_CLIENT_SECRET]");
-  }
-
-  return redacted;
+      windowsHide: true,
+    }),
+    options.inspectorCommand, 120_000,
+  );
 }
 
 function parseInspectorJson<T>(result: InspectorResult, label: string, options: InspectorOptions) {
@@ -257,17 +159,6 @@ function hostedInspectorArgsWithHeaders(hostedUrl: string, method: string, heade
   }
 
   return args;
-}
-
-function inspectorSpawn(options: InspectorOptions, args: string[]) {
-  if (process.platform !== "win32") {
-    return { args, command: options.inspectorCommand };
-  }
-
-  return {
-    args: ["/d", "/s", "/c", options.inspectorCommand, ...args],
-    command: process.env.ComSpec ?? "cmd.exe",
-  };
 }
 
 async function smokeHostedToolList(options: InspectorOptions) {
@@ -310,7 +201,7 @@ export function assertInspectorDataBackedSearch(
 }
 
 async function smokeHostedOAuthToolList(options: InspectorOptions) {
-  const token = await hostedOAuthToken(options);
+  const token = await resolveHostedOAuthToken(options, mcpOAuthClientCredentialsFromOptions(options));
 
   if (token === undefined) {
     return "skip";
@@ -361,30 +252,6 @@ async function smokeHostedDataSearch(options: InspectorOptions) {
   return "pass";
 }
 
-async function hostedOAuthToken(options: InspectorOptions) {
-  if (options.hostedOAuthToken !== undefined) {
-    return options.hostedOAuthToken;
-  }
-
-  const credentials = mcpOAuthClientCredentialsFromOptions(options);
-
-  if (!hasAnyMcpOAuthClientCredentials(credentials)) {
-    return undefined;
-  }
-
-  const hostedUrl = options.hostedUrl;
-
-  assert.ok(hostedUrl, "Hosted URL is required for OAuth client-credentials token acquisition.");
-  const result = await fetchMcpOAuthClientCredentialsToken({
-    ...credentials,
-    hostedUrl,
-  });
-
-  options.hostedOAuthToken = result.accessToken;
-
-  return result.accessToken;
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
 
@@ -409,9 +276,4 @@ async function main() {
   );
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  });
-}
+runSmokeCli(import.meta.url, main);

@@ -1,649 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  useConvex,
-  useMutation,
-  usePaginatedQuery,
-  useQuery,
-} from "convex/react";
-import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { useEffect, useRef, useState } from "react";
+import { useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex-generated-api";
 import { Button } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/card";
-import { CheckboxField, Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
 import { ClubAccessNotice, useClubWorkspace } from "./club-workspace";
-import { useClubProviderRead, type ProviderItem } from "./club-provider-read";
+import { useClubProviderRead } from "./club-provider-read";
 import { metricTime } from "./club-chart";
-import { findPersonIdentity, ClubPerson, PeoplePending, useClubPeople, type PersonIdentity } from "./club-person";
+import {
+  findPersonIdentity,
+  ClubPerson,
+  PeoplePending,
+  useClubPeople,
+  type PersonIdentity,
+} from "./club-person";
 import { operationReason } from "./club-operation-model";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
+import { RecipientSelection, ReviewedRecipients, InvitationComposer } from "./club-invitation-composer";
+import { type Enqueue, type Review, type RecipientSelectionProps } from "./club-invitation-review";
 
-type Enqueue = FunctionArgs<typeof api.clubInvitations.enqueue>;
-type RecipientList = FunctionReturnType<
-  typeof api.clubInvitations.lists
->["page"][number];
-type Event = FunctionReturnType<
-  typeof api.clubProviderReads.listEvents
->["page"][number];
-type Operation = FunctionReturnType<
-  typeof api.clubOperations.list
->["page"][number];
-type Preview = FunctionReturnType<typeof api.clubInvitations.preview>;
-type Review = Pick<
-  Enqueue,
-  "reviewedRecipients" | "destination" | "schedule" | "requestId"
-> & { destinationLabel: string; timeLabel: string; reviewedDueAt: number | null; duplicates: number };
+export { InvitationComposer };
+
 const MAX_AUTOMATIC_EMPTY_HISTORY_PAGES = 3;
-
-export function InvitationComposer({
-  lists,
-  events,
-  instances,
-  instancesFresh,
-  creations,
-  canGroup,
-  canInstance,
-  botUrl,
-  onPreview,
-  onEnqueue,
-  getServerNow,
-  onSaveList,
-  onRemoveList,
-  recipientEligibility,
-  renderReviewedRecipients,
-  renderRecipientSelection,
-  moreLists,
-  moreEvents,
-  moreCreations,
-  instanceControls,
-}: {
-  lists: RecipientList[];
-  events: Event[];
-  instances: ProviderItem[];
-  instancesFresh: boolean;
-  creations: Operation[];
-  canGroup: boolean;
-  canInstance: boolean;
-  botUrl?: string;
-  onPreview: (recipients: string[]) => Promise<Preview>;
-  onEnqueue: (review: Review) => Promise<void>;
-  getServerNow: () => Promise<number>;
-  onSaveList: (list: {
-    name: string;
-    recipients: string[];
-    listId?: Id<"clubRecipientLists">;
-    expectedRevision?: number;
-  }) => Promise<void>;
-  onRemoveList: (id: Id<"clubRecipientLists">, expectedRevision: number) => Promise<void>;
-  recipientEligibility?: (
-    userId: string,
-    destination: Enqueue["destination"],
-  ) => ReactNode;
-  renderReviewedRecipients?: (review: Review) => ReactNode;
-  renderRecipientSelection?: (selection: RecipientSelectionProps) => ReactNode;
-  moreLists?: ReactNode;
-  moreEvents?: ReactNode;
-  moreCreations?: ReactNode;
-  instanceControls?: ReactNode;
-}) {
-  const [text, setText] = useState(""),
-    [name, setName] = useState(""),
-    [editing, setEditing] = useState<RecipientList | null>(null);
-  const [destination, setDestination] = useState(
-      canGroup ? "group" : "instance",
-    ),
-    [instanceId, setInstanceId] = useState(""),
-    [creationId, setCreationId] = useState("");
-  const [timing, setTiming] = useState("now"),
-    [date, setDate] = useState(""),
-    [eventId, setEventId] = useState(""),
-    [offset, setOffset] = useState("0");
-  const [review, setReview] = useState<Review | null>(null),
-    [deleting, setDeleting] = useState<RecipientList | null>(null),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    [notice, setNotice] = useState<string | null>(null);
-  const [selection, setSelection] = useState<{ text: string; ids: string[]; selected: string[] } | null>(null);
-  const [previewAttempt, setPreviewAttempt] = useState(0);
-  const [previewError, setPreviewError] = useState<{ text: string; message: string } | null>(null);
-  useEffect(() => {
-    if (!text.trim()) return;
-    let active = true;
-    const timer = setTimeout(() => void onPreview(text.split(/[\s,;]+/).filter(Boolean)).then(result => {
-      if (active) {
-        setSelection({ text, ids: result.recipients, selected: result.recipients });
-        setPreviewError(null);
-      }
-    }).catch(cause => {
-      if (active) {
-        setSelection(null);
-        setPreviewError({ text, message: cause instanceof Error ? cause.message : "Unable to save invitations." });
-      }
-    }), 300);
-    return () => { active = false; clearTimeout(timer); };
-    // Preview depends on the entered IDs. Identity updates must not reset selection.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, previewAttempt]);
-  const currentSelection = selection?.text === text ? selection : null;
-  const selectedInstance = instances.find(item => item.id === instanceId);
-  const selectedCreation = creations.find(item => item.id === creationId);
-  const selectionDestination: Enqueue["destination"] | null = destination === "group" && canGroup
-    ? { kind: "group" }
-    : destination === "instance" && canInstance && instancesFresh && selectedInstance?.worldId && selectedInstance.instanceId
-      ? { kind: "instance", worldId: selectedInstance.worldId, instanceId: selectedInstance.instanceId }
-      : destination === "scheduled_instance" && canInstance && selectedCreation
-        ? { kind: "scheduled_instance", creationOperationId: selectedCreation.id, creationRevision: selectedCreation.revision }
-        : null;
-  const recipients = () => text.split(/[\s,;]+/).filter(Boolean);
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await fn();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Unable to save invitations.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  const prepare = async () => {
-    if (!currentSelection?.selected.length) throw new Error("Enter valid VRChat user IDs.");
-    const normalized = await onPreview(recipients());
-    const reviewedRecipients = normalized.recipients.filter(id => currentSelection.selected.includes(id));
-    if (!reviewedRecipients.length) throw new Error("Enter valid VRChat user IDs.");
-    let target: Enqueue["destination"];
-    let destinationLabel: string;
-    if (destination === "group" && canGroup) {
-      target = { kind: "group" };
-      destinationLabel = "Primary group";
-    } else if (destination === "instance" && canInstance) {
-      if (!instancesFresh) throw new Error("Instance unavailable.");
-      const instance = instances.find((item) => item.id === instanceId);
-      if (!instance?.worldId || !instance.instanceId)
-        throw new Error("Choose an instance.");
-      target = {
-        kind: "instance",
-        worldId: instance.worldId,
-        instanceId: instance.instanceId,
-      };
-      destinationLabel = `${instance.name || "Instance"}: ${instance.worldId}:${instance.instanceId}`;
-    } else if (destination === "scheduled_instance" && canInstance) {
-      const creation = creations.find((item) => item.id === creationId);
-      if (
-        !creation ||
-        creation.payload.kind !== "create_instance" ||
-        !["pending", "claimed", "submitted", "succeeded"].includes(
-          creation.state,
-        )
-      )
-        throw new Error("Choose an instance creation.");
-      target = {
-        kind: "scheduled_instance",
-        creationOperationId: creation.id,
-        creationRevision: creation.revision,
-      };
-      destinationLabel = `Instance creation: ${metricTime(creation.dueAt)} · ${creation.payload.worldId}`;
-    } else throw new Error("Choose an invitation destination.");
-    const serverNow = timing === "now" && target.kind !== "scheduled_instance"
-      ? null
-      : await getServerNow();
-    let schedule: Enqueue["schedule"];
-    let timeLabel: string;
-    let reviewedDueAt: number | null = null;
-    if (timing === "event") {
-      const event = events.find((item) => item.id === eventId);
-      const minutes = Number(offset);
-      if (
-        !event ||
-        event.status === "cancelled" ||
-        !offset.trim() ||
-        !Number.isFinite(minutes)
-      )
-        throw new Error("Choose an event and a valid offset.");
-      reviewedDueAt = event.startAt + minutes * 60000;
-      if (reviewedDueAt <= serverNow!)
-        throw new Error("Choose a future invitation time.");
-      schedule = {
-        kind: "event_relative",
-        eventId: event.id,
-        offsetMs: minutes * 60000,
-      };
-      timeLabel = `${event.title}: ${metricTime(reviewedDueAt)} (${minutes} minutes from start)`;
-    } else if (timing === "now") {
-      const creation = target.kind === "scheduled_instance"
-        ? creations.find((item) => item.id === target.creationOperationId)
-        : null;
-      if (creation && creation.dueAt > serverNow!) {
-        reviewedDueAt = creation.dueAt;
-        schedule = { kind: "fixed", dueAt: creation.dueAt };
-        timeLabel = metricTime(creation.dueAt);
-      } else {
-        schedule = { kind: "immediate" };
-        timeLabel = "Now";
-      }
-    } else {
-      const dueAt = new Date(date).getTime();
-      if (!Number.isFinite(dueAt) || dueAt <= serverNow!)
-        throw new Error("Choose a future invitation time.");
-      reviewedDueAt = dueAt;
-      schedule = { kind: "fixed", dueAt };
-      timeLabel = metricTime(dueAt);
-    }
-    if (target.kind === "scheduled_instance" && schedule.kind !== "immediate") {
-      const creation = creations.find(
-        (item) => item.id === target.creationOperationId,
-      )!;
-      const dueAt =
-        schedule.kind === "fixed"
-          ? schedule.dueAt
-          : events.find((item) => item.id === schedule.eventId)!.startAt +
-            schedule.offsetMs;
-      if (dueAt < creation.dueAt)
-        throw new Error(
-          "Invitation time must be at or after instance creation.",
-        );
-    }
-    setReview({
-      reviewedRecipients,
-      destination: target,
-      destinationLabel,
-      schedule,
-      timeLabel,
-      reviewedDueAt,
-      duplicates: normalized.removedDuplicates,
-      requestId: crypto.randomUUID(),
-    });
-  };
-  const reviewedInstance = review?.destination.kind === "instance" ? review.destination : null;
-  const reviewedInstanceUnavailable = reviewedInstance !== null &&
-    (!instancesFresh || !instances.some(item =>
-      item.worldId === reviewedInstance.worldId &&
-      item.instanceId === reviewedInstance.instanceId));
-  useEffect(() => {
-    if (instanceId && (!instancesFresh || reviewedInstanceUnavailable ||
-      !instances.some(item => item.id === instanceId)))
-      setInstanceId("");
-    if (reviewedInstanceUnavailable) setReview(null);
-  }, [instanceId, instances, instancesFresh, reviewedInstanceUnavailable]);
-  return (
-    <div className="grid gap-6">
-      {error ? (
-        <Notice variant="error" role="alert">
-          {error}
-        </Notice>
-      ) : null}
-      {previewError?.text === text ? <Notice variant="error" role="alert">
-        {previewError.message}
-        <Button className="ml-3" size="sm" variant="secondary" disabled={busy} onClick={() => {
-          setPreviewError(null);
-          setPreviewAttempt(attempt => attempt + 1);
-        }}>Retry</Button>
-      </Notice> : null}
-      {notice ? <Notice role="status">{notice}</Notice> : null}
-      {review ? (
-        <Card padding="lg">
-          <section aria-label="Review invitations" className="grid gap-5">
-            <SectionTitle>Review invitations</SectionTitle>
-            <dl className="grid gap-4 sm:grid-cols-3">
-              <div>
-                <dt className="text-sm text-muted">Recipients</dt>
-                <dd className="text-2xl font-semibold">
-                  {review.reviewedRecipients.length}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-muted">Destination</dt>
-                <dd className="break-words">{review.destinationLabel}</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-muted">Send</dt>
-                <dd>{review.timeLabel}</dd>
-              </div>
-            </dl>
-            {review.duplicates ? (
-              <p className="text-sm text-muted">
-                Duplicates removed: {review.duplicates}
-              </p>
-            ) : null}
-            <p className="text-sm text-muted">
-              Eligibility is checked when each invitation is sent.
-            </p>
-            {review.destination.kind === "scheduled_instance" ? (
-              <p className="text-sm text-muted">
-                Invitations wait for this instance creation to succeed.
-              </p>
-            ) : null}
-            {reviewedInstanceUnavailable ? (
-              <Notice>Instance unavailable.</Notice>
-            ) : null}
-            {review.destination.kind !== "group" && botUrl ? (
-              <a
-                className="w-fit text-sm underline"
-                href={botUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open assigned bot in VRChat
-              </a>
-            ) : null}
-            {renderReviewedRecipients ? renderReviewedRecipients(review) : <ReviewedRecipients review={review} recipientEligibility={recipientEligibility} />}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="primary"
-                disabled={busy || !!reviewedInstanceUnavailable}
-                onClick={() =>
-                  void run(async () => {
-                    if (review.reviewedDueAt !== null) {
-                      const serverNow = await getServerNow();
-                      const currentEvent = review.schedule.kind === "event_relative"
-                        ? events.find((event) => event.id === review.schedule.eventId)
-                        : null;
-                      if (review.reviewedDueAt <= serverNow ||
-                          (review.schedule.kind === "event_relative" &&
-                            (!currentEvent || currentEvent.status === "cancelled" ||
-                              currentEvent.startAt + review.schedule.offsetMs <= serverNow)))
-                        throw new Error("Choose a future invitation time.");
-                      if (review.schedule.kind === "event_relative" && currentEvent &&
-                          currentEvent.startAt + review.schedule.offsetMs !== review.reviewedDueAt) {
-                        setReview(null);
-                        throw new Error("Refresh to continue.");
-                      }
-                    }
-                    await onEnqueue(review);
-                    setReview(null);
-                    setNotice("Invitations queued.");
-                  })
-                }
-              >
-                Confirm invitations
-              </Button>
-              <Button disabled={busy} onClick={() => setReview(null)}>
-                Back to edit
-              </Button>
-            </div>
-          </section>
-        </Card>
-      ) : (
-        <>
-          <Card padding="lg">
-            <div className="grid gap-5">
-              <SectionTitle>Recipients</SectionTitle>
-              <Field>
-                Saved list
-                <Select
-                  value={editing?._id ?? ""}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const list = lists.find(
-                      (item) => item._id === event.target.value,
-                    );
-                    setEditing(list ?? null);
-                    setName(list?.name ?? "");
-                    setText(list?.recipients.join("\n") ?? "");
-                  }}
-                >
-                  <option value="">New list</option>
-                  {lists.map((list) => (
-                    <option key={list._id} value={list._id}>
-                      {list.name} ({list.recipients.length})
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {moreLists}
-              <Field>
-                VRChat user IDs
-                <Textarea
-                  rows={5}
-                  value={text}
-                  disabled={busy}
-                  onChange={(event) => setText(event.target.value)}
-                  placeholder="usr_…"
-                />
-              </Field>
-              <p className="text-sm text-muted">
-                Up to 100 entries, separated by spaces, commas, or new lines.
-              </p>
-              {currentSelection ? (() => {
-                const selectionProps: RecipientSelectionProps = {
-                  ids: currentSelection.ids,
-                  selected: currentSelection.selected,
-                  destination: selectionDestination,
-                  onSelect: (id, checked) => setSelection(current => current?.text === text ? { ...current, selected: checked ? [...current.selected, id] : current.selected.filter(value => value !== id) } : current),
-                };
-                return renderRecipientSelection ? renderRecipientSelection(selectionProps) : <RecipientSelection {...selectionProps} />;
-              })() : null}
-              <Field>
-                List name
-                <Input
-                  value={name}
-                  maxLength={80}
-                  disabled={busy}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </Field>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={busy || !name.trim() || !text.trim()}
-                  onClick={() =>
-                    void run(async () => {
-                      const result = await onPreview(recipients());
-                      await onSaveList({
-                        name,
-                        recipients: result.recipients,
-                        ...(editing
-                          ? {
-                              listId: editing._id,
-                              expectedRevision: editing.revision,
-                            }
-                          : {}),
-                      });
-                      setEditing(null);
-                      setNotice("List saved.");
-                    })
-                  }
-                >
-                  {editing ? "Update list" : "Save list"}
-                </Button>
-                {editing ? (
-                  <Button disabled={busy} onClick={() => setDeleting(editing)}>
-                    Delete list
-                  </Button>
-                ) : null}
-              </div>
-              {deleting ? (
-                <div
-                  role="dialog"
-                  aria-label="Delete recipient list"
-                  className="rounded-control border border-border p-4"
-                >
-                  <p>Delete {deleting.name}?</p>
-                  <div className="mt-3 flex gap-2">
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await onRemoveList(deleting._id, deleting.revision);
-                          setDeleting(null);
-                          setEditing(null);
-                          setName("");
-                          setNotice("List deleted.");
-                        })
-                      }
-                    >
-                      Confirm deletion
-                    </Button>
-                    <Button disabled={busy} onClick={() => setDeleting(null)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </Card>
-          <Card padding="lg">
-            <div className="grid gap-5">
-              <SectionTitle>Destination and timing</SectionTitle>
-              <Field>
-                Destination
-                <Select
-                  value={destination}
-                  disabled={busy}
-                  onChange={(event) => setDestination(event.target.value)}
-                >
-                  {canGroup ? (
-                    <option value="group">Primary group</option>
-                  ) : null}
-                  {canInstance ? (
-                    <>
-                      <option value="instance">Existing instance</option>
-                      <option value="scheduled_instance">
-                        Instance creation
-                      </option>
-                    </>
-                  ) : null}
-                </Select>
-              </Field>
-              {destination === "instance" ? (
-                <>
-                  <Field>
-                    Instance
-                    <Select
-                      value={instanceId}
-                      onChange={(event) => setInstanceId(event.target.value)}
-                      disabled={busy}
-                    >
-                      <option value="">Choose instance</option>
-                      {instances.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name || item.id}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  {instanceControls}
-                </>
-              ) : null}
-              {destination === "scheduled_instance" ? (
-                <>
-                  <Field>
-                    Instance creation
-                    <Select
-                      value={creationId}
-                      onChange={(event) => setCreationId(event.target.value)}
-                      disabled={busy}
-                    >
-                      <option value="">Choose creation</option>
-                      {creations
-                        .filter(
-                          (item) =>
-                            item.payload.kind === "create_instance" &&
-                            [
-                              "pending",
-                              "claimed",
-                              "submitted",
-                              "succeeded",
-                            ].includes(item.state),
-                        )
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {metricTime(item.dueAt)} · {item.state} ·{" "}
-                            {item.payload.kind === "create_instance"
-                              ? item.payload.worldId
-                              : ""}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
-                  {moreCreations}
-                </>
-              ) : null}
-              {destination !== "group" && botUrl ? (
-                <a
-                  className="w-fit text-sm underline"
-                  href={botUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open assigned bot in VRChat
-                </a>
-              ) : null}
-              <Field>
-                Send invitations
-                <Select
-                  value={timing}
-                  disabled={busy}
-                  onChange={(event) => setTiming(event.target.value)}
-                >
-                  <option value="now">Now</option>
-                  <option value="fixed">Date and time</option>
-                  <option value="event">Relative to event</option>
-                </Select>
-              </Field>
-              {timing === "fixed" ? (
-                <Field>
-                  Invitation time
-                  <Input
-                    type="datetime-local"
-                    value={date}
-                    disabled={busy}
-                    onChange={(event) => setDate(event.target.value)}
-                  />
-                </Field>
-              ) : null}
-              {timing === "event" ? (
-                <>
-                  <Field>
-                    Event
-                    <Select
-                      value={eventId}
-                      disabled={busy}
-                      onChange={(event) => setEventId(event.target.value)}
-                    >
-                      <option value="">Choose event</option>
-                      {events.map((event) => (
-                        <option
-                          value={event.id}
-                          key={event.id}
-                          disabled={event.status === "cancelled"}
-                        >
-                          {event.title}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  {moreEvents}
-                  <Field>
-                    Minutes after event start
-                    <Input
-                      type="number"
-                      value={offset}
-                      disabled={busy}
-                      onChange={(event) => setOffset(event.target.value)}
-                    />
-                  </Field>
-                </>
-              ) : null}
-              <Button
-                className="w-fit"
-                variant="primary"
-                disabled={busy || !currentSelection?.selected.length || (!canGroup && !canInstance)}
-                onClick={() => void run(prepare)}
-              >
-                Review invitations
-              </Button>
-            </div>
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}
 
 const states = {
   pending: "Pending",
@@ -671,23 +52,11 @@ function BatchOutcomes({ batchId }: { batchId: Id<"clubInvitationBatches"> }) {
   );
 }
 
-type RecipientSelectionProps = {
-  ids: string[];
-  selected: string[];
-  destination: Enqueue["destination"] | null;
-  onSelect: (userId: string, checked: boolean) => void;
-};
-function RecipientSelection({ ids, selected, onSelect, people = [] }: RecipientSelectionProps & { people?: PersonIdentity[] }) {
-  return <div className="grid gap-3"><p className="text-sm">Selected: {selected.length}</p><ul aria-label="Select recipients" className="max-h-96 divide-y divide-border overflow-y-auto">{ids.map(id => <li key={id} className="flex items-start gap-3 py-3"><CheckboxField aria-label={`Select recipient ${id}`} checked={selected.includes(id)} onChange={event => onSelect(id, event.target.checked)}>{""}</CheckboxField><ClubPerson userId={id} identity={findPersonIdentity(people, id)} visibleIds={ids} /></li>)}</ul></div>;
-}
 function SelectionPeople(props: RecipientSelectionProps) {
   const people = useClubPeople(props.destination ? { kind: "invitation_review", targetUserIds: props.ids, destination: props.destination } : null);
   return <><PeoplePending count={people.pendingCount} /><RecipientSelection {...props} people={people.people} /></>;
 }
 
-function ReviewedRecipients({ review, people = [], recipientEligibility }: { review: Review; people?: PersonIdentity[]; recipientEligibility?: (userId: string, destination: Enqueue["destination"]) => ReactNode }) {
-  return <ul aria-label="Reviewed recipients" className="max-h-96 overflow-y-auto divide-y divide-border">{review.reviewedRecipients.map(id => <li className="py-3" key={id}><ClubPerson userId={id} identity={findPersonIdentity(people, id)} visibleIds={review.reviewedRecipients} exactId />{recipientEligibility?.(id, review.destination)}</li>)}</ul>;
-}
 function ReviewPeople({ review, communityProfileId }: { review: Review; communityProfileId: Id<"profiles"> }) {
   const people = useClubPeople({ kind: "invitation_review", targetUserIds: review.reviewedRecipients, destination: review.destination });
   return <><PeoplePending count={people.pendingCount} /><ReviewedRecipients review={review} people={people.people} recipientEligibility={(userId, destination) => <RecipientEligibility key={`${userId}:${JSON.stringify(destination)}`} communityProfileId={communityProfileId} userId={userId} destination={destination} />} /></>;
@@ -861,24 +230,7 @@ function RecipientEligibility({
   );
 }
 
-function InvitationsContent() {
-  const workspace = useClubWorkspace(),
-    communityProfileId = workspace.community._id;
-  const context = useQuery(api.clubProviderReads.context, {
-    communityProfileId,
-  });
-  const owner = workspace.actor.kind === "owner";
-  const canGroup =
-    (owner || workspace.actor.permissions.includes("invite_group_members")) &&
-    !!context?.enabledFeatures.includes("membership_management");
-  const canInstance =
-    (owner || workspace.actor.permissions.includes("manage_instances")) &&
-    !!context?.enabledFeatures.includes("instances");
-  const lists = usePaginatedQuery(
-    api.clubInvitations.lists,
-    { communityProfileId },
-    { initialNumItems: 50 },
-  );
+function useBatchHistory(communityProfileId: Id<"profiles">) {
   const batches = usePaginatedQuery(
     api.clubInvitations.batches,
     { communityProfileId },
@@ -898,6 +250,127 @@ function InvitationsContent() {
     automaticEmptyHistoryPages.current++;
     loadMoreBatches(20);
   }, [batchResultCount, batchStatus, loadMoreBatches]);
+  return batches;
+}
+
+const more = (
+  query: { status: string; loadMore: (count: number) => void },
+  label: string,
+  count = 50,
+) =>
+  query.status === "CanLoadMore" ? (
+    <Button size="sm" className="w-fit" onClick={() => query.loadMore(count)}>
+      {label}
+    </Button>
+  ) : null;
+
+function InstanceControls({ instances, offset, setOffset }: {
+  instances: ReturnType<typeof useClubProviderRead>;
+  offset: number;
+  setOffset: (value: number) => void;
+}) {
+  return (
+    <div className="grid gap-2">
+      {instances.error ? (
+        <Notice variant="error">{instances.error}</Notice>
+      ) : null}
+      {instances.loading ? (
+        <p className="text-sm text-muted">Loading instances…</p>
+      ) : null}
+      {instances.data && !instances.fresh ? (
+        <Notice>Instance unavailable.</Notice>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={instances.loading}
+          onClick={instances.refresh}
+        >
+          Refresh instances
+        </Button>
+        {offset > 0 ? (
+          <Button
+            size="sm"
+            onClick={() => setOffset(Math.max(0, offset - 100))}
+          >
+            Previous instances
+          </Button>
+        ) : null}
+        {instances.fresh && instances.data?.nextOffset != null ? (
+          <Button
+            size="sm"
+            onClick={() => setOffset(instances.data!.nextOffset!)}
+          >
+            Next instances
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function InvitationHistory({ batches, selected, setSelected }: {
+  batches: ReturnType<typeof useBatchHistory>;
+  selected: Id<"clubInvitationBatches"> | null;
+  setSelected: (id: Id<"clubInvitationBatches"> | null) => void;
+}) {
+  return (
+    <Card padding="lg">
+      <SectionTitle>Invitation history</SectionTitle>
+      <div className="mt-4 divide-y divide-border">
+        {batches.results.map((batch) => (
+          <div key={batch.id} className="py-4">
+            <Button
+              className="max-w-full text-left"
+              onClick={() =>
+                setSelected(selected === batch.id ? null : batch.id)
+              }
+            >
+              {batch.recipientCount} recipients ·{" "}
+              {batch.destinationKind === "group"
+                ? "Group"
+                : batch.destinationKind === "instance"
+                  ? "Instance"
+                  : "Instance creation"}{" "}
+              · {metricTime(batch.createdAt)}
+            </Button>
+            {selected === batch.id ? (
+              <BatchOutcomes batchId={batch.id} />
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {(batches.status === "LoadingFirstPage" ||
+        (batches.status === "LoadingMore" && !batches.results.length)) ? (
+        <p>Loading history…</p>
+      ) : null}
+      {batches.status === "Exhausted" && !batches.results.length ? (
+        <p className="mt-4 text-sm text-muted">No invitation batches.</p>
+      ) : null}
+      {more(batches, "Load more batches", 20)}
+    </Card>
+  );
+}
+
+function InvitationsContent() {
+  const workspace = useClubWorkspace(),
+    communityProfileId = workspace.community._id;
+  const context = useQuery(api.clubProviderReads.context, {
+    communityProfileId,
+  });
+  const owner = workspace.actor.kind === "owner";
+  const canGroup =
+    (owner || workspace.actor.permissions.includes("invite_group_members")) &&
+    !!context?.enabledFeatures.includes("membership_management");
+  const canInstance =
+    (owner || workspace.actor.permissions.includes("manage_instances")) &&
+    !!context?.enabledFeatures.includes("instances");
+  const lists = usePaginatedQuery(
+    api.clubInvitations.lists,
+    { communityProfileId },
+    { initialNumItems: 50 },
+  );
+  const batches = useBatchHistory(communityProfileId);
   const events = usePaginatedQuery(
     api.clubProviderReads.listEvents,
     { communityProfileId },
@@ -920,16 +393,6 @@ function InvitationsContent() {
     enqueue = useMutation(api.clubInvitations.enqueue),
     save = useMutation(api.clubInvitations.saveList),
     remove = useMutation(api.clubInvitations.removeList);
-  const more = (
-    query: { status: string; loadMore: (count: number) => void },
-    label: string,
-    count = 50,
-  ) =>
-    query.status === "CanLoadMore" ? (
-      <Button size="sm" className="w-fit" onClick={() => query.loadMore(count)}>
-        {label}
-      </Button>
-    ) : null;
   return (
     <div className="grid gap-6">
       <h1 className="text-3xl font-semibold">Invitations</h1>
@@ -992,80 +455,10 @@ function InvitationsContent() {
           moreLists={more(lists, "Load more lists")}
           moreEvents={more(events, "Load more events")}
           moreCreations={more(creations, "Load more creations")}
-          instanceControls={
-            <div className="grid gap-2">
-              {instances.error ? (
-                <Notice variant="error">{instances.error}</Notice>
-              ) : null}
-              {instances.loading ? (
-                <p className="text-sm text-muted">Loading instances…</p>
-              ) : null}
-              {instances.data && !instances.fresh ? (
-                <Notice>Instance unavailable.</Notice>
-              ) : null}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  disabled={instances.loading}
-                  onClick={instances.refresh}
-                >
-                  Refresh instances
-                </Button>
-                {offset > 0 ? (
-                  <Button
-                    size="sm"
-                    onClick={() => setOffset(Math.max(0, offset - 100))}
-                  >
-                    Previous instances
-                  </Button>
-                ) : null}
-                {instances.fresh && instances.data?.nextOffset != null ? (
-                  <Button
-                    size="sm"
-                    onClick={() => setOffset(instances.data!.nextOffset!)}
-                  >
-                    Next instances
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          }
+          instanceControls={<InstanceControls instances={instances} offset={offset} setOffset={setOffset} />}
         />
       )}
-      <Card padding="lg">
-        <SectionTitle>Invitation history</SectionTitle>
-        <div className="mt-4 divide-y divide-border">
-          {batches.results.map((batch) => (
-            <div key={batch.id} className="py-4">
-              <Button
-                className="max-w-full text-left"
-                onClick={() =>
-                  setSelected(selected === batch.id ? null : batch.id)
-                }
-              >
-                {batch.recipientCount} recipients ·{" "}
-                {batch.destinationKind === "group"
-                  ? "Group"
-                  : batch.destinationKind === "instance"
-                    ? "Instance"
-                    : "Instance creation"}{" "}
-                · {metricTime(batch.createdAt)}
-              </Button>
-              {selected === batch.id ? (
-                <BatchOutcomes batchId={batch.id} />
-              ) : null}
-            </div>
-          ))}
-        </div>
-        {(batches.status === "LoadingFirstPage" ||
-          (batches.status === "LoadingMore" && !batches.results.length)) ? (
-          <p>Loading history…</p>
-        ) : null}
-        {batches.status === "Exhausted" && !batches.results.length ? (
-          <p className="mt-4 text-sm text-muted">No invitation batches.</p>
-        ) : null}
-        {more(batches, "Load more batches", 20)}
-      </Card>
+      <InvitationHistory batches={batches} selected={selected} setSelected={setSelected} />
     </div>
   );
 }

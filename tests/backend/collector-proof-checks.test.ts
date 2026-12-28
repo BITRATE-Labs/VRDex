@@ -5,119 +5,57 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 
 import { api, internal } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
+import type { Id } from "../../convex/_generated/dataModel";
+import { schema } from "./_convexTestSchema";
+import { claimAnalyticsModules } from "./_claimAnalyticsModules";
 import { proofShareOf } from "../../convex/communityTelemetry";
 import { COLLECTOR_CAPABILITIES } from "../../workers/group-telemetry/runtime.mjs";
 
-import { newClerkUserId } from "./_clerkTestIdentity";
+import { newClerkUserId, webSessionIdentity } from "./_clerkTestIdentity";
+import { claimProofBatch, seedAttempt, seedCollector } from "./_collectorProofFixture";
+
 const modules = {
   "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
   "../../convex/communityTelemetry.ts": () => import("../../convex/communityTelemetry"),
   "../../convex/profileClaims.ts": () => import("../../convex/profileClaims"),
-  "../../convex/claimAnalytics.ts": () => import("../../convex/claimAnalytics"),
-  "../../convex/claimAnalyticsDelivery.ts": () => import("../../convex/claimAnalyticsDelivery"),
+  ...claimAnalyticsModules,
   "../../convex/http.ts": () => import("../../convex/http"),
   "../../convex/vrclinkingCredentials.ts": () => import("../../convex/vrclinkingCredentials"),
 };
-const schema = (
-  schemaModule as unknown as { default?: typeof schemaModule }
-).default ?? schemaModule;
 
-const HOUR = 3_600_000;
-
-async function seedCollector(ctx: never, alias: string, now: number) {
-  const db = (ctx as unknown as { db: { insert: (t: string, v: unknown) => Promise<string> } }).db;
-
-  return await db.insert("collectorAccounts", {
-    vrchatUserId: `usr_${alias}`,
-    accountAlias: alias,
-    state: "ready",
-    capacity: 100,
-    reservedHeadroom: 15,
-    assignedGroupCount: 0,
-    requestsPerMinute: 30,
-    secretRef: `secret://${alias}`,
-    workerKeyHash: "a".repeat(64),
-    lastWorkerReleaseSha: "a".repeat(40),
-    credentialGeneration: 1,
-    killSwitchEnabled: false,
-    createdAt: now,
-    updatedAt: now,
+function seedCollectorWithProof(t: ReturnType<typeof convexTest>, alias: string, now: number) {
+  return t.run(async (ctx) => {
+    const id = await seedCollector(ctx, alias, now);
+    await seedAttempt(ctx, { targetType: "vrchat_user", now });
+    return id;
   });
 }
 
-async function seedAttempt(
-  ctx: never,
-  { targetType, now, lastCheckedAt }: { targetType: string; now: number; lastCheckedAt?: number },
+function positiveVerdict(
+  collectorAccountId: Id<"collectorAccounts">,
+  attemptId: Id<"profileVerificationAttempts">,
+  workerKeyHash: string,
+  now: number,
 ) {
-  const db = (ctx as unknown as {
-    db: { insert: (t: string, v: unknown) => Promise<string> };
-  }).db;
-  const clerkUserId = newClerkUserId();
-  const userId = await db.insert("users", {
-    clerkUserId: clerkUserId,
-    email: `${targetType}-${Math.round(now)}-${Math.random()}@example.test`,
-    emailVerificationTime: now,
-  });
-  const profileId = await db.insert("profiles", {
-    profileType: "person",
-    slug: `p-${Math.random().toString(36).slice(2, 12)}`,
-    displayName: "Proof Target",
-    sortName: "proof target",
-    aliases: [],
-    tags: [],
-    claimState: "unclaimed",
-    publicationState: "published",
-    publicSurfacingState: "public",
-    creationSource: "concierge",
-    person: { roleTags: [] },
-    updatedAt: now,
-  });
-
-  return await db.insert("profileVerificationAttempts", {
-    profileId,
-    userId,
-    method: targetType === "vrclinking" ? "vrclinking_attestation" : "vrchat_user_proof",
-    targetType,
-    targetExternalId: `target-${Math.random().toString(36).slice(2, 10)}`,
-    proofCode: "VRDEX-AAAAAAAAAAAA",
-    state: "pending",
-    createdAt: now,
-    updatedAt: now,
-    expiresAt: now + 24 * HOUR,
-    ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
-  });
+  return { collectorAccountId, attemptId, found: true, workerKeyHash, now };
 }
 
-async function webSessionIdentity(ctx: never, userId: string) {
-  const db = (ctx as unknown as {
-    db: { get: (id: string) => Promise<{ clerkUserId: string } | null> };
-  }).db;
-  // Clerk owns sessions, so the subject is the user's Clerk id; read it back
-  // rather than fabricating a session row that no longer exists.
-  const user = await db.get(userId);
-
-  if (user === null) {
-    throw new Error("Seeded user was not found.");
-  }
-
-  return {
-    subject: user.clerkUserId,
-    emailVerified: true,
-    issuer: "test",
-    tokenIdentifier: `test|${user.clerkUserId}`,
-  };
+async function expectRejectedVerdict(
+  t: ReturnType<typeof convexTest>,
+  verdict: ReturnType<typeof positiveVerdict>,
+) {
+  const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, verdict);
+  assert.equal(result.state, "unauthorized");
+  await t.run(async (ctx) => {
+    assert.equal((await ctx.db.get(verdict.attemptId))?.state, "pending");
+  });
 }
 
 describe("collector proof check queue", () => {
   it("provider unavailable preserves a pending attempt that a later check resolves", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "recovery", now);
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
-      return id;
-    });
+    const collectorAccountId = await seedCollectorWithProof(t, "recovery", now);
     const claim = (at: number) => t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
       collectorAccountId, workerId: "worker-recovery", limit: 1, now: at,
     });
@@ -160,8 +98,8 @@ describe("collector proof check queue", () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
     const seeded = await t.run(async (ctx) => ({
-      collectorAccountId: await seedCollector(ctx as never, "lifecycle", now),
-      attemptId: await seedAttempt(ctx as never, { targetType: "vrchat_user", now }),
+      collectorAccountId: await seedCollector(ctx, "lifecycle", now),
+      attemptId: await seedAttempt(ctx, { targetType: "vrchat_user", now }),
     }));
     await t.run(async (ctx) => {
       await ctx.db.patch(seeded.attemptId, {
@@ -220,7 +158,7 @@ describe("collector proof check queue", () => {
     const now = Date.now();
     const releaseSha = "b".repeat(40);
     const collectorAccountId = await t.run(async (ctx) =>
-      await seedCollector(ctx as never, "readiness", now),
+      await seedCollector(ctx, "readiness", now),
     );
 
     assert.equal(
@@ -266,13 +204,14 @@ describe("collector proof check queue", () => {
       true,
     );
 
-    const before = await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
+    const readiness = () => t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
       collectorAccountId,
       expectedReleaseSha: releaseSha,
       requiredCapabilities: ["telemetry_v1", "vrchat_proof_v1"],
       maxHeartbeatAgeMs: 120_000,
       now,
     });
+    const before = await readiness();
     assert.equal(before.healthy, false);
     assert.deepEqual(before.issues, ["configured_collector_heartbeat_stale"]);
 
@@ -315,7 +254,7 @@ describe("collector proof check queue", () => {
       authRequiredCount: 0,
     });
     const unrelatedCollectorAccountId = await t.run(async (ctx) =>
-      await seedCollector(ctx as never, "unrelated-readiness", now),
+      await seedCollector(ctx, "unrelated-readiness", now),
     );
     await t.mutation(internal.communityTelemetry.recordCollectorHeartbeat, {
       collectorAccountId: unrelatedCollectorAccountId,
@@ -346,13 +285,7 @@ describe("collector proof check queue", () => {
         lastWorkerHeartbeatAt: now,
       });
     });
-    assert.deepEqual((await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
-      collectorAccountId,
-      expectedReleaseSha: releaseSha,
-      requiredCapabilities: ["telemetry_v1", "vrchat_proof_v1"],
-      maxHeartbeatAgeMs: 120_000,
-      now,
-    })).issues, ["configured_collector_cooldown_active"]);
+    assert.deepEqual((await readiness()).issues, ["configured_collector_cooldown_active"]);
     assert.equal((await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
       collectorAccountId,
       expectedReleaseSha: releaseSha,
@@ -367,13 +300,7 @@ describe("collector proof check queue", () => {
         requestsPerMinute: 2,
       });
     });
-    assert.deepEqual((await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
-      collectorAccountId,
-      expectedReleaseSha: releaseSha,
-      requiredCapabilities: ["telemetry_v1", "vrchat_proof_v1"],
-      maxHeartbeatAgeMs: 120_000,
-      now,
-    })).issues, ["configured_collector_proof_budget_disabled"]);
+    assert.deepEqual((await readiness()).issues, ["configured_collector_proof_budget_disabled"]);
 
     await t.run(async (ctx) => {
       await ctx.db.patch(collectorAccountId, { requestsPerMinute: 30 });
@@ -384,13 +311,7 @@ describe("collector proof check queue", () => {
       assert.ok(fleet);
       await ctx.db.patch(fleet._id, { globalRequestsPerMinute: 2 });
     });
-    assert.deepEqual((await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
-      collectorAccountId,
-      expectedReleaseSha: releaseSha,
-      requiredCapabilities: ["telemetry_v1", "vrchat_proof_v1"],
-      maxHeartbeatAgeMs: 120_000,
-      now,
-    })).issues, ["fleet_proof_budget_disabled"]);
+    assert.deepEqual((await readiness()).issues, ["fleet_proof_budget_disabled"]);
 
     await t.run(async (ctx) => {
       const fleet = await ctx.db
@@ -403,13 +324,7 @@ describe("collector proof check queue", () => {
         lastProofPollReleaseSha: "c".repeat(40),
       });
     });
-    assert.deepEqual((await t.query(internal.communityTelemetry.collectorDeploymentReadiness, {
-      collectorAccountId,
-      expectedReleaseSha: releaseSha,
-      requiredCapabilities: ["telemetry_v1", "vrchat_proof_v1"],
-      maxHeartbeatAgeMs: 120_000,
-      now,
-    })).issues, ["configured_collector_proof_release_mismatch"]);
+    assert.deepEqual((await readiness()).issues, ["configured_collector_proof_release_mismatch"]);
 
     await t.run(async (ctx) => {
       await ctx.db.patch(collectorAccountId, {
@@ -435,7 +350,7 @@ describe("collector proof check queue", () => {
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(workerKey)),
     )].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "http-heartbeat", now);
+      const id = await seedCollector(ctx, "http-heartbeat", now);
       await ctx.db.patch(id as never, { workerKeyHash });
       return id;
     });
@@ -471,7 +386,7 @@ describe("collector proof check queue", () => {
     });
 
     const legacyAttemptId = await t.run(async (ctx) =>
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now }),
+      await seedAttempt(ctx, { targetType: "vrchat_user", now }),
     );
     const legacyProofClaim = await request(workerKey, {
       operation: "proof_claim",
@@ -506,26 +421,21 @@ describe("collector proof check queue", () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
     const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "starve", now);
+      const id = await seedCollector(ctx, "starve", now);
 
       // More vrclinking rows than the scan window. These are never stamped, so
       // an implementation that scans all pending rows and filters afterwards
       // sees a window that is entirely vrclinking and returns nothing.
       for (let index = 0; index < 120; index += 1) {
-        await seedAttempt(ctx as never, { targetType: "vrclinking", now });
+        await seedAttempt(ctx, { targetType: "vrclinking", now });
       }
 
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
+      await seedAttempt(ctx, { targetType: "vrchat_user", now });
 
       return id;
     });
 
-    const result = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-1",
-      limit: 5,
-      now: now + 1,
-    });
+    const result = await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1);
 
     assert.equal(result.attempts.length, 1);
     assert.equal(result.attempts[0]?.targetType, "vrchat_user");
@@ -535,20 +445,15 @@ describe("collector proof check queue", () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
     const seeded = await t.run(async (ctx) => ({
-      claimant: await seedCollector(ctx as never, "claimant", now),
-      impostor: await seedCollector(ctx as never, "impostor", now),
+      claimant: await seedCollector(ctx, "claimant", now),
+      impostor: await seedCollector(ctx, "impostor", now),
     }));
 
     await t.run(async (ctx) => {
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
+      await seedAttempt(ctx, { targetType: "vrchat_user", now });
     });
 
-    const claimed = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId: seeded.claimant,
-      workerId: "worker-1",
-      limit: 5,
-      now: now + 1,
-    });
+    const claimed = await claimProofBatch(t, seeded.claimant, "worker-1", 5, now + 1);
     const attemptId = claimed.attempts[0]!.attemptId;
 
     // A different authorized collector must not be able to attest an attempt it
@@ -585,19 +490,8 @@ describe("collector proof check queue", () => {
   it("reports a lost ownership race to the collector rather than a false success", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "race", now);
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
-
-      return id;
-    });
-    const claimed = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-race",
-      limit: 1,
-      now: now + 1,
-    });
-    const attemptId = claimed.attempts[0]!.attemptId;
+    const collectorAccountId = await seedCollectorWithProof(t, "race", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-race", 1, now + 1)).attempts[0]!;
 
     // Somebody else takes the profile while the code is being looked for.
     await t.run(async (ctx) => {
@@ -617,13 +511,10 @@ describe("collector proof check queue", () => {
       });
     });
 
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      workerKeyHash: "a".repeat(64),
-      now: now + 2,
-    });
+    const result = await t.mutation(
+      internal.communityTelemetry.recordProofCheckResult,
+      positiveVerdict(collectorAccountId, attemptId, "a".repeat(64), now + 2),
+    );
 
     assert.equal(result.state, "already_owned");
     assert.equal((await t.run(async (ctx) => await ctx.db.get(attemptId)))?.state, "failed");
@@ -634,19 +525,8 @@ describe("collector proof check queue", () => {
   it("refuses a verdict once the fleet kill switch is on", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "killswitch", now);
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
-
-      return id;
-    });
-    const claimed = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-1",
-      limit: 5,
-      now: now + 1,
-    });
-    const attemptId = claimed.attempts[0]!.attemptId;
+    const collectorAccountId = await seedCollectorWithProof(t, "killswitch", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1)).attempts[0]!;
 
     await t.run(async (ctx) => {
       await ctx.db.insert("collectorFleetSettings", {
@@ -657,18 +537,7 @@ describe("collector proof check queue", () => {
       });
     });
 
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      workerKeyHash: "a".repeat(64),
-      now: now + 2,
-    });
-
-    assert.equal(result.state, "unauthorized");
-    await t.run(async (ctx) => {
-      assert.equal((await ctx.db.get(attemptId))?.state, "pending");
-    });
+    await expectRejectedVerdict(t, positiveVerdict(collectorAccountId, attemptId, "a".repeat(64), now + 2));
   });
 
   // The HTTP layer authenticates before it reads the request body, so a caller
@@ -677,60 +546,28 @@ describe("collector proof check queue", () => {
   it("refuses a verdict carrying a superseded worker key", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "rotated", now);
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
+    const collectorAccountId = await seedCollectorWithProof(t, "rotated", now);
+    const { attemptId } = (await claimProofBatch(t, collectorAccountId, "worker-rotated", 1, now + 1)).attempts[0]!;
 
-      return id;
-    });
-    const claimed = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-rotated",
-      limit: 1,
-      now: now + 1,
-    });
-    const attemptId = claimed.attempts[0]!.attemptId;
-
-    const result = await t.mutation(internal.communityTelemetry.recordProofCheckResult, {
-      collectorAccountId,
-      attemptId,
-      found: true,
-      // The digest the seeded account no longer holds.
-      workerKeyHash: "b".repeat(64),
-      now: now + 2,
-    });
-
-    assert.equal(result.state, "unauthorized");
-    await t.run(async (ctx) => {
-      assert.equal((await ctx.db.get(attemptId))?.state, "pending");
-    });
+    // The digest the seeded account no longer holds.
+    await expectRejectedVerdict(t, positiveVerdict(collectorAccountId, attemptId, "b".repeat(64), now + 2));
   });
 
   it("rotates attempts by last check so one batch does not repeat", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
     const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "rotate", now);
+      const id = await seedCollector(ctx, "rotate", now);
 
       for (let index = 0; index < 3; index += 1) {
-        await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
+        await seedAttempt(ctx, { targetType: "vrchat_user", now });
       }
 
       return id;
     });
 
-    const first = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-1",
-      limit: 2,
-      now: now + 1,
-    });
-    const second = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-1",
-      limit: 2,
-      now: now + 2,
-    });
+    const first = await claimProofBatch(t, collectorAccountId, "worker-1", 2, now + 1);
+    const second = await claimProofBatch(t, collectorAccountId, "worker-1", 2, now + 2);
 
     assert.equal(first.attempts.length, 2);
     // The first batch is inside its cooldown, so the second call returns only
@@ -751,19 +588,9 @@ describe("provider rate-limit cooldown", () => {
   it("stops serving proof work to a throttled account", async () => {
     const t = convexTest({ schema, modules });
     const now = Date.now();
-    const collectorAccountId = await t.run(async (ctx) => {
-      const id = await seedCollector(ctx as never, "throttled", now);
-      await seedAttempt(ctx as never, { targetType: "vrchat_user", now });
+    const collectorAccountId = await seedCollectorWithProof(t, "throttled", now);
 
-      return id;
-    });
-
-    const before = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-1",
-      limit: 5,
-      now: now + 1,
-    });
+    const before = await claimProofBatch(t, collectorAccountId, "worker-1", 5, now + 1);
     assert.equal(before.attempts.length, 1);
 
     const recorded = await t.mutation(internal.communityTelemetry.recordProofRateLimit, {
@@ -780,22 +607,12 @@ describe("provider rate-limit cooldown", () => {
       await ctx.db.patch(attempts[0]!._id, { lastCheckedAt: undefined });
     });
 
-    const during = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-2",
-      limit: 5,
-      now: now + 3,
-    });
+    const during = await claimProofBatch(t, collectorAccountId, "worker-2", 5, now + 3);
     assert.deepEqual(during.attempts, []);
 
     // The account is still `ready` — this is throughput backoff, not a trust
     // event — so it resumes on its own once the window passes.
-    const after = await t.mutation(internal.communityTelemetry.claimPendingProofChecks, {
-      collectorAccountId,
-      workerId: "worker-2",
-      limit: 5,
-      now: now + 2 + 120_000 + 1,
-    });
+    const after = await claimProofBatch(t, collectorAccountId, "worker-2", 5, now + 2 + 120_000 + 1);
     assert.equal(after.attempts.length, 1);
   });
 });
@@ -833,7 +650,7 @@ describe("open proof attempt cap", () => {
       }
 
       return {
-        identity: await webSessionIdentity(ctx as never, userId),
+        identity: await webSessionIdentity(ctx, userId),
       };
     });
     const asClaimant = t.withIdentity(seeded.identity);

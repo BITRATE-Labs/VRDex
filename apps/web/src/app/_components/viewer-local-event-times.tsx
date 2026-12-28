@@ -38,10 +38,7 @@ const timeOptions: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-function timestampFormatter(
-  timeZone: string,
-  options: Intl.DateTimeFormatOptions,
-): Intl.DateTimeFormat {
+function timestampFormatter(timeZone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   try {
     return new Intl.DateTimeFormat("en", { ...options, timeZone });
   } catch {
@@ -86,13 +83,56 @@ function getServerTimeZone(): string | null {
 }
 
 export function useViewerTimeZone(explicitTimeZone?: string): string {
-  const timeZone = useSyncExternalStore(
-    subscribeToTimeZone,
-    getBrowserTimeZone,
-    getServerTimeZone,
-  );
+  const timeZone = useSyncExternalStore(subscribeToTimeZone, getBrowserTimeZone, getServerTimeZone);
 
   return explicitTimeZone ?? timeZone ?? "UTC";
+}
+
+function renderEventTime(
+  formatter: Intl.DateTimeFormat,
+  timestamp: number,
+  groupTime: boolean,
+  className?: string,
+) {
+  const dateTime = new Date(timestamp).toISOString();
+  if (groupTime) {
+    const parts = formatter.formatToParts(timestamp);
+    const timeStart = parts.findIndex((part) => part.type === "hour");
+    const separator = parts[timeStart - 1];
+    if (separator?.type === "literal") {
+      const zoneIndex = parts.findIndex((part) => part.type === "timeZoneName");
+      // Node and browser ICU can use different spaces before AM/PM in formatToParts.
+      const time = parts
+        .slice(timeStart, zoneIndex < 0 ? undefined : zoneIndex)
+        .map((part) => part.value)
+        .join("")
+        .trimEnd()
+        .replace(/[\u00a0\u202f]/g, " ");
+      return (
+        <time className={className} dateTime={dateTime}>
+          {parts
+            .slice(0, timeStart - 1)
+            .map((part) => part.value)
+            .join("")}
+          {separator.value}
+          <span className="inline-block max-w-full">
+            <span className="whitespace-nowrap">{time}</span>
+            {zoneIndex >= 0 ? (
+              <>
+                {" "}
+                <span className="whitespace-nowrap">{parts[zoneIndex].value}</span>
+              </>
+            ) : null}
+          </span>
+        </time>
+      );
+    }
+  }
+  return (
+    <time className={className} dateTime={dateTime}>
+      {formatter.format(timestamp)}
+    </time>
+  );
 }
 
 export function ViewerLocalEventDateTime({
@@ -151,29 +191,8 @@ export function ViewerLocalEventDateTime({
     hour12,
     timeZoneName: showTimeZone ? dateTimeOptions.timeZoneName : undefined,
   });
-  const dateTime = new Date(timestamp).toISOString();
-  if (groupTime) {
-    const parts = formatter.formatToParts(timestamp);
-    const timeStart = parts.findIndex((part) => part.type === "hour");
-    const separator = parts[timeStart - 1];
-    if (separator?.type === "literal") {
-      const zoneIndex = parts.findIndex((part) => part.type === "timeZoneName");
-      // Node and browser ICU can use different spaces before AM/PM in formatToParts.
-      const time = parts.slice(timeStart, zoneIndex < 0 ? undefined : zoneIndex)
-        .map((part) => part.value).join("").trimEnd().replace(/[\u00a0\u202f]/g, " ");
-      return (
-        <time className={className} dateTime={dateTime}>
-          {parts.slice(0, timeStart - 1).map((part) => part.value).join("")}
-          {separator.value}
-          <span className="inline-block max-w-full">
-            <span className="whitespace-nowrap">{time}</span>
-            {zoneIndex >= 0 ? <>{" "}<span className="whitespace-nowrap">{parts[zoneIndex].value}</span></> : null}
-          </span>
-        </time>
-      );
-    }
-  }
-  return <time className={className} dateTime={dateTime}>{formatter.format(timestamp)}</time>;
+
+  return renderEventTime(formatter, timestamp, groupTime, className);
 }
 
 export function ViewerLocalEventTime({
@@ -199,7 +218,14 @@ export function ViewerLocalEventTime({
 
 type ZoneName = "short" | "shortOffset";
 
-function EventTime({ className, timestamp, timeZone, hour12, zoneName, separateZone = false }: {
+function EventTime({
+  className,
+  timestamp,
+  timeZone,
+  hour12,
+  zoneName,
+  separateZone = false,
+}: {
   className?: string;
   timestamp: number;
   timeZone: string;
@@ -207,23 +233,34 @@ function EventTime({ className, timestamp, timeZone, hour12, zoneName, separateZ
   zoneName?: ZoneName;
   separateZone?: boolean;
 }) {
-  const qualifier = separateZone && zoneName
-    ? zoneLabel(timestampFormatter(timeZone, { timeZoneName: zoneName }), timestamp)
-        ?.replace(/^GMT(?=[+−-])/, "UTC")
-    : undefined;
+  const qualifier =
+    separateZone && zoneName
+      ? zoneLabel(timestampFormatter(timeZone, { timeZoneName: zoneName }), timestamp)?.replace(
+          /^GMT(?=[+−-])/,
+          "UTC",
+        )
+      : undefined;
   return (
     <time className={className} dateTime={new Date(timestamp).toISOString()}>
-      {formatTimestamp(timestamp, timeZone, { ...timeOptions, hour12, timeZoneName: separateZone ? undefined : zoneName })}
+      {formatTimestamp(timestamp, timeZone, {
+        ...timeOptions,
+        hour12,
+        timeZoneName: separateZone ? undefined : zoneName,
+      })}
       {qualifier ? <span className="text-[0.875em]"> ({qualifier})</span> : null}
     </time>
   );
 }
 
 function zoneLabel(formatter: Intl.DateTimeFormat, timestamp: number): string | undefined {
-  return formatter.formatToParts(timestamp).find(part => part.type === "timeZoneName")?.value;
+  return formatter.formatToParts(timestamp).find((part) => part.type === "timeZoneName")?.value;
 }
 
-function rangeZoneNames(startAt: number, endAt: number | undefined, timeZone: string): {
+function rangeZoneNames(
+  startAt: number,
+  endAt: number | undefined,
+  timeZone: string,
+): {
   start?: ZoneName;
   end?: ZoneName;
   offsetChanged?: boolean;
@@ -240,8 +277,11 @@ function rangeZoneNames(startAt: number, endAt: number | undefined, timeZone: st
   const alternateEnd = endAt === undefined ? undefined : getOtherZonedTimeOccurrence(endAt, zone);
   if (alternateStart === undefined && alternateEnd === undefined) return {};
   const names = timestampFormatter(zone, { timeZoneName: "short" });
-  const genericName = (alternateStart !== undefined && zoneLabel(names, startAt) === zoneLabel(names, alternateStart))
-    || (endAt !== undefined && alternateEnd !== undefined && zoneLabel(names, endAt) === zoneLabel(names, alternateEnd));
+  const genericName =
+    (alternateStart !== undefined && zoneLabel(names, startAt) === zoneLabel(names, alternateStart)) ||
+    (endAt !== undefined &&
+      alternateEnd !== undefined &&
+      zoneLabel(names, endAt) === zoneLabel(names, alternateEnd));
   const name = genericName ? "shortOffset" : "short";
   return {
     start: alternateStart === undefined ? undefined : name,
@@ -255,45 +295,56 @@ function elapsedTime(durationMs: number): string {
   return [minutes ? `${minutes} min` : "", seconds ? `${seconds} sec` : ""].filter(Boolean).join(" ");
 }
 
-export function ViewerLocalEventTimeRange({
-  className,
-  disambiguateOffset = false,
-  endAt,
-  startAt,
-  timeZone: explicitTimeZone,
-  showOffset = false,
-  showTimeZone = true,
-  hour12,
-}: ViewerLocalEventTimeRangeProps) {
-  const timeZone = useViewerTimeZone(explicitTimeZone);
-  const { start, end, offsetChanged } = showTimeZone && disambiguateOffset
-    ? rangeZoneNames(startAt, endAt, timeZone)
-    : {};
+function rangeZones(props: ViewerLocalEventTimeRangeProps, timeZone: string) {
+  const { startAt, endAt, showOffset = false, showTimeZone = true, disambiguateOffset = false } = props;
+  const { start, end, offsetChanged } =
+    showTimeZone && disambiguateOffset ? rangeZoneNames(startAt, endAt, timeZone) : {};
   const offset = showOffset && showTimeZone ? "shortOffset" : undefined;
   const separatesZones = Boolean(start || end);
-  const endTime = endAt === undefined ? null : (
-    <EventTime timestamp={endAt} timeZone={timeZone} zoneName={offset ?? end} hour12={hour12} separateZone={separatesZones} />
-  );
+  return { start: offset ?? start, end: offset ?? end, offsetChanged, separatesZones };
+}
+
+export function ViewerLocalEventTimeRange(props: ViewerLocalEventTimeRangeProps) {
+  const { className, endAt, startAt, timeZone: explicitTimeZone, hour12 } = props;
+  const timeZone = useViewerTimeZone(explicitTimeZone);
+  const { start, end, offsetChanged, separatesZones } = rangeZones(props, timeZone);
+  const endTime =
+    endAt === undefined ? null : (
+      <EventTime
+        timestamp={endAt}
+        timeZone={timeZone}
+        zoneName={end}
+        hour12={hour12}
+        separateZone={separatesZones}
+      />
+    );
   return (
     <span className={cn(className)}>
       <EventTime
         className={separatesZones ? "inline-block whitespace-nowrap" : undefined}
         timestamp={startAt}
         timeZone={timeZone}
-        zoneName={offset ?? start}
+        zoneName={start}
         hour12={hour12}
         separateZone={separatesZones}
       />
-      {endTime && (separatesZones ? (
-        <>{" "}<span className="inline-block whitespace-nowrap">to {endTime}</span></>
-      ) : (
-        <>
-          {" - "}
-          {endTime}
-        </>
-      ))}
+      {endTime &&
+        (separatesZones ? (
+          <>
+            {" "}
+            <span className="inline-block whitespace-nowrap">to {endTime}</span>
+          </>
+        ) : (
+          <>
+            {" - "}
+            {endTime}
+          </>
+        ))}
       {offsetChanged && endAt !== undefined && endAt > startAt ? (
-        <>{" "}<span className="block font-medium">{elapsedTime(endAt - startAt)}</span></>
+        <>
+          {" "}
+          <span className="block font-medium">{elapsedTime(endAt - startAt)}</span>
+        </>
       ) : null}
     </span>
   );

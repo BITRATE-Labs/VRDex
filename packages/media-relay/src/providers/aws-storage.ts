@@ -14,6 +14,10 @@ import {
 import type { RelayStorage } from "../worker/publisher";
 import { PublishedSnapshotSchema } from "../contracts";
 import { boundedJson, deadline } from "./transport";
+function validateRetirementBounds(before: number, limit: number) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || !Number.isFinite(before))
+    throw Error("Invalid retirement bounds");
+}
 function key(value: string) {
   if (
     !/^vrcdn\/[a-zA-Z0-9_-]+\/1\/epochs\/[1-9][0-9]*\/(?:[a-zA-Z0-9_-]+\/(?:video|audio)-[0-9]+\.ts|snapshots\/(?:video|audio)-[0-9]+\.json)$/.test(
@@ -31,18 +35,12 @@ export function createAwsStorage(
     cursorKey,
   }: { maxCachedUploads?: number; cursorKey?: string } = {},
 ): RelayStorage & {
-  readSnapshot(args: {
-    objectKey: string;
-    signal: AbortSignal;
-  }): Promise<unknown>;
+  readSnapshot(args: { objectKey: string; signal: AbortSignal }): Promise<unknown>;
 } {
   if (!bucket) throw Error("Missing bucket");
   let cursor: string | undefined;
   let cursorLoaded = false;
-  if (
-    cursorKey &&
-    !/^_relay\/retirement\/[a-zA-Z0-9_-]{1,128}\.json$/.test(cursorKey)
-  )
+  if (cursorKey && !/^_relay\/retirement\/[a-zA-Z0-9_-]{1,128}\.json$/.test(cursorKey))
     throw Error("Invalid cursor key");
   if (
     !Number.isSafeInteger(maxCachedUploads) ||
@@ -50,10 +48,36 @@ export function createAwsStorage(
     maxCachedUploads > 32768
   )
     throw Error("Invalid upload cache bound");
-  const completed = new Map<
-    string,
-    { hash: string; length: number; at: number }
-  >();
+  const completed = new Map<string, { hash: string; length: number; at: number }>();
+  async function restoreRetirementCheckpoint(cursorKey: string, abortSignal: AbortSignal) {
+    const checkpoint = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: cursorKey,
+        MaxKeys: 1,
+      }),
+      { abortSignal },
+    );
+    if (checkpoint.Contents?.some((object) => object.Key === cursorKey)) {
+      const saved = await client.send(
+        new GetObjectCommand({ Bucket: bucket, Key: cursorKey }),
+        { abortSignal },
+      );
+      if (!saved.Body) throw Error("Missing retirement checkpoint");
+      const parsed = z
+        .strictObject({ cursor: z.string().max(4096).nullable() })
+        .parse(
+          await boundedJson(
+            new Response(saved.Body.transformToWebStream()),
+            8192,
+            abortSignal,
+          ),
+        );
+      cursor = parsed.cursor ?? undefined;
+    }
+    cursorLoaded = true;
+  }
+
   async function put(
     objectKey: string,
     body: string | ReturnType<typeof createReadStream>,
@@ -86,19 +110,13 @@ export function createAwsStorage(
         { abortSignal },
       );
     } catch (error) {
-      if (
-        !(error instanceof S3ServiceException) ||
-        error.$metadata.httpStatusCode !== 412
-      )
+      if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412)
         throw Error("Media upload failed");
       const existing = await client.send(
         new HeadObjectCommand({ Bucket: bucket, Key: key(objectKey) }),
         { abortSignal },
       );
-      if (
-        existing.Metadata?.sha256 !== hash ||
-        existing.ContentLength !== length
-      )
+      if (existing.Metadata?.sha256 !== hash || existing.ContentLength !== length)
         throw Error("Immutable media conflict");
     } finally {
       if (typeof body !== "string") body.destroy();
@@ -114,8 +132,7 @@ export function createAwsStorage(
     async putSegment({ objectKey, filePath, signal }) {
       signal.throwIfAborted();
       const size = (await stat(filePath)).size;
-      if (size < 1 || size > 32 * 1024 * 1024)
-        throw Error("Segment size exceeded");
+      if (size < 1 || size > 32 * 1024 * 1024) throw Error("Segment size exceeded");
       const hash = createHash("sha256");
       const input = createReadStream(filePath, { signal });
       for await (const chunk of input) hash.update(chunk);
@@ -124,19 +141,11 @@ export function createAwsStorage(
       // the cache-hit path never consumes it. An unlistened 'error' kills the
       // worker; send's abort signal and deadline report the failure instead.
       body.on("error", () => {});
-      await put(
-        objectKey,
-        body,
-        size,
-        hash.digest("hex"),
-        signal,
-        "video/mp2t",
-      );
+      await put(objectKey, body, size, hash.digest("hex"), signal, "video/mp2t");
     },
     async putSnapshot({ objectKey, snapshot, signal }) {
       const body = JSON.stringify(PublishedSnapshotSchema.parse(snapshot));
-      if (Buffer.byteLength(body) > 131072)
-        throw Error("Snapshot size exceeded");
+      if (Buffer.byteLength(body) > 131072) throw Error("Snapshot size exceeded");
       await put(
         objectKey,
         body,
@@ -162,42 +171,10 @@ export function createAwsStorage(
       );
     },
     async retire({ before, limit, signal }) {
-      if (
-        !Number.isSafeInteger(limit) ||
-        limit < 1 ||
-        limit > 1000 ||
-        !Number.isFinite(before)
-      )
-        throw Error("Invalid retirement bounds");
+      validateRetirementBounds(before, limit);
       const abortSignal = deadline(signal, 4500);
-      if (cursorKey && !cursorLoaded) {
-        const checkpoint = await client.send(
-          new ListObjectsV2Command({
-            Bucket: bucket,
-            Prefix: cursorKey,
-            MaxKeys: 1,
-          }),
-          { abortSignal },
-        );
-        if (checkpoint.Contents?.some((object) => object.Key === cursorKey)) {
-          const saved = await client.send(
-            new GetObjectCommand({ Bucket: bucket, Key: cursorKey }),
-            { abortSignal },
-          );
-          if (!saved.Body) throw Error("Missing retirement checkpoint");
-          const parsed = z
-            .strictObject({ cursor: z.string().max(4096).nullable() })
-            .parse(
-              await boundedJson(
-                new Response(saved.Body.transformToWebStream()),
-                8192,
-                abortSignal,
-              ),
-            );
-          cursor = parsed.cursor ?? undefined;
-        }
-        cursorLoaded = true;
-      }
+      if (cursorKey && !cursorLoaded)
+        await restoreRetirementCheckpoint(cursorKey, abortSignal);
       const page = await client.send(
         new ListObjectsV2Command({
           Bucket: bucket,
@@ -208,9 +185,7 @@ export function createAwsStorage(
         { abortSignal },
       );
       const objects = (page.Contents ?? [])
-        .filter(
-          (o) => o.Key && o.LastModified && o.LastModified.getTime() < before,
-        )
+        .filter((o) => o.Key && o.LastModified && o.LastModified.getTime() < before)
         .map((o) => ({ Key: o.Key }));
       if (objects.length) {
         const result = await client.send(

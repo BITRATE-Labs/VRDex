@@ -1,17 +1,51 @@
 // Keep the bridge's CLI-shaped runner interface while using the Lambda runtime SDK.
 const operations = {
   'register-task-definition': ['RegisterTaskDefinitionCommand', { '--cli-input-json': ['input', 'json'] }],
-  'run-task': ['RunTaskCommand', {
-    '--cluster': ['cluster'], '--task-definition': ['taskDefinition'],
-    '--launch-type': ['launchType'], '--propagate-tags': ['propagateTags'],
-    '--platform-version': ['platformVersion'], '--count': ['count', 'integer'],
-    '--client-token': ['clientToken'], '--started-by': ['startedBy'],
-    '--network-configuration': ['networkConfiguration', 'json'],
-  }],
+  'run-task': [
+    'RunTaskCommand',
+    {
+      '--cluster': ['cluster'],
+      '--task-definition': ['taskDefinition'],
+      '--launch-type': ['launchType'],
+      '--propagate-tags': ['propagateTags'],
+      '--platform-version': ['platformVersion'],
+      '--count': ['count', 'integer'],
+      '--client-token': ['clientToken'],
+      '--started-by': ['startedBy'],
+      '--network-configuration': ['networkConfiguration', 'json']
+    }
+  ],
   'describe-tasks': ['DescribeTasksCommand', { '--cluster': ['cluster'], '--tasks': ['tasks', 'list'] }],
   'stop-task': ['StopTaskCommand', { '--cluster': ['cluster'], '--task': ['task'], '--reason': ['reason'] }],
-  'deregister-task-definition': ['DeregisterTaskDefinitionCommand', { '--task-definition': ['taskDefinition'] }],
+  'deregister-task-definition': ['DeregisterTaskDefinitionCommand', { '--task-definition': ['taskDefinition'] }]
 };
+
+function readArgument(args, index, type) {
+  const values = [];
+  while (index + 1 < args.length && !args[index + 1].startsWith('--')) {
+    values.push(args[++index]);
+    if (type !== 'list') break;
+  }
+  if (!values.length || values.some((value) => !value.trim())) throw Error('Missing ECS argument value.');
+  return { index, value: type === 'list' ? values : values[0] };
+}
+
+function parseValue(value, type) {
+  if (type === 'json') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw Error('Invalid ECS JSON argument.');
+    }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid ECS JSON argument.');
+  }
+  if (type === 'integer') {
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)
+      throw Error('Invalid ECS integer argument.');
+    value = Number(value);
+  }
+  return value;
+}
 
 function parseRequest(args) {
   const operation = operations[args[1]];
@@ -24,22 +58,9 @@ function parseRequest(args) {
     if (!mapping) throw Error('Unsupported ECS argument.');
     const [key, type] = mapping;
     if (Object.hasOwn(input, key)) throw Error('Duplicate ECS argument.');
-    const values = [];
-    while (index + 1 < args.length && !args[index + 1].startsWith('--')) {
-      values.push(args[++index]);
-      if (type !== 'list') break;
-    }
-    if (!values.length || values.some(value => !value.trim())) throw Error('Missing ECS argument value.');
-    let value = type === 'list' ? values : values[0];
-    if (type === 'json') {
-      try { value = JSON.parse(value); } catch { throw Error('Invalid ECS JSON argument.'); }
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid ECS JSON argument.');
-    }
-    if (type === 'integer') {
-      if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) throw Error('Invalid ECS integer argument.');
-      value = Number(value);
-    }
-    input[key] = value;
+    const argument = readArgument(args, index, type);
+    index = argument.index;
+    input[key] = parseValue(argument.value, type);
   }
   return { command, input: command === 'RegisterTaskDefinitionCommand' ? input.input : input };
 }

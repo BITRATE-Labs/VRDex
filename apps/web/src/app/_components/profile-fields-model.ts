@@ -1,7 +1,4 @@
-import {
-  profileLinkDestinationKey,
-  type ProfileLinkType,
-} from "../../../../../convex/_profileLinks";
+import { profileLinkDestinationKey, type ProfileLinkType } from "../../../../../convex/_profileLinks";
 import { parseVrcdnStreamLinks } from "../../../../../convex/_vrcdnLinks";
 import type { ProfileLinkDestinationMetadata } from "../../../../../convex/_profileLinkPresentation";
 
@@ -304,6 +301,18 @@ function withLinkMetadata(link: ProfileLinkInput, meta: Partial<ProfileLinkInput
   };
 }
 
+function submittedLabel(
+  label: FormDataEntryValue | undefined,
+  mode: FormDataEntryValue | undefined,
+  retain: boolean,
+): Partial<ProfileLinkInput> {
+  if (!retain) return {};
+  return {
+    label: stringField(label ?? null),
+    labelMode: mode === "automatic" || mode === "custom" ? mode : undefined,
+  };
+}
+
 function linksFromFormData(formData: FormData): ProfileLinkInput[] {
   const types = formData.getAll("linkType");
   const urls = formData.getAll("linkUrl");
@@ -343,8 +352,7 @@ function linksFromFormData(formData: FormData): ProfileLinkInput[] {
     // backend does not even treat as a change.
     const unchanged =
       originalType === link.type &&
-      profileLinkDestinationKey({ type: originalType, url: originalUrl }) ===
-        profileLinkDestinationKey(link);
+      profileLinkDestinationKey({ type: originalType, url: originalUrl }) === profileLinkDestinationKey(link);
 
     // Position is a separate question from content, and tying them together made
     // editing a row move it: correcting the first URL of [SoundCloud, Bandcamp]
@@ -373,10 +381,9 @@ function linksFromFormData(formData: FormData): ProfileLinkInput[] {
                 presentation: stringField(presentations[index] ?? null),
               }
             : {}),
-          label: unchanged || editedLabels[index] === "true" ? stringField(labels[index] ?? null) : undefined,
-          labelMode: unchanged || editedLabels[index] === "true"
-            ? labelModes[index] === "automatic" ? "automatic" : labelModes[index] === "custom" ? "custom" : undefined
-            : undefined,
+
+          ...submittedLabel(labels[index], labelModes[index], unchanged || editedLabels[index] === "true"),
+
           source: stringField(sources[index] ?? null),
         }),
       },
@@ -402,10 +409,9 @@ function linksFromFormData(formData: FormData): ProfileLinkInput[] {
     // The input displays a username even when the stored value is a legacy
     // panel or playback URL. Compare those spellings by their stream reference
     // before deciding whether the destination's metadata still applies.
-    const originalDestination = type === "vrcdn"
-      ? parseVrcdnStreamLinks(originalUrl)?.reference ?? originalUrl : originalUrl;
-    const submittedDestination = type === "vrcdn"
-      ? parseVrcdnStreamLinks(url)?.reference ?? url : url;
+    const originalDestination =
+      type === "vrcdn" ? (parseVrcdnStreamLinks(originalUrl)?.reference ?? originalUrl) : originalUrl;
+    const submittedDestination = type === "vrcdn" ? (parseVrcdnStreamLinks(url)?.reference ?? url) : url;
     const unchanged =
       profileLinkDestinationKey({ type, url: originalDestination }) ===
       profileLinkDestinationKey({ type, url: submittedDestination });
@@ -424,19 +430,22 @@ function linksFromFormData(formData: FormData): ProfileLinkInput[] {
         // one somewhere else. Only the metadata below is dropped, because that
         // described the old destination.
         originalIndex: Number.isInteger(originalIndex) ? originalIndex : -1,
-        link: withLinkMetadata({ type, url }, {
-          // `source` survives a URL edit here for the same reason as the rows:
-          // it is a claim the mutation checks against the canonical destination,
-          // and the form cannot do that matching itself.
-          ...(unchanged
-            ? {
-                label: stringField(formData.get(`${type}Label`)),
-                handle: stringField(formData.get(`${type}Handle`)),
-                presentation: stringField(formData.get(`${type}Presentation`)),
-              }
-            : {}),
-          source: stringField(formData.get(`${type}Source`)),
-        }),
+        link: withLinkMetadata(
+          { type, url },
+          {
+            // `source` survives a URL edit here for the same reason as the rows:
+            // it is a claim the mutation checks against the canonical destination,
+            // and the form cannot do that matching itself.
+            ...(unchanged
+              ? {
+                  label: stringField(formData.get(`${type}Label`)),
+                  handle: stringField(formData.get(`${type}Handle`)),
+                  presentation: stringField(formData.get(`${type}Presentation`)),
+                }
+              : {}),
+            source: stringField(formData.get(`${type}Source`)),
+          },
+        ),
       },
     ];
   });
@@ -464,22 +473,26 @@ function linksFromFormData(formData: FormData): ProfileLinkInput[] {
   ];
 }
 
-export function profileFieldsPayload(
-  formData: FormData,
-  profileType: ProfileFieldsType,
-): ProfileFieldsPayload {
+export function profileFieldsPayload(formData: FormData, profileType: ProfileFieldsType): ProfileFieldsPayload {
   const present = presentFields(formData);
-  const when = <T>(field: string, value: T) => (present.has(field) ? { [field]: value } : {});
+  const when = <T,>(field: string, value: T) => (present.has(field) ? { [field]: value } : {});
   const shared = {
     // Always rendered, and a profile cannot be nameless.
     displayName: stringField(formData.get("displayName")),
-    ...when("aliases", formData.has("aliasItems")
-      ? formData.getAll("alias").map((value) => stringField(value).trim()).filter(Boolean)
-      : parseList(formData, "aliases")),
+    ...when(
+      "aliases",
+      formData.has("aliasItems")
+        ? formData
+            .getAll("alias")
+            .map((value) => stringField(value).trim())
+            .filter(Boolean)
+        : parseList(formData, "aliases"),
+    ),
     ...when("tags", parseList(formData, "tags")),
     ...when("outboundLinks", linksFromFormData(formData)),
     ...(profileType === "community" && present.has("outboundLinks") && formData.has("primaryGroupUrl")
-      ? { primaryGroupUrl: stringField(formData.get("primaryGroupUrl")).trim() || null } : {}),
+      ? { primaryGroupUrl: stringField(formData.get("primaryGroupUrl")).trim() || null }
+      : {}),
     ...Object.fromEntries(
       NARRATIVE_FIELDS.filter((name) => present.has(name)).map((name) => [
         name,
@@ -519,9 +532,7 @@ export function profileFieldsPayload(
       // submit form. `submitCommunityProfile` validates `person` as role tags
       // alone, so an always-present `pronouns: ""` is not a harmless empty
       // string there -- Convex rejects the whole argument as an unknown field.
-      ...(formData.has("pronouns")
-        ? { pronouns: stringField(formData.get("pronouns")) }
-        : {}),
+      ...(formData.has("pronouns") ? { pronouns: stringField(formData.get("pronouns")) } : {}),
     }),
   } as ProfileFieldsPayload;
 }

@@ -5,13 +5,22 @@ import test from 'node:test';
 
 const read = path => readFile(new URL('../../' + path, import.meta.url), 'utf8');
 const native = 'tests/native/event-media-timing.test.mjs';
+const timingSources = new Map([
+  ['tests/native/event-media-buffer.mjs', 'cd018f481faba05c78ab55774272614934393c7a25b58b173c8859136cc93e40'],
+  ['tests/native/event-media-decoder.mjs', '8052112357de2c0f3eca0684071e0592c27f19013445e86acc04ecafee6aa6e5'],
+  ['tests/native/event-media-markers.mjs', 'f36a3a09a68bc69ed68ddb6286cb09a21b2b291f536441b9b7768e87b8e12fc1'],
+  ['tests/native/event-media-timing-fixtures.mjs', 'e21cdee0ffc17679410ea7c46fc1dd3772547c712a620a229c82275e30649b8b'],
+  ['tests/native/event-media-timing.test.mjs', '577aabbfd9f7855438c2291b53a6ccfe4afe30fa9017dcb79f7b1db9dad2d77d'],
+]);
 const host = 'tests/scripts/event-media-timing.test.mjs';
 
 test('all 46 timing cases retain the pinned source and full host test command', async () => {
   assert.equal(await access(new URL('../../' + native, import.meta.url)).then(() => true, () => false), true, 'native suite must exist');
   assert.equal(await access(new URL('../../' + host, import.meta.url)).then(() => true, () => false), false);
-  const nativeSource = (await read(native)).replace(/\r\n/g, '\n');
-  assert.equal(createHash('sha256').update(nativeSource).digest('hex'), '1fb302169531fa6d716f0387043036eb05e64cc4ba69c6b7a9a04a328acf6083');
+  for (const [path, expected] of timingSources) {
+    const source = (await read(path)).replace(/\r\n/g, '\n');
+    assert.equal(createHash('sha256').update(source).digest('hex'), expected, path);
+  }
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.scripts['test:scripts'], 'node --import tsx --test tests/scripts/**/*.test.ts tests/scripts/*.test.mjs');
   assert.equal(pkg.scripts['verify:vrdex-mcp'], 'pnpm typecheck:vrdex-mcp && pnpm test:vrdex-mcp && pnpm test:scripts && pnpm smoke:mcp-compat && pnpm check:mcp-client-matrix');
@@ -24,7 +33,7 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
   const { selectCoverage } = await import('./ci-scopes.cjs');
   const prCoverage = file => selectCoverage({ eventName: "pull_request", files: [file], labels: [] });
   assert.equal(prCoverage(".github/workflows/baseline-checks.yml").restreamWaivable, true);
-  for (const file of files) {
+  for (const file of new Set([...files, ...timingSources.keys()])) {
     const coverage = prCoverage(file);
     assert.equal(coverage.restream, true, file);
     assert.equal(coverage.restreamWaivable, false, file);
@@ -36,7 +45,11 @@ test('the owner keeps all four files, 90 outcomes and its original serialization
   assert.match(gate, /request.case === "all" \? 42/);
   const manifest = JSON.parse(await read('workers/restream/packaging-manifest.json'));
   assert.equal(manifest.includes(host), false);
-  for (const file of files) assert.equal(manifest.filter(path => path === file).length, 1, file);
+  const imageWorkflow = await read('.github/workflows/restream-image.yml');
+  for (const file of new Set([...files, ...timingSources.keys()])) {
+    assert.equal(manifest.filter(path => path === file).length, 1, file);
+    assert.ok(imageWorkflow.includes("'" + file + "'"), file);
+  }
 });
 
 test('selected restream changes retain the full native gate and required job dependency', async () => {

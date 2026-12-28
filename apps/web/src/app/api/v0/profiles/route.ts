@@ -50,32 +50,41 @@ function profileSubmitErrorResponse(error: unknown) {
   // the serialized payload or generic Convex text rather than the real reason.
   const data = (error as { data?: { code?: string; message?: string } } | null)?.data;
 
-  if (data?.code === "INVALID_PROFILE_LINK") {
-    return problem(400, "Invalid profile submission", data.message ?? "The outbound links are invalid.");
-  }
+  switch (data?.code) {
+    case "INVALID_PROFILE_LINK":
+      return problem(
+        400,
+        "Invalid profile submission",
+        data.message ?? "The outbound links are invalid.",
+      );
 
-  if (data?.code === "PROFILE_INPUT_INVALID") {
-    return problem(400, "Invalid profile submission", data.message ?? "The profile submission is invalid.");
-  }
+    case "PROFILE_INPUT_INVALID":
+      return problem(
+        400,
+        "Invalid profile submission",
+        data.message ?? "The profile submission is invalid.",
+      );
 
-  if (data?.code === "PROFILE_FIELD_FORBIDDEN") {
-    return problem(
-      403,
-      "Profile submission authority is insufficient",
-      data.message ?? "That field cannot be edited by this writer.",
-    );
-  }
+    case "PROFILE_FIELD_FORBIDDEN":
+      return problem(
+        403,
+        "Profile submission authority is insufficient",
+        data.message ?? "That field cannot be edited by this writer.",
+      );
 
-  if (data?.code === "IDENTITY_SUPPRESSED") {
-    return problem(400, "Invalid profile submission", data.message ?? "This profile cannot be created.");
-  }
+    case "IDENTITY_SUPPRESSED":
+      return problem(
+        400,
+        "Invalid profile submission",
+        data.message ?? "This profile cannot be created.",
+      );
 
-  if (data?.code === "IDEMPOTENCY_KEY_REUSED") {
-    return problem(
-      409,
-      "Idempotency-Key already used",
-      data.message ?? "This key was already used for a different profile submission.",
-    );
+    case "IDEMPOTENCY_KEY_REUSED":
+      return problem(
+        409,
+        "Idempotency-Key already used",
+        data.message ?? "This key was already used for a different profile submission.",
+      );
   }
 
   // Nothing above recognized this, so there is no evidence the request was

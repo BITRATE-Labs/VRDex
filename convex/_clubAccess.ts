@@ -1,10 +1,6 @@
-import { readManagedIntegration } from "./_groupObservationPolicy";
+import { readManagedIntegration } from "./_groupObservationPolicy.integrations";
 import type { Doc, Id } from "./_generated/dataModel";
-import type {
-  DatabaseReader,
-  QueryCtx,
-  MutationCtx,
-} from "./_generated/server";
+import type { DatabaseReader, QueryCtx, MutationCtx } from "./_generated/server";
 import { activeBrowserSessionSubjectOrNull } from "./_browserSessionAuthority";
 import { getBrowserAdminMode, validAdminModeActivation } from "./adminMode";
 import type { AuthSubject } from "./_communityAuthority";
@@ -25,10 +21,7 @@ export type ClubActor = {
   permissions: ClubPermission[];
   adminModeActivationId?: Id<"adminModeActivations">;
 };
-export async function activeClubRoles(
-  db: DatabaseReader,
-  communityProfileId: Id<"profiles">,
-) {
+export async function activeClubRoles(db: DatabaseReader, communityProfileId: Id<"profiles">) {
   const roles = await db
     .query("communityRoles")
     .withIndex("by_communityProfileId_state", (q) =>
@@ -69,28 +62,20 @@ export async function resolveClubSubject(
   if (rows.length > 100) throw new Error("Club assignment limit exceeded.");
   const roles = await activeClubRoles(db, communityProfileId);
   const canonicalRows = rows.filter(
-    (row) =>
-      row.subject.subject === subject.subject &&
-      row.subject.issuer === subject.issuer,
+    (row) => row.subject.subject === subject.subject && row.subject.issuer === subject.issuer,
   );
-  const held = roles.filter((role) =>
-    canonicalRows.some((row) => row.roleId === role._id),
-  );
+  const held = roles.filter((role) => canonicalRows.some((row) => row.roleId === role._id));
   // Preserve legacy grants until a separately verified data migration removes them.
   const legacy = canonicalRows
     .filter((row) => !row.roleId)
     .flatMap((row) => row.capabilities ?? [])
     .map((p) => (p === "manage_profile" ? "edit_community_profile" : p))
-    .filter((p) =>
-      CLUB_PERMISSIONS.includes(p as ClubPermission),
-    ) as ClubPermission[];
+    .filter((p) => CLUB_PERMISSIONS.includes(p as ClubPermission)) as ClubPermission[];
   return {
     kind: held.length || legacy.length ? "staff" : "none",
     subject,
     roleIds: held.map((r) => r._id),
-    permissions: [
-      ...new Set([...held.flatMap((r) => r.permissions), ...legacy]),
-    ],
+    permissions: [...new Set([...held.flatMap((r) => r.permissions), ...legacy])],
   };
 }
 export async function resolveClubActor(
@@ -106,8 +91,7 @@ export async function resolveBrowserClubAuthority(
 ): Promise<{ actor: ClubActor; adminModeActivationId?: Id<"adminModeActivations"> }> {
   const session = await activeBrowserSessionSubjectOrNull(ctx);
   if (!session) return { actor: { kind: "none", roleIds: [], permissions: [] } };
-  if (await userOwnsProfile(ctx.db, communityProfileId, session.userId))
-    return { actor: clubOwner(session.subject) };
+  if (await userOwnsProfile(ctx.db, communityProfileId, session.userId)) return { actor: clubOwner(session.subject) };
   const activation = await getBrowserAdminMode(ctx, session.userId);
   if (activation && (await ctx.db.get(communityProfileId))?.profileType === "community")
     return { actor: clubOwner(session.subject), adminModeActivationId: activation._id };
@@ -133,47 +117,30 @@ export async function resolveStoredClubAuthority(
       subject.tokenIdentifier === subject.issuer + "|" + subject.subject &&
       (await db.get(activation.userId))?.clerkUserId === subject.subject &&
       (await db.get(communityProfileId))?.profileType === "community" &&
-      await validAdminModeActivation(db, activation, activation.userId)
+      (await validAdminModeActivation(db, activation, activation.userId))
     )
       return clubOwner(subject);
   }
   return resolveClubSubject(db, communityProfileId, subject, trustedIssuer);
 }
-export function requireClubPermission(
-  actor: ClubActor,
-  permission: ClubPermission,
-) {
+export function requireClubPermission(actor: ClubActor, permission: ClubPermission) {
   if (actor.kind !== "owner" && !actor.permissions.includes(permission))
     throw new Error("You do not have access to this action.");
 }
-export function canReadCategory(
-  actor: ClubActor,
-  visibility: ClubVisibility,
-  category: ClubCategory,
-) {
+export function canReadCategory(actor: ClubActor, visibility: ClubVisibility, category: ClubCategory) {
   const setting = visibility[category];
   return (
     actor.kind === "owner" ||
     setting.audience === "public" ||
     (setting.audience === "staff" &&
       actor.kind === "staff" &&
-      (setting.staffRoleIds === null ||
-        setting.staffRoleIds.some((id) => actor.roleIds.includes(id))))
+      (setting.staffRoleIds === null || setting.staffRoleIds.some((id) => actor.roleIds.includes(id))))
   );
 }
-export function assignableRoleIdsFor(
-  actor: ClubActor,
-  roles: Doc<"communityRoles">[],
-) {
+export function assignableRoleIdsFor(actor: ClubActor, roles: Doc<"communityRoles">[]) {
   return actor.kind === "owner"
     ? roles.map((r) => r._id)
-    : [
-        ...new Set(
-          roles
-            .filter((r) => actor.roleIds.includes(r._id))
-            .flatMap((r) => r.assignableRoleIds),
-        ),
-      ];
+    : [...new Set(roles.filter((r) => actor.roleIds.includes(r._id)).flatMap((r) => r.assignableRoleIds))];
 }
 export async function readClubVisibility(
   db: DatabaseReader,
@@ -181,9 +148,7 @@ export async function readClubVisibility(
 ): Promise<ClubVisibility> {
   const saved = await db
     .query("communityDataVisibility")
-    .withIndex("by_communityProfileId", (q) =>
-      q.eq("communityProfileId", communityProfileId),
-    )
+    .withIndex("by_communityProfileId", (q) => q.eq("communityProfileId", communityProfileId))
     .unique();
   if (saved) return saved.categories;
   const defaults = defaultClubVisibility();
@@ -192,4 +157,14 @@ export async function readClubVisibility(
     if (integration?.publicMetrics[key as keyof typeof LEGACY_CATEGORY_MAP])
       defaults[category] = { audience: "public", staffRoleIds: null };
   return defaults;
+}
+
+export async function clubContextBySlug(ctx: Parameters<typeof resolveClubActor>[0], slug: string) {
+  const community = await ctx.db
+    .query("profiles")
+    .withIndex("by_slug", (q) => q.eq("slug", slug.trim().toLowerCase()))
+    .unique();
+  if (!community || community.profileType !== "community") throw new Error("Club not found.");
+  const actor = await resolveClubActor(ctx, community._id);
+  return { community, actor };
 }

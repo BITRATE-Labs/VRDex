@@ -37,6 +37,50 @@ export const metricTime = (value: number | null | undefined) =>
         timeStyle: "short",
       });
 
+function chartTable(points: ClubChartPoint[], label: string, onSelect?: (at: number) => void) {
+  return (
+    <div className="relative mt-3 max-h-80 overflow-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-muted">
+            <th className="py-2">Time</th>
+            <th className="hidden sm:table-cell">{label}</th>
+            {onSelect ? (
+              <th>
+                <span className="sr-only">Inspect</span>
+              </th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody>
+          {points.map((point) => (
+            <tr key={point.at} className="border-b border-border">
+              <td className="py-2">
+                {point.founding ? "Group founded · " : point.today ? "Today · " : ""}
+                {metricTime(point.at)}
+                <span
+                  className="block font-medium sm:hidden"
+                  aria-label={`${label}: ${metricNumber(point.value)}`}
+                >
+                  {metricNumber(point.value)}
+                </span>
+              </td>
+              <td className="hidden sm:table-cell">{metricNumber(point.value)}</td>
+              {onSelect ? (
+                <td className="text-right">
+                  <Button size="sm" variant="ghost" onClick={() => onSelect(point.at)}>
+                    Inspect day
+                  </Button>
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function ClubChart({
   points,
   label,
@@ -73,11 +117,28 @@ export function ClubChart({
             }}
           >
             <CartesianGrid stroke="var(--border)" vertical={false} />
-            {founding && firstAfterFounding ? <ReferenceLine segment={[
-              { x: founding.at, y: founding.value! },
-              { x: firstAfterFounding.at, y: firstAfterFounding.value! },
-            ]} stroke="var(--muted)" strokeWidth={2} strokeDasharray="3 4" /> : null}
-            {gaps.map(segment => <ReferenceLine key={segment[0].x} segment={segment} stroke="var(--accent)" strokeOpacity={0.65} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" />)}
+            {founding && firstAfterFounding ? (
+              <ReferenceLine
+                segment={[
+                  { x: founding.at, y: founding.value! },
+                  { x: firstAfterFounding.at, y: firstAfterFounding.value! },
+                ]}
+                stroke="var(--muted)"
+                strokeWidth={2}
+                strokeDasharray="3 4"
+              />
+            ) : null}
+            {gaps.map((segment) => (
+              <ReferenceLine
+                key={segment[0].x}
+                segment={segment}
+                stroke="var(--accent)"
+                strokeOpacity={0.65}
+                strokeWidth={2}
+                strokeDasharray="1 4"
+                strokeLinecap="round"
+              />
+            ))}
             <XAxis
               dataKey="at"
               tickFormatter={(at: number) => points.find((point) => point.at === at)?.label ?? ""}
@@ -86,12 +147,7 @@ export function ClubChart({
               tick={{ fill: "var(--muted)", fontSize: 11 }}
               minTickGap={28}
             />
-            <YAxis
-              width={48}
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: "var(--muted)", fontSize: 11 }}
-            />
+            <YAxis width={48} tickLine={false} axisLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} />
             <Tooltip
               cursor={false}
               contentStyle={{
@@ -103,12 +159,18 @@ export function ClubChart({
               formatter={(value, _name, entry) => [
                 metricNumber(typeof value === "number" ? value : null),
                 (entry.payload as ClubChartPoint).founding || (entry.payload as ClubChartPoint).today
-                  ? value === 1 ? "member" : "members" : label,
+                  ? value === 1
+                    ? "member"
+                    : "members"
+                  : label,
               ]}
               labelFormatter={(axisLabel, payload) => {
                 const point = payload?.[0]?.payload as ClubChartPoint | undefined;
-                return point?.founding ? `Group founded · ${metricTime(point.at)}`
-                  : point?.today ? `Today · ${metricTime(point.at)}` : point?.label ?? axisLabel;
+                return point?.founding
+                  ? `Group founded · ${metricTime(point.at)}`
+                  : point?.today
+                    ? `Today · ${metricTime(point.at)}`
+                    : (point?.label ?? axisLabel);
               }}
             />
             {kind === "bar" ? (
@@ -128,31 +190,38 @@ export function ClubChart({
                 strokeWidth={2}
                 dot={
                   showIsolatedPoints
-                    ? ({
-                        cx,
-                        cy,
-                        index,
-                      }: {
-                        cx?: number;
-                        cy?: number;
-                        index?: number;
-                      }) => {
+                    ? ({ cx, cy, index }: { cx?: number; cy?: number; index?: number }) => {
                         const position = index ?? -1;
                         const point = points[position];
-                        if (point?.founding) return <path data-testid="staff-group-founding-dot" d={`M ${cx} ${cy! - 6} L ${cx! + 6} ${cy} L ${cx} ${cy! + 6} L ${cx! - 6} ${cy} Z`} fill="var(--surface)" stroke="var(--accent)" strokeWidth={2} />;
-                        if (point?.today) return <g data-testid="staff-group-today-dot"><circle cx={cx} cy={cy} r={7} fill="var(--surface)" stroke="var(--accent)" strokeWidth={2} /><circle cx={cx} cy={cy} r={3} fill="var(--accent)" /></g>;
+                        if (point?.founding)
+                          return (
+                            <path
+                              data-testid="staff-group-founding-dot"
+                              d={`M ${cx} ${cy! - 6} L ${cx! + 6} ${cy} L ${cx} ${cy! + 6} L ${cx! - 6} ${cy} Z`}
+                              fill="var(--surface)"
+                              stroke="var(--accent)"
+                              strokeWidth={2}
+                            />
+                          );
+                        if (point?.today)
+                          return (
+                            <g data-testid="staff-group-today-dot">
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={7}
+                                fill="var(--surface)"
+                                stroke="var(--accent)"
+                                strokeWidth={2}
+                              />
+                              <circle cx={cx} cy={cy} r={3} fill="var(--accent)" />
+                            </g>
+                          );
                         const isolated =
                           point?.value != null &&
                           points[position - 1]?.value == null &&
                           points[position + 1]?.value == null;
-                        return (
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={isolated ? 3 : 0}
-                            fill="var(--accent)"
-                          />
-                        );
+                        return <circle cx={cx} cy={cy} r={isolated ? 3 : 0} fill="var(--accent)" />;
                       }
                     : false
                 }
@@ -164,7 +233,12 @@ export function ClubChart({
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-      {gaps.length ? <p className="mt-2 flex items-center gap-2 text-xs text-muted"><span aria-hidden="true" className="w-5 border-t-2 border-dotted border-muted" />Unobserved</p> : null}
+      {gaps.length ? (
+        <p className="mt-2 flex items-center gap-2 text-xs text-muted">
+          <span aria-hidden="true" className="w-5 border-t-2 border-dotted border-muted" />
+          Unobserved
+        </p>
+      ) : null}
       <Button
         size="sm"
         variant="ghost"
@@ -174,42 +248,7 @@ export function ClubChart({
       >
         {table ? "Hide data table" : "Show data table"}
       </Button>
-      {table ? (
-        <div className="relative mt-3 max-h-80 overflow-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-xs text-muted">
-                <th className="py-2">Time</th>
-                <th className="hidden sm:table-cell">{label}</th>
-                {onSelect ? (
-                  <th>
-                    <span className="sr-only">Inspect</span>
-                  </th>
-                ) : null}
-              </tr>
-            </thead>
-            <tbody>
-              {points.map((point) => (
-                <tr key={point.at} className="border-b border-border">
-                  <td className="py-2">{point.founding ? "Group founded · " : point.today ? "Today · " : ""}{metricTime(point.at)}<span className="block font-medium sm:hidden" aria-label={`${label}: ${metricNumber(point.value)}`}>{metricNumber(point.value)}</span></td>
-                  <td className="hidden sm:table-cell">{metricNumber(point.value)}</td>
-                  {onSelect ? (
-                    <td className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onSelect(point.at)}
-                      >
-                        Inspect day
-                      </Button>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
+      {table ? chartTable(points, label, onSelect) : null}
     </div>
   );
 }

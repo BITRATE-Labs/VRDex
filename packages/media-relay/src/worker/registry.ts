@@ -24,11 +24,7 @@ import { RELAY_POLICY, isSnapshotFresh, areRenditionsPlayable } from "../policy"
 import { WorkerBindingSchema, type WorkerBinding } from "./deployment";
 import { createLeaseWatchdog } from "./lease";
 import { startPackager, isStoragePressure, type PackagerOptions } from "./packager";
-import {
-  createPublisher,
-  type RelayStorage,
-  type PublicationCommit,
-} from "./publisher";
+import { createPublisher, type RelayStorage, type PublicationCommit } from "./publisher";
 const sessionSchema = z.strictObject({
   recoveryStartedAt: z.number().finite().nonnegative(),
   progressAt: z.number().finite().nonnegative().optional(),
@@ -58,10 +54,7 @@ export type RelayControl = {
   list(signal: AbortSignal): Promise<z.infer<typeof discoverySchema>>;
   claim(source: SourceDescriptor, signal: AbortSignal): Promise<OwnershipLease>;
   renew(lease: OwnershipLease, signal: AbortSignal): Promise<OwnershipLease>;
-  read(
-    lease: OwnershipLease,
-    signal: AbortSignal,
-  ): Promise<z.infer<typeof sessionSchema>>;
+  read(lease: OwnershipLease, signal: AbortSignal): Promise<z.infer<typeof sessionSchema>>;
   observe(args: {
     lease: OwnershipLease;
     state: SourceState;
@@ -131,15 +124,19 @@ type Job = {
 };
 function isTypedPressure(error: unknown): boolean {
   return Boolean(
-    error && typeof error === "object" && "failure" in error &&
-    error.failure && typeof error.failure === "object" &&
-    "kind" in error.failure && error.failure.kind === "pressure",
+    error &&
+    typeof error === "object" &&
+    "failure" in error &&
+    error.failure &&
+    typeof error.failure === "object" &&
+    "kind" in error.failure &&
+    error.failure.kind === "pressure",
   );
 }
 /** A cancelled operation keeps its physical slot occupied. No accumulating detached retries. */
 function slot(root: AbortSignal, timeoutMs: number) {
   let busy = false;
-  const run = <T>(
+  const run = <T,>(
     work: (signal: AbortSignal) => Promise<T>,
     success: (value: T) => void,
     failure: () => void = () => {},
@@ -207,8 +204,7 @@ export function createRelayRegistry(options: RegistryOptions) {
     ...options.limits,
   };
   for (const value of Object.values(limits))
-    if (!Number.isSafeInteger(value) || value <= 0)
-      throw Error("Invalid registry limit");
+    if (!Number.isSafeInteger(value) || value <= 0) throw Error("Invalid registry limit");
   const packager = options.packager ?? startPackager;
   const root = new AbortController(),
     jobs = new Map<StreamKey, Job>();
@@ -289,13 +285,7 @@ export function createRelayRegistry(options: RegistryOptions) {
   }
   function start(job: Job) {
     const lease = job.lease;
-    if (
-      !lease ||
-      job.attempt ||
-      !job.watchdog.check() ||
-      job.abort.signal.aborted
-    )
-      return;
+    if (!lease || job.attempt || !job.watchdog.check() || job.abort.signal.aborted) return;
     if (job.attempts >= limits.maxAttempts) {
       terminal(job, "unavailable");
       return;
@@ -313,15 +303,9 @@ export function createRelayRegistry(options: RegistryOptions) {
           directory: join(directory, job.source.streamId),
           scratchRoot: directory,
           signal: abort.signal,
-          ...(job.continuity
-            ? { continuity: structuredClone(job.continuity) }
-            : {}),
+          ...(job.continuity ? { continuity: structuredClone(job.continuity) } : {}),
           async onSnapshot(snapshot, signal) {
-            if (
-              job.attempt !== attempt ||
-              abort.signal.aborted ||
-              !job.watchdog.check()
-            )
+            if (job.attempt !== attempt || abort.signal.aborted || !job.watchdog.check())
               throw Error("Attempt fenced");
             const after = continuityAfter(snapshot);
             job.continuity ??= {
@@ -335,17 +319,16 @@ export function createRelayRegistry(options: RegistryOptions) {
               segments: { directory: join(directory, job.source.streamId) },
               signal,
             });
-            if (
-              job.attempt !== attempt ||
-              abort.signal.aborted ||
-              !job.watchdog.check()
-            )
+            if (job.attempt !== attempt || abort.signal.aborted || !job.watchdog.check())
               throw Error("Attempt fenced");
-            if (!isSnapshotFresh(snapshot, clock.wall()))
-              throw Error("Stale output");
+            if (!isSnapshotFresh(snapshot, clock.wall())) throw Error("Stale output");
             attempt.snapshots[snapshot.rendition] = snapshot;
             const { video, audio } = attempt.snapshots;
-            if (video && audio && areRenditionsPlayable(attempt.snapshots, clock.wall(), lease.epoch)) {
+            if (
+              video &&
+              audio &&
+              areRenditionsPlayable(attempt.snapshots, clock.wall(), lease.epoch)
+            ) {
               job.progressAt = Math.min(video.generatedAt, audio.generatedAt);
               job.progressMono =
                 clock.monotonic() - Math.max(0, clock.wall() - job.progressAt);
@@ -402,9 +385,7 @@ export function createRelayRegistry(options: RegistryOptions) {
         storage,
         commitSnapshot: control.commitSnapshot,
         isCurrent: (lease) =>
-          job.lease?.epoch === lease.epoch &&
-          !abort.signal.aborted &&
-          job.watchdog.check(),
+          job.lease?.epoch === lease.epoch && !abort.signal.aborted && job.watchdog.check(),
         limits: {
           maxPending: 2,
           operationTimeoutMs: limits.operationTimeoutMs,
@@ -418,9 +399,7 @@ export function createRelayRegistry(options: RegistryOptions) {
     const sentAt = clock.monotonic();
     job.initialize(
       async (signal) => {
-        const lease = OwnershipLeaseSchema.parse(
-          await control.claim(source, signal),
-        );
+        const lease = OwnershipLeaseSchema.parse(await control.claim(source, signal));
         signal.throwIfAborted();
         if (
           lease.streamKey !== source.streamKey ||
@@ -443,10 +422,7 @@ export function createRelayRegistry(options: RegistryOptions) {
           return;
         }
         job.progressMono = clock.monotonic() - (clock.wall() - baseline);
-        if (
-          clock.monotonic() - job.progressMono >=
-          RELAY_POLICY.sourceRecoveryBudgetMs
-        ) {
+        if (clock.monotonic() - job.progressMono >= RELAY_POLICY.sourceRecoveryBudgetMs) {
           terminal(job, "unavailable");
           return;
         }
@@ -480,106 +456,109 @@ export function createRelayRegistry(options: RegistryOptions) {
       ),
     });
   }
+  function renewLease(job: Job, lease: OwnershipLease, now: number) {
+    if (now >= job.renewAt) {
+      const sentAt = now;
+      job.renewAt = now + lease.renewAfterMs;
+      job.renew(
+        (signal) => control.renew(lease, signal),
+        (reply) => {
+          if (job.watchdog.accept(reply, sentAt)) job.lease = reply;
+          else terminal(job, "unavailable");
+        },
+        () => terminal(job, "unavailable"),
+      );
+    }
+  }
+  function reconcileAuthority(job: Job, now: number) {
+    if (job.state === "unavailable" || job.state === "stopped") return;
+    if (now - job.progressMono >= RELAY_POLICY.sourceRecoveryBudgetMs)
+      terminal(job, "unavailable");
+    else if (now - job.lastDemand >= RELAY_POLICY.idleGraceMs) terminal(job, "stopped");
+    else if (job.lease && job.watchdog.check()) {
+      renewLease(job, job.lease, now);
+      if (
+        job.state === "ready" &&
+        Object.values(job.attempt?.snapshots ?? {}).some(
+          (s) => !isSnapshotFresh(s, clock.wall()),
+        )
+      )
+        recover(job);
+      if (job.state === "recovering" && !job.attempt && now >= job.retryAt) start(job);
+    }
+  }
+  function reportObservation(job: Job) {
+    const lease = job.lease;
+    const version = `${job.state}:${job.progressAt}`;
+    // Terminal observations surrender the distributed lease. Abort fences
+    // publication immediately, but only successful physical setup/stop may
+    // surrender ownership early. Rejected cleanup retains attempt quarantine.
+    const terminalPendingCleanup =
+      (job.state === "unavailable" || job.state === "stopped") &&
+      (job.attempt !== undefined || !job.initialize.isIdle());
+    if (lease && job.observed !== version && !terminalPendingCleanup) {
+      const state = job.state,
+        progressAt = job.progressAt;
+      job.observe(
+        (signal) =>
+          control.observe({
+            lease,
+            state,
+            progressAt,
+            signal,
+            ...(job.terminalReason ? { terminalReason: job.terminalReason } : {}),
+          }),
+        () => {
+          job.observed = version;
+          if (state === "unavailable" || state === "stopped")
+            job.terminalAcknowledged = true;
+        },
+      );
+    }
+  }
+  function poll(now: number) {
+    nextPoll = now + 1000;
+    void sampler.sample();
+    register(
+      (signal) => control.register(observation(), signal),
+      () => {
+        registered = true;
+      },
+      () => {
+        registered = false;
+      },
+    );
+    readDemand(
+      (signal) => demand.read({ streamKeys: [...jobs.keys()], signal }),
+      (raw) => {
+        const result = demandSchema.parse(raw);
+        healthyAt = result.healthy ? clock.monotonic() : -Infinity;
+        if (result.healthy)
+          for (const item of result.activity) {
+            const job = jobs.get(item.streamKey);
+            if (job && item.lastActivityAt <= clock.wall())
+              job.lastDemand = Math.max(
+                job.lastDemand,
+                clock.monotonic() - (clock.wall() - item.lastActivityAt),
+              );
+          }
+        if (registered && result.healthy) discovery();
+      },
+      () => {
+        healthyAt = -Infinity;
+      },
+    );
+    if (registered && now - healthyAt < limits.operationTimeoutMs) discovery();
+  }
   function reconcile() {
     if (stopped) return;
     const now = clock.monotonic();
     // Authority checks run before and independently of all external work.
     for (const job of jobs.values()) {
-      if (job.state !== "unavailable" && job.state !== "stopped") {
-        if (now - job.progressMono >= RELAY_POLICY.sourceRecoveryBudgetMs)
-          terminal(job, "unavailable");
-        else if (now - job.lastDemand >= RELAY_POLICY.idleGraceMs)
-          terminal(job, "stopped");
-        else if (job.lease && job.watchdog.check()) {
-          if (now >= job.renewAt) {
-            const sentAt = now,
-              lease = job.lease;
-            job.renewAt = now + lease.renewAfterMs;
-            job.renew(
-              (signal) => control.renew(lease, signal),
-              (reply) => {
-                if (job.watchdog.accept(reply, sentAt)) job.lease = reply;
-                else terminal(job, "unavailable");
-              },
-              () => terminal(job, "unavailable"),
-            );
-          }
-          if (
-            job.state === "ready" &&
-            Object.values(job.attempt?.snapshots ?? {}).some(
-              (s) => !isSnapshotFresh(s, clock.wall()),
-            )
-          )
-            recover(job);
-          if (job.state === "recovering" && !job.attempt && now >= job.retryAt)
-            start(job);
-        }
-      }
-      const lease = job.lease;
-      const version = `${job.state}:${job.progressAt}`;
-      // Terminal observations surrender the distributed lease. Abort fences
-      // publication immediately, but only successful physical setup/stop may
-      // surrender ownership early. Rejected cleanup retains attempt quarantine.
-      const terminalPendingCleanup =
-        (job.state === "unavailable" || job.state === "stopped") &&
-        (job.attempt !== undefined || !job.initialize.isIdle());
-      if (lease && job.observed !== version && !terminalPendingCleanup) {
-        const state = job.state,
-          progressAt = job.progressAt;
-        job.observe(
-          (signal) =>
-            control.observe({
-              lease,
-              state,
-              progressAt,
-              signal,
-              ...(job.terminalReason
-                ? { terminalReason: job.terminalReason }
-                : {}),
-            }),
-          () => {
-            job.observed = version;
-            if (state === "unavailable" || state === "stopped")
-              job.terminalAcknowledged = true;
-          },
-        );
-      }
+      reconcileAuthority(job, now);
+      reportObservation(job);
     }
-    if (now >= nextPoll) {
-      nextPoll = now + 1000;
-      void sampler.sample();
-      register(
-        (signal) => control.register(observation(), signal),
-        () => {
-          registered = true;
-        },
-        () => {
-          registered = false;
-        },
-      );
-      readDemand(
-        (signal) => demand.read({ streamKeys: [...jobs.keys()], signal }),
-        (raw) => {
-          const result = demandSchema.parse(raw);
-          healthyAt = result.healthy ? clock.monotonic() : -Infinity;
-          if (result.healthy)
-            for (const item of result.activity) {
-              const job = jobs.get(item.streamKey);
-              if (job && item.lastActivityAt <= clock.wall())
-                job.lastDemand = Math.max(
-                  job.lastDemand,
-                  clock.monotonic() - (clock.wall() - item.lastActivityAt),
-                );
-            }
-          if (registered && result.healthy) discovery();
-        },
-        () => {
-          healthyAt = -Infinity;
-        },
-      );
-      if (registered && now - healthyAt < limits.operationTimeoutMs)
-        discovery();
-    }
+    if (now >= nextPoll) poll(now);
     if (now >= nextRetire) {
       nextRetire = now + 60000;
       retire(
@@ -593,6 +572,28 @@ export function createRelayRegistry(options: RegistryOptions) {
       );
     }
   }
+  function canForget(
+    job: Job,
+    key: StreamKey,
+    keys: Set<StreamKey>,
+    rows: z.infer<typeof discoverySchema>,
+  ) {
+    return (
+      (!job.lease ||
+        !keys.has(key) ||
+        rows.some(
+          (row) =>
+            row.source.streamKey === key && row.admissionRevision > job.admissionRevision,
+        )) &&
+      (job.terminalAcknowledged ||
+        (!keys.has(key) && (job.state === "stopped" || job.state === "unavailable"))) &&
+      !job.attempt &&
+      job.publisher.isIdle() &&
+      job.renew.isIdle() &&
+      job.observe.isIdle() &&
+      job.initialize.isIdle()
+    );
+  }
   function discovery() {
     discover(
       (signal) => control.list(signal),
@@ -600,23 +601,7 @@ export function createRelayRegistry(options: RegistryOptions) {
         const rows = discoverySchema.parse(raw),
           keys = new Set(rows.map((r) => r.source.streamKey));
         for (const [key, job] of jobs)
-          if (
-            (!job.lease ||
-              !keys.has(key) ||
-              rows.some(
-                (row) =>
-                  row.source.streamKey === key &&
-                  row.admissionRevision > job.admissionRevision,
-              )) &&
-            (job.terminalAcknowledged ||
-              (!keys.has(key) &&
-                (job.state === "stopped" || job.state === "unavailable"))) &&
-            !job.attempt &&
-            job.publisher.isIdle() &&
-            job.renew.isIdle() &&
-            job.observe.isIdle() &&
-            job.initialize.isIdle()
-          ) {
+          if (canForget(job, key, keys, rows)) {
             job.watchdog.stop();
             jobs.delete(key);
           }

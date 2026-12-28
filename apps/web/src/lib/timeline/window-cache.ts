@@ -126,6 +126,62 @@ export function sortEvents(events: TimelineEvent[]): TimelineEvent[] {
   });
 }
 
+function mergeTimelineEvent(prior: TimelineEvent, event: TimelineEvent): TimelineEvent {
+  return {
+    ...event,
+    slots: byId([...prior.slots, ...event.slots]).sort(
+      (a, b) => a.schedule.startAt - b.schedule.startAt || a.id.localeCompare(b.id),
+    ),
+    performers: byId([...prior.performers, ...event.performers]),
+  };
+}
+
+// Resume after each response so the next request sees the updated cursor.
+function* rosterPages(entry: WindowEntry) {
+  for (const event of entry.records.values()) {
+    for (let page = 0; event.rosterCursor !== null && page < PAGE_BUDGET; page++) {
+      yield { event, cursor: event.rosterCursor };
+    }
+  }
+}
+
+function mergeRosterPage(event: TimelineEvent, result: TimelineRosterPage) {
+  event.slots = byId([...event.slots, ...result.items]).sort(
+    (a, b) => a.schedule.startAt - b.schedule.startAt || a.id.localeCompare(b.id),
+  );
+  event.performers = byId([...event.performers, ...result.performers]);
+  event.rosterCursor = result.cursor;
+}
+
+function mergeWindowPage(entry: WindowEntry, result: TimelinePage) {
+  for (const event of result.items) {
+    const prior = entry.records.get(event.id);
+    entry.records.set(
+      event.id,
+      prior
+        ? mergeTimelineEvent(prior, event)
+        : {
+            ...event,
+            slots: [...event.slots],
+            performers: [...event.performers],
+          },
+    );
+  }
+  entry.cursor = result.cursor ?? undefined;
+  entry.complete = result.complete;
+}
+
+function completeWindow(entry: WindowEntry) {
+  return entry.complete && [...entry.records.values()].every((e) => e.rosterCursor === null);
+}
+
+function finishWindow(entry: WindowEntry) {
+  if (completeWindow(entry)) {
+    entry.updatedAt ??= Date.now();
+    entry.retained = undefined;
+  }
+}
+
 /** Owns bounded query continuations. Generation checks discard obsolete network reads. */
 export function createTimelineController(transport: TimelineTransport) {
   let state: TimelineDataState = {
@@ -155,38 +211,29 @@ export function createTimelineController(transport: TimelineTransport) {
     state = next;
     listeners.forEach((fn) => fn());
   };
-  function publish(
-    status: Pick<TimelineDataState, "kind"> & { error?: unknown },
-    revalidating = false,
-  ) {
+  function collectWindowRecords() {
     const records = new Map<string, TimelineEvent>();
     const slotCoverage: Data["slotCoverage"] = {};
     if (viewport)
       for (const r of windowsForRange(viewport)) {
         const entry = cache.get(key(r));
-        for (const event of (entry?.retained ?? entry?.records)?.values() ??
-          []) {
+        for (const event of (entry?.retained ?? entry?.records)?.values() ?? []) {
           const prior = records.get(event.id);
-          records.set(
-            event.id,
-            prior
-              ? {
-                  ...event,
-                  slots: byId([...prior.slots, ...event.slots]).sort(
-                    (a, b) =>
-                      a.schedule.startAt - b.schedule.startAt ||
-                      a.id.localeCompare(b.id),
-                  ),
-                  performers: byId([...prior.performers, ...event.performers]),
-                }
-              : event,
-          );
+          records.set(event.id, prior ? mergeTimelineEvent(prior, event) : event);
           slotCoverage[event.id] =
             event.rosterCursor === null && slotCoverage[event.id] !== "partial"
               ? "complete"
               : "partial";
         }
       }
+    return { records, slotCoverage };
+  }
+
+  function publish(
+    status: Pick<TimelineDataState, "kind"> & { error?: unknown },
+    revalidating = false,
+  ) {
+    const { records, slotCoverage } = collectWindowRecords();
     const visible = sortEvents(
       [...records.values()].filter(
         (e) =>
@@ -264,6 +311,12 @@ export function createTimelineController(transport: TimelineTransport) {
     entry.complete = false;
     entry.updatedAt = null;
   }
+
+  function publishWindowStatus(token: number, active: WindowEntry[]) {
+    if (token !== generation) return;
+    publish({ kind: active.every(completeWindow) ? "ready" : "partial" });
+  }
+
   async function run(token: number, revalidating = false) {
     let pages = 0;
     const active = entries();
@@ -277,75 +330,18 @@ export function createTimelineController(transport: TimelineTransport) {
           });
           if (token !== generation) return;
           pages++;
-          for (const event of result.items) {
-            const prior = entry.records.get(event.id);
-            entry.records.set(
-              event.id,
-              prior
-                ? {
-                    ...event,
-                    slots: byId([...prior.slots, ...event.slots]).sort(
-                      (a, b) =>
-                        a.schedule.startAt - b.schedule.startAt ||
-                        a.id.localeCompare(b.id),
-                    ),
-                    performers: byId([
-                      ...prior.performers,
-                      ...event.performers,
-                    ]),
-                  }
-                : {
-                    ...event,
-                    slots: [...event.slots],
-                    performers: [...event.performers],
-                  },
-            );
-          }
-          entry.cursor = result.cursor ?? undefined;
-          entry.complete = result.complete;
+          mergeWindowPage(entry, result);
           publish({ kind: "loading" }, revalidating);
         }
-        for (const event of entry.records.values()) {
-          let rosterPages = 0;
-          while (event.rosterCursor !== null && rosterPages < PAGE_BUDGET) {
-            const result = await transport.roster({
-              eventId: event.id,
-              range: entry.range,
-              cursor: event.rosterCursor,
-            });
-            if (token !== generation) return;
-            rosterPages++;
-            event.slots = byId([...event.slots, ...result.items]).sort(
-              (a, b) =>
-                a.schedule.startAt - b.schedule.startAt ||
-                a.id.localeCompare(b.id),
-            );
-            event.performers = byId([
-              ...event.performers,
-              ...result.performers,
-            ]);
-            event.rosterCursor = result.cursor;
-            publish({ kind: "loading" }, revalidating);
-          }
+        for (const { event, cursor } of rosterPages(entry)) {
+          const result = await transport.roster({ eventId: event.id, range: entry.range, cursor });
+          if (token !== generation) return;
+          mergeRosterPage(event, result);
+          publish({ kind: "loading" }, revalidating);
         }
-        if (
-          entry.complete &&
-          [...entry.records.values()].every((e) => e.rosterCursor === null)
-        ) {
-          entry.updatedAt ??= Date.now();
-          entry.retained = undefined;
-        }
+        finishWindow(entry);
       }
-      if (token !== generation) return;
-      publish({
-        kind: active.every(
-          (e) =>
-            e.complete &&
-            [...e.records.values()].every((r) => r.rosterCursor === null),
-        )
-          ? "ready"
-          : "partial",
-      });
+      publishWindowStatus(token, active);
     } catch (error) {
       if (token === generation) publish({ kind: "error", error });
     }

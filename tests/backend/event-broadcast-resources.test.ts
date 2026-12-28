@@ -1,10 +1,11 @@
+import { progressingRenderer, trackedPublication } from "./_broadcastRendererFixture";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
-import { bindVrcdnTestAccount } from "./_eventOutputAccountFixture";
+import { schema } from "./_convexTestSchema";
+import { seedBroadcastProgram } from "./_broadcastProgramFixture";
 import { newClerkUserId } from "./_clerkTestIdentity";
 import { resolveDestinationProfile } from "../../workers/restream/broadcast-profiles.mjs";
 const samplerModule = () =>
@@ -16,9 +17,6 @@ const allocation = {
 };
 const bridgeToken = "resources-test-token";
 process.env.VRDEX_EVENT_MEDIA_BRIDGE_TOKEN = bridgeToken;
-const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
 const worker = (name: string) =>
   makeFunctionReference<"mutation">(`eventMediaWorker:${name}`);
 const modules = {
@@ -29,63 +27,7 @@ const modules = {
 };
 async function fixture() {
   const t = convexTest({ schema, modules });
-  const subject = newClerkUserId();
-  const profileId = await t.run(async ({ db }) => {
-    const now = Date.now();
-    const userId = await db.insert("users", {
-      clerkUserId: subject,
-      name: "Owner",
-      email: "owner@example.test",
-      emailVerificationTime: now,
-    });
-    const profileId = await db.insert("profiles", {
-      slug: "club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    bindVrcdnTestAccount(profileId, "event-media/vrcdn/main");
-    await db.insert("profileOwners", {
-      profileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
-    return profileId;
-  });
-  const owner = t.withIdentity({
-    subject,
-    emailVerified: true,
-    issuer: "test",
-    tokenIdentifier: `test|${subject}`,
-  });
-  const event = await owner.mutation(api.events.createCommunityEvent, {
-    title: "Resources event",
-    communitySlug: "club",
-    startAt: Date.now() + 600_000,
-    timezone: "UTC",
-  });
-  const output = await owner.mutation(api.events.configureVrcdnOutput, {
-    currentSlug: event.slug,
-    key: "main",
-    label: "Main",
-    credentialRef: "event-media/vrcdn/main",
-    sourceConsentAccepted: true,
-    destinationAuthorityAccepted: true,
-    providerRulesAccepted: true,
-    rightsClearedMediaAccepted: true,
-    playbackLinks: [{ platform: "browser", url: "https://example.test/watch" }],
-  });
+  const { owner, event, output, profileId } = await seedBroadcastProgram(t, { title: "Resources event" });
   // Explicit trusted unit shape. This fixture never exercises or bypasses production admission.
   const sessionId = await t.run(async ({ db }) => {
     const mediaSettings = {
@@ -553,6 +495,15 @@ test("authorized reader sees actual encoded facts, resource freshness and truste
   }
 });
 
+function resourceWorkerOptions(identity: Awaited<ReturnType<typeof fixture>>["args"], clock: () => number) {
+  return {
+    identity: { ...identity },
+    clock,
+    checkEnabled: async () => true,
+    validateConfiguration: (config: { allocation: typeof allocation }) => config.allocation,
+  };
+}
+
 test("deferred or rejected counters cannot block publishing, renewal, Cut or Stop", async () => {
   const { createEventWorker } =
     await import("../../workers/restream/event-worker.mjs");
@@ -562,17 +513,13 @@ test("deferred or rejected counters cannot block publishing, renewal, Cut or Sto
     const f = await fixture();
     let time = 0,
       outputMs = 100,
-      stops = 0,
       reads = 0;
     let finish: ((value: { memoryUsedBytes: number }) => void) | undefined;
     const calls: { name: string; args: Record<string, unknown> }[] = [];
+    const { outputs, stopCount } = trackedPublication();
     const runtime = createEventWorker({
-      identity: { ...f.args },
-      clock: () => time,
+      ...resourceWorkerOptions(f.args, () => time),
       inputs: syntheticInputs(),
-      checkEnabled: async () => true,
-      validateConfiguration: (config: { allocation: typeof allocation }) =>
-        config.allocation,
       readCounters: () => {
         reads++;
         return mode === "rejected"
@@ -581,24 +528,8 @@ test("deferred or rejected counters cannot block publishing, renewal, Cut or Sto
               finish = resolve;
             });
       },
-      renderer: {
-        start: async () => {},
-        stop: async () => {},
-        subscribe: () => () => {},
-        reconcileSources: () => {},
-        getInputs: () => [],
-        selectSource: () => false,
-        hold: () => {},
-        getState: () => ({ running: true, outputMs: ++outputMs }),
-      },
-      outputs: {
-        start: async () => {},
-        stop: async () => {},
-        stopNow: () => {
-          stops++;
-        },
-        getState: () => ({ publishing: stops === 0 }),
-      },
+      renderer: progressingRenderer(() => ++outputMs),
+      outputs,
       control: async (name: string, args: Record<string, unknown>) => {
         calls.push({ name, args: structuredClone(args) });
         return f.t.mutation(worker(name), args);
@@ -614,7 +545,7 @@ test("deferred or rejected counters cannot block publishing, renewal, Cut or Sto
       await tick();
       for (time = 5000; time <= 10000; time += 5000) await tick();
       assert.equal(calls.filter((c) => c.name === "renewSession").length, 1);
-      assert.equal(stops, 0);
+      assert.equal(stopCount(), 0);
       assert.ok((await f.session())!.observedOutputMs! > 100);
       assert.equal(reads, mode === "deferred" ? 1 : 2);
       const cut = await f.owner.mutation(api.events.queueEventMediaCommand, {
@@ -634,7 +565,7 @@ test("deferred or rejected counters cannot block publishing, renewal, Cut or Sto
       });
       await tick();
       assert.equal(runtime.getState().stopped, true);
-      assert.equal(stops, 1);
+      assert.equal(stopCount(), 1);
       finish?.({ memoryUsedBytes: 999 });
       await tick();
       assert.equal((await f.session())!.resourceSnapshot, undefined);
@@ -732,28 +663,15 @@ test("renewals carry existing samples without increasing sequence or refreshing 
     reads = 0;
   const renewals: Record<string, unknown>[] = [];
   const runtime = createEventWorker({
-    identity: { ...f.args },
-    clock: () => time,
+    ...resourceWorkerOptions(f.args, () => time),
     inputs: syntheticInputs(),
-    checkEnabled: async () => true,
-    validateConfiguration: (config: { allocation: typeof allocation }) =>
-      config.allocation,
     readCounters: () => {
       reads++;
       return reads === 1
         ? Promise.resolve({ memoryUsedBytes: 2048 })
         : new Promise(() => {});
     },
-    renderer: {
-      start: async () => {},
-      stop: async () => {},
-      subscribe: () => () => {},
-      reconcileSources: () => {},
-      getInputs: () => [],
-      selectSource: () => false,
-      hold: () => {},
-      getState: () => ({ running: true, outputMs: ++outputMs }),
-    },
+    renderer: progressingRenderer(() => ++outputMs),
     outputs: {
       start: async () => {},
       stop: async () => {},

@@ -11,6 +11,14 @@ export type SelectedSetState =
   | { kind: "error"; reference: SelectedReference; error: unknown }
   | { kind: "available"; reference: SelectedReference; row: TimelineDetailRow };
 
+function isSelectedSet(state: SelectedSetState, reference: SelectedReference) {
+  return (
+    state.kind !== "idle" &&
+    state.reference.eventId === reference.eventId &&
+    state.reference.slotId === reference.slotId
+  );
+}
+
 /** The selected set has its own read lifetime and Retry, independent of roster pages. */
 export function createSelectedSetController(
   read: (reference: SelectedReference) => Promise<SavedResolution[]>,
@@ -23,14 +31,7 @@ export function createSelectedSetController(
     listeners.forEach((listener) => listener());
   };
   async function select(reference: SelectedReference | null, force = false) {
-    if (
-      !force &&
-      reference !== null &&
-      state.kind !== "idle" &&
-      state.reference.eventId === reference.eventId &&
-      state.reference.slotId === reference.slotId
-    )
-      return;
+    if (!force && reference !== null && isSelectedSet(state, reference)) return;
     const token = ++generation;
     if (reference === null) {
       publish({ kind: "idle" });

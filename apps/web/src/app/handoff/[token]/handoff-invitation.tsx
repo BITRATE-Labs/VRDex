@@ -12,11 +12,11 @@ import { Notice } from "@/components/ui/notice";
 import { PageContainer, PageActions, PageShell } from "@/components/ui/page-shell";
 import { cn } from "@/lib/cn";
 import {
-defaultHandoffSelectionKey,
-type HandoffField,
-type HandoffPreview,
-normalizeHandoffPreview,
-normalizeOwnerDestination,
+  defaultHandoffSelectionKey,
+  type HandoffField,
+  type HandoffPreview,
+  normalizeHandoffPreview,
+  normalizeOwnerDestination,
 } from "./handoff-contract";
 import type { HandoffFixture } from "./handoff-fixtures";
 
@@ -121,7 +121,10 @@ function TerminalInvitation({ preview }: { preview: Exclude<HandoffPreview, { st
       className="mx-auto w-full max-w-xl rounded-panel border border-border bg-surface-strong p-5 sm:mt-12 sm:p-9"
     >
       <p className="text-sm font-medium text-danger-strong">Handoff unavailable</p>
-      <h1 className="mt-2 text-3xl font-semibold leading-tight text-balance sm:text-4xl" id="handoff-terminal-title">
+      <h1
+        className="mt-2 text-3xl font-semibold leading-tight text-balance sm:text-4xl"
+        id="handoff-terminal-title"
+      >
         {content.title}
       </h1>
       <p className="mt-3 text-base leading-7 text-muted">{content.message}</p>
@@ -163,9 +166,7 @@ function PreparedIdentity({ preview }: { preview: Extract<HandoffPreview, { stat
           {preview.profileType === "community" ? "Community" : "Person"} handoff
           {preview.expiresAt ? ` | Expires ${new Date(preview.expiresAt).toLocaleDateString()}` : ""}
         </p>
-        {preview.sourceName ? (
-          <p className="mt-2 text-xs text-muted">Source: {preview.sourceName}</p>
-        ) : null}
+        {preview.sourceName ? <p className="mt-2 text-xs text-muted">Source: {preview.sourceName}</p> : null}
       </div>
     </section>
   );
@@ -249,9 +250,7 @@ function ReviewInvitation({
 
   function toggleField(fieldId: string, selected: boolean) {
     setSelectedFieldIds((current) =>
-      selected
-        ? [...new Set([...current, fieldId])]
-        : current.filter((candidate) => candidate !== fieldId),
+      selected ? [...new Set([...current, fieldId])] : current.filter((candidate) => candidate !== fieldId),
     );
   }
 
@@ -260,9 +259,7 @@ function ReviewInvitation({
     setIsAccepting(true);
 
     try {
-      const result = fixture
-        ? fixture.acceptResult
-        : await acceptInvitation({ token, selectedFieldIds });
+      const result = fixture ? fixture.acceptResult : await acceptInvitation({ token, selectedFieldIds });
       const destination = normalizeOwnerDestination(result).ownerDestination;
 
       if (!destination) {
@@ -270,10 +267,7 @@ function ReviewInvitation({
       }
 
       if (fixture) {
-        window.sessionStorage.setItem(
-          "vrdex.e2e.handoff.selectedFieldIds",
-          JSON.stringify(selectedFieldIds),
-        );
+        window.sessionStorage.setItem("vrdex.e2e.handoff.selectedFieldIds", JSON.stringify(selectedFieldIds));
       }
 
       router.replace(destination);
@@ -360,17 +354,23 @@ function ReviewInvitation({
           </>
         )}
 
-        {error ? <Notice className="mt-4" variant="error">{error}</Notice> : null}
+        {error ? (
+          <Notice className="mt-4" variant="error">
+            {error}
+          </Notice>
+        ) : null}
       </aside>
     </div>
   );
 }
 
+function invitationViewerState(viewer: { user: { emailVerified?: boolean } } | null | undefined): ViewerState {
+  if (viewer === null) return "signed_out";
+  return viewer?.user.emailVerified ? "ready" : "unverified_email";
+}
+
 function ConnectedHandoffInvitation({ fixture, token }: { fixture: HandoffFixture | null; token: string }) {
-  const previewResult = useQuery(
-    seedHandoffsApi.previewInvitation,
-    fixture ? "skip" : { token },
-  );
+  const previewResult = useQuery(seedHandoffsApi.previewInvitation, fixture ? "skip" : { token });
   const viewer = useQuery(api.accounts.viewer, fixture ? "skip" : {});
 
   if (fixture?.loading || (!fixture && (previewResult === undefined || viewer === undefined))) {
@@ -393,12 +393,7 @@ function ConnectedHandoffInvitation({ fixture, token }: { fixture: HandoffFixtur
     );
   }
 
-  const viewerState: ViewerState = fixture?.viewerState
-    ?? (viewer === null
-      ? "signed_out"
-      : viewer?.user.emailVerified
-        ? "ready"
-        : "unverified_email");
+  const viewerState = fixture?.viewerState ?? invitationViewerState(viewer);
 
   return (
     <>
@@ -429,7 +424,9 @@ class HandoffErrorBoundary extends Component<{ children: ReactNode }, { hasError
           <HandoffAccountNavigation />
           <div className="py-16">
             <p className="text-sm font-medium text-danger-strong">Handoff unavailable</p>
-            <h1 className="mt-3 text-4xl font-semibold leading-tight sm:text-5xl">Invitation could not be opened</h1>
+            <h1 className="mt-3 text-4xl font-semibold leading-tight sm:text-5xl">
+              Invitation could not be opened
+            </h1>
             <p className="mt-4 max-w-xl text-base leading-7 text-muted">
               Refresh the page or ask the sender to confirm the invitation.
             </p>

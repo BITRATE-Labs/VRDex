@@ -130,6 +130,60 @@ function acceptSourceClock(fields: EventIntakePatch, local: EventIntakeLocalTime
   return intakeLocalFromInstant(fields, instant);
 }
 
+function acceptSuggestedDate(
+  fields: EventIntakePatch,
+  tentative: NonNullable<EventIntakePatch["tentative"]>,
+  proposalDate: IntakeSuggestionAcceptance["proposalDate"],
+) {
+  const date = fields.tentative?.eventDate;
+  if (!date || !eventLocalDate(date)) return null;
+  const normalized = translateSuggestionTimes(tentative, proposalDate, date, fields.questions);
+  if (!normalized) return null;
+  return { ...rebaseIntakeTimes(fields, fields.eventDate, date), tentative: normalized };
+}
+
+function acceptSuggestedTimezone(
+  fields: EventIntakePatch,
+  tentative: NonNullable<EventIntakePatch["tentative"]>,
+) {
+  const sourceZone = fields.tentative?.timezone;
+  if (!sourceZone) return null;
+  const start = readIntakeInstant(fields, fields.start);
+  const target = {
+    ...fields,
+    timezone: sourceZone,
+    eventDate:
+      start === undefined
+        ? fields.eventDate
+        : projectEditorTime({ instant: start, timezone: sourceZone }).value.slice(0, 10),
+  };
+  const convert = (local: EventIntakeLocalTime | null | undefined) => {
+    if (!local) return local;
+    const instant = readIntakeInstant(fields, local);
+    if (instant === undefined) throw new RangeError("Event date must be valid.");
+    return intakeLocalFromInstant(target, instant);
+  };
+  return rebaseIntakeSuggestions(
+    {
+      ...target,
+      start: convert(fields.start),
+      end: convert(fields.end),
+      doors: convert(fields.doors),
+      lineup: fields.lineup?.map((row) => ({
+        ...row,
+        start: convert(row.start),
+        end: convert(row.end),
+      })),
+      tentative,
+    },
+    fields.eventDate,
+  );
+}
+
+function isClockField(key: IntakeSuggestionAcceptance["key"]): key is "start" | "end" | "doors" {
+  return key === "start" || key === "end" || key === "doors";
+}
+
 /** Accept atomically, retaining unknown source context and unrepresentable clocks. */
 export function acceptIntakeSuggestion({ fields, acceptance }: { fields: EventIntakePatch; acceptance: IntakeSuggestionAcceptance }): EventIntakePatch | null {
   const { key, proposalDate } = acceptance;
@@ -137,13 +191,7 @@ export function acceptIntakeSuggestion({ fields, acceptance }: { fields: EventIn
   if (value == null) return null;
   const tentative = { ...fields.tentative };
   delete tentative[key];
-  if (key === "eventDate") {
-    const date = fields.tentative?.eventDate;
-    if (!date || !eventLocalDate(date)) return null;
-    const normalized = translateSuggestionTimes(tentative, proposalDate, date, fields.questions);
-    if (!normalized) return null;
-    return { ...rebaseIntakeTimes(fields, fields.eventDate, date), tentative: normalized };
-  }
+  if (key === "eventDate") return acceptSuggestedDate(fields, tentative, proposalDate);
   const remainingQuestions = (prefix: string) => {
     const questions = fields.questions?.filter(question => !question.startsWith(prefix) || !isImportedTimezoneQuestion(fields, question));
     if (questions?.length !== fields.questions?.length && !tentative.start && !tentative.end && !tentative.doors
@@ -151,7 +199,7 @@ export function acceptIntakeSuggestion({ fields, acceptance }: { fields: EventIn
     return questions;
   };
   try {
-    if (key === "start" || key === "end" || key === "doors") {
+    if (isClockField(key)) {
       const updated = { ...fields, ...(key === "start" ? { timeTba: false } : {}), [key]: acceptSourceClock(fields, fields.tentative?.[key], proposalDate, `event.${key}`), tentative, questions: remainingQuestions(`event.${key}:`) };
       return key === "start" ? normalizeAcceptedStart(updated) : updated;
     }
@@ -160,17 +208,7 @@ export function acceptIntakeSuggestion({ fields, acceptance }: { fields: EventIn
       return { ...fields, lineup, tentative, questions: remainingQuestions("lineup.") };
     }
     if (key === "timezone" && fields.timezone && fields.timezone !== value) {
-      const sourceZone = fields.tentative?.timezone;
-      if (!sourceZone) return null;
-      const start = readIntakeInstant(fields, fields.start);
-      const target = { ...fields, timezone: sourceZone, eventDate: start === undefined ? fields.eventDate : projectEditorTime({ instant: start, timezone: sourceZone }).value.slice(0, 10) };
-      const convert = (local: EventIntakeLocalTime | null | undefined) => {
-        if (!local) return local;
-        const instant = readIntakeInstant(fields, local);
-        if (instant === undefined) throw new RangeError("Event date must be valid.");
-        return intakeLocalFromInstant(target, instant);
-      };
-      return rebaseIntakeSuggestions({ ...target, start: convert(fields.start), end: convert(fields.end), doors: convert(fields.doors), lineup: fields.lineup?.map(row => ({ ...row, start: convert(row.start), end: convert(row.end) })), tentative }, fields.eventDate);
+      return acceptSuggestedTimezone(fields, tentative);
     }
     return { ...fields, [key]: value, tentative };
   } catch { return null; }

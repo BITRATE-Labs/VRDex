@@ -15,23 +15,32 @@ function sameReference(left: PlanReference, right: PlanReference): boolean {
     (left.kind === "event" || (right.kind === "set" && left.slotId === right.slotId));
 }
 
+function addPlan(state: TimelinePreferences, reference: PlanReference): PreferenceResult {
+  if (
+    state.plan.some(
+      (saved) =>
+        sameReference(saved, reference) ||
+        (saved.kind === "event" && saved.eventId === reference.eventId),
+    )
+  ) {
+    return { state, outcome: "unchanged" };
+  }
+  const plan =
+    reference.kind === "event"
+      ? state.plan.filter((saved) => saved.eventId !== reference.eventId)
+      : state.plan;
+  if (plan.length >= PLAN_LIMIT) return { state, outcome: "limit" };
+  const stored: PlanReference =
+    reference.kind === "event"
+      ? { kind: "event", eventId: reference.eventId }
+      : { kind: "set", eventId: reference.eventId, slotId: reference.slotId };
+  return { state: { ...state, plan: [...plan, stored] }, outcome: "changed" };
+}
+
 export function reducePreferences(state: TimelinePreferences, action: PreferenceAction): PreferenceResult {
   switch (action.type) {
-    case "add-plan": {
-      const reference = action.reference;
-      if (state.plan.some((saved) => sameReference(saved, reference) ||
-        (saved.kind === "event" && saved.eventId === reference.eventId))) {
-        return { state, outcome: "unchanged" };
-      }
-      const plan = reference.kind === "event"
-        ? state.plan.filter((saved) => saved.eventId !== reference.eventId)
-        : state.plan;
-      if (plan.length >= PLAN_LIMIT) return { state, outcome: "limit" };
-      const stored: PlanReference = reference.kind === "event"
-        ? { kind: "event", eventId: reference.eventId }
-        : { kind: "set", eventId: reference.eventId, slotId: reference.slotId };
-      return { state: { ...state, plan: [...plan, stored] }, outcome: "changed" };
-    }
+    case "add-plan":
+      return addPlan(state, action.reference);
     case "remove-plan":
     case "remove-plans": {
       const references = action.type === "remove-plan" ? [action.reference] : action.references;

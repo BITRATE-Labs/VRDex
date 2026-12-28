@@ -88,25 +88,68 @@ async function startFinitePublisherRelay(capturePort,durationSeconds,{holdPublis
    if(!capture.write(bytes,error=>{if(error)fail('relay_forward_'+error.code);else forwardedBytes+=bytes.length;})){publisher.pause();pauseNotice();}
   });
   capture.on('drain',()=>{if(!hold)publisher.resume();});
-  capture.on('data',bytes=>{
-   reverseBytes+=bytes.length;
-   if(reverseBytes>CAPTURED_TRANSPORT_LIMITS.serverBytes){fail('relay_reverse_bound');return;}
-   reverseHash.update(bytes);
-   function consume(bytes){if(!bytes)return;consumedAfterPublish+=bytes;if(publisherEof)consumedAfterEof+=bytes;controlNotice({bytes,publisherPaused:publisher.isPaused(),publisherEof,published});}
-   if(published){consume(bytes.length);return;}
-   const before=setup.length;
-   if(before+bytes.length>16384){fail('relay_setup_bound');return;}
-   setup=Buffer.concat([setup,bytes]);
-   for(;setupScan<=setup.length;setupScan++){
+
+  // An incomplete message still forwards bytes. Only invalid setup stops the relay.
+  function advanceSetupScan() {
+   for (; setupScan <= setup.length; setupScan++) {
     let messages;
-    try{messages=parseCapturedRtmp(setup.subarray(0,setupScan));}
-    catch(error){if(/^captured_transport_(?:chunk_truncated|message_incomplete)$/.test(error.message))continue;fail('relay_setup_parse_'+error.message);return;}
-    try{if(isPublishStart(messages.at(-1))){published=true;setupBoundary=setupScan;break;}}
-    catch(error){fail('relay_setup_status_'+error.message);return;}
+    try {
+     messages = parseCapturedRtmp(setup.subarray(0, setupScan));
+    } catch (error) {
+     if (/^captured_transport_(?:chunk_truncated|message_incomplete)$/.test(error.message)) continue;
+     fail('relay_setup_parse_' + error.message);
+     return false;
+    }
+    try {
+     if (isPublishStart(messages.at(-1))) {
+      published = true;
+      setupBoundary = setupScan;
+      break;
+     }
+    } catch (error) {
+     fail('relay_setup_status_' + error.message);
+     return false;
+    }
    }
-   const forward=published?bytes.subarray(0,setupBoundary-before):bytes;
-   if(forward.length&&!publisher.write(forward,error=>{if(error)fail('relay_reverse_'+error.code);}))capture.pause();
-   if(published){consume(bytes.length-forward.length);setup=Buffer.alloc(0);}
+   return true;
+  }
+
+  function consumeControl(bytes) {
+   if (!bytes) return;
+   consumedAfterPublish += bytes;
+   if (publisherEof) consumedAfterEof += bytes;
+   controlNotice({ bytes, publisherPaused: publisher.isPaused(), publisherEof, published });
+  }
+  capture.on('data', (bytes) => {
+   reverseBytes += bytes.length;
+   if (reverseBytes > CAPTURED_TRANSPORT_LIMITS.serverBytes) {
+    fail('relay_reverse_bound');
+    return;
+   }
+   reverseHash.update(bytes);
+   if (published) {
+    consumeControl(bytes.length);
+    return;
+   }
+   const before = setup.length;
+   if (before + bytes.length > 16384) {
+    fail('relay_setup_bound');
+    return;
+   }
+   setup = Buffer.concat([setup, bytes]);
+   if (!advanceSetupScan()) return;
+   const forward = published ? bytes.subarray(0, setupBoundary - before) : bytes;
+   if (
+    forward.length &&
+    !publisher.write(forward, (error) => {
+     if (error) fail('relay_reverse_' + error.code);
+    })
+   )
+    capture.pause();
+   if (published) {
+    consumeControl(bytes.length - forward.length);
+    setup = Buffer.alloc(0);
+   }
   });
   publisher.on('drain',()=>capture.resume());
   publisher.once('end',()=>{

@@ -40,6 +40,18 @@ const signedOutSeedAccess: SeedLookupViewerAccess = { allowed: false, source: "s
 
 type PublicProfileType = "person" | "community";
 
+// Vercel can serve the new app before Convex accepts the new optional fields.
+// Retry only a rejected projection flag, with the same public read and limits.
+async function readPublicProjection<T>(read: (extended: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await read(true);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("ArgumentValidationError") ||
+        !/extra field .?(?:includeClubPage|includeRecentSets|includeDiscoveryCredits)\b/i.test(error.message)) throw error;
+    return read(false);
+  }
+}
+
 // Keep the fixed 2026 public event fixtures independent of the test runner clock.
 const fixtureYearReferenceAt = Date.UTC(2026, 0, 2, 12);
 
@@ -48,7 +60,7 @@ const fixtureYearReferenceAt = Date.UTC(2026, 0, 2, 12);
 export async function fetchPublicProfileBySlug(
   slug: string,
   profileType?: PublicProfileType,
-  options: { includeLiveState?: boolean } = {},
+  options: { includeLiveState?: boolean; includeProfileSections?: boolean } = {},
 ) {
   const fixtureProfile =
     profileType === undefined
@@ -71,12 +83,13 @@ export async function fetchPublicProfileBySlug(
 
   try {
     const yearReferenceAt = Date.now();
-    const profile = await fetchQuery(api.profiles.getPublicBySlug, {
+    const profile = await readPublicProjection(extended => fetchQuery(api.profiles.getPublicBySlug, {
       slug,
       ...(profileType === undefined ? {} : { profileType }),
       now: yearReferenceAt,
       includeShareCard: true,
-    });
+      ...(extended && options.includeProfileSections ? { includeClubPage: true, includeRecentSets: true } : {}),
+    }));
 
     const { publicProfile, shareCard } = profile === null
       ? { publicProfile: null, shareCard: null }
@@ -118,6 +131,42 @@ export async function fetchPublicProfileBySlug(
   }
 }
 
+type FixtureProfile = NonNullable<ReturnType<typeof getPlaywrightPublicProfileFixture>>;
+
+function rasterImageUrl(
+  asset: NonNullable<FixtureProfile["mediaKit"]>["profileImage"] | undefined,
+) {
+  return asset?.mimeType === "image/png" ||
+    asset?.mimeType === "image/jpeg" ||
+    asset?.mimeType === "image/webp"
+    ? asset.imageUrl
+    : undefined;
+}
+
+function fixtureAvatar(profile: FixtureProfile) {
+  const profileImage = profile.mediaKit?.profileImage;
+  const logoImage = profile.mediaKit?.primaryLogo;
+  const profileImageUrl = rasterImageUrl(profileImage);
+  const logoImageUrl = rasterImageUrl(logoImage);
+  const shareCardAvatarImageUrl =
+    "shareCardAvatarImageUrl" in profile && typeof profile.shareCardAvatarImageUrl === "string"
+      ? profile.shareCardAvatarImageUrl
+      : undefined;
+  const prefersLogo = profile.mediaKit?.compactDisplay === "logo";
+  const avatarImageUrl =
+    shareCardAvatarImageUrl ??
+    (prefersLogo
+      ? (logoImageUrl ?? profileImageUrl ?? profile.avatarImageUrl)
+      : (profileImageUrl ?? logoImageUrl ?? profile.avatarImageUrl));
+  const avatarImageKind =
+    avatarImageUrl === undefined
+      ? undefined
+      : avatarImageUrl === logoImageUrl && logoImageUrl !== profileImageUrl
+        ? ("logo" as const)
+        : ("profile" as const);
+  return { avatarImageUrl, avatarImageKind };
+}
+
 function fixtureProfileShareCard(slug: string): PublicProfileShareCard | null {
   const profile =
     getPlaywrightPublicProfileFixture(slug, "person") ??
@@ -127,29 +176,7 @@ function fixtureProfileShareCard(slug: string): PublicProfileShareCard | null {
     return null;
   }
 
-  const profileImage = profile.mediaKit?.profileImage;
-  const logoImage = profile.mediaKit?.primaryLogo;
-  const rasterImageUrl = (asset: typeof profileImage) =>
-    asset?.mimeType === "image/png" ||
-    asset?.mimeType === "image/jpeg" ||
-    asset?.mimeType === "image/webp"
-      ? asset.imageUrl
-      : undefined;
-  const profileImageUrl = rasterImageUrl(profileImage);
-  const logoImageUrl = rasterImageUrl(logoImage);
-  const shareCardAvatarImageUrl = "shareCardAvatarImageUrl" in profile &&
-    typeof profile.shareCardAvatarImageUrl === "string"
-    ? profile.shareCardAvatarImageUrl
-    : undefined;
-  const prefersLogo = profile.mediaKit?.compactDisplay === "logo";
-  const avatarImageUrl = shareCardAvatarImageUrl ?? (prefersLogo
-    ? logoImageUrl ?? profileImageUrl ?? profile.avatarImageUrl
-    : profileImageUrl ?? logoImageUrl ?? profile.avatarImageUrl);
-  const avatarImageKind = avatarImageUrl === undefined
-    ? undefined
-    : avatarImageUrl === logoImageUrl && logoImageUrl !== profileImageUrl
-      ? "logo" as const
-      : "profile" as const;
+  const { avatarImageUrl, avatarImageKind } = fixtureAvatar(profile);
 
   return {
     profileType: profile.profileType,
@@ -318,6 +345,25 @@ export async function fetchHostEventBySlug(slug: string, communitySlug: string) 
   }
 }
 
+function afterglowShareCard(communitySlug: string, eventSlug: string): PublicEventShareCard | null {
+  if (communitySlug !== "playwright-afterglow-social") return null;
+  const cancelled = eventSlug === "playwright-event-share-cancelled-long";
+  const longCommunity = eventSlug === "playwright-event-share-long-community";
+  if (!cancelled && !longCommunity && eventSlug !== "playwright-event-share-no-artwork")
+    return null;
+  return {
+    slug: eventSlug,
+    communitySlug,
+    communityName: longCommunity ? "A".repeat(80) : "Afterglow Social",
+    title: cancelled
+      ? "Afterglow Harbor Sessions Presents an Extra Long Community Showcase Night"
+      : "Night Shift",
+    startAt: Date.UTC(2026, 5, 14, 22, 0, 0),
+    timezone: "America/New_York",
+    status: cancelled ? "cancelled" : "scheduled",
+  };
+}
+
 function fixtureEventShareCard(
   communitySlug: string,
   eventSlug: string,
@@ -329,43 +375,8 @@ function fixtureEventShareCard(
     return null;
   }
 
-  if (communitySlug === "playwright-afterglow-social") {
-    if (eventSlug === "playwright-event-share-no-artwork") {
-      return {
-        slug: eventSlug,
-        communitySlug,
-        communityName: "Afterglow Social",
-        title: "Night Shift",
-        startAt: Date.UTC(2026, 5, 14, 22, 0, 0),
-        timezone: "America/New_York",
-        status: "scheduled",
-      };
-    }
-
-    if (eventSlug === "playwright-event-share-cancelled-long") {
-      return {
-        slug: eventSlug,
-        communitySlug,
-        communityName: "Afterglow Social",
-        title: "Afterglow Harbor Sessions Presents an Extra Long Community Showcase Night",
-        startAt: Date.UTC(2026, 5, 14, 22, 0, 0),
-        timezone: "America/New_York",
-        status: "cancelled",
-      };
-    }
-
-    if (eventSlug === "playwright-event-share-long-community") {
-      return {
-        slug: eventSlug,
-        communitySlug,
-        communityName: "A".repeat(80),
-        title: "Night Shift",
-        startAt: Date.UTC(2026, 5, 14, 22, 0, 0),
-        timezone: "America/New_York",
-        status: "scheduled",
-      };
-    }
-  }
+  const shareCard = afterglowShareCard(communitySlug, eventSlug);
+  if (shareCard) return shareCard;
 
   const event = getPlaywrightPublicEventFixture(eventSlug);
 
@@ -479,7 +490,7 @@ async function fetchPublicEntityBySlugUncached(
   | { kind: "live"; entity: PublicEntity | null }
 > {
   const [profileResult, worldResult] = await Promise.all([
-    fetchPublicProfileBySlug(slug),
+    fetchPublicProfileBySlug(slug, undefined, { includeProfileSections: true }),
     fetchPublicWorldBySlug(slug),
   ]);
 
@@ -603,7 +614,9 @@ export async function fetchDiscovery() {
 
   try {
     const data = await fetchQuery(api.search.listDiscovery, { now });
-    const eventSchedule = await fetchQuery(api.events.listPublicUpcoming, { now, limit: 12 })
+    const eventSchedule = await readPublicProjection(extended => fetchQuery(api.events.listPublicUpcoming, {
+      now, limit: 12, ...(extended ? { includeDiscoveryCredits: true as const } : {}),
+    }))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`Server-side Convex event schedule fetch failed: ${message}`);
@@ -686,14 +699,24 @@ export async function fetchDiscoverySearch(
   }
 }
 
+function publicLookupResults(
+  query: string,
+  fixtureLookup: ReturnType<typeof getPlaywrightProfileLookupFixture>,
+) {
+  if (fixtureLookup.kind === "handled") return Promise.resolve(fixtureLookup.results);
+  if (!query) return Promise.resolve([]);
+  return fetchQuery(api.search.searchUniversal, {
+    query,
+    limit: 12,
+    entityType: "profile",
+    profileType: "person",
+  }).then((searchResults) => searchResults.flatMap((result) => result.person ?? []));
+}
+
 export async function fetchProfileLookup(query: string) {
   const fixtureLookup = getPlaywrightProfileLookupFixture(query);
-  const fixturePrivateResults = fixtureLookup.kind === "handled"
-    ? fixtureLookup.privateResults
-    : undefined;
-  const fixtureViewerAccess = fixtureLookup.kind === "handled"
-    ? fixtureLookup.viewerAccess
-    : undefined;
+  const { privateResults: fixturePrivateResults, viewerAccess: fixtureViewerAccess } =
+    fixtureLookup.kind === "handled" ? fixtureLookup : {};
 
   if (!process.env.NEXT_PUBLIC_CONVEX_URL) {
     return {
@@ -706,16 +729,7 @@ export async function fetchProfileLookup(query: string) {
 
   try {
     const token = await convexAuthToken();
-    const publicResultsPromise = fixtureLookup.kind === "handled"
-      ? Promise.resolve(fixtureLookup.results)
-      : query
-        ? fetchQuery(api.search.searchUniversal, {
-            query,
-            limit: 12,
-            entityType: "profile",
-            profileType: "person",
-          }).then((searchResults) => searchResults.flatMap((result) => result.person ?? []))
-        : Promise.resolve([]);
+    const publicResultsPromise = publicLookupResults(query, fixtureLookup);
     const viewerAccessPromise = fixtureViewerAccess
       ? Promise.resolve(fixtureViewerAccess)
       : token

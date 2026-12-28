@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import type { DatabaseWriter } from "../../convex/_generated/server";
 import type { Doc } from "../../convex/_generated/dataModel";
 const schema = (schemaModule as unknown as {default?: typeof schemaModule}).default ?? schemaModule;
 const modules = { "../../convex/communityTelemetry.ts": () => import("../../convex/communityTelemetry"), "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"), "../../convex/groupObservations.ts": () => import("../../convex/groupObservations"), "../../convex/groupMemberSnapshots.ts": () => import("../../convex/groupMemberSnapshots") };
@@ -162,32 +163,71 @@ it("admission is super-admin only, including a claimed community owner", async (
  const {row} = await fixture();
  for(const name of ["cancelStatisticsAdmission","checkStatisticsAdmission"]) await assert.rejects(h.admin.mutation(command(name),{integrationId:row._id,admissionAt:1}),/super.admin/i);
 });
-for(const invalid of ["private","stale","unresolved","unknown","nonprimary","capacity","zero","missing","stopped","conflict","fleet_stop","account_stop","cooldown","headroom","managed_priority","invalid_limit","wrong_group","wrong_time"] as const) it(`admission rejects ${invalid} without partial writes`,async()=>{
- const h=await adminFixture();
- await h.t.run(async ctx=>{
-  if(invalid==="private") await ctx.db.patch(h.destinationId,{groupMetadata:{visibility:"private",joinPolicy:"request"}});
-  if(invalid==="unknown") await ctx.db.patch(h.destinationId,{groupMetadata:undefined});
-  if(invalid==="stale") await ctx.db.patch(h.destinationId,{observedAt:h.now-360001});
-  if(invalid==="unresolved") await ctx.db.patch(h.destinationId,{status:"pending"});
-  if(invalid==="nonprimary") await ctx.db.patch(h.profileId,{primaryGroupReference:undefined});
-  if(invalid==="capacity") await ctx.db.patch(h.accountId,{assignedGroupCount:90});
-  if(invalid==="zero") await ctx.db.patch(h.fleetId,{automaticEnrollmentLimit:0});
-  if(invalid==="missing") await ctx.db.delete(h.fleetId);
-  if(invalid==="fleet_stop") await ctx.db.patch(h.fleetId,{killSwitchEnabled:true});
-  if(invalid==="account_stop") await ctx.db.patch(h.accountId,{killSwitchEnabled:true});
-  if(invalid==="cooldown") await ctx.db.patch(h.accountId,{cooldownUntil:h.now+60000});
-  if(invalid==="headroom") await ctx.db.patch(h.accountId,{reservedHeadroom:100});
-  if(invalid==="invalid_limit") await ctx.db.patch(h.fleetId,{automaticEnrollmentLimit:51});
-  if(invalid==="wrong_group") h.args.expectedVrchatGroupId="grp_wrong";
-  if(invalid==="wrong_time") h.args.expectedMetadataObservedAt++;
-  if(invalid==="managed_priority") await ctx.db.insert("vrchatGroupObservationPolicies",{vrchatGroupId:"grp_managed",decision:{kind:"enabled",at:h.now},queuedAdmission:{priority:"managed",queuedAt:h.now,dueAt:h.now},createdAt:h.now,updatedAt:h.now});
-  if(invalid==="stopped") await ctx.db.insert("vrchatGroupObservationPolicies",{vrchatGroupId:GROUP,decision:{kind:"stopped",actor:"verified_operator",reason:"opt out",at:h.now},createdAt:h.now,updatedAt:h.now});
-  if(invalid==="conflict") {const {row}=await fixture(); const {_id,_creationTime,...fields}=row; await ctx.db.insert("communityVrchatIntegrations",{...fields,vrchatGroupId:GROUP});}
- });
- await assert.rejects(h.admit(),/refresh/i);
- assert.equal(await h.t.run(ctx=>ctx.db.query("communityTelemetryAuditEvents").collect()).then(rows=>rows.length),0);
- assert.equal(await h.t.run(ctx=>ctx.db.query("communityVrchatIntegrations").collect()).then(rows=>rows.filter(row=>row.statisticsAdmission).length),0);
-});
+
+type AdmissionFixture = Awaited<ReturnType<typeof adminFixture>>;
+type InvalidateAdmission = (db: DatabaseWriter, fixture: AdmissionFixture) => Promise<unknown> | void;
+
+const invalidAdmissions: Record<string, InvalidateAdmission> = {
+  private: (db, h) => db.patch(h.destinationId, { groupMetadata: { visibility: "private", joinPolicy: "request" } }),
+  stale: (db, h) => db.patch(h.destinationId, { observedAt: h.now - 360001 }),
+  unresolved: (db, h) => db.patch(h.destinationId, { status: "pending" }),
+  unknown: (db, h) => db.patch(h.destinationId, { groupMetadata: undefined }),
+  nonprimary: (db, h) => db.patch(h.profileId, { primaryGroupReference: undefined }),
+  capacity: (db, h) => db.patch(h.accountId, { assignedGroupCount: 90 }),
+  zero: (db, h) => db.patch(h.fleetId, { automaticEnrollmentLimit: 0 }),
+  missing: (db, h) => db.delete(h.fleetId),
+  stopped: (db, h) =>
+    db.insert("vrchatGroupObservationPolicies", {
+      vrchatGroupId: GROUP,
+      decision: { kind: "stopped", actor: "verified_operator", reason: "opt out", at: h.now },
+      createdAt: h.now,
+      updatedAt: h.now,
+    }),
+  conflict: async (db) => {
+    const { row } = await fixture();
+    const { _id, _creationTime, ...fields } = row;
+    await db.insert("communityVrchatIntegrations", { ...fields, vrchatGroupId: GROUP });
+  },
+  fleet_stop: (db, h) => db.patch(h.fleetId, { killSwitchEnabled: true }),
+  account_stop: (db, h) => db.patch(h.accountId, { killSwitchEnabled: true }),
+  cooldown: (db, h) => db.patch(h.accountId, { cooldownUntil: h.now + 60000 }),
+  headroom: (db, h) => db.patch(h.accountId, { reservedHeadroom: 100 }),
+  managed_priority: (db, h) =>
+    db.insert("vrchatGroupObservationPolicies", {
+      vrchatGroupId: "grp_managed",
+      decision: { kind: "enabled", at: h.now },
+      queuedAdmission: { priority: "managed", queuedAt: h.now, dueAt: h.now },
+      createdAt: h.now,
+      updatedAt: h.now,
+    }),
+  invalid_limit: (db, h) => db.patch(h.fleetId, { automaticEnrollmentLimit: 51 }),
+  wrong_group: (_db, h) => {
+    h.args.expectedVrchatGroupId = "grp_wrong";
+  },
+  wrong_time: (_db, h) => {
+    h.args.expectedMetadataObservedAt++;
+  },
+};
+for (const [invalid, invalidate] of Object.entries(invalidAdmissions)) {
+  it(`admission rejects ${invalid} without partial writes`, async () => {
+    const h = await adminFixture();
+    await h.t.run(async ({ db }) => {
+      await invalidate(db, h);
+    });
+    await assert.rejects(h.admit(), /refresh/i);
+    assert.equal(
+      await h.t.run((ctx) => ctx.db.query("communityTelemetryAuditEvents").collect()).then((rows) => rows.length),
+      0,
+    );
+    assert.equal(
+      await h.t
+        .run((ctx) => ctx.db.query("communityVrchatIntegrations").collect())
+        .then((rows) => rows.filter((row) => row.statisticsAdmission).length),
+      0,
+    );
+  });
+}
+
 it("invite admission only authorizes the exact invitation branch",async()=>{
  const h=await adminFixture(); await h.t.run(ctx=>ctx.db.patch(h.destinationId,{groupMetadata:{visibility:"public",joinPolicy:"invite"}}));
  const result=await h.admit(); const row=(await h.t.run(ctx=>ctx.db.get(result.integrationId)))!;

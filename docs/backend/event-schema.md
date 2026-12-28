@@ -229,6 +229,12 @@ flowchart LR
   Auth --> Details[Details]
   Details --> Source[Source disclosure]
   Details --> Lineup[Lineup]
+  Lineup -->|Empty staff lineup| Copy[Copy lineup]
+  Copy --> Show[Choose a published show from this club]
+  Show --> Preview[Preview the new times]
+  Preview -->|Change| Show
+  Preview -->|Cancel| Lineup
+  Preview -->|Use lineup| Lineup
   Lineup --> Review[Review]
   Review -->|Edit details| Details
   Review -->|Edit lineup| Lineup
@@ -238,6 +244,15 @@ flowchart LR
   Lineup -->|Save draft| Draft
   Review -->|Save draft| Draft
 ```
+
+Both `events.listLineupSources` and `events.previewLineupSource` require current
+event management rights. The picker scans 16 started and eight future public,
+scheduled shows from that club, excluding the target and removed or discarded
+events. It copies billing order, roles, relative times and authored ends.
+Only confirmed public profiles retain links. Date-only targets get untimed rows.
+
+Fresh keys leave source media, associations, recordings and notes behind.
+Saving each night rechecks permissions, profile visibility and draft revision.
 
 The event banner retains the start date/time and compact authored Doors open
 and End values in the viewer's local timezone, including events without a poster
@@ -256,12 +271,81 @@ flowchart LR
   Discovery[Search or community events] --> Event
   Event --> Lineup[Lineup]
   Lineup --> Person[Person profile]
-  Person --> Event
+  Person -->|Recent sets| Set[Exact lineup row]
+  Set --> Lineup
+  Person -->|Listen| Recording[Artist's public recording]
   Event --> Host[Host view]
   Host --> Provider[Twitch or VRCDN copy targets]
   Host --> Event
   Event --> Watch[Contextual live watch]
 ```
+
+## Set recordings
+
+`eventSets.listPublic` and `eventSets.getPublic` follow the public lineup's
+visibility and inferred ends. Only confirmed timed slots have set IDs.
+
+A credited public profile's verified owner can publish one link per set.
+`eventSetRecordings` binds it to that grant and billing. Edits check the slot
+timestamp and recording version. Identical retries return the saved version.
+The original active owner can withdraw and relink. If a manager removes
+another artist's recording, only a manager can allow that credit to link again.
+Both manager actions are logged. Withdrawal deletes the URL and tracklist.
+Allowing a new link never restores them. Each action advances the version.
+Moving the set preserves links and pauses. Rebilling or deleting it clears both.
+New owners never inherit recordings.
+
+With `includeRecentSets`, `profiles.getPublicBySlug` checks eight started events
+for completed, confirmed sets with public club routes. Missing ends use the runtime
+window. Of the latest 16 matches, it returns up to four, recordings first, then
+newest first within each group. It skips timelines and workers. Generic `Session N`
+rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
+Listen opens the profiled artist's recording. Withdrawal leaves the credit.
+
+## Selecta rooms
+
+`eventSetRooms` stores one public room ID per event and timed set, bound to a
+credited artist and their active ownership grant. A verified owner or verified
+`manage_events` staff member can attach it. The owner or an event manager can
+remove it even when the directory is down. Revoking the grant hides the link.
+An event manager must remove it before a new owner or co-artist can link
+another room. Cancelling the event, removing a slot or changing its billing
+clears the link. A scheduled job deletes links at the event end, including the
+six-hour fallback for an unknown end. An earlier end advances cleanup. A later
+end defers it. If duplicate attachments exist, display hides them and a
+lineup change that removes or recasts the set clears all of them.
+
+When staff act for another credit, `communityActionLog` records
+`set_room_attached` or `set_room_removed`, the actor, event, slot, attachment
+reference and any admin activation. The log never includes the Selecta room ID,
+name, listener key or count. Owners acting on their own grant do not generate
+staff actions.
+
+Artists can attach before their set. Display requires both the event and the
+set to be current. `eventSetRooms.linked` rechecks the credit and matches the
+stored full ID against the listed IDs supplied by the web server. Only the
+matching index leaves Convex, never an unlisted room ID.
+
+The authorized picker shows Selecta's six-character code and current room
+and DJ names, not listener counts. It skips ambiguous codes. The server
+requires the same full ID on recheck, even if a new room has the same code.
+An operator can rename the room after attachment. Neither name reaches the
+public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
+That route returns only the current public room ID, set and attachment
+references, and expiry. The lineup shows **Listen in Selecta** with the exact
+`#listen=` link. VRDex checks the directory response and discards the listener
+count before caching or returning any room data. Selecta does not verify the
+operator against the credited artist. Visitors can use **Report event** to flag
+a wrong link for review. Reports never grant removal rights.
+
+VRDex stores no listener key, name or listener count. The separate
+`eventRoomReadLimits` table counts verified account attempts, including denied
+credit checks, separately from authorized directory reads for the deployment.
+These counters have no event, set, artist or room data. A scheduled mutation
+deletes each counter after one minute. Expired counters never block a new window.
+A visible page refreshes every ten seconds. Each link expires independently
+at its set end or after fifteen seconds, whichever comes first. A failed read
+clears all links. This does not change `onAir`, broadcasts, recordings or Live now.
 
 ## Participant associations
 
@@ -966,9 +1050,14 @@ The viewer's local set time appears before the billing on every timed row.
 Distinct roles stay visible. If all DJ rows have times, repeated DJ labels remain
 available to screen readers.
 
-Only a single active, explicitly timed set gets the `Scheduled now` cue. Lineups
-with more than four rows also summarize it above the list. The cue follows the
-published schedule independently of the broadcast source.
+During the watch window, `eventSets.publicOnAir` matches a fresh program and
+output, worker lease, event, slot, source revision and artist ID. The observed
+set keeps both shared credits until a switch is confirmed. Expiry, disconnect,
+withdrawal or a failed read clears it. The web lineup reads recording controls
+separately from worker heartbeats.
+
+Otherwise only one active, explicitly timed set can show `Scheduled now`.
+Lineups over four rows summarize the highlighted set. Row times stay as published.
 
 ## Performer streams and roster links
 

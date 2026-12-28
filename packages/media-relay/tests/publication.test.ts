@@ -5,18 +5,9 @@ import {
   type PublicationCommit,
   type RelayStorage,
 } from "../src/worker/publisher";
-import {
-  OwnershipLeaseSchema,
-  RenditionSnapshotSchema,
-} from "../src/contracts";
-export const lease = OwnershipLeaseSchema.parse({
-  streamKey: "vrcdn/Alpha/1",
-  workerId: "one",
-  epoch: 1,
-  serverNow: 100000,
-  expiresAt: 130000,
-  renewAfterMs: 10000,
-});
+import { RenditionSnapshotSchema } from "../src/contracts";
+import { ownerLease } from "./stream-fixture";
+export const lease = ownerLease();
 export const snapshot = (sequence = 0) =>
   RenditionSnapshotSchema.parse({
     streamKey: lease.streamKey,
@@ -144,10 +135,7 @@ test("rejects out of order snapshots and obsolete epoch before storage", async (
     signal: new AbortController().signal,
   };
   await pub.publishSnapshot({ ...args, snapshot: snapshot(2) });
-  await assert.rejects(
-    pub.publishSnapshot({ ...args, snapshot: snapshot(1) }),
-    /order/i,
-  );
+  await assert.rejects(pub.publishSnapshot({ ...args, snapshot: snapshot(1) }), /order/i);
   current = false;
   await assert.rejects(pub.publishSnapshot({ ...args, snapshot: snapshot(3) }));
   assert.equal(storage.snapshots.length, 1);
@@ -171,10 +159,7 @@ test("stalled snapshot commit blocks later writes even after timeout", async () 
     pub.publishSnapshot({ ...args, snapshot: snapshot() }),
     /timed out/i,
   );
-  await assert.rejects(
-    pub.publishSnapshot({ ...args, snapshot: snapshot(1) }),
-    /queue/i,
-  );
+  await assert.rejects(pub.publishSnapshot({ ...args, snapshot: snapshot(1) }), /queue/i);
   gate.resolve();
 });
 test("diagnostics retain timed-out physical queue slots until settlement", async () => {

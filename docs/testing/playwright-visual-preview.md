@@ -484,12 +484,18 @@ Both steps use the same selection condition. Chromium skips package setup when
 Playwright confirms all dependencies are present. The browser download and
 selected tests still run.
 
-`.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
+Data Flow and deployed health jobs use the runner's fonts. They download the
+Chromium headless shell and try launching it first. A failed launch runs the
+usual package setup and a second launch check. Public smoke keeps the full font
+setup for enlarged text and overflow assertions, as do previews and image
+comparisons.
+
+For package setup, `.github/scripts/install-browser-deps.sh` uses Playwright’s Linux
 [`install-deps --dry-run`](https://playwright.dev/docs/test-cli) to check the runner.
 When packages are needed, it prepares the signed Ubuntu mirror, refreshes the index
 and downloads the packages before installation. Broadcast also needs FFmpeg, and
 synthetic media needs FFmpeg and PulseAudio. Only a clear success message with
-no missing packages allows Chromium to skip setup. If a CLI just prints a
+no missing packages skips installation in the full Chromium profile. If a CLI just prints a
 command, Playwright installs the dependencies on the existing mirror. A failed
 probe with an unreadable list or a stalled transfer triggers the standard
 installer on the Ubuntu archive. Firefox downloads the audio packages with

@@ -4,11 +4,11 @@ import { useClerk } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { UsersRound } from "lucide-react";
 import Link from "next/link";
-import { Component, type ReactNode } from "react";
 
 import { api } from "@convex-generated-api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import { VerifiedTrustMark } from "@/components/ui/verified-trust-mark";
 import { cn } from "@/lib/cn";
 import { ownerProfileDestinationPath, profileClaimPath } from "@/lib/profile-claim";
@@ -20,6 +20,79 @@ import { ConnectedProfileVerificationStatus } from "./profile-verification-statu
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const clerkConfigured = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+const accountUnavailableMessage = "Account details are temporarily unavailable. Try again shortly.";
+
+type AccountProfiles = import("convex/server").FunctionReturnType<
+  typeof api.profilePrivacy.listOwnedPrivacyProfilesForAccount
+>;
+
+function OwnedProfiles({ ownedProfiles }: { ownedProfiles: AccountProfiles }) {
+  return (
+    <section aria-labelledby="profiles-heading" className="border-t border-border py-8">
+      <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div>
+          <h2 className="text-2xl font-semibold" id="profiles-heading">
+            Your profiles
+          </h2>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted">
+            Claiming confirms control of a specific profile. Linking a sign-in method only changes how you
+            access your account.
+          </p>
+        </div>
+        <Link className={buttonVariants({ variant: "primary" })} href="/search">
+          Find a profile
+        </Link>
+      </div>
+      {ownedProfiles && ownedProfiles.length > 0 ? (
+        <ul className="mt-5 divide-y divide-border border-y border-border">
+          {ownedProfiles.map((profile) => {
+            const profilePath = ownerProfileDestinationPath(profile, profileClaimPath(profile.slug, "account"));
+
+            return (
+              <li className="flex flex-wrap items-center justify-between gap-3 py-4" key={profile.profileId}>
+                <div className="flex items-center gap-2">
+                  {/* This list includes profiles that are not publicly
+                        readable — draft, suppressed, or opted out. With replay
+                        on every route their display name is the identity of a
+                        profile nobody outside the account can see, and
+                        `maskAllInputs` does not cover rendered text. */}
+                  <Link
+                    className="font-medium underline underline-offset-4"
+                    data-ph-no-capture
+                    href={profilePath}
+                  >
+                    {profile.displayName}
+                  </Link>
+                  {profile.claimState === "claimed_verified" ? <VerifiedTrustMark /> : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {profile.hasPublicProfile ? (
+                    <Link className={buttonVariants({ size: "sm", variant: "primary" })} href={profilePath}>
+                      View profile
+                    </Link>
+                  ) : null}
+                  {profile.claimState === "claimed_unverified" ? (
+                    <ConnectedProfileVerificationStatus slug={profile.slug} />
+                  ) : null}
+                  <Link
+                    className={buttonVariants({ size: "sm", variant: "secondary" })}
+                    href={`/account/privacy?profileId=${encodeURIComponent(profile.profileId)}`}
+                  >
+                    Edit
+                  </Link>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <Notice className="mt-5" variant="dashed">
+          Open an unclaimed profile and choose <strong>Claim profile</strong>.
+        </Notice>
+      )}
+    </section>
+  );
+}
 
 function ConnectedAccountPanel() {
   const viewer = useQuery(api.accounts.viewer);
@@ -77,7 +150,10 @@ function ConnectedAccountPanel() {
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/media-contributions">
               Media contributions
             </Link>
-            <Link className={buttonVariants({ className: "gap-2", variant: "secondary" })} href="/account/communities">
+            <Link
+              className={buttonVariants({ className: "gap-2", variant: "secondary" })}
+              href="/account/communities"
+            >
               <UsersRound aria-hidden="true" className="size-4 shrink-0" />
               My clubs
             </Link>
@@ -95,8 +171,8 @@ function ConnectedAccountPanel() {
         <div className="lg:border-l lg:border-border lg:pl-8">
           <h2 className="text-lg font-semibold">Sign-in and security</h2>
           <p className="mt-3 text-sm leading-6 text-muted">
-            Connect Google or Discord, change your password, and review signed-in
-            devices. Linked accounts can use different email addresses.
+            Connect Google or Discord, change your password, and review signed-in devices. Linked accounts can
+            use different email addresses.
           </p>
           <Button
             className="mt-4"
@@ -120,87 +196,9 @@ function ConnectedAccountPanel() {
       <AccountEventTimezonePreference value={viewer.user.defaultEventTimezone} />
       {mediaReviewAccess?.superAdmin && viewer.user.emailVerified ? <ConciergeOwnershipPanel /> : null}
 
-      <section aria-labelledby="profiles-heading" className="border-t border-border py-8">
-        <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-          <div>
-            <h2 className="text-2xl font-semibold" id="profiles-heading">Your profiles</h2>
-            <p className="mt-2 max-w-xl text-sm leading-6 text-muted">
-              Claiming confirms control of a specific profile. Linking a sign-in method only changes how you access your account.
-            </p>
-          </div>
-          <Link className={buttonVariants({ variant: "primary" })} href="/search">
-            Find a profile
-          </Link>
-        </div>
-        {ownedProfiles && ownedProfiles.length > 0 ? (
-          <ul className="mt-5 divide-y divide-border border-y border-border">
-            {ownedProfiles.map((profile) => {
-              const profilePath = ownerProfileDestinationPath(
-                profile,
-                profileClaimPath(profile.slug, "account"),
-              );
-
-              return (
-                <li className="flex flex-wrap items-center justify-between gap-3 py-4" key={profile.profileId}>
-                  <div className="flex items-center gap-2">
-                    {/* This list includes profiles that are not publicly
-                        readable — draft, suppressed, or opted out. With replay
-                        on every route their display name is the identity of a
-                        profile nobody outside the account can see, and
-                        `maskAllInputs` does not cover rendered text. */}
-                    <Link
-                      className="font-medium underline underline-offset-4"
-                      data-ph-no-capture
-                      href={profilePath}
-                    >
-                      {profile.displayName}
-                    </Link>
-                    {profile.claimState === "claimed_verified" ? <VerifiedTrustMark /> : null}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {profile.hasPublicProfile ? (
-                      <Link className={buttonVariants({ size: "sm", variant: "primary" })} href={profilePath}>
-                        View profile
-                      </Link>
-                    ) : null}
-                    {profile.claimState === "claimed_unverified" ? (
-                      <ConnectedProfileVerificationStatus slug={profile.slug} />
-                    ) : null}
-                    <Link
-                      className={buttonVariants({ size: "sm", variant: "secondary" })}
-                      href={`/account/privacy?profileId=${encodeURIComponent(profile.profileId)}`}
-                    >
-                      Edit
-                    </Link>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <Notice className="mt-5" variant="dashed">
-            Open an unclaimed profile and choose <strong>Claim profile</strong>.
-          </Notice>
-        )}
-      </section>
+      <OwnedProfiles ownedProfiles={ownedProfiles} />
     </div>
   );
-}
-
-class AccountPanelErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    return this.state.hasError ? (
-      <Notice className="leading-7" variant="dashed">
-        Account details are temporarily unavailable. Try again shortly.
-      </Notice>
-    ) : this.props.children;
-  }
 }
 
 export function AccountPanel() {
@@ -210,14 +208,14 @@ export function AccountPanel() {
   if (!convexUrl || !clerkConfigured) {
     return (
       <Notice className="leading-7" variant="dashed">
-        Account details are temporarily unavailable. Try again shortly.
+        {accountUnavailableMessage}
       </Notice>
     );
   }
 
   return (
-    <AccountPanelErrorBoundary>
+    <PanelErrorBoundary errorMessage={accountUnavailableMessage}>
       <ConnectedAccountPanel />
-    </AccountPanelErrorBoundary>
+    </PanelErrorBoundary>
   );
 }

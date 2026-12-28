@@ -1,6 +1,13 @@
 import { normalizeBroadcastInput, type BroadcastInputRef } from "./_eventBroadcastSources";
 import { createVrcdnStreamLinks } from "./_vrcdnLinks";
-import { normalizeProfileInlineText, sanitizeProfileTextList } from "./_profileSubmissions";
+import { sanitizeProfileTextList } from "./_profileSubmissions";
+import {
+  requireBoundedText,
+  optionalBoundedText,
+  requireValidTimestamp,
+  optionalHttpsUrl,
+  optionalObjectField,
+} from "./_eventInputs.fields";
 
 export const EVENT_SLOT_MAX_COUNT = 80;
 export const EVENT_SLOT_LABEL_MAX_LENGTH = 120;
@@ -57,14 +64,6 @@ type EventSlotTimeBounds = {
   endAt?: number;
 };
 
-function requireValidTimestamp(input: number, fieldName: string): number {
-  if (!Number.isFinite(input)) {
-    throw new Error(`${fieldName} must be a valid timestamp.`);
-  }
-
-  return input;
-}
-
 function requirePositiveInteger(input: number, fieldName: string, max: number): number {
   if (!Number.isInteger(input) || input <= 0) {
     throw new Error(`${fieldName} must be a positive integer.`);
@@ -89,69 +88,22 @@ function requireNonNegativeInteger(input: number, fieldName: string, max: number
   return input;
 }
 
-function requireBoundedText(
-  input: string,
-  fieldName: string,
-  minLength: number,
-  maxLength: number,
-): string {
-  const value = normalizeProfileInlineText(input);
+function slotTimes(slot: EventSlotInput, eventBounds?: EventSlotTimeBounds) {
+  const startAt = requireValidTimestamp(slot.startAt, "Slot start time");
+  const endAt = slot.endAt === undefined ? undefined : requireValidTimestamp(slot.endAt, "Slot end time");
 
-  if (value.length < minLength) {
-    throw new Error(`${fieldName} must be at least ${minLength} characters.`);
+  if (endAt !== undefined && endAt <= startAt) {
+    throw new Error("Slot end time must be after the start time.");
   }
 
-  if (value.length > maxLength) {
-    throw new Error(`${fieldName} must be ${maxLength} characters or fewer.`);
+  if (eventBounds !== undefined && startAt < eventBounds.startAt) {
+    throw new Error("Slot start time must be at or after the event start time.");
   }
 
-  return value;
-}
-
-function optionalBoundedText(
-  input: string | undefined,
-  fieldName: string,
-  maxLength: number,
-): string | undefined {
-  if (input === undefined) {
-    return undefined;
+  if (eventBounds?.endAt !== undefined && (endAt ?? startAt) > eventBounds.endAt) {
+    throw new Error("Slot end time must be at or before the event end time.");
   }
-
-  const value = normalizeProfileInlineText(input);
-
-  if (value.length === 0) {
-    return undefined;
-  }
-
-  if (value.length > maxLength) {
-    throw new Error(`${fieldName} must be ${maxLength} characters or fewer.`);
-  }
-
-  return value;
-}
-
-function optionalHttpsUrl(input: string | undefined, fieldName: string): string | undefined {
-  const value = optionalBoundedText(input, fieldName, 2_048);
-
-  if (value === undefined) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(value);
-
-    if (url.protocol !== "https:") {
-      throw new Error(`${fieldName} must use https.`);
-    }
-
-    return url.href;
-  } catch (error) {
-    if (error instanceof Error && error.message === `${fieldName} must use https.`) {
-      throw error;
-    }
-
-    throw new Error(`${fieldName} must be a valid URL.`);
-  }
+  return { startAt, endAt };
 }
 
 export function sanitizeEventSlotInputs(
@@ -169,36 +121,21 @@ export function sanitizeEventSlotInputs(
         maxItems: 1,
         maxLength: 64,
       })[0];
-      const selectedStreamId = slot.selectedStreamId == null ? undefined : createVrcdnStreamLinks(slot.selectedStreamId)?.streamId;
+      const selectedStreamId =
+        slot.selectedStreamId == null ? undefined : createVrcdnStreamLinks(slot.selectedStreamId)?.streamId;
       if (slot.selectedStreamId != null && selectedStreamId === undefined) {
         throw new Error("Selected stream ID is invalid.");
       }
-      const startAt = requireValidTimestamp(slot.startAt, "Slot start time");
-      const endAt = slot.endAt === undefined ? undefined : requireValidTimestamp(slot.endAt, "Slot end time");
-
-      if (endAt !== undefined && endAt <= startAt) {
-        throw new Error("Slot end time must be after the start time.");
-      }
-
-      if (eventBounds !== undefined && startAt < eventBounds.startAt) {
-        throw new Error("Slot start time must be at or after the event start time.");
-      }
-
-      if (eventBounds?.endAt !== undefined && (endAt ?? startAt) > eventBounds.endAt) {
-        throw new Error("Slot end time must be at or before the event end time.");
-      }
+      const { startAt, endAt } = slotTimes(slot, eventBounds);
 
       return {
         position: index,
-        ...(slot.broadcastInput === undefined ? {} : { broadcastInput: slot.broadcastInput === null ? null : normalizeBroadcastInput(slot.broadcastInput) }),
+        ...(slot.broadcastInput === undefined
+          ? {}
+          : { broadcastInput: slot.broadcastInput === null ? null : normalizeBroadcastInput(slot.broadcastInput) }),
         ...(selectedStreamId === undefined ? {} : { selectedStreamId }),
         ...(personSlug ? { personSlug } : {}),
-        displayLabel: requireBoundedText(
-          slot.displayLabel,
-          "Slot display label",
-          0,
-          EVENT_SLOT_LABEL_MAX_LENGTH,
-        ),
+        displayLabel: requireBoundedText(slot.displayLabel, "Slot display label", 0, EVENT_SLOT_LABEL_MAX_LENGTH),
         roleLabel: optionalBoundedText(slot.roleLabel, "Slot role", EVENT_SLOT_ROLE_MAX_LENGTH) ?? "Performer",
         startAt,
         ...(endAt === undefined ? {} : { endAt }),
@@ -243,8 +180,4 @@ export function generateSequentialEventSlots(
       durationMinutes: slotDurationMinutes,
     };
   });
-}
-
-function optionalObjectField<T>(key: string, value: T | undefined): Record<string, T> {
-  return value === undefined ? {} : { [key]: value };
 }

@@ -4,18 +4,15 @@ import { convexAdminHttpClient } from "@/lib/server/convex-http";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+function clubFixtureSecret(request: NextRequest) {
   const token = process.env.VRDEX_E2E_BROWSER_TOKEN?.trim();
   const secret = process.env.VRDEX_E2E_CONVEX_SECRET?.trim();
   const target = new URL(
-    process.env.CONVEX_URL ??
-      process.env.NEXT_PUBLIC_CONVEX_URL ??
-      "https://invalid.invalid",
+    process.env.CONVEX_URL ?? process.env.NEXT_PUBLIC_CONVEX_URL ?? "https://invalid.invalid",
   );
   const permitted =
     target.origin === "https://scrupulous-corgi-247.convex.cloud" ||
-    (target.protocol === "http:" &&
-      ["127.0.0.1", "localhost"].includes(target.hostname));
+    (target.protocol === "http:" && ["127.0.0.1", "localhost"].includes(target.hostname));
   if (
     process.env.VERCEL_ENV === "production" ||
     !permitted ||
@@ -25,6 +22,13 @@ export async function POST(request: NextRequest) {
     !token ||
     request.headers.get("x-vrdex-e2e-token") !== token
   )
+    return null;
+  return secret;
+}
+
+export async function POST(request: NextRequest) {
+  const secret = clubFixtureSecret(request);
+  if (!secret)
     return NextResponse.json(
       { error: "Club staff fixture is unavailable." },
       { status: 403 },

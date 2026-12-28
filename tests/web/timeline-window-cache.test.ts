@@ -47,6 +47,15 @@ const transport = (
   }),
   resolve: async () => [],
 });
+function assertVisibleRecords(
+  controller: ReturnType<typeof createTimelineController>,
+  kind: "ready" | "error" | "partial",
+  ids: string[],
+) {
+  assert.equal(controller.getSnapshot().kind, kind);
+  assert.deepEqual(controller.getSnapshot().records.map((event) => event.id), ids);
+}
+
 it("prefetches 48-hour windows only within six hours and bounds to three", () => {
   assert.deepEqual(
     windowsForRange(range).map((r) => [r.startAt / h, r.endAt / h]),
@@ -336,11 +345,7 @@ it("refresh retains ongoing records through early pages and drops revoked record
       .filter((s) => s.kind === "loading")
       .every((s) => s.ids.includes("ongoing")),
   );
-  assert.equal(c.getSnapshot().kind, "ready");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["new", "ongoing"],
-  );
+  assertVisibleRecords(c, "ready", ["new", "ongoing"]);
 });
 
 it("a failed refresh keeps prior records with error until retry finishes fresh coverage", async () => {
@@ -356,24 +361,13 @@ it("a failed refresh keeps prior records with error until retry finishes fresh c
   await c.setViewport(range, false, []);
   phase = "failed";
   await c.refresh();
-  assert.equal(c.getSnapshot().kind, "error");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["old"],
-  );
+  assertVisibleRecords(c, "error", ["old"]);
   phase = "ready";
   await c.retry();
-  assert.equal(c.getSnapshot().kind, "ready");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["fresh"],
-  );
+  assertVisibleRecords(c, "ready", ["fresh"]);
 });
 
-it("expired favorite/filter reads retain readable matching records on failure", async (t) => {
-  let now = 1_000,
-    fail = false;
-  t.mock.method(Date, "now", () => now);
+function eventsWithDistinctHosts() {
   const a = {
     ...event("a"),
     host: { id: "first", slug: "first", displayName: "First" },
@@ -382,6 +376,14 @@ it("expired favorite/filter reads retain readable matching records on failure", 
     ...event("b"),
     host: { id: "second", slug: "second", displayName: "Second" },
   };
+  return { a, b };
+}
+
+it("expired favorite/filter reads retain readable matching records on failure", async (t) => {
+  let now = 1_000,
+    fail = false;
+  t.mock.method(Date, "now", () => now);
+  const { a, b } = eventsWithDistinctHosts();
   const c = createTimelineController(
     transport(async () => {
       if (fail) throw Error("offline");
@@ -392,18 +394,10 @@ it("expired favorite/filter reads retain readable matching records on failure", 
   now += 60_001;
   fail = true;
   await c.setViewport(range, true, ["second"]);
-  assert.equal(c.getSnapshot().kind, "error");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["b"],
-  );
+  assertVisibleRecords(c, "error", ["b"]);
   fail = false;
   await c.retry();
-  assert.equal(c.getSnapshot().kind, "ready");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["b"],
-  );
+  assertVisibleRecords(c, "ready", ["b"]);
 });
 
 it("cache hits do not renew expiry and a timestamp of zero can expire", async (t) => {
@@ -426,24 +420,13 @@ it("cache hits do not renew expiry and a timestamp of zero can expire", async (t
   fail = true;
   await c.setViewport(range, false, ["another-favorite"]);
   assert.equal(calls, 2);
-  assert.equal(c.getSnapshot().kind, "error");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["readable"],
-  );
+  assertVisibleRecords(c, "error", ["readable"]);
 });
 
 it("a filter/navigation update superseding refresh preserves the readable window and discards its late response", async () => {
   let mode: "initial" | "pending" | "failed" = "initial";
   let release: ((value: TimelinePage) => void) | undefined;
-  const a = {
-    ...event("a"),
-    host: { id: "first", slug: "first", displayName: "First" },
-  };
-  const b = {
-    ...event("b"),
-    host: { id: "second", slug: "second", displayName: "Second" },
-  };
+  const { a, b } = eventsWithDistinctHosts();
   const c = createTimelineController(
     transport(async () => {
       if (mode === "initial") return page([a, b]);
@@ -462,11 +445,7 @@ it("a filter/navigation update superseding refresh preserves the readable window
   ]);
   release?.(page([event("obsolete")]));
   await refresh;
-  assert.equal(c.getSnapshot().kind, "error");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["b"],
-  );
+  assertVisibleRecords(c, "error", ["b"]);
 });
 
 it("expired partial replacement stays readable through More and drops revoked records only at completion", async (t) => {
@@ -490,20 +469,12 @@ it("expired partial replacement stays readable through More and drops revoked re
   now += 60_001;
   expired = true;
   await c.setViewport(range, false, ["changed"]);
-  assert.equal(c.getSnapshot().kind, "partial");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["old"],
-  );
+  assertVisibleRecords(c, "partial", ["old"]);
   await c.loadMore();
-  assert.equal(c.getSnapshot().kind, "ready");
-  assert.deepEqual(
-    c.getSnapshot().records.map((e) => e.id),
-    ["fresh"],
-  );
+  assertVisibleRecords(c, "ready", ["fresh"]);
 });
 
-it("published event lanes remain frozen when crossing the six-hour prefetch threshold", async () => {
+function overlappingTimeline() {
   const earlier = {
     ...event("earlier"),
     schedule: { kind: "timed" as const, startAt: -4 * h, endAt: -h },
@@ -512,11 +483,15 @@ it("published event lanes remain frozen when crossing the six-hour prefetch thre
     ...event("ongoing"),
     schedule: { kind: "timed" as const, startAt: -2 * h, endAt: 20 * h },
   };
-  const c = createTimelineController(
+  return createTimelineController(
     transport(async ({ range }) =>
       page(range.startAt < 0 ? [earlier, ongoing] : [ongoing]),
     ),
   );
+}
+
+it("published event lanes remain frozen when crossing the six-hour prefetch threshold", async () => {
+  const c = overlappingTimeline();
   await c.setViewport({ ...range, startAt: 3 * h, endAt: 11 * h }, false, []);
   assert.equal(
     c.getSnapshot().eventLanes.find((l) => l.eventId === "ongoing")?.lane,
@@ -539,19 +514,7 @@ it("published event lanes remain frozen when crossing the six-hour prefetch thre
 });
 
 it("including an earlier prefetch window does not repack an established ongoing row", async () => {
-  const earlier = {
-    ...event("earlier"),
-    schedule: { kind: "timed" as const, startAt: -4 * h, endAt: -h },
-  };
-  const ongoing = {
-    ...event("ongoing"),
-    schedule: { kind: "timed" as const, startAt: -2 * h, endAt: 20 * h },
-  };
-  const c = createTimelineController(
-    transport(async ({ range }) =>
-      page(range.startAt < 0 ? [earlier, ongoing] : [ongoing]),
-    ),
-  );
+  const c = overlappingTimeline();
   await c.setViewport({ ...range, startAt: 7 * h, endAt: 15 * h }, false, []);
   assert.equal(
     c.getSnapshot().eventLanes.find((l) => l.eventId === "ongoing")?.lane,

@@ -1,20 +1,8 @@
 import { spawnSync } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-import {
-  CONVEX_TARGET_NAMES,
-  convexCliPath,
-  convexTargetEnv,
-  MAX_CONVEX_ARGS_BYTES,
-  SEED_SCRIPT_TARGET_HELP,
-  resolveTargetName,
-  targetSelectorFlagError,
-} from "./convex-target.ts";
+import { CONVEX_TARGET_NAMES, convexCliPath, MAX_CONVEX_ARGS_BYTES } from "./convex-target.ts";
+import { fail, isSeedEntry, repoRoot, requireOperatorTarget } from "./lib/seed-operator.mjs";
 
-const scriptPath = fileURLToPath(import.meta.url);
-const scriptDir = path.dirname(scriptPath);
-const repoRoot = path.resolve(scriptDir, "..");
 const args = process.argv.slice(2);
 
 const USAGE = [
@@ -280,39 +268,10 @@ function flag(name) {
   return args.includes(name);
 }
 
-function fail(message) {
-  console.error(message);
-  process.exit(1);
-}
-
 // Assigned at the start of main(), never at module scope: tests import
 // readOption from this file, and resolving a target on import fails wherever
 // there is no .env.local -- CI, for one.
 let target;
-
-function requireTarget() {
-  const legacy = targetSelectorFlagError(args, SEED_SCRIPT_TARGET_HELP);
-
-  if (legacy) {
-    fail(legacy);
-  }
-
-  const requested = resolveTargetName(args);
-
-  if (requested.error) {
-    fail(requested.error);
-  }
-
-  const resolved = convexTargetEnv(requested.name);
-
-  if (!resolved.ok) {
-    fail(resolved.error);
-  }
-
-  console.error(`→ convex ${resolved.label} (${resolved.deployment})`);
-
-  return resolved;
-}
 
 function runConvex(functionName, functionArgs) {
   const result = spawnSync(
@@ -418,7 +377,7 @@ function reportSkipped(skipped) {
   }
 }
 
-function setFieldVisibility({ batchId, visibility, reason, reviewer, limit }) {
+function selectedFieldKeys() {
   const fieldKeysOption = option("--field-keys");
 
   // A missing value is refused up front by `VALUE_OPTIONS`, so reaching here
@@ -434,6 +393,70 @@ function setFieldVisibility({ batchId, visibility, reason, reviewer, limit }) {
     fail("--field-keys needs at least one comma-separated field key.");
   }
 
+  return fieldKeys;
+}
+
+function reportVisibility({
+  dryRun,
+  visibility,
+  processedTotal,
+  fieldsChangedTotal,
+  profilesRederivedTotal,
+  linksDroppedTotal,
+  linksDeduplicatedTotal,
+  skipped,
+  simulationComplete,
+}) {
+  const rederiveValues = flag("--rederive-values");
+
+  console.log(
+    `\n${dryRun ? "Would set" : "Set"} ${fieldsChangedTotal} accepted fields to ${visibility} across ${processedTotal} candidates, ` +
+      `updating ${profilesRederivedTotal} published profiles ` +
+      `(${rederiveValues ? "visibility and values" : "visibility only"}).`,
+  );
+
+  // Reported every run, including zero, and on a visibility-only run too: it is
+  // what a value re-derivation *would* do to the links, which is the number an
+  // operator needs before deciding to ask for one.
+  console.log(
+    `Links: ${linksDeduplicatedTotal} would collapse onto an existing link, ${linksDroppedTotal} could not be normalized.`,
+  );
+
+  if (skipped.length > 0) {
+    console.log("Profiles left alone:");
+    for (const entry of skipped) {
+      console.log(`  ${entry.externalCandidateId}: ${entry.reason}`);
+    }
+  }
+
+  // Said out loud, because past the bound these numbers stop being the promise
+  // the runbook makes about them. The state a page carries forward is the one
+  // part of the call that grows with the batch rather than the page, so it is
+  // capped; a batch large enough to reach the cap gets a warning rather than a
+  // total that quietly drifted from what the write will do.
+  if (!simulationComplete) {
+    console.log(
+      "\nWarning: this batch carries more state between pages than one Convex CLI call\n" +
+        "can take, so some of it was shed and the totals above are approximate. Past\n" +
+        "that point a profile two candidates share can be counted twice, and a\n" +
+        "suppression skip can be reported that the apply would not hit.\n" +
+        "\n" +
+        "The detail goes before the membership, so the counts are the last thing to\n" +
+        "suffer and usually survive intact. --limit does not help either way: the carry\n" +
+        "holds every distinct profile seen so far rather than one entry per page, and\n" +
+        "the mutation clamps the page size regardless. What the numbers say about the\n" +
+        "writes is unchanged -- an applied run reads back what it wrote, so it is the\n" +
+        "reporting that degrades here and not the migration.",
+    );
+  }
+
+  if (dryRun) {
+    console.log("\nDry run. Nothing was written. Re-run with --apply to write.");
+  }
+}
+
+function setFieldVisibility({ batchId, visibility, reason, reviewer, limit }) {
+  const fieldKeys = selectedFieldKeys();
   const dryRun = !flag("--apply");
   let processedTotal = 0;
   let fieldsChangedTotal = 0;
@@ -496,57 +519,20 @@ function setFieldVisibility({ batchId, visibility, reason, reviewer, limit }) {
     cursor = page.nextCursor;
   }
 
-  const rederiveValues = flag("--rederive-values");
-
-  console.log(
-    `\n${dryRun ? "Would set" : "Set"} ${fieldsChangedTotal} accepted fields to ${visibility} across ${processedTotal} candidates, ` +
-      `updating ${profilesRederivedTotal} published profiles ` +
-      `(${rederiveValues ? "visibility and values" : "visibility only"}).`,
-  );
-
-  // Reported every run, including zero, and on a visibility-only run too: it is
-  // what a value re-derivation *would* do to the links, which is the number an
-  // operator needs before deciding to ask for one.
-  console.log(
-    `Links: ${linksDeduplicatedTotal} would collapse onto an existing link, ${linksDroppedTotal} could not be normalized.`,
-  );
-
-  if (skipped.length > 0) {
-    console.log("Profiles left alone:");
-    for (const entry of skipped) {
-      console.log(`  ${entry.externalCandidateId}: ${entry.reason}`);
-    }
-  }
-
-  // Said out loud, because past the bound these numbers stop being the promise
-  // the runbook makes about them. The state a page carries forward is the one
-  // part of the call that grows with the batch rather than the page, so it is
-  // capped; a batch large enough to reach the cap gets a warning rather than a
-  // total that quietly drifted from what the write will do.
-  if (!simulationComplete) {
-    console.log(
-      "\nWarning: this batch carries more state between pages than one Convex CLI call\n" +
-        "can take, so some of it was shed and the totals above are approximate. Past\n" +
-        "that point a profile two candidates share can be counted twice, and a\n" +
-        "suppression skip can be reported that the apply would not hit.\n" +
-        "\n" +
-        "The detail goes before the membership, so the counts are the last thing to\n" +
-        "suffer and usually survive intact. --limit does not help either way: the carry\n" +
-        "holds every distinct profile seen so far rather than one entry per page, and\n" +
-        "the mutation clamps the page size regardless. What the numbers say about the\n" +
-        "writes is unchanged -- an applied run reads back what it wrote, so it is the\n" +
-        "reporting that degrades here and not the migration.",
-    );
-  }
-
-  if (dryRun) {
-    console.log("\nDry run. Nothing was written. Re-run with --apply to write.");
-  }
+  reportVisibility({
+    dryRun,
+    visibility,
+    processedTotal,
+    fieldsChangedTotal,
+    profilesRederivedTotal,
+    linksDroppedTotal,
+    linksDeduplicatedTotal,
+    skipped,
+    simulationComplete,
+  });
 }
 
-function main() {
-  target = requireTarget();
-
+function readBatchOptions() {
   // Before anything reads an option, because what this catches is a run doing
   // something other than what was typed. Every other check here assumes the
   // options it is looking at are the ones the operator meant.
@@ -608,13 +594,10 @@ function main() {
     fail(`${misplacedPublishOnlyFlag} does not apply with --set-visibility.\n\n${USAGE}`);
   }
 
-  printPreview(runConvex("seedImports:previewBatchPublication", { externalBatchId: batchId }));
+  return { batchId, visibility };
+}
 
-  if (visibility === undefined && !flag("--apply")) {
-    console.log("\nPreview only. Nothing was written. Re-run with --apply to publish.");
-    return;
-  }
-
+function readReviewDecision() {
   const actorToken = option("--actor-token");
   const actorIssuer = option("--actor-issuer");
   const actorSubject = option("--actor-subject");
@@ -643,11 +626,10 @@ function main() {
     ...(actorName ? { displayName: actorName } : {}),
   };
 
-  if (visibility !== undefined) {
-    setFieldVisibility({ batchId, visibility, reason, reviewer, limit });
-    return;
-  }
+  return { reason, reviewer, limit };
+}
 
+function publishBatch({ batchId, reason, reviewer, limit }) {
   let publishedTotal = 0;
   let processedTotal = 0;
   let linksDroppedTotal = 0;
@@ -711,7 +693,26 @@ function main() {
   }
 }
 
-const entryPath = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (entryPath?.toLowerCase() === scriptPath.toLowerCase()) {
+function main() {
+  target = requireOperatorTarget(args);
+  const { batchId, visibility } = readBatchOptions();
+
+  printPreview(runConvex("seedImports:previewBatchPublication", { externalBatchId: batchId }));
+
+  if (visibility === undefined && !flag("--apply")) {
+    console.log("\nPreview only. Nothing was written. Re-run with --apply to publish.");
+    return;
+  }
+
+  const decision = readReviewDecision();
+  if (visibility !== undefined) {
+    setFieldVisibility({ batchId, visibility, ...decision });
+    return;
+  }
+
+  publishBatch({ batchId, ...decision });
+}
+
+if (isSeedEntry(import.meta.url)) {
   main();
 }

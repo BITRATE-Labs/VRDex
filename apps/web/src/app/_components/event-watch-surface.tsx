@@ -95,7 +95,10 @@ function useBrowserHostname() {
 export function useCurrentTimestamp(transitions: readonly number[] = []) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => subscribeToNow(() => setNow(Date.now())), []);
-  const nextTransition = transitions.reduce((next, at) => now !== null && at > now && at < next ? at : next, Infinity);
+  const nextTransition = transitions.reduce(
+    (next, at) => (now !== null && at > now && at < next ? at : next),
+    Infinity,
+  );
   useEffect(() => {
     const delay = nextTransition - Date.now();
     // The minute subscription brings distant boundaries into this timer's range.
@@ -137,7 +140,10 @@ function selectPrimaryWatchLink(mediaLinks: EventWatchMediaLink[]): EventWatchMe
   return (
     mediaLinks
       .map((link, index) => ({ index, link, rank: ranks[link.type] }))
-      .filter((entry): entry is { index: number; link: EventWatchMediaLink; rank: number } => entry.rank !== undefined)
+      .filter(
+        (entry): entry is { index: number; link: EventWatchMediaLink; rank: number } =>
+          entry.rank !== undefined,
+      )
       .sort((a, b) => a.rank - b.rank || a.index - b.index)[0]?.link ?? null
   );
 }
@@ -192,7 +198,9 @@ function createYouTubeEmbed(url: URL, label: string): WatchEmbed | null {
 }
 
 function sanitizeTwitchChannel(value: string | null): string | null {
-  return value && /^[a-zA-Z0-9_]{3,25}$/.test(value) && !twitchReservedPaths.has(value.toLowerCase()) ? value : null;
+  return value && /^[a-zA-Z0-9_]{3,25}$/.test(value) && !twitchReservedPaths.has(value.toLowerCase())
+    ? value
+    : null;
 }
 
 function sanitizeTwitchVideo(value: string | null): string | null {
@@ -208,58 +216,43 @@ function sanitizeTwitchToken(value: string | null): string | null {
   return value && /^[a-zA-Z0-9_-]+$/.test(value) ? value : null;
 }
 
+function twitchPlayer(kind: "channel" | "video" | "collection", value: string | null) {
+  if (!value) return null;
+  const player = new URL("https://player.twitch.tv/");
+  player.searchParams.set(kind, value);
+  return player;
+}
+
+function twitchSource(url: URL): URL | null {
+  const hostname = url.hostname.replace(/^www\./, "").toLowerCase();
+  const segments = url.pathname.split("/").filter(Boolean);
+  if (hostname === "clips.twitch.tv") {
+    const clip = sanitizeTwitchToken(segments[0] ?? null);
+    if (!clip) return null;
+    const embedUrl = new URL("https://clips.twitch.tv/embed");
+    embedUrl.searchParams.set("clip", clip);
+    return embedUrl;
+  }
+  if (hostname === "player.twitch.tv") {
+    const channel = sanitizeTwitchChannel(url.searchParams.get("channel"));
+    const video = sanitizeTwitchVideo(url.searchParams.get("video"));
+    const collection = sanitizeTwitchToken(url.searchParams.get("collection"));
+    if (channel) return twitchPlayer("channel", channel);
+    if (video) return twitchPlayer("video", video);
+    return twitchPlayer("collection", collection);
+  }
+  if (hostname !== "twitch.tv") return null;
+  return segments[0] === "videos"
+    ? twitchPlayer("video", sanitizeTwitchVideo(segments[1] ?? null))
+    : twitchPlayer("channel", sanitizeTwitchChannel(segments[0] ?? null));
+}
+
 function createTwitchEmbed(url: URL, label: string, browserHostname: string | undefined): WatchEmbed | null {
   if (!browserHostname) {
     return null;
   }
 
-  const hostname = url.hostname.replace(/^www\./, "").toLowerCase();
-  const segments = url.pathname.split("/").filter(Boolean);
-  let embedUrl: URL | null = null;
-
-  if (hostname === "clips.twitch.tv") {
-    const clip = sanitizeTwitchToken(segments[0] ?? null);
-
-    if (clip) {
-      embedUrl = new URL("https://clips.twitch.tv/embed");
-      embedUrl.searchParams.set("clip", clip);
-    }
-  }
-
-  if (hostname === "player.twitch.tv") {
-    const channel = sanitizeTwitchChannel(url.searchParams.get("channel"));
-    const video = sanitizeTwitchVideo(url.searchParams.get("video"));
-    const collection = sanitizeTwitchToken(url.searchParams.get("collection"));
-
-    if (channel || video || collection) {
-      embedUrl = new URL("https://player.twitch.tv/");
-      if (channel) {
-        embedUrl.searchParams.set("channel", channel);
-      } else if (video) {
-        embedUrl.searchParams.set("video", video);
-      } else if (collection) {
-        embedUrl.searchParams.set("collection", collection);
-      }
-    }
-  }
-
-  if (hostname === "twitch.tv") {
-    if (segments[0] === "videos") {
-      const video = sanitizeTwitchVideo(segments[1] ?? null);
-
-      if (video) {
-        embedUrl = new URL("https://player.twitch.tv/");
-        embedUrl.searchParams.set("video", video);
-      }
-    } else {
-      const channel = sanitizeTwitchChannel(segments[0] ?? null);
-
-      if (channel) {
-        embedUrl = new URL("https://player.twitch.tv/");
-        embedUrl.searchParams.set("channel", channel);
-      }
-    }
-  }
+  const embedUrl = twitchSource(url);
 
   if (!embedUrl) {
     return null;
@@ -332,9 +325,14 @@ function WatchEmbedFrame({ embed }: { embed: WatchEmbed }) {
   return <ForegroundWatchEmbed key={embed.src} src={embed.src} title={embed.title} />;
 }
 
-export function EventWatchSurface(props: Parameters<typeof StandaloneEventWatchSurface>[0] & { playbackRequest?: Extract<PlaybackRequest,{eventId:string}> }) {
+export function EventWatchSurface(
+  props: Parameters<typeof StandaloneEventWatchSurface>[0] & {
+    playbackRequest?: Extract<PlaybackRequest, { eventId: string }>;
+  },
+) {
   const owner = useEventPlayback();
-  if (owner && props.playbackRequest) return <EventPlaybackInline owner={owner} request={props.playbackRequest} />;
+  if (owner && props.playbackRequest)
+    return <EventPlaybackInline owner={owner} request={props.playbackRequest} />;
   return <StandaloneEventWatchSurface {...props} />;
 }
 
@@ -355,7 +353,11 @@ function StandaloneEventWatchSurface({
   const currentTimestamp = useCurrentTimestamp();
   const primaryWatchLink = selectPrimaryWatchLink(mediaLinks);
 
-  if (!enabled || !primaryWatchLink || !isInScheduledWatchWindow({ doorsOpenAt, endAt, now: currentTimestamp, startAt })) {
+  if (
+    !enabled ||
+    !primaryWatchLink ||
+    !isInScheduledWatchWindow({ doorsOpenAt, endAt, now: currentTimestamp, startAt })
+  ) {
     return null;
   }
 
@@ -371,10 +373,13 @@ function StandaloneEventWatchSurface({
   }
 
   return (
-    <Card className="overflow-hidden" data-event-watch-external-only={embed ? undefined : ""} padding="none" surface="white">
-      <div className="bg-media">
-        {embed ? <WatchEmbedFrame embed={embed} /> : <WatchFallback />}
-      </div>
+    <Card
+      className="overflow-hidden"
+      data-event-watch-external-only={embed ? undefined : ""}
+      padding="none"
+      surface="white"
+    >
+      <div className="bg-media">{embed ? <WatchEmbedFrame embed={embed} /> : <WatchFallback />}</div>
       <div className="flex flex-col gap-3 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-base font-semibold tracking-[-0.02em]">{primaryWatchLink.label}</h2>
         {primaryWatchUrl ? (

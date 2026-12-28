@@ -63,11 +63,9 @@ it("refuses a grant with no readable primary calendar and never echoes Google's 
 it("callback refuses a mismatched state or a short grant without reaching Convex", () => {
   execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { createRequire, registerHooks } from "node:module";
-    import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
-    import { tmpdir } from "node:os";
+    import { createRequire } from "node:module";
     import { join } from "node:path";
-    import { pathToFileURL } from "node:url";
+    import { withRouteModules } from "./tests/web/_routeModules.mjs";
     const { NextRequest }=createRequire(join(process.cwd(),"apps/web/package.json"))("next/server");
     const state=globalThis.googleRoute={admin:0,fetches:0};
     globalThis.fetch=async()=>{state.fetches++;if(!state.token)throw new Error("unexpected fetch");return Response.json(state.token);};
@@ -75,10 +73,7 @@ it("callback refuses a mismatched state or a short grant without reaching Convex
       "@/lib/server/auth":'export const convexAuthToken=async()=>"session"; export const viewerQuery={}; export const unauthenticatedRedirectResponse=()=>new Response(null,{status:303}); export const isUnauthenticatedError=()=>false;',
       "@/lib/server/convex-http":'export const convexHttpClient=()=>({setAuth(){},query:async()=>({user:{id:"user"}})}); export const convexAdminHttpClient=()=>{globalThis.googleRoute.admin++;return {query:async()=>({}),action:async()=>({credentialId:"cred"})};};',
     };
-    const directory=mkdtempSync(join(tmpdir(),"vrdex-google-route-"));
-    const mocks=Object.fromEntries(Object.entries(sources).map(([key,source],i)=>{const path=join(directory,"mock-"+i+".mjs");writeFileSync(path,source);return [key,{url:pathToFileURL(path).href,path}];}));
-    registerHooks({resolve(specifier,context,next){return mocks[specifier]?{url:mocks[specifier].url,shortCircuit:true}:next(specifier,context);}});
-    try {
+    await withRouteModules(sources, async () => {
       const { encodeStateCookie }=await import("./apps/web/src/lib/server/google-connector-oauth.ts");
       const { GET }=await import("./apps/web/src/app/api/connectors/google/callback/route.ts");
       const cookie=encodeStateCookie({state:"s1",communitySlug:"basic-nights"});
@@ -96,6 +91,6 @@ it("callback refuses a mismatched state or a short grant without reaching Convex
       assert.ok(short.headers.get("location").endsWith("/account/communities/basic-nights/integrations?googleCalendar=failed"),short.headers.get("location"));
       assert.match(short.headers.get("set-cookie"),/vrdex_google_connector_state=;.*(Max-Age=0|Expires=Thu, 01 Jan 1970)/i);
       assert.deepEqual([state.admin,state.fetches],[0,1]);
-    } finally { for (const mock of Object.values(mocks)) unlinkSync(mock.path); rmdirSync(directory); }
+    });
   `], { cwd: process.cwd(), env: { ...process.env, TSX_TSCONFIG_PATH: "apps/web/tsconfig.json", GOOGLE_CONNECTOR_CLIENT_ID: "client-id", GOOGLE_CONNECTOR_CLIENT_SECRET: "client-secret" }, stdio: "pipe" });
 });

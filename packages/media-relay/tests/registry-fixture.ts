@@ -4,19 +4,30 @@ import {
   type RegistryOptions,
   type RelayControl,
 } from "../src/worker/registry";
-import {
-  parseSourceDescriptor,
-  type RenditionSnapshot,
-  type WorkerObservation,
-} from "../src/contracts";
+import type { RenditionSnapshot, SourceDescriptor, WorkerObservation } from "../src/contracts";
 import type { PackagerOptions } from "../src/worker/packager";
 import type { RelayStorage } from "../src/worker/publisher";
-export const source = parseSourceDescriptor({
-  streamKey: "vrcdn/Alpha/1",
-  streamId: "Alpha",
-  inputFormat: "vrcdn_fmp4",
-  packagingVersion: 1,
-});
+import { streamSource } from "./stream-fixture";
+export const source = streamSource("Alpha");
+
+export function admission(source: SourceDescriptor, state: "queued" | "draining" = "queued") {
+  return { source, admissionRevision: 0, state };
+}
+
+export function workerBinding(maxSources: number): RegistryOptions["binding"] {
+  return {
+    workerId: "one",
+    workerEpoch: 1,
+    allocation: {
+      cpuUnits: 1024,
+      memoryMiB: 2048,
+      evidenceId: "test-proof-1",
+    },
+    maxSources,
+    draining: false,
+  };
+}
+
 export async function flush() {
   for (let i = 0; i < 15; i++) await new Promise((r) => setImmediate(r));
 }
@@ -26,7 +37,7 @@ export function harness(overrides: Partial<RegistryOptions> = {}) {
     stopped: PackagerOptions[] = [],
     committed: RenditionSnapshot[] = [],
     observations: WorkerObservation[] = [];
-  let sources = [{ source, admissionRevision: 0, state: "queued" as const }];
+  let sources = [admission(source)];
   const control: RelayControl = {
     async list() {
       return sources;
@@ -66,17 +77,7 @@ export function harness(overrides: Partial<RegistryOptions> = {}) {
     control,
     storage,
     clock: { monotonic: () => now, wall: () => now },
-    binding: {
-      workerId: "one",
-      workerEpoch: 1,
-      allocation: {
-        cpuUnits: 1024,
-        memoryMiB: 2048,
-        evidenceId: "test-proof-1",
-      },
-      maxSources: 2,
-      draining: false,
-    },
+    binding: workerBinding(2),
     directory: "/tmp/vrdex-registry-unit",
     demand: {
       async read() {
@@ -140,13 +141,13 @@ export function output(
       sequence,
       discontinuitySequence: 0,
       generatedAt: now,
-      segments: Array.from({length: segmentCount}, (_, offset) => ({
-          sequence: sequence + offset,
-          objectKey: `attempt-1-test/${rendition}-${sequence + offset}.ts`,
-          durationSeconds: 2,
-          programDateTime: now,
-          discontinuity: sequence > 0 && offset === 0,
-        })),
+      segments: Array.from({ length: segmentCount }, (_, offset) => ({
+        sequence: sequence + offset,
+        objectKey: `attempt-1-test/${rendition}-${sequence + offset}.ts`,
+        durationSeconds: 2,
+        programDateTime: now,
+        discontinuity: sequence > 0 && offset === 0,
+      })),
     },
     attempt.signal,
   );

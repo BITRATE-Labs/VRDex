@@ -2,15 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLeaseWatchdog } from "../src/worker/lease";
-import { OwnershipLeaseSchema } from "../src/contracts";
-const lease = OwnershipLeaseSchema.parse({
-  streamKey: "vrcdn/Alpha/1",
-  workerId: "one",
-  epoch: 1,
-  serverNow: 100000,
-  expiresAt: 130000,
-  renewAfterMs: 10000,
-});
+import { ownerLease } from "./stream-fixture";
+const lease = ownerLease();
 test("send-time authority expires conservatively and cannot revive after delayed renewal", () => {
   let now = 1000;
   let fences = 0;
@@ -79,10 +72,7 @@ test("no local authority exists before a lease is accepted; valid renewal extend
   assert.equal(w.check(), false);
   assert.equal(w.accept(lease, 0), true);
   now = 15000;
-  assert.equal(
-    w.accept({ ...lease, serverNow: 110000, expiresAt: 140000 }, 10000),
-    true,
-  );
+  assert.equal(w.accept({ ...lease, serverNow: 110000, expiresAt: 140000 }, 10000), true);
   now = 39749;
   assert.equal(w.check(), true);
   now = 39750;

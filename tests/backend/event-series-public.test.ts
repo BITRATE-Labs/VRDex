@@ -1,32 +1,14 @@
 import assert from "node:assert/strict";
 import { beforeEach, it, type TestContext } from "node:test";
 
-import { convexTest } from "convex-test";
-
 import { api } from "../../convex/_generated/api";
-import schemaModule from "../../convex/schema";
-import { NOW, occurrence, seedSeriesCommunity, seriesModules } from "./_eventSeriesFixture";
+import { enableRecurringEvents, occurrence, setupWeeklySeries } from "./_eventSeriesFixture";
 
-const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
-
-beforeEach(() => {
-  process.env.VRDEX_RECURRING_EVENTS_ENABLED = "true";
-  delete process.env.VRDEX_EVENT_CONNECTORS_ENABLED;
-});
+beforeEach(enableRecurringEvents);
 
 // Fridays from 2026-11-06 at 20:00 New York, converted from a published event.
 async function setup(test: TestContext) {
-  test.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const t = convexTest({ schema, modules: seriesModules });
-  const owner = await seedSeriesCommunity(t);
-  const event = await t.withIdentity(owner.identity).mutation(api.events.createCommunityEvent, {
-    title: "Harbor Night",
-    timezone: "America/New_York",
-    communitySlug: "faceless",
-    published: true,
-    startAt: Date.parse("2026-11-07T01:00:00Z"),
-  } as never);
-  const { seriesId } = await t.withIdentity(owner.identity).mutation(api.eventSeries.create, { eventSlug: event.slug, repeat: { frequency: "weekly" } });
+  const { t, owner, seriesId } = await setupWeeklySeries(test);
   return { t, owner, seriesId, n06: await occurrence(t, seriesId, "2026-11-06"), n13: await occurrence(t, seriesId, "2026-11-13") };
 }
 

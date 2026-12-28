@@ -2,15 +2,17 @@
 
 import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
-import type { CSSProperties, ReactNode } from "react";
-import { Component, FormEvent, useDeferredValue, useEffect, useState, useTransition } from "react";
+import type { CSSProperties } from "react";
+import { FormEvent, useDeferredValue, useEffect, useState, useTransition } from "react";
 
 import { api } from "@convex-generated-api";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { Card, cardVariants, Eyebrow } from "@/components/ui/card";
 import { Field, FieldText, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import { avatarFrameStyle, defaultAvatarAppearance, type AvatarAppearance } from "@/lib/avatar-appearance";
+import { initialsFor } from "@/lib/initials";
 import { cn } from "@/lib/cn";
 import { safeImageBackground } from "@/lib/safe-image";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
@@ -117,17 +119,6 @@ const demoProfiles: AppearanceProfile[] = [
   },
 ];
 
-function initialsFor(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
-      .join("") || "VR"
-  );
-}
-
 function appearanceErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const match = message.match(
@@ -215,6 +206,16 @@ function AvatarPreview({ appearance, profile }: { appearance: AvatarAppearance; 
   );
 }
 
+function initialAppearance(profile: AppearanceProfile | undefined) {
+
+  return {
+    draft: profile?.avatarAppearance ?? defaultAvatarAppearance,
+    sectionOrder: normalizeSupportingSectionOrder(profile?.sectionOrder ?? defaultSectionOrder),
+    showMemberCount: profile?.showMemberCount ?? true,
+    showMemberHistory: profile?.showMemberHistory ?? true,
+  };
+}
+
 function AppearanceEditor({
   demo,
   initialProfileId,
@@ -230,12 +231,11 @@ function AppearanceEditor({
     requestedProfile?.profileId ?? profiles[0]?.profileId ?? "",
   );
   const selectedProfile = profiles.find((profile) => profile.profileId === selectedProfileId) ?? profiles[0];
-  const [draft, setDraft] = useState<AvatarAppearance>(selectedProfile?.avatarAppearance ?? defaultAvatarAppearance);
-  const [sectionOrder, setSectionOrder] = useState<SupportingSectionKey[]>(
-    normalizeSupportingSectionOrder(selectedProfile?.sectionOrder ?? defaultSectionOrder),
-  );
-  const [showMemberCount, setShowMemberCount] = useState(selectedProfile?.showMemberCount ?? true);
-  const [showMemberHistory, setShowMemberHistory] = useState(selectedProfile?.showMemberHistory ?? true);
+  const initial = initialAppearance(selectedProfile);
+  const [draft, setDraft] = useState<AvatarAppearance>(initial.draft);
+  const [sectionOrder, setSectionOrder] = useState<SupportingSectionKey[]>(initial.sectionOrder);
+  const [showMemberCount, setShowMemberCount] = useState(initial.showMemberCount);
+  const [showMemberHistory, setShowMemberHistory] = useState(initial.showMemberHistory);
   const deferredDraft = useDeferredValue(draft);
   const colorPickerValue = /^#[0-9a-fA-F]{6}$/.test(draft.borderColor) ? draft.borderColor : "#000000";
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
@@ -575,29 +575,6 @@ function ConnectedAppearancePanel({
   return <OwnerAppearancePanel initialProfileId={initialProfileId} />;
 }
 
-class AppearancePanelErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <Notice className="leading-7" variant="dashed">
-          Appearance settings are temporarily unavailable because the backend query failed. Try again after the Convex deployment finishes.
-        </Notice>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
 export function AppearancePanel({
   demoMode = false,
   initialProfileId,
@@ -614,8 +591,10 @@ export function AppearancePanel({
   }
 
   return (
-    <AppearancePanelErrorBoundary>
+    <PanelErrorBoundary
+      errorMessage="Appearance settings are temporarily unavailable because the backend query failed. Try again after the Convex deployment finishes."
+    >
       <ConnectedAppearancePanel demoMode={demoMode} initialProfileId={initialProfileId} />
-    </AppearancePanelErrorBoundary>
+    </PanelErrorBoundary>
   );
 }

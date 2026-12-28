@@ -1,3 +1,4 @@
+import { nonEmpty, envFlag, applySmokeArguments } from "./lib/mcp-smoke-options";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -44,26 +45,6 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 const defaultOutputDir = ".tmp-gh-artifacts/mcp-oauth-smoke-credentials";
 
-function nonEmpty(value: string | undefined) {
-  const trimmed = value?.trim();
-
-  return trimmed ? trimmed : undefined;
-}
-
-function envFlag(name: string) {
-  const value = process.env[name]?.trim().toLowerCase();
-
-  return value === "1" || value === "true" || value === "yes";
-}
-
-function takeValue(args: string[], index: number, name: string) {
-  const value = args[index + 1];
-
-  assert(value !== undefined && !value.startsWith("--"), `${name} requires a value.`);
-
-  return value;
-}
-
 function defaultRunId() {
   const timestamp = new Date().toISOString().replaceAll(/[^0-9]/g, "").slice(0, 14);
   const nonce = randomBytes(3).toString("hex");
@@ -95,41 +76,19 @@ function parseArgs(argv: string[]): Options {
     verifyToken: !envFlag("VRDEX_MCP_OAUTH_SMOKE_SKIP_TOKEN_VERIFY"),
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    switch (arg) {
-      case "--":
-        break;
-      case "--allow-production":
-        options.allowProduction = true;
-        break;
-      case "--base-url":
-        options.baseUrl = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--client-name":
-        options.clientName = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--output-dir":
-        options.outputDir = takeValue(argv, index, arg);
-        index += 1;
-        break;
-      case "--run-id":
-        options.runId = safeRunId(takeValue(argv, index, arg));
-        index += 1;
-        break;
-      case "--show-browser":
-        options.headless = false;
-        break;
-      case "--skip-token-verify":
-        options.verifyToken = false;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
+  applySmokeArguments(argv, {
+    flags: {
+      "--allow-production": () => { options.allowProduction = true; },
+      "--show-browser": () => { options.headless = false; },
+      "--skip-token-verify": () => { options.verifyToken = false; },
+    },
+    values: {
+      "--base-url": (value) => { options.baseUrl = value; },
+      "--client-name": (value) => { options.clientName = value; },
+      "--output-dir": (value) => { options.outputDir = value; },
+      "--run-id": (value) => { options.runId = safeRunId(value); },
+    },
+  });
 
   assert.ok(nonEmpty(options.baseUrl), "--base-url, VRDEX_MCP_OAUTH_SMOKE_BASE_URL, or PLAYWRIGHT_BASE_URL is required.");
   assert.ok(
@@ -391,8 +350,8 @@ async function createConfidentialMcpOAuthApp(args: {
   const clientId = response.body.application?.clientId;
   const clientSecret = response.body.clientSecretValue;
 
-  assert.equal(typeof clientId, "string", "OAuth app creation did not return application.clientId.");
-  assert.equal(typeof clientSecret, "string", "OAuth app creation did not return clientSecretValue.");
+  assert.ok(typeof clientId === "string", "OAuth app creation did not return application.clientId.");
+  assert.ok(typeof clientSecret === "string", "OAuth app creation did not return clientSecretValue.");
   assert.equal(response.body.application?.clientType, "confidential", "OAuth app is not confidential.");
   assert.equal(response.body.application?.status, "active", "OAuth app is not active.");
   assert.deepEqual(response.body.application?.allowedGrants, ["client_credentials"]);

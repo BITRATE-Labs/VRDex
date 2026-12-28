@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
+import { activeOwner, privateMetrics, publishedCommunity } from "./_communityRecords";
 import { normalizeMembershipAuditPage } from "../../workers/group-telemetry/membership-audit.mjs";
 const schema =
   (schemaModule as unknown as { default?: typeof schemaModule }).default ??
@@ -23,10 +24,10 @@ const start = Date.UTC(2026, 2, 1),
   end = start + 3600_000;
 it("new parsed mixed-case evidence is immediately canonical-filterable without changing the raw ID", async () => {
   delete process.env.VRDEX_PEOPLE_RESOLUTION_ENABLED;
-  const { t, owner, integrationId } = await setup();
+  const { t, owner } = await setup();
   const rawId = "USR_AaAaAaAa-AAAA-aaaa-AAAA-aAaAaAaAaAaA";
   const events = normalizeMembershipAuditPage([{ id: "new-mixed", groupId: "grp_test", eventType: "group.member.join", created_at: new Date(start + 1).toISOString(), targetId: rawId }], { groupId: "grp_test", startAt: start, endAt: end });
-  const scanId = await t.mutation(begin, { integrationId, epochStartedAt: start, groupId: "grp_test", startAt: start, endAt: end });
+  const scanId = await t.mutation(begin, { startAt: start, endAt: end });
   for (const phase of ["collect", "verify"]) await t.mutation(ingest, { scanId, pageNumber: 0, phase, rawAuditIds: ["new-mixed"], events, exhausted: true });
   await finishScan(t, scanId);
   const result = await owner.query(activity, { communitySlug: "club", startAt: start, endAt: end, targetUserId: rawId.toLowerCase(), paginationOpts: { numItems: 10, cursor: null } });
@@ -49,25 +50,13 @@ it("stops new audit scans after analytics is disabled", async () => {
     ctx.db.patch(integrationId, { enabledFeatures: ["posts"] }),
   );
   await assert.rejects(
-    t.mutation(begin, {
-      integrationId,
-      epochStartedAt: start,
-      groupId: "grp_test",
-      startAt: start,
-      endAt: end,
-    }),
+    t.mutation(begin, { startAt: start, endAt: end }),
     /scope/,
   );
 });
 it("disabling analytics hides public movement while preserving authorized history", async () => {
   const { t, owner, integrationId } = await setup();
-  const scanId = await t.mutation(begin, {
-    integrationId,
-    epochStartedAt: start,
-    groupId: "grp_test",
-    startAt: start,
-    endAt: end,
-  });
+  const scanId = await t.mutation(begin, { startAt: start, endAt: end });
   await t.mutation(ingest, {
     scanId,
     pageNumber: 0,
@@ -131,13 +120,7 @@ it("never treats a coverage gap as zero, merges adjacent scans and hides disconn
     [start, start + 1000],
     [start + 2000, end],
   ]) {
-    const scanId = await t.mutation(begin, {
-      integrationId,
-      epochStartedAt: start,
-      groupId: "grp_test",
-      startAt,
-      endAt,
-    });
+    const scanId = await t.mutation(begin, { startAt, endAt });
     for (const phase of ["collect", "verify"] as const)
       await t.mutation(ingest, {
         scanId, pageNumber: 0, phase, rawAuditIds: [], events: [], exhausted: true,
@@ -225,28 +208,11 @@ async function setup() {
   };
   const integrationId = await t.run(async (ctx) => {
     const userId = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: start,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: communityProfileId,
-      userId,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: start,
-      updatedAt: start,
-    });
+    const communityProfileId = await ctx.db.insert(
+      "profiles",
+      publishedCommunity("club", "Club", "club", start),
+    );
+    await ctx.db.insert("profileOwners", activeOwner(communityProfileId, userId, start));
     return ctx.db.insert("communityVrchatIntegrations", {
       communityProfileId,
       vrchatGroupId: "grp_test",
@@ -256,13 +222,7 @@ async function setup() {
       killSwitchEnabled: false,
       requestsPerMinute: 30,
       leaseGeneration: 0,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: true,
-        eventRecaps: false,
-      },
+      publicMetrics: { ...privateMetrics(), groupMemberGrowth: true },
       consecutiveFailures: 0,
       telemetryEpochStartedAt: start,
       createdAt: start,
@@ -310,6 +270,7 @@ async function setup() {
     workerKeyHash: "key",
     fencingToken: 1,
   };
+  // Scans inherit the integration, epoch and group from this worker unless a case overrides them.
   const rawMutation = t.mutation.bind(t);
   const wrapped = {
     ...t,
@@ -328,14 +289,8 @@ async function setup() {
   };
 }
 it("reauthorizes key, collector and lease in each transaction and rebinds resumable scans", async () => {
-  const { t, integrationId, collectorAccountId, leaseId } = await setup();
-  const args = {
-    integrationId,
-    epochStartedAt: start,
-    groupId: "grp_test",
-    startAt: start,
-    endAt: end,
-  };
+  const { t, collectorAccountId, leaseId } = await setup();
+  const args = { startAt: start, endAt: end };
   const scanId = await t.mutation(begin, args);
   assert.equal(await t.mutation(begin, args), scanId);
   const page = {
@@ -431,14 +386,8 @@ it("rejects foreign scan IDs even with an otherwise valid collector lease", asyn
   await assert.rejects(t.mutation(resume, {}), /Unauthorized/);
 });
 it("requires complete ordered scans, deduplicates immutable IDs and preserves unknown events", async () => {
-  const { t, owner, integrationId } = await setup();
-  const scanId = await t.mutation(begin, {
-    integrationId,
-    epochStartedAt: start,
-    groupId: "grp_test",
-    startAt: start,
-    endAt: end,
-  });
+  const { t, owner } = await setup();
+  const scanId = await t.mutation(begin, { startAt: start, endAt: end });
   const events = [
     "group.member.join",
     "group.member.leave",
@@ -556,13 +505,7 @@ it("rejects foreign scopes, stale epochs and conflicting provider IDs without de
     }),
     /scope/,
   );
-  const scanId = await t.mutation(begin, {
-    integrationId,
-    epochStartedAt: start,
-    groupId: "grp_test",
-    startAt: start,
-    endAt: end,
-  });
+  const scanId = await t.mutation(begin, { startAt: start, endAt: end });
   const item = {
     auditId: "one",
     eventType: "group.member.join",

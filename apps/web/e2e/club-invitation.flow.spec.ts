@@ -50,6 +50,25 @@ const privateQuery = makeFunctionReference<"query">(
   "communityTelemetry:getPrivateDashboard",
 );
 
+function requireInvitationTarget(convexUrl: string) {
+  const target = new URL(convexUrl);
+  if (
+    process.env.VRDEX_E2E_HOST_ACCESS === "true" &&
+    (target.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(target.hostname))
+  )
+    throw new Error("Host access acceptance requires local Convex.");
+  if (
+    !(
+      target.origin === "https://scrupulous-corgi-247.convex.cloud" ||
+      (target.protocol === "http:" && ["127.0.0.1", "localhost"].includes(target.hostname))
+    )
+  )
+    throw new Error(
+      "Club invitation tests only run on local Convex or the designated staging deployment.",
+    );
+  if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
+    throw new Error("A Clerk development instance is required.");
+}
 test("@flow @club-invitations real invitation sign-in, acceptance and denials", async ({
   browser,
   request,
@@ -68,25 +87,8 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
     process.env.CONVEX_URL;
   const browserToken = process.env.VRDEX_E2E_BROWSER_TOKEN;
   if (!baseURL || !convexUrl || !browserToken)
-    throw new Error(
-      "Base URL, matching Convex URL and E2E browser token are required.",
-    );
-  const target = new URL(convexUrl);
-  if (process.env.VRDEX_E2E_HOST_ACCESS === "true" &&
-      (target.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(target.hostname)))
-    throw new Error("Host access acceptance requires local Convex.");
-  if (
-    !(
-      target.origin === "https://scrupulous-corgi-247.convex.cloud" ||
-      (target.protocol === "http:" &&
-        ["127.0.0.1", "localhost"].includes(target.hostname))
-    )
-  )
-    throw new Error(
-      "Club invitation tests only run on local Convex or the designated staging deployment.",
-    );
-  if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
-    throw new Error("A Clerk development instance is required.");
+    throw new Error("Base URL, matching Convex URL and E2E browser token are required.");
+  requireInvitationTarget(convexUrl);
   const runId = `invite-${randomUUID()}`;
   testInfo.annotations.push({ type: "fixture-run", description: runId });
   const helper = async (op: string, args: Record<string, unknown> = {}) => {
@@ -119,21 +121,14 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
       }
       for (const email of emails) {
         if (provisioned.has(email)) {
-          const response = await cleanupClerkTestAccountData(
-            request,
-            browserToken,
-            { email },
-          );
+          const response = await cleanupClerkTestAccountData(request, browserToken, { email });
           if (!response?.ok())
-            throw new Error(
-              `Convex account cleanup failed for fixture run ${runId}.`,
-            );
+            throw new Error(`Convex account cleanup failed for fixture run ${runId}.`);
         }
         const cleanup = await deleteClerkTestAccountByEmail(email);
-        expect(
-          cleanup.checked && cleanup.failed === 0,
-          "Disposable Clerk account cleanup",
-        ).toBe(true);
+        expect(cleanup.checked && cleanup.failed === 0, "Disposable Clerk account cleanup").toBe(
+          true,
+        );
       }
     } finally {
       await Promise.all(contexts.map((context) => context.close()));
@@ -159,14 +154,14 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
     ...club,
     roleIds: [eventRole._id],
   });
-  const expired = await ownerClient.mutation(
-    mutation("createStaffInvitation"),
-    { ...club, roleIds: [eventRole._id] },
-  );
-  const revoked = await ownerClient.mutation(
-    mutation("createStaffInvitation"),
-    { ...club, roleIds: [eventRole._id] },
-  );
+  const expired = await ownerClient.mutation(mutation("createStaffInvitation"), {
+    ...club,
+    roleIds: [eventRole._id],
+  });
+  const revoked = await ownerClient.mutation(mutation("createStaffInvitation"), {
+    ...club,
+    roleIds: [eventRole._id],
+  });
   await helper("expireInvitation", {
     profileId: fixture!.profileId,
     invitationId: expired.invitationId,
@@ -191,53 +186,30 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
     }),
   ).toBeVisible();
   expect(await recipientClient.query(workspaceQuery, club)).toBeNull();
-  await expect(recipientClient.query(privateQuery, club)).rejects.toThrow(
-    /do not have access/,
-  );
+  await expect(recipientClient.query(privateQuery, club)).rejects.toThrow(/do not have access/);
   await clerk.signOut({ page: recipientPage });
   await recipientPage.goto(root);
-  await expect
-    .poll(() => new URL(recipientPage.url()).pathname)
-    .toBe("/sign-in");
+  await expect.poll(() => new URL(recipientPage.url()).pathname).toBe("/sign-in");
   expect(new URL(recipientPage.url()).searchParams.get("returnTo")).toBe(root);
 
   const invitationPath = `${root}/invite/${invite.token}`;
   expect(invite.token).toMatch(/^[A-Za-z0-9_-]{10}$/);
   await recipientPage.goto(invitationPath);
-  await expect(
-    recipientPage.getByRole("link", { name: "Sign in to accept" }),
-  ).toBeVisible();
+  await expect(recipientPage.getByRole("link", { name: "Sign in to accept" })).toBeVisible();
   await recipientPage.getByRole("link", { name: "Sign in to accept" }).click();
-  await expect
-    .poll(() => new URL(recipientPage.url()).pathname === "/sign-in")
-    .toBe(true);
+  await expect.poll(() => new URL(recipientPage.url()).pathname === "/sign-in").toBe(true);
   // Boolean assertions avoid echoing the one-time invitation URL in failure reports.
-  expect(
-    new URL(recipientPage.url()).searchParams.get("returnTo") ===
-      invitationPath,
-  ).toBe(true);
+  expect(new URL(recipientPage.url()).searchParams.get("returnTo") === invitationPath).toBe(true);
   await setupClerkTestingToken({ page: recipientPage });
   await clerk.signIn({ page: recipientPage, emailAddress: recipient.email });
   // No manual goto here: the mounted real SignIn must honor its return destination.
-  await expect
-    .poll(() => new URL(recipientPage.url()).pathname === invitationPath)
-    .toBe(true);
-  await expect(
-    recipientPage.getByRole("button", { name: "Accept invitation" }),
-  ).toBeVisible();
-  await recipientPage
-    .getByRole("button", { name: "Accept invitation" })
-    .click();
-  await expect
-    .poll(() => new URL(recipientPage.url()).pathname === root)
-    .toBe(true);
-  await expect(
-    recipientPage.getByRole("link", { name: "Home", exact: true }),
-  ).toBeVisible();
+  await expect.poll(() => new URL(recipientPage.url()).pathname === invitationPath).toBe(true);
+  await expect(recipientPage.getByRole("button", { name: "Accept invitation" })).toBeVisible();
+  await recipientPage.getByRole("button", { name: "Accept invitation" }).click();
+  await expect.poll(() => new URL(recipientPage.url()).pathname === root).toBe(true);
+  await expect(recipientPage.getByRole("link", { name: "Home", exact: true })).toBeVisible();
   const acceptedClient = await sessionClient(recipientPage, convexUrl);
-  expect((await acceptedClient.query(workspaceQuery, club)).actor.kind).toBe(
-    "staff",
-  );
+  expect((await acceptedClient.query(workspaceQuery, club)).actor.kind).toBe("staff");
   await acceptedClient.query(privateQuery, club); // May be null without a group connection, but must authorize.
   for (const invalid of [expired, revoked, invite]) {
     await recipientPage.goto(`${root}/invite/${invalid.token}`);
@@ -251,9 +223,7 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
     await expect(
       recipientPage.getByRole("link", { name: "Return to VRDex", exact: true }),
     ).toHaveAttribute("href", "/");
-    await expect(
-      recipientPage.getByRole("button", { name: "Accept invitation" }),
-    ).toHaveCount(0);
+    await expect(recipientPage.getByRole("button", { name: "Accept invitation" })).toHaveCount(0);
     await expect(
       acceptedClient.action(makeFunctionReference<"action">("clubStaff:acceptStaffInvitation"), {
         ...club,
@@ -274,7 +244,9 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
   await expect(ownerPage.getByText("Role saved.", { exact: true })).toBeVisible();
   await ownerPage.getByLabel("Host only", { exact: true }).check();
   await ownerPage.getByRole("button", { name: "Create invite link", exact: true }).click();
-  const hostInvitePath = new URL(await ownerPage.getByLabel("Invite link", { exact: true }).inputValue()).pathname;
+  const hostInvitePath = new URL(
+    await ownerPage.getByLabel("Invite link", { exact: true }).inputValue(),
+  ).pathname;
   await recipientPage.goto(hostInvitePath);
   await recipientPage.getByRole("button", { name: "Accept invitation", exact: true }).click();
   await expect.poll(() => new URL(recipientPage.url()).pathname === root).toBe(true);
@@ -287,23 +259,36 @@ test("@flow @club-invitations real invitation sign-in, acceptance and denials", 
   await expect(ownerPage.getByRole("link", { name: "Host view", exact: true })).toBeVisible();
   await recipientPage.goto(eventPath);
   await recipientPage.getByRole("link", { name: "Host view", exact: true }).click();
-  await expect(recipientPage.getByRole("heading", { name: "Host view", exact: true })).toBeVisible();
+  await expect(
+    recipientPage.getByRole("heading", { name: "Host view", exact: true }),
+  ).toBeVisible();
   expect((await recipientPage.request.get(`${eventPath}/host/status`)).status()).toBe(200);
-  await expect(hostClient.mutation(makeFunctionReference<"mutation">("events:updateCommunityEvent"), {
-    currentSlug: hostEvent.slug, title: "Denied edit",
-  })).rejects.toThrow(/permission|access|manage/i);
-  await expect(hostClient.mutation(makeFunctionReference<"mutation">("events:configureEventBroadcastPolicy"), {
-    currentSlug: hostEvent.slug, policy: { maxOverrunMs: 0 },
-  })).rejects.toThrow(/permission|access|manage/i);
+  await expect(
+    hostClient.mutation(makeFunctionReference<"mutation">("events:updateCommunityEvent"), {
+      currentSlug: hostEvent.slug,
+      title: "Denied edit",
+    }),
+  ).rejects.toThrow(/permission|access|manage/i);
+  await expect(
+    hostClient.mutation(makeFunctionReference<"mutation">("events:configureEventBroadcastPolicy"), {
+      currentSlug: hostEvent.slug,
+      policy: { maxOverrunMs: 0 },
+    }),
+  ).rejects.toThrow(/permission|access|manage/i);
   await ownerPage.goto(`${root}/staff`);
   await ownerPage.getByRole("button", { name: "Revoke", exact: true }).click();
   await expect(ownerPage.getByText("Assignment revoked.", { exact: true })).toBeVisible();
-  await expect(recipientPage.getByRole("heading", { name: "Host view", exact: true })).toHaveCount(0);
+  await expect(recipientPage.getByRole("heading", { name: "Host view", exact: true })).toHaveCount(
+    0,
+  );
   expect((await recipientPage.request.get(`${eventPath}/host`)).status()).toBe(404);
   expect((await recipientPage.request.get(`${eventPath}/host/status`)).status()).toBe(404);
   await recipientPage.goto(eventPath);
   await expect(recipientPage.getByRole("link", { name: "Host view", exact: true })).toHaveCount(0);
-  expect(await hostClient.query(makeFunctionReference<"query">("events:getHostAccess"), {
-    slug: hostEvent.slug, communitySlug: fixture!.slug,
-  })).toBe(false);
+  expect(
+    await hostClient.query(makeFunctionReference<"query">("events:getHostAccess"), {
+      slug: hostEvent.slug,
+      communitySlug: fixture!.slug,
+    }),
+  ).toBe(false);
 });

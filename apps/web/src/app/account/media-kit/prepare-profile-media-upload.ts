@@ -17,25 +17,34 @@ export type PreparedProfileMediaUpload = {
   width?: number;
 };
 
-function jpegDimensions(bytes: Uint8Array): ImageDimensions | null {
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+// The dimension reader requires frame fields. EXIF needs only the segment header.
+function* jpegSegments(bytes: Uint8Array, mode: "frame" | "metadata") {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return;
+  const span = mode === "frame" ? 8 : 4;
+  const markerSpan = mode === "frame" ? 7 : 2;
   let offset = 2;
-
-  while (offset + 8 < bytes.length) {
+  while (offset + span < bytes.length) {
     if (bytes[offset] !== 0xff) {
       offset += 1;
       continue;
     }
     let markerOffset = offset + 1;
     while (bytes[markerOffset] === 0xff) markerOffset += 1;
-    if (markerOffset + 7 >= bytes.length) return null;
+    if (markerOffset + markerSpan >= bytes.length) return;
     const marker = bytes[markerOffset]!;
     if (marker === 0xd8 || marker === 0xd9) {
       offset = markerOffset + 1;
       continue;
     }
     const segmentLength = (bytes[markerOffset + 1]! << 8) | bytes[markerOffset + 2]!;
-    if (segmentLength < 2 || markerOffset + segmentLength + 1 > bytes.length) return null;
+    const segmentEnd = markerOffset + segmentLength + 1;
+    if (segmentLength < 2 || segmentEnd > bytes.length) return;
+    yield { marker, markerOffset, segmentLength, segmentEnd };
+    offset = segmentEnd;
+  }
+}
+function jpegDimensions(bytes: Uint8Array): ImageDimensions | null {
+  for (const { marker, markerOffset } of jpegSegments(bytes, "frame")) {
     if (
       (marker >= 0xc0 && marker <= 0xc3) ||
       (marker >= 0xc5 && marker <= 0xc7) ||
@@ -47,18 +56,12 @@ function jpegDimensions(bytes: Uint8Array): ImageDimensions | null {
         width: (bytes[markerOffset + 6]! << 8) | bytes[markerOffset + 7]!,
       };
     }
-    offset = markerOffset + segmentLength + 1;
   }
 
   return null;
 }
 
-function tiffOrientation(
-  bytes: Uint8Array,
-  payloadOffset: number,
-  payloadEnd: number,
-  neutralize = false,
-) {
+function tiffOrientation(bytes: Uint8Array, payloadOffset: number, payloadEnd: number, neutralize = false) {
   let tiffOffset = payloadOffset;
   if (
     payloadOffset + 6 <= payloadEnd &&
@@ -77,6 +80,16 @@ function tiffOrientation(
 
   const ifdOffset = tiffOffset + view.getUint32(tiffOffset + 4, littleEndian);
   if (ifdOffset + 2 > payloadEnd) return 1;
+  return readOrientationTag(view, ifdOffset, payloadEnd, littleEndian, neutralize);
+}
+
+function readOrientationTag(
+  view: DataView,
+  ifdOffset: number,
+  payloadEnd: number,
+  littleEndian: boolean,
+  neutralize: boolean,
+) {
   const entryCount = view.getUint16(ifdOffset, littleEndian);
   for (let index = 0; index < entryCount; index += 1) {
     const entryOffset = ifdOffset + 2 + index * 12;
@@ -99,26 +112,7 @@ function tiffOrientation(
 }
 
 function jpegOrientation(bytes: Uint8Array) {
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
-  let offset = 2;
-
-  while (offset + 4 < bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    let markerOffset = offset + 1;
-    while (bytes[markerOffset] === 0xff) markerOffset += 1;
-    if (markerOffset + 2 >= bytes.length) return 1;
-    const marker = bytes[markerOffset]!;
-    if (marker === 0xd8 || marker === 0xd9) {
-      offset = markerOffset + 1;
-      continue;
-    }
-    const segmentLength = (bytes[markerOffset + 1]! << 8) | bytes[markerOffset + 2]!;
-    const segmentEnd = markerOffset + segmentLength + 1;
-    if (segmentLength < 2 || segmentEnd > bytes.length) return 1;
-
+  for (const { marker, markerOffset, segmentLength, segmentEnd } of jpegSegments(bytes, "metadata")) {
     const payloadOffset = markerOffset + 3;
     if (
       marker === 0xe1 &&
@@ -127,7 +121,6 @@ function jpegOrientation(bytes: Uint8Array) {
     ) {
       return tiffOrientation(bytes, payloadOffset, segmentEnd);
     }
-    offset = segmentEnd;
   }
 
   return 1;
@@ -230,6 +223,7 @@ function webpOrientation(bytes: Uint8Array) {
   return 1;
 }
 
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 async function inspectImage(file: File): Promise<{
   animated: boolean;
   decodeSource: Blob;
@@ -239,17 +233,7 @@ async function inspectImage(file: File): Promise<{
   orientation: number;
 }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (
-    bytes.length >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
+  if (bytes.length >= 24 && pngSignature.every((value, index) => bytes[index] === value)) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const orientation = pngOrientation(bytes);
     return {
@@ -266,14 +250,8 @@ async function inspectImage(file: File): Promise<{
   const orientation = jpeg === null ? webpOrientation(bytes) : jpegOrientation(bytes);
   return {
     animated: webp !== null && hasWebpAnimation(bytes),
-    decodeSource: webp !== null && orientation !== 1
-      ? new Blob([bytes], { type: file.type })
-      : file,
-    detectedMimeType: jpeg !== null
-      ? "image/jpeg"
-      : webp !== null
-        ? "image/webp"
-        : null,
+    decodeSource: webp !== null && orientation !== 1 ? new Blob([bytes], { type: file.type }) : file,
+    detectedMimeType: jpeg !== null ? "image/jpeg" : webp !== null ? "image/webp" : null,
     dimensions: jpeg ?? webp,
     manualOrientation: webp !== null ? orientation : 1,
     orientation,
@@ -305,14 +283,18 @@ function drawOrientedBitmap(
 
 function canvasToWebp(canvas: HTMLCanvasElement, quality: number) {
   return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob === null) {
-        reject(new Error("Image could not be prepared for upload."));
-        return;
-      }
+    canvas.toBlob(
+      (blob) => {
+        if (blob === null) {
+          reject(new Error("Image could not be prepared for upload."));
+          return;
+        }
 
-      resolve(blob);
-    }, "image/webp", quality);
+        resolve(blob);
+      },
+      "image/webp",
+      quality,
+    );
   });
 }
 
@@ -356,6 +338,61 @@ export async function prepareProfileMediaUpload(file: File): Promise<PreparedPro
   };
 }
 
+function fallbackSize(dimensions: ImageDimensions, orientation: number, maxDimension: number) {
+  const swapsAxes = orientation >= 5 && orientation <= 8;
+  const orientedWidth = swapsAxes ? dimensions.height : dimensions.width;
+  const orientedHeight = swapsAxes ? dimensions.width : dimensions.height;
+  const preparedScale = Math.min(
+    1,
+    Math.min(maxDimension, PROFILE_MEDIA_MAX_STORED_DIMENSION) / Math.max(orientedWidth, orientedHeight),
+    Math.sqrt(PROFILE_MEDIA_MAX_PREPARED_PIXELS / (orientedWidth * orientedHeight)),
+  );
+  const preparedWidth = Math.max(1, Math.round(orientedWidth * preparedScale));
+  const preparedHeight = Math.max(1, Math.round(orientedHeight * preparedScale));
+  return { preparedWidth, preparedHeight };
+}
+
+async function encodedFallback(
+  file: File,
+  bitmap: ImageBitmap,
+  manualOrientation: number,
+  preparedWidth: number,
+  preparedHeight: number,
+): Promise<PreparedProfileMediaUpload> {
+  for (const scaleStep of PROFILE_MEDIA_SCALE_STEPS) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(preparedWidth * scaleStep));
+    canvas.height = Math.max(1, Math.round(preparedHeight * scaleStep));
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("Image could not be prepared for upload.");
+    }
+    if (manualOrientation === 1) {
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } else {
+      drawOrientedBitmap(context, bitmap, manualOrientation, canvas.width, canvas.height);
+    }
+    const blob = await canvasToWebp(canvas, PROFILE_MEDIA_WEBP_QUALITY);
+    if (blob.size <= PROFILE_MEDIA_BROWSER_UPLOAD_MAX_BYTES) {
+      return {
+        changed: true,
+        // Browsers without a WebP encoder can return a PNG from toBlob.
+        file: new File(
+          [blob],
+          blob.type === "image/png" ? file.name.replace(/\.[^.]+$/, "") + ".png" : webpFileName(file.name),
+          {
+            type: blob.type || "image/webp",
+            lastModified: file.lastModified,
+          },
+        ),
+        width: canvas.width,
+        height: canvas.height,
+      };
+    }
+  }
+  throw new Error("Image could not be prepared for upload.");
+}
+
 export async function prepareProfileMediaMultipartFallback(
   file: File,
   maxDimension = PROFILE_MEDIA_MAX_STORED_DIMENSION,
@@ -376,19 +413,12 @@ export async function prepareProfileMediaMultipartFallback(
   ) {
     throw new Error("Image could not be prepared for upload.");
   }
-  const dimensions = inspected.dimensions;
-  const swapsAxes = inspected.orientation >= 5 && inspected.orientation <= 8;
-  const manuallySwapsAxes = inspected.manualOrientation >= 5 && inspected.manualOrientation <= 8;
-  const orientedWidth = swapsAxes ? dimensions.height : dimensions.width;
-  const orientedHeight = swapsAxes ? dimensions.width : dimensions.height;
-  const preparedScale = Math.min(
-    1,
-    Math.min(maxDimension, PROFILE_MEDIA_MAX_STORED_DIMENSION) / Math.max(orientedWidth, orientedHeight),
-    Math.sqrt(PROFILE_MEDIA_MAX_PREPARED_PIXELS / (orientedWidth * orientedHeight)),
+  const { preparedWidth, preparedHeight } = fallbackSize(
+    inspected.dimensions,
+    inspected.orientation,
+    maxDimension,
   );
-  const preparedWidth = Math.max(1, Math.round(orientedWidth * preparedScale));
-  const preparedHeight = Math.max(1, Math.round(orientedHeight * preparedScale));
-
+  const manuallySwapsAxes = inspected.manualOrientation >= 5 && inspected.manualOrientation <= 8;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(inspected.decodeSource, {
@@ -402,43 +432,10 @@ export async function prepareProfileMediaMultipartFallback(
   }
 
   try {
-    for (const scaleStep of PROFILE_MEDIA_SCALE_STEPS) {
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(preparedWidth * scaleStep));
-      canvas.height = Math.max(1, Math.round(preparedHeight * scaleStep));
-      const context = canvas.getContext("2d");
-      if (context === null) {
-        throw new Error("Image could not be prepared for upload.");
-      }
-      if (inspected.manualOrientation === 1) {
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      } else {
-        drawOrientedBitmap(
-          context,
-          bitmap,
-          inspected.manualOrientation,
-          canvas.width,
-          canvas.height,
-        );
-      }
-      const blob = await canvasToWebp(canvas, PROFILE_MEDIA_WEBP_QUALITY);
-      if (blob.size <= PROFILE_MEDIA_BROWSER_UPLOAD_MAX_BYTES) {
-        return {
-          changed: true,
-          // Browsers without a WebP encoder can return a PNG from toBlob.
-          file: new File([blob], blob.type === "image/png" ? file.name.replace(/\.[^.]+$/, "") + ".png" : webpFileName(file.name), {
-            type: blob.type || "image/webp",
-            lastModified: file.lastModified,
-          }),
-          width: canvas.width,
-          height: canvas.height,
-        };
-      }
-    }
+    return await encodedFallback(file, bitmap, inspected.manualOrientation, preparedWidth, preparedHeight);
   } finally {
     bitmap.close();
   }
-  throw new Error("Image could not be prepared for upload.");
 }
 
 export async function createProfileMediaAccessibilityPreview(file: File) {

@@ -50,18 +50,50 @@ export class VrcdnFetchLoader implements Mpegts.BaseLoader {
       this.onError(kind as unknown as Mpegts.LoaderErrors, { code, msg: error instanceof Error ? error.message : String(error) });
     });
   }
+  private streamRequest(
+    source: Mpegts.MediaSegment,
+    range: Mpegts.Range,
+    controller: AbortController,
+  ) {
+    const data = source as Mpegts.MediaSegment &
+      Partial<Mpegts.MediaDataSource> & { redirectedURL?: string; referrerPolicy?: ReferrerPolicy };
+    const url =
+      this.config.reuseRedirectedURL && data.redirectedURL ? data.redirectedURL : data.url;
+    const request = this.seek.getConfig(url, range);
+    const headers =
+      request.headers instanceof Headers
+        ? new Headers(request.headers)
+        : new Headers(
+            Object.fromEntries(
+              Object.entries(request.headers ?? {}).map(([key, value]) => [key, String(value)]),
+            ),
+          );
+    for (const [key, value] of Object.entries(this.config.headers ?? {}))
+      headers.append(key, value);
+    const init: RequestInit = {
+      headers,
+      signal: controller.signal,
+      mode: data.cors === false ? "same-origin" : "cors",
+      cache: "default",
+      credentials: data.withCredentials ? "include" : "same-origin",
+      referrerPolicy: data.referrerPolicy ?? "no-referrer-when-downgrade",
+    };
+    return { request, init };
+  }
+
+  private readResponseHeaders(response: Response, requestedUrl: string) {
+    if (response.url !== requestedUrl)
+      this.onURLRedirect(this.seek.removeURLParameters(response.url));
+    const lengthHeader = response.headers.get("Content-Length");
+    const length = lengthHeader === null ? undefined : Number(lengthHeader);
+    if (length !== undefined && length > 0) this.onContentLengthKnown(length);
+    return length;
+  }
+
   private async read(source: Mpegts.MediaSegment, range: Mpegts.Range, generation: number, controller: AbortController) {
     const active = () => generation === this.generation && !controller.signal.aborted;
-    const data = source as Mpegts.MediaSegment & Partial<Mpegts.MediaDataSource> & { redirectedURL?: string; referrerPolicy?: ReferrerPolicy };
-    const url = this.config.reuseRedirectedURL && data.redirectedURL ? data.redirectedURL : data.url;
-    const request = this.seek.getConfig(url, range);
-    const headers = request.headers instanceof Headers ? new Headers(request.headers)
-      : new Headers(Object.fromEntries(Object.entries(request.headers ?? {}).map(([key, value]) => [key, String(value)])));
-    for (const [key, value] of Object.entries(this.config.headers ?? {})) headers.append(key, value);
-    const response = await fetch(request.url, { headers, signal: controller.signal,
-      mode: data.cors === false ? "same-origin" : "cors", cache: "default",
-      credentials: data.withCredentials ? "include" : "same-origin",
-      referrerPolicy: data.referrerPolicy ?? "no-referrer-when-downgrade" });
+    const { request, init } = this.streamRequest(source, range, controller);
+    const response = await fetch(request.url, init);
     if (!active()) {
       // Abort can race with fulfillment. Cancellation must remain in this chain.
       await response.body?.cancel().catch(() => {});
@@ -75,10 +107,7 @@ export class VrcdnFetchLoader implements Mpegts.BaseLoader {
     this.reader = reader;
     let complete = false;
     try {
-      if (response.url !== request.url) this.onURLRedirect(this.seek.removeURLParameters(response.url));
-      const lengthHeader = response.headers.get("Content-Length");
-      const length = lengthHeader === null ? undefined : Number(lengthHeader);
-      if (length !== undefined && length > 0) this.onContentLengthKnown(length);
+      const length = this.readResponseHeaders(response, request.url);
       let received = 0;
       while (active()) {
         const { done, value } = await reader.read();

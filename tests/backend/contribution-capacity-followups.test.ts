@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
 import { internal } from "../../convex/_generated/api";
-import { modules as base, schema, seed, NOW } from "./_mediaReviewFixture";
+import { contributionUploadEnvironment, modules as base, schema, seed, NOW } from "./_mediaReviewFixture";
 
 const modules = {
   ...base,
@@ -12,13 +12,7 @@ const modules = {
 };
 
 async function setup() {
-  Object.assign(process.env, {
-    VRDEX_CONTRIBUTION_UPLOADS_ENABLED: "true",
-    VRDEX_MEDIA_UPLOAD_CLEANUP_READY: "true",
-    VRDEX_MEDIA_CLEANUP_URL: "https://example.test/api/internal/media-cleanup",
-    VRDEX_MEDIA_CLEANUP_TOKEN: "test",
-    VRDEX_PROFILE_MEDIA_SUBMISSIONS_ENABLED: "true",
-  });
+  Object.assign(process.env, contributionUploadEnvironment());
   const t = convexTest({ schema, modules });
   const s = await seed(t);
   await t.run(async ctx => {

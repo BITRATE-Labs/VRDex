@@ -8,9 +8,7 @@ import {
 import { canReadProfile } from "./_profilePermissions";
 import { normalizeSafePrivateSeedFieldValue } from "./_seedImports";
 
-export function projectSafePrivateSeedField(
-  field: Doc<"seedImportCandidateFields">,
-) {
+export function projectSafePrivateSeedField(field: Doc<"seedImportCandidateFields">) {
   try {
     return {
       id: field._id,
@@ -37,20 +35,11 @@ export function projectSafePrivateSeedField(
  * back up. Super-admins still see them, because "why is this person not here?"
  * is exactly the question an operator needs answered.
  */
-export const OPERATOR_LOOKUP_PUBLICATION_STATES = [
-  "draft_private",
-  "review_pending",
-  "published_unclaimed",
-] as const;
+export const OPERATOR_LOOKUP_PUBLICATION_STATES = ["draft_private", "review_pending", "published_unclaimed"] as const;
 
-const OPERATOR_LOOKUP_PUBLICATION_STATE_SET = new Set<string>(
-  OPERATOR_LOOKUP_PUBLICATION_STATES,
-);
+const OPERATOR_LOOKUP_PUBLICATION_STATE_SET = new Set<string>(OPERATOR_LOOKUP_PUBLICATION_STATES);
 
-type SeedProfileEligibility = Pick<
-  Doc<"profiles">,
-  "claimState" | "publicationState" | "publicSurfacingState"
->;
+type SeedProfileEligibility = Pick<Doc<"profiles">, "claimState" | "publicationState" | "publicSurfacingState">;
 
 /**
  * Whether a published seed record is still the directory's to show.
@@ -64,14 +53,9 @@ type SeedProfileEligibility = Pick<
  * `null` -- a profile that could not be loaded -- fails. Failing to load is not
  * evidence that nobody owns it.
  */
-export function isOperatorVisiblePublishedProfile(
-  profile: SeedProfileEligibility | null | undefined,
-): boolean {
+export function isOperatorVisiblePublishedProfile(profile: SeedProfileEligibility | null | undefined): boolean {
   return (
-    profile !== null &&
-    profile !== undefined &&
-    profile.claimState === "unclaimed" &&
-    canReadProfile("public", profile)
+    profile !== null && profile !== undefined && profile.claimState === "unclaimed" && canReadProfile("public", profile)
   );
 }
 
@@ -106,10 +90,7 @@ export function canIncludePrivateSeedCandidate(
     return false;
   }
 
-  if (
-    candidate.publicationState === "published_unclaimed" &&
-    !isOperatorVisiblePublishedProfile(publishedProfile)
-  ) {
+  if (candidate.publicationState === "published_unclaimed" && !isOperatorVisiblePublishedProfile(publishedProfile)) {
     return false;
   }
 
@@ -175,57 +156,30 @@ function compact(values: Array<string | undefined>): string[] {
 }
 
 /**
- * Read one visibility-governed field as display strings.
- *
- * Flattened deliberately: the operator panel exists to answer "what is on this
- * record that I cannot see?", and a discriminated union per field type would
- * make every reader re-implement rendering for a debugging surface.
- *
- * The switch is exhaustive over `ProfileFieldVisibilityKey`, so a field added to
- * the visibility map fails to compile here rather than quietly reading as empty
- * and reporting a hidden field as having no value.
+ * Flatten hidden profile fields to strings for the operator panel.
+ * Requiring a reader for every visibility key keeps a new field from
+ * disappearing from the panel when it has a private value.
  */
-function profileFieldValues(
-  profile: Doc<"profiles">,
-  key: ProfileFieldVisibilityKey,
-): string[] {
-  switch (key) {
-    case "aliases":
-      return compact(profile.aliases ?? []);
-    case "tags":
-      return compact(profile.tags ?? []);
-    case "genres":
-      return compact((profile.genres ?? []).map((genre) => genre.displayLabel ?? genre.displayName));
-    case "headline":
-      return compact([profile.headline]);
-    case "bio":
-      return compact([profile.bio]);
-    case "about":
-      return compact([profile.about]);
-    case "avatarImageUrl":
-      return compact([profile.avatarImageUrl]);
-    case "bannerImageUrl":
-      return compact([profile.bannerImageUrl]);
-    case "outboundLinks":
-      return compact((profile.outboundLinks ?? []).map((link) => `${link.label}: ${link.url}`));
-    case "region":
-      return compact([profile.region]);
-    case "timezone":
-      return compact([profile.timezone]);
-    case "personPronouns":
-      return profile.profileType === "person" ? compact([profile.person.pronouns]) : [];
-    case "personRoleTags":
-      return profile.profileType === "person" ? compact(profile.person.roleTags) : [];
-    case "communitySubtype":
-      return profile.profileType === "community" ? compact([profile.community.subtype]) : [];
-    case "communityCategoryTags":
-      return profile.profileType === "community" ? compact(profile.community.categoryTags) : [];
-    case "mediaKit":
-      // Media records live in profileAssets rather than on the profile row.
-      // Their private owner/operator projection is assembled separately.
-      return [];
-  }
-}
+const profileFieldValues: Record<ProfileFieldVisibilityKey, (profile: Doc<"profiles">) => string[]> = {
+  aliases: (profile) => compact(profile.aliases ?? []),
+  tags: (profile) => compact(profile.tags ?? []),
+  genres: (profile) => compact((profile.genres ?? []).map((genre) => genre.displayLabel ?? genre.displayName)),
+  headline: (profile) => compact([profile.headline]),
+  bio: (profile) => compact([profile.bio]),
+  about: (profile) => compact([profile.about]),
+  avatarImageUrl: (profile) => compact([profile.avatarImageUrl]),
+  bannerImageUrl: (profile) => compact([profile.bannerImageUrl]),
+  outboundLinks: (profile) => compact((profile.outboundLinks ?? []).map((link) => `${link.label}: ${link.url}`)),
+  region: (profile) => compact([profile.region]),
+  timezone: (profile) => compact([profile.timezone]),
+  personPronouns: (profile) => (profile.profileType === "person" ? compact([profile.person.pronouns]) : []),
+  personRoleTags: (profile) => (profile.profileType === "person" ? compact(profile.person.roleTags) : []),
+  communitySubtype: (profile) => (profile.profileType === "community" ? compact([profile.community.subtype]) : []),
+  communityCategoryTags: (profile) =>
+    profile.profileType === "community" ? compact(profile.community.categoryTags) : [],
+  // The owner and operator projections load media separately from profileAssets.
+  mediaKit: () => [],
+};
 
 /**
  * Field keys no public surface renders at all, whatever their visibility says.
@@ -288,8 +242,7 @@ const UNRELIABLY_SHOWN_KEYS = new Set<ProfileFieldVisibilityKey>([
 export function withheldProfileFields(profile: Doc<"profiles">): OperatorProfileField[] {
   return PROFILE_FIELD_VISIBILITY_KEYS.flatMap((key) => {
     const visibility = getProfileFieldVisibility(profile, key);
-    const onProfilePage =
-      !UNRENDERED_PROFILE_FIELD_KEYS.has(key) && !UNRELIABLY_SHOWN_KEYS.has(key);
+    const onProfilePage = !UNRENDERED_PROFILE_FIELD_KEYS.has(key) && !UNRELIABLY_SHOWN_KEYS.has(key);
 
     // Public and shown somewhere, so it is not part of the gap. A public field
     // the page skips is still carried by the lookup, except for the ones no
@@ -298,7 +251,7 @@ export function withheldProfileFields(profile: Doc<"profiles">): OperatorProfile
       return [];
     }
 
-    const values = profileFieldValues(profile, key);
+    const values = profileFieldValues[key](profile);
 
     return values.length === 0 ? [] : [{ key, visibility, values, onProfilePage }];
   });

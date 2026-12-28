@@ -10,75 +10,139 @@ function selectEvidence(eventName, labels) {
   return { browsers, visuals };
 }
 
-function evaluateVerification({ needs, artifacts }) {
-  const errors = [];
+function parseSelectionJobs(outputs) {
+  try {
+    const jobs = JSON.parse(outputs?.jobs);
+    if (!Array.isArray(jobs) || !jobs.every(job => OPTIONAL_JOBS.includes(job))) return null;
+    return new Set(jobs).size === jobs.length ? jobs : null;
+  } catch {
+    return null;
+  }
+}
+
+function coreWaivers(plan, outputs, errors) {
+  const none = { restreamWaived: false, scriptsWaived: false, scriptSkips: "" };
+  if (plan?.result !== "success") return none;
+  try {
+    const skips = JSON.parse(plan.outputs.skips);
+    if (typeof skips !== "string") throw new Error("Invalid core waivers");
+    const full = outputs?.full !== "false";
+    const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full, eligible: outputs?.restreamWaivable === "true" }, skips);
+    const scriptCoverage = { selected: outputs?.scripts === "true", full, eligible: outputs?.scriptsWaivable === "true" };
+    const scripts = waiveScriptContracts(scriptCoverage, JSON.parse(outputs?.scriptNarrowable || "[]"), skips);
+    if (String(restream) !== plan.outputs["restream-waived"] || String(scripts) !== plan.outputs["scripts-waived"]) {
+      throw new Error("Inconsistent core waivers");
+    }
+    return { restreamWaived: restream, scriptsWaived: scripts, scriptSkips: skips };
+  } catch {
+    errors.push("Restream or broad script waiver is missing, invalid or inconsistent.");
+    return none;
+  }
+}
+
+function validNarrowing(narrowable, outputs, jobs) {
+  if (!Array.isArray(narrowable)) return false;
+  if (outputs.full === "true" && narrowable.length) return false;
+  return narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group) ||
+    (outputs.flowPattern === ".*" && jobs?.includes("playwright-data-flow") && Object.hasOwn(FLOW_AREA_SPECS, group)));
+}
+
+function browserPlan(plan, outputs, jobs) {
+  if (outputs?.browsers !== "true") return { plannedJobs: jobs };
+  if (plan?.result !== "success") return { plannedJobs: null, planUnavailable: true };
+  try {
+    const narrowable = JSON.parse(outputs.narrowable);
+    const skips = JSON.parse(plan.outputs.skips);
+    if (!validNarrowing(narrowable, outputs, jobs) || typeof skips !== "string") throw new Error("Invalid browser plan");
+    const plannedJobs = selectBrowserJobs({ jobs, narrowable }, skips);
+    if (JSON.stringify(plannedJobs) !== plan.outputs.jobs) throw new Error("Inconsistent browser plan");
+    const flowPlan = planFlowRuns({ flowPattern: outputs.flowPattern, media: outputs.media === "true", narrowable }, skips);
+    if ((outputs.flows === "true") !== Boolean(outputs.flowPattern) ||
+        (outputs.claimAuth === "true" && outputs.flows !== "true") ||
+        plannedJobs.includes("playwright-data-flow") !== (flowPlan.parts.length > 0) ||
+        JSON.stringify(flowPlan) !== plan.outputs["flow-plan"]) throw new Error("Inconsistent flow plan");
+    return { plannedJobs, flowPlan };
+  } catch {
+    return { plannedJobs: null };
+  }
+}
+
+function hasFullCoverage(outputs, jobs) {
+  return jobs.length === OPTIONAL_JOBS.length && outputs.flowPattern === ".*" && outputs.publicPattern === ".*"
+    && ["browsers", "visuals", "scripts", "restream", "flows", "media", "claimAuth", "analytics"].every(flag => outputs[flag] === "true");
+}
+
+function selectionMatchesJobs(outputs, jobs) {
+  if (outputs.visuals === "true" && outputs.browsers !== "true") return false;
+  if (outputs.browsers !== "true" && jobs.length) return false;
+  if (outputs.visuals !== "true" && jobs.some(job => COMPARISON_JOBS.has(job))) return false;
+  if (outputs.flows === "true" && !outputs.flowPattern) return false;
+  if (jobs.includes("playwright-public-preview") && !outputs.publicPattern) return false;
+  return outputs.full !== "true" || hasFullCoverage(outputs, jobs);
+}
+
+function validateSelection(selection, jobs, plannedJobs) {
+  const outputs = selection?.outputs;
+  const flags = ["browsers", "visuals", "full", "flows", "media", "claimAuth", "analytics", "scripts", "restream"];
+  return selection?.result === "success" && flags.every(flag => ["true", "false"].includes(outputs?.[flag]))
+    && jobs !== null && plannedJobs !== null && selectionMatchesJobs(outputs, jobs);
+}
+
+function scriptExclusions(scriptOutputs, outputs, scriptSkips, errors) {
+  try {
+    const fallback = outputs.scriptNarrowable === undefined ? "[]" : "";
+    const actual = JSON.parse(scriptOutputs["skipped-script-tests"] ?? fallback);
+    const eligible = outputs.full === "false" && outputs.scripts === "true" ? JSON.parse(outputs.scriptNarrowable || "[]") : [];
+    const allowed = selectScriptTests(eligible, scriptSkips);
+    if (!Array.isArray(actual) || !actual.every(file => allowed.includes(file)) || new Set(actual).size !== actual.length) {
+      throw new Error("Invalid script coverage");
+    }
+    return actual;
+  } catch {
+    errors.push("Script test exclusions do not match the authorized area skips.");
+    return [];
+  }
+}
+
+function verifyScriptCoverage(scriptJob, outputs, waivers, errors) {
+  const { scriptsWaived, scriptSkips } = waivers;
+  const result = scriptJob.outputs?.["broad-scripts-result"];
+  if (result === "success") {
+    const waivedScriptTests = scriptExclusions(scriptJob.outputs, outputs, scriptSkips, errors);
+    return { scriptsWaived: false, waivedScriptTests };
+  }
+  const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
+  if (result !== expected) errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
+  return { scriptsWaived, waivedScriptTests: [] };
+}
+
+function verificationSelection(needs, errors) {
   const selection = needs["visual-selection"];
   const outputs = selection?.outputs;
-  let jobs = null;
-  try {
-    const parsed = JSON.parse(outputs?.jobs);
-    if (Array.isArray(parsed) && parsed.every(job => OPTIONAL_JOBS.includes(job)) && new Set(parsed).size === parsed.length) jobs = parsed;
-  } catch { /* Missing or malformed job selection fails verification below. */ }
+  const jobs = parseSelectionJobs(outputs);
   const plan = needs["browser-job-plan"];
-  const planUnavailable = outputs?.browsers === "true" && plan?.result !== "success";
-  let restreamWaived = false;
-  let scriptsWaived = false;
-  let scriptSkips = "";
-  let waivedScriptTests = [];
-  if (plan?.result === "success") {
-    try {
-      const skips = JSON.parse(plan.outputs.skips);
-      if (typeof skips !== "string") throw new Error("Invalid core waivers");
-      const full = outputs?.full !== "false";
-      const restream = waiveCoreCheck("restream-local", { selected: outputs?.restream === "true", full, eligible: outputs?.restreamWaivable === "true" }, skips);
-      const scriptCoverage = { selected: outputs?.scripts === "true", full, eligible: outputs?.scriptsWaivable === "true" };
-      const scripts = waiveScriptContracts(scriptCoverage, JSON.parse(outputs?.scriptNarrowable || "[]"), skips);
-      if (String(restream) !== plan.outputs["restream-waived"] || String(scripts) !== plan.outputs["scripts-waived"]) {
-        throw new Error("Inconsistent core waivers");
-      }
-      restreamWaived = restream;
-      scriptsWaived = scripts;
-      scriptSkips = skips;
-    } catch {
-      errors.push("Restream or broad script waiver is missing, invalid or inconsistent.");
-    }
-  }
-  let plannedJobs = jobs;
-  let flowPlan;
-  if (planUnavailable) {
-    plannedJobs = null;
-  } else if (outputs?.browsers === "true") {
-    try {
-      const narrowable = JSON.parse(outputs.narrowable);
-      const skips = JSON.parse(plan.outputs.skips);
-      if (!Array.isArray(narrowable) ||
-          !narrowable.every(group => Object.hasOwn(SELECTOR_GROUPS, group) ||
-            (outputs.flowPattern === ".*" && jobs?.includes("playwright-data-flow") && Object.hasOwn(FLOW_AREA_SPECS, group))) ||
-          (outputs.full === "true" && narrowable.length > 0) ||
-          typeof skips !== "string") throw new Error("Invalid browser plan");
-      plannedJobs = selectBrowserJobs({ jobs, narrowable }, skips);
-      if (JSON.stringify(plannedJobs) !== plan.outputs.jobs) throw new Error("Inconsistent browser plan");
-      flowPlan = planFlowRuns({ flowPattern: outputs.flowPattern, media: outputs.media === "true", narrowable }, skips);
-      if ((outputs.flows === "true") !== Boolean(outputs.flowPattern) ||
-          (outputs.claimAuth === "true" && outputs.flows !== "true") ||
-          plannedJobs.includes("playwright-data-flow") !== (flowPlan.parts.length > 0) ||
-          JSON.stringify(flowPlan) !== plan.outputs["flow-plan"]) throw new Error("Inconsistent flow plan");
-    } catch { plannedJobs = null; }
-  }
-  const validSelection = selection?.result === "success"
-    && ["browsers", "visuals", "full", "flows", "media", "claimAuth", "analytics", "scripts", "restream"].every(flag => ["true", "false"].includes(outputs?.[flag]))
-    && !(outputs.visuals === "true" && outputs.browsers !== "true")
-    && jobs !== null && plannedJobs !== null && (outputs.browsers === "true" || jobs.length === 0)
-    && (outputs.visuals === "true" || !jobs.some(job => COMPARISON_JOBS.has(job)))
-    && (outputs.flows !== "true" || Boolean(outputs.flowPattern))
-    && (!jobs.includes("playwright-public-preview") || Boolean(outputs.publicPattern))
-    && (outputs.full !== "true" || (outputs.browsers === "true" && outputs.visuals === "true" && jobs.length === OPTIONAL_JOBS.length && outputs.flowPattern === ".*" && outputs.publicPattern === ".*"
-      && ["scripts", "restream", "flows", "media", "claimAuth", "analytics"].every(flag => outputs[flag] === "true")));
-  const browsers = validSelection ? outputs.browsers === "true" : null;
-  const visuals = validSelection ? outputs.visuals === "true" : null;
+  const waivers = coreWaivers(plan, outputs, errors);
+  const { plannedJobs, flowPlan, planUnavailable } = browserPlan(plan, outputs, jobs);
+  const validSelection = validateSelection(selection, jobs, plannedJobs);
   if (!validSelection) errors.push(planUnavailable
     ? `Browser job plan did not complete successfully (${plan?.result || "missing"}).`
     : "Browser/visual selection is missing, invalid or inconsistent.");
+  return { outputs, jobs, plannedJobs, flowPlan, validSelection, waivers };
+}
+
+function verifyOptionalJobs({ plannedJobs, flowPlan }, { available, requireSuccess, requireSkip }, errors) {
+  for (const job of OPTIONAL_JOBS) {
+    if (!plannedJobs.includes(job)) requireSkip(job, "relevant changes");
+    else if (job === "playwright-data-flow") {
+      requireSuccess(job);
+      for (const { artifact } of flowPlan.parts) {
+        if (!available.has(artifact)) errors.push(`${job} has no current run artifact for ${artifact}.`);
+      }
+    } else requireSuccess(job, job !== "build-storybook");
+  }
+}
+
+function verifyCoreJobs(needs, artifacts, restreamWaived, errors) {
   const available = new Set(artifacts.filter(artifact => !artifact.expired).map(artifact => artifact.name));
   function requireSuccess(job, artifactRequired = false) {
     if (needs[job]?.result !== "success") errors.push(`${job} must succeed; received ${needs[job]?.result || "unknown"}.`);
@@ -92,35 +156,22 @@ function evaluateVerification({ needs, artifacts }) {
       if (needs[job]?.result !== "skipped") errors.push(`${job} must skip when waived by Luna.`);
     } else requireSuccess(job);
   }
-  if (validSelection && needs["verify-script-contracts"]?.result === "success") {
-    const result = needs["verify-script-contracts"].outputs?.["broad-scripts-result"];
-    if (result === "success") {
-      scriptsWaived = false;
-      try {
-        const actual = JSON.parse(needs["verify-script-contracts"].outputs["skipped-script-tests"] ?? (outputs.scriptNarrowable === undefined ? "[]" : ""));
-        const eligible = outputs.full === "false" && outputs.scripts === "true" ? JSON.parse(outputs.scriptNarrowable || "[]") : [];
-        const allowed = selectScriptTests(eligible, scriptSkips);
-        if (!Array.isArray(actual) || !actual.every(file => allowed.includes(file)) || new Set(actual).size !== actual.length) {
-          throw new Error("Invalid script coverage");
-        }
-        waivedScriptTests = actual;
-      } catch {
-        errors.push("Script test exclusions do not match the authorized area skips.");
-      }
-    } else {
-      const expected = outputs.scripts === "true" && !scriptsWaived ? "success" : "skipped";
-      if (result !== expected) errors.push(`Broad script contracts must report ${expected} for the selected coverage.`);
-    }
-  }
-  if (validSelection) for (const job of OPTIONAL_JOBS) {
-    if (!plannedJobs.includes(job)) requireSkip(job, "relevant changes");
-    else if (job === "playwright-data-flow") {
-      requireSuccess(job);
-      for (const { artifact } of flowPlan.parts) {
-        if (!available.has(artifact)) errors.push(`${job} has no current run artifact for ${artifact}.`);
-      }
-    } else requireSuccess(job, job !== "build-storybook");
-  }
+  return { available, requireSuccess, requireSkip };
+}
+
+function evaluateVerification({ needs, artifacts }) {
+  const errors = [];
+  const selection = verificationSelection(needs, errors);
+  const { outputs, jobs, plannedJobs, flowPlan, validSelection, waivers } = selection;
+  const { restreamWaived } = waivers;
+  const checks = verifyCoreJobs(needs, artifacts, restreamWaived, errors);
+  const scriptJob = needs["verify-script-contracts"];
+  const { scriptsWaived, waivedScriptTests } = validSelection && scriptJob?.result === "success"
+    ? verifyScriptCoverage(scriptJob, outputs, waivers, errors)
+    : { scriptsWaived: waivers.scriptsWaived, waivedScriptTests: [] };
+  if (validSelection) verifyOptionalJobs(selection, checks, errors);
+  const browsers = validSelection ? outputs.browsers === "true" : null;
+  const visuals = validSelection ? outputs.visuals === "true" : null;
   return {
     browsers, visuals, errors,
     jobs: validSelection ? plannedJobs : null,

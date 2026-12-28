@@ -20,6 +20,22 @@ import { handleAdapterRequest, MAX_BODY_BYTES } from "./handler.mjs";
  */
 let deps = resolveAdapterDeps().catch((error) => error);
 
+function decodeBody(event) {
+  return event?.isBase64Encoded
+    ? Buffer.from(event.body ?? "", "base64").toString("utf8")
+    : (event?.body ?? "");
+}
+
+function adapterRequest(event) {
+  const method = event?.requestContext?.http?.method ?? "";
+  const path = event?.rawPath ?? "/";
+  // Header names arrive lowercased from a Function URL, but a direct test
+  // invocation may not bother.
+  const headers = event?.headers ?? {};
+  const authorization = headers.authorization ?? headers.Authorization ?? "";
+  return { method, path, authorization, rawBody: decodeBody(event) };
+}
+
 export async function handler(event, context) {
   const resolved = await deps;
 
@@ -35,17 +51,7 @@ export async function handler(event, context) {
 
     return respond(500, { error: "adapter_misconfigured" });
   }
-
-  const method = event?.requestContext?.http?.method ?? "";
-  const path = event?.rawPath ?? "/";
-  // Header names arrive lowercased from a Function URL, but a direct test
-  // invocation may not bother.
-  const headers = event?.headers ?? {};
-  const authorization = headers.authorization ?? headers.Authorization ?? "";
-  const rawBody = event?.isBase64Encoded
-    ? Buffer.from(event.body ?? "", "base64").toString("utf8")
-    : (event?.body ?? "");
-
+  const { method, path, authorization, rawBody } = adapterRequest(event);
   // Same bound the node transport applies while streaming. Lambda has its own
   // payload limit, but keeping the check here means both transports refuse the
   // same thing rather than one relying on the platform.

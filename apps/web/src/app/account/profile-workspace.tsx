@@ -209,6 +209,35 @@ class WorkspaceChromeBoundary extends Component<
   }
 }
 
+function resolveWorkspace(
+  profiles: WorkspaceProfile[],
+  {
+    activeProfileId,
+    activeSlug,
+    tab,
+    mediaKitEnabled,
+  }: Pick<ProfileWorkspaceProps, "activeProfileId" | "activeSlug" | "tab" | "mediaKitEnabled">,
+) {
+  // The three identifiers are all resolved against the same list, so a link
+  // from any surface lands on the profile it named regardless of which key it
+  // used. Falling back to the first owned profile keeps a bare `/account/privacy`
+  // working the way it did before.
+  const active =
+    profiles.find((profile) => profile.profileId === activeProfileId) ??
+    profiles.find((profile) => profile.slug === activeSlug) ??
+    profiles[0];
+  const visibleTabs = TABS.filter((entry) => entry.key !== "media-kit" || mediaKitEnabled);
+  const activeHref = active === undefined ? null : TABS.find((entry) => entry.key === tab)!.href(active);
+  // Whether the URL names the profile actually being edited — not merely whether
+  // it names *something*. A selector for a profile that is no longer owned falls
+  // back here while each panel ignores it and keeps its own selection, so the
+  // header said one profile and Save would have hit another. Canonicalizing on
+  // resolution rather than on presence covers both that and the bare URL.
+  const identified =
+    active !== undefined && (activeProfileId === active.profileId || activeSlug === active.slug);
+  return { active, visibleTabs, activeHref, identified };
+}
+
 function ConnectedProfileWorkspace({
   activeProfileId,
   activeSlug,
@@ -228,10 +257,7 @@ function ConnectedProfileWorkspace({
     }),
     [],
   );
-  const owned = useQuery(
-    api.profilePrivacy.listOwnedPrivacyProfilesForAccount,
-    previewProfiles ? "skip" : {},
-  );
+  const owned = useQuery(api.profilePrivacy.listOwnedPrivacyProfilesForAccount, previewProfiles ? "skip" : {});
   const profiles: WorkspaceProfile[] =
     previewProfiles ??
     (owned ?? []).map((profile) => ({
@@ -240,24 +266,13 @@ function ConnectedProfileWorkspace({
       displayName: profile.displayName,
       profileType: profile.profileType,
     }));
-  // The three identifiers are all resolved against the same list, so a link
-  // from any surface lands on the profile it named regardless of which key it
-  // used. Falling back to the first owned profile keeps a bare `/account/privacy`
-  // working the way it did before.
-  const active =
-    profiles.find((profile) => profile.profileId === activeProfileId) ??
-    profiles.find((profile) => profile.slug === activeSlug) ??
-    profiles[0];
-  const visibleTabs = TABS.filter((entry) => entry.key !== "media-kit" || mediaKitEnabled);
-  const activeHref = active === undefined ? null : TABS.find((entry) => entry.key === tab)!.href(active);
-  // Whether the URL names the profile actually being edited — not merely whether
-  // it names *something*. A selector for a profile that is no longer owned falls
-  // back here while each panel ignores it and keeps its own selection, so the
-  // header said one profile and Save would have hit another. Canonicalizing on
-  // resolution rather than on presence covers both that and the bare URL.
-  const identified =
-    active !== undefined &&
-    (activeProfileId === active.profileId || activeSlug === active.slug);
+
+  const { active, visibleTabs, activeHref, identified } = resolveWorkspace(profiles, {
+    activeProfileId,
+    activeSlug,
+    tab,
+    mediaKitEnabled,
+  });
 
   // A bare `/account/privacy` resolves to the first owned profile, and that
   // resolution lived only in this component. Switching to another profile and
@@ -326,9 +341,7 @@ function ConnectedProfileWorkspace({
         </Link>
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs font-medium tracking-wide text-muted uppercase">
-              {active.profileType}
-            </p>
+            <p className="text-xs font-medium tracking-wide text-muted uppercase">{active.profileType}</p>
             {/* Owned profiles include drafts, opted-out and suppressed ones, so
                 the name here is not necessarily publicly readable. */}
             <h1
@@ -354,7 +367,14 @@ function ConnectedProfileWorkspace({
             >
               Edit profile
             </Link>
-            {active.profileType === "community" ? <Link className="ml-4 mt-2 inline-block text-sm text-muted underline underline-offset-4" href={`/account/communities/${encodeURIComponent(active.slug)}`}>Club workspace</Link> : null}
+            {active.profileType === "community" ? (
+              <Link
+                className="ml-4 mt-2 inline-block text-sm text-muted underline underline-offset-4"
+                href={`/account/communities/${encodeURIComponent(active.slug)}`}
+              >
+                Club workspace
+              </Link>
+            ) : null}
           </div>
           {profiles.length > 1 ? (
             <label className="grid gap-1 text-sm">
@@ -371,9 +391,7 @@ function ConnectedProfileWorkspace({
                 ref={switcherRef}
                 value={active.profileId}
                 onChange={(event) => {
-                  const next = profiles.find(
-                    (profile) => profile.profileId === event.target.value,
-                  );
+                  const next = profiles.find((profile) => profile.profileId === event.target.value);
 
                   if (next !== undefined) {
                     // Same tab, new subject — switching profiles should not

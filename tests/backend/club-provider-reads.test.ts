@@ -1,21 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { convexTest } from "convex-test";
-import schemaModule from "../../convex/schema";
-import { defaultClubVisibility } from "../../convex/_clubModel";
 import { makeFunctionReference } from "convex/server";
-const schema =
-  (schemaModule as unknown as { default?: typeof schemaModule }).default ??
-  schemaModule;
-const modules = {
-  "../../convex/adminMode.ts": () => import("../../convex/adminMode"),
-  "../../convex/clubAnalytics.ts": () => import("../../convex/clubAnalytics"),
-  "../../convex/clubProviderReads.ts": () =>
-    import("../../convex/clubProviderReads"),
-  "../../convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-};
-const ref = (name: string) =>
-  makeFunctionReference<any>(`clubProviderReads:${name}`);
+import { defaultClubVisibility } from "../../convex/_clubModel";
+import { ref, setup } from "./_clubProviderReadFixture";
+
 it("server freshness reports remaining observation lifetime for each evaluation", async (test) => {
   const now = 1_800_000_000_000;
   test.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
@@ -63,6 +51,7 @@ it("server freshness reports remaining observation lifetime for each evaluation"
   await s.t.run((ctx) => ctx.db.patch(requestId, { expiresAt: Date.now() }));
   assert.equal(await evaluate("expired-row"), null);
 });
+
 it("queued reads wake idle integrations without clearing provider backoff", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   for (const hasBackoff of [false, true]) {
@@ -107,6 +96,7 @@ it("queued reads wake idle integrations without clearing provider backoff", asyn
     );
   }
 });
+
 it("all provider caches invalidate collector rotation, reassignment, kill switch and inactive state", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   for (const kind of ["members", "roles", "posts", "instances"] as const) {
@@ -173,6 +163,7 @@ it("all provider caches invalidate collector rotation, reassignment, kill switch
     }
   }
 });
+
 it("eligibility is explicit single-recipient instance work and rejects foreign destinations", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -272,227 +263,7 @@ it("eligibility is explicit single-recipient instance work and rejects foreign d
     /another group/,
   );
 });
-it("event picker paginates only the current club and instance roles need no membership feature", async (test) => {
-  test.mock.timers.enable({ apis: ["setTimeout"] });
-  const s = await setup();
-  await s.t.run(async (ctx) => {
-    const profile = await ctx.db.get(s.communityProfileId);
-    const { _id, _creationTime, ...values } = profile!;
-    const other = await ctx.db.insert("profiles", { ...values, slug: "other" });
-    for (let i = 0; i < 3; i++)
-      await ctx.db.insert("events", {
-        slug: `event-${i}`,
-        title: `Event ${i}`,
-        sortTitle: `event ${i}`,
-        startAt: Date.now() + i * 60000,
-        communityProfileId: i === 2 ? other : s.communityProfileId,
-        sourceType: "manual",
-        sourceLabel: "test",
-        eventStatus: "scheduled",
-        publicationState: "published",
-        publishedAt: Date.now(),
-        updatedAt: Date.now(),
-      });
-    await ctx.db.insert("events", {
-      slug: "time-tba",
-      title: "Time TBA",
-      sortTitle: "time tba",
-      scheduleKind: "date_only",
-      eventDate: "2026-10-01",
-      sortAt: Date.parse("2026-10-01T00:00:00Z"),
-      communityProfileId: s.communityProfileId,
-      sourceType: "manual",
-      sourceLabel: "test",
-      eventStatus: "scheduled",
-      publicationState: "published",
-      publishedAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-    await ctx.db.patch(s.integrationId, { enabledFeatures: ["instances"] });
-  });
-  const first = await s.owner.query(ref("listEvents"), {
-    communityProfileId: s.communityProfileId,
-    paginationOpts: { numItems: 1, cursor: null },
-  });
-  assert.equal(first.page[0].title, "Event 1");
-  assert.equal(first.isDone, false);
-  const second = await s.owner.query(ref("listEvents"), {
-    communityProfileId: s.communityProfileId,
-    paginationOpts: { numItems: 1, cursor: first.continueCursor },
-  });
-  assert.equal(second.page[0].title, "Event 0");
-  assert.equal(second.isDone, true);
-  await assert.rejects(
-    s.t.query(ref("listEvents"), {
-      communityProfileId: s.communityProfileId,
-      paginationOpts: { numItems: 1, cursor: null },
-    }),
-  );
-  assert.ok(
-    await s.owner.mutation(ref("request"), {
-      communityProfileId: s.communityProfileId,
-      params: { kind: "instance_roles", n: 100, offset: 0 },
-    }),
-  );
-});
-it("event picker hides drafts from instance staff while filling published pages", async test => {
-  test.mock.timers.enable({ apis: ["setTimeout"] });
-  const s = await setup();
-  const now = Date.now();
-  const subject = {
-    subject: "instance-event-staff", issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: "https://test.clerk.accounts.dev|instance-event-staff",
-  };
-  await s.t.run(async ctx => {
-    await ctx.db.insert("users", { clerkUserId: subject.subject });
-    await ctx.db.patch(s.roleId, { permissions: ["manage_instances"] });
-    await ctx.db.insert("communityAuthorities", {
-      communityProfileId: s.communityProfileId, subject,
-      subjectTokenIdentifier: subject.tokenIdentifier,
-      roleId: s.roleId, roleKey: "staff", roleLabel: "Staff",
-      state: "active", grantedAt: now, updatedAt: now,
-    });
-    for (const [title, offset, publicationState] of [
-      ["Published older", 1, "published"],
-      ["Private", 2, "draft_private"],
-      ["Published newer", 3, "published"],
-    ] as const) await ctx.db.insert("events", {
-      title, sortTitle: title.toLowerCase(), startAt: now + offset * 60_000,
-      communityProfileId: s.communityProfileId, sourceType: "manual",
-      sourceLabel: "test", eventStatus: "scheduled", publicationState,
-      updatedAt: now,
-    });
-  });
-  const staff = s.t.withIdentity(subject);
-  const args = { communityProfileId: s.communityProfileId, paginationOpts: { numItems: 1, cursor: null as string | null } };
-  const first = await staff.query(ref("listEvents"), args);
-  assert.deepEqual(first.page.map((event: { title: string }) => event.title), ["Published newer"]);
-  const second = await staff.query(ref("listEvents"), { ...args, paginationOpts: { numItems: 1, cursor: first.continueCursor } });
-  assert.deepEqual(second.page.map((event: { title: string }) => event.title), ["Published older"]);
-  assert.equal(second.isDone, true);
-  const owner = await s.owner.query(ref("listEvents"), { ...args, paginationOpts: { numItems: 3, cursor: null } });
-  assert.deepEqual(owner.page.map((event: { title: string }) => event.title), ["Published newer", "Private", "Published older"]);
-});
-async function setup() {
-  process.env.CLERK_JWT_ISSUER_DOMAIN = "https://test.clerk.accounts.dev";
-  const t = convexTest({ schema, modules });
-  const now = Date.now();
-  const identity = {
-    subject: "owner",
-    issuer: "https://test.clerk.accounts.dev",
-    tokenIdentifier: "https://test.clerk.accounts.dev|owner",
-  };
-  const ids = await t.run(async (ctx) => {
-    const user = await ctx.db.insert("users", { clerkUserId: "owner" });
-    const communityProfileId = await ctx.db.insert("profiles", {
-      slug: "connection-club",
-      displayName: "Club",
-      sortName: "club",
-      aliases: [],
-      tags: [],
-      claimState: "claimed_verified",
-      publicationState: "published",
-      publicSurfacingState: "public",
-      creationSource: "self",
-      updatedAt: now,
-      profileType: "community",
-      community: { categoryTags: [] },
-    });
-    await ctx.db.insert("profileOwners", {
-      profileId: communityProfileId,
-      userId: user,
-      roleKey: "owner",
-      state: "active",
-      grantedAt: now,
-      updatedAt: now,
-    });
-    const collectorAccountId = await ctx.db.insert("collectorAccounts", {
-      vrchatUserId: "usr_bot",
-      accountAlias: "bot",
-      state: "ready",
-      capacity: 10,
-      reservedHeadroom: 0,
-      assignedGroupCount: 1,
-      requestsPerMinute: 30,
-      secretRef: "secret",
-      workerKeyHash: "hash",
-      credentialGeneration: 1,
-      killSwitchEnabled: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const integrationId = await ctx.db.insert("communityVrchatIntegrations", {
-      communityProfileId,
-      vrchatGroupId: "grp_test",
-      groupVisibility: "public",
-      joinPolicy: "free",
-      state: "active",
-      assignedCollectorAccountId: collectorAccountId,
-      enabledFeatures: ["membership_management", "posts"],
-      killSwitchEnabled: false,
-      requestsPerMinute: 10,
-      leaseGeneration: 1,
-      publicMetrics: {
-        currentPopulation: false,
-        populationHistory: false,
-        groupMemberCount: false,
-        groupMemberGrowth: false,
-        eventRecaps: false,
-      },
-      consecutiveFailures: 0,
-      telemetryEpochStartedAt: now - 1000,
-      createdAt: now - 1000,
-      updatedAt: now,
-    });
-    const leaseId = await ctx.db.insert("collectorAccountLeases", {
-      integrationId,
-      collectorAccountId,
-      workerId: "worker",
-      fencingToken: 1,
-      state: "active",
-      claimedAt: now,
-      expiresAt: now + 60000,
-      updatedAt: now,
-    });
-    const roleId = await ctx.db.insert("communityRoles", {
-      communityProfileId,
-      key: "staff",
-      label: "Staff",
-      permissions: ["manage_integrations"],
-      assignableRoleIds: [],
-      state: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
-    return {
-      communityProfileId,
-      collectorAccountId,
-      integrationId,
-      leaseId,
-      roleId,
-    };
-  });
-  return {
-    t,
-    owner: t.withIdentity(identity),
-    ...ids,
-    snapshot: {
-      collectorAccountId: ids.collectorAccountId,
-      integrationId: ids.integrationId,
-      workerKeyHash: "hash",
-      workerId: "worker",
-      fencingToken: 1,
-      epochStartedAt: now - 1000,
-      authority: {
-        groupId: "grp_test",
-        userId: "usr_bot",
-        membershipStatus: "member",
-        permissions: ["group-members-manage"],
-        observedAt: now,
-      },
-    },
-  };
-}
+
 it("instance destination reads require instances feature without analytics or member access", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -581,6 +352,7 @@ it("instance destination reads require instances feature without analytics or me
   );
   await assert.rejects(staff.mutation(ref("request"), args), /disabled/);
 });
+
 it("serves projected pages only to requester, rechecks feature and worker credential generation", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -665,6 +437,7 @@ it("serves projected pages only to requester, rechecks feature and worker creden
     /disabled/,
   );
 });
+
 it("recovers stale read claims and rejects the previous attempt token on the same lease", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -700,6 +473,7 @@ it("recovers stale read claims and rejects the previous attempt token on the sam
     { recorded: true },
   );
 });
+
 it("exposes only safe member context and responds immediately to role revocation", async () => {
   const s = await setup();
   const subject = {
@@ -786,6 +560,7 @@ it("exposes only safe member context and responds immediately to role revocation
     /access/,
   );
 });
+
 it("provider reads recheck the originating browser Admin mode", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -847,6 +622,7 @@ it("revalidates pending requester authority and feature before the worker reads"
     "access_expired",
   );
 });
+
 it("rejects invalid paging and removes expired operational cache without touching telemetry", async (test) => {
   test.mock.timers.enable({ apis: ["setTimeout"] });
   const s = await setup();
@@ -870,78 +646,4 @@ it("rejects invalid paging and removes expired operational cache without touchin
   );
   await s.t.mutation(ref("expire"), { requestId });
   assert.equal(await s.t.run((ctx) => ctx.db.get(requestId)), null);
-});
-it("event picker projects only a single confirmed bounded VRChat world", async (test) => {
-  test.mock.timers.enable({ apis: ["setTimeout"] });
-  const s = await setup();
-  await s.t.run(async (ctx) => {
-    for (const [name, count, confirmed] of [
-      ["known", 1, true],
-      ["missing", 0, true],
-      ["ambiguous", 2, true],
-      ["unconfirmed", 1, false],
-      ["overflow", 21, true],
-    ] as const) {
-      const eventId = await ctx.db.insert("events", {
-        slug: name,
-        title: name,
-        sortTitle: name,
-        startAt: Date.now(),
-        communityProfileId: s.communityProfileId,
-        sourceType: "manual",
-        sourceLabel: "test",
-        eventStatus: "scheduled",
-        publicationState: "draft_private",
-        updatedAt: Date.now(),
-      });
-      for (let i = 0; i < count; i++) {
-        const worldId = await ctx.db.insert("worlds", {
-          slug: `${name}-${i}`,
-          displayName: name,
-          sortName: name,
-          tags: [],
-          vrchatWorldId: `wrld_${String(i + 1).padStart(8, "0")}-1111-1111-1111-111111111111`,
-          visibilityStatus: "public",
-          platformCompatibility: [],
-          media: [],
-          creatorAttributions: [],
-          outboundLinks: [],
-          publicationState: "published",
-          creationSource: "self",
-          updatedAt: Date.now(),
-        });
-        await ctx.db.insert("eventWorlds", {
-          eventId,
-          worldId,
-          eventStartAt: Date.now(),
-          eventEndAt: Date.now() + 3600000,
-          eventPublicationState: "draft_private",
-          eventStatus: "scheduled",
-          sourceType: "manual",
-          confidence: 1,
-          confirmationState: confirmed ? "confirmed" : "unconfirmed",
-          updatedAt: Date.now(),
-        });
-      }
-    }
-  });
-  const result = await s.owner.query(ref("listEvents"), {
-    communityProfileId: s.communityProfileId,
-    paginationOpts: { numItems: 25, cursor: null },
-  });
-  const values = Object.fromEntries(
-    result.page.map(
-      (event: { title: string; vrchatWorldId: string | null }) => [
-        event.title,
-        event.vrchatWorldId,
-      ],
-    ),
-  );
-  assert.deepEqual(values, {
-    known: "wrld_00000001-1111-1111-1111-111111111111",
-    missing: null,
-    ambiguous: null,
-    unconfirmed: null,
-    overflow: null,
-  });
 });

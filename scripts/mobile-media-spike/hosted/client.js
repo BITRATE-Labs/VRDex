@@ -39,44 +39,111 @@ function playbackSource(selectedMode) {
     default: return null;
   }
 }
+function startRun() {
+  active = ["audio", "relay-audio"].includes(mode.value) ? audio : video;
+  audio.hidden = active !== audio;
+  video.hidden = active !== video;
+  const liveDj = ["live", "relay", "relay-audio"].includes(mode.value);
+  document.querySelector("#dj").hidden = !liveDj;
+  run = {
+    startedAt: new Date().toISOString(),
+    mode: mode.value,
+    sample: mode.value.startsWith("relay")
+      ? `vrcdn-basicbit-live-hls-${mode.value}`
+      : mode.value === "live"
+        ? "vrcdn-basicbit-live-mp4"
+        : "prerecorded-synthetic-hls",
+    durationSeconds: liveDj ? null : 2100,
+    notes: "",
+    events: [],
+  };
+  runs.push(run);
+  document.querySelector("#notes").value = "";
+  record("start");
+  return liveDj;
+}
+
+function publishNowPlaying(liveDj) {
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata(
+      liveDj
+        ? {
+            title: "BASICBIT - VRDex",
+            artist: "",
+            album: "",
+            artwork: [{ src: new URL("/dj-now-playing.png", location.href).href, type: "image/png" }],
+          }
+        : {
+            title: "Mobile playback test",
+            artist: active === audio ? "Audio sample" : "Video sample",
+            artwork: [],
+          },
+    );
+    record("now-playing-metadata", {
+      title: navigator.mediaSession.metadata.title,
+      artwork: navigator.mediaSession.metadata.artwork.map((image) => image.src),
+    });
+    for (const [action, handler] of [
+      [
+        "play",
+        () =>
+          active.play().catch(() => {
+            record("play-rejected");
+            message("Tap Play to resume.");
+          }),
+      ],
+      ["pause", () => active.pause()],
+    ]) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        record(`unsupported-action:${action}`);
+      }
+    }
+  }
+}
+
+function playbackRejected(error) {
+  record("play-rejected", { name: error.name, message: error.message });
+  if (active.error) message(`Playback failed (media error ${active.error.code}). Save the log.`);
+  else if (error.name === "NotAllowedError") message("Tap Play in the media controls to start.");
+  else message(`Playback rejected (${error.name}). Save the log.`);
+}
+
 document.querySelector("#start").addEventListener("click", async () => {
   const selectedMode = mode.value;
   const source = playbackSource(selectedMode);
   if (source === null) return;
-  if (run) { run.notes = document.querySelector("#notes").value; record("replaced"); }
+  if (run) {
+    run.notes = document.querySelector("#notes").value;
+    record("replaced");
+  }
   release();
-  active = ["audio", "relay-audio"].includes(mode.value) ? audio : video;
-  audio.hidden = active !== audio; video.hidden = active !== video;
-  const liveDj = ["live", "relay", "relay-audio"].includes(mode.value);
-  document.querySelector("#dj").hidden = !liveDj;
-  run = { startedAt: new Date().toISOString(), mode: mode.value, sample: mode.value.startsWith("relay") ? `vrcdn-basicbit-live-hls-${mode.value}` : mode.value === "live" ? "vrcdn-basicbit-live-mp4" : "prerecorded-synthetic-hls", durationSeconds: ["live", "relay", "relay-audio"].includes(mode.value) ? null : 2100, notes: "", events: [] };
-  runs.push(run); document.querySelector("#notes").value = ""; record("start");
-  if (mode.value !== "live" && !active.canPlayType("application/vnd.apple.mpegurl")) { message("Native HLS is unavailable in this browser. Try Safari on iPhone or Chrome on Android."); record("native-hls-unavailable"); return; }
+  const liveDj = startRun();
+  if (mode.value !== "live" && !active.canPlayType("application/vnd.apple.mpegurl")) {
+    message("Native HLS is unavailable in this browser. Try Safari on iPhone or Chrome on Android.");
+    record("native-hls-unavailable");
+    return;
+  }
   active.src = source;
   message("Connecting");
   const thisRun = run;
   setTimeout(() => {
     if (run === thisRun && active.currentTime === 0 && !active.error && !stop.disabled) {
-      record("startup-timeout"); message("No playback after 15 seconds. Save the log.");
+      record("startup-timeout");
+      message("No playback after 15 seconds. Save the log.");
     }
   }, 15000);
   stop.disabled = false;
-  pip.disabled = active !== video || !(document.pictureInPictureEnabled || typeof video.webkitSetPresentationMode === "function");
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata(liveDj
-      ? { title: "BASICBIT - VRDex", artist: "", album: "", artwork: [{ src: new URL("/dj-now-playing.png", location.href).href, type: "image/png" }] }
-      : { title: "Mobile playback test", artist: active === audio ? "Audio sample" : "Video sample", artwork: [] });
-    record("now-playing-metadata", { title: navigator.mediaSession.metadata.title, artwork: navigator.mediaSession.metadata.artwork.map(image => image.src) });
-    for (const [action, handler] of [["play", () => active.play().catch(() => { record("play-rejected"); message("Tap Play to resume."); })], ["pause", () => active.pause()]]) {
-      try { navigator.mediaSession.setActionHandler(action, handler); } catch { record(`unsupported-action:${action}`); }
-    }
-  }
-  try { await active.play(); } catch (error) {
+  pip.disabled =
+    active !== video ||
+    !(document.pictureInPictureEnabled || typeof video.webkitSetPresentationMode === "function");
+  publishNowPlaying(liveDj);
+  try {
+    await active.play();
+  } catch (error) {
     if (run !== thisRun) return;
-    record("play-rejected", { name: error.name, message: error.message });
-    if (active.error) message(`Playback failed (media error ${active.error.code}). Save the log.`);
-    else if (error.name === "NotAllowedError") message("Tap Play in the media controls to start.");
-    else message(`Playback rejected (${error.name}). Save the log.`);
+    playbackRejected(error);
   }
 });
 pip.addEventListener("click", async () => {

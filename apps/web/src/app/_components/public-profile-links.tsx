@@ -23,7 +23,10 @@ export function hostLabel(url: string): string {
 }
 
 function isVrcdnPreviewLink(link: PublicProfileLink) {
-  return link.type === "vrcdn" && (link.label.toLowerCase().includes("preview") || link.url.includes("panel.vrcdn.live"));
+  return (
+    link.type === "vrcdn" &&
+    (link.label.toLowerCase().includes("preview") || link.url.includes("panel.vrcdn.live"))
+  );
 }
 
 export function isVrcdnStreamLink(link: PublicProfileLink) {
@@ -33,7 +36,13 @@ export function isVrcdnStreamLink(link: PublicProfileLink) {
 function ExternalIcon({ className }: { className?: string }) {
   return (
     <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 20 20">
-      <path d="M7.25 4.25h8.5v8.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" />
+      <path
+        d="M7.25 4.25h8.5v8.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      />
       <path d="m15.25 4.75-10.5 10.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
     </svg>
   );
@@ -80,9 +89,24 @@ export function LinkTypeIcon({ type }: { type: string }) {
   if (type === "spotify") {
     return (
       <svg aria-hidden="true" className="size-5" fill="none" viewBox="0 0 24 24">
-        <path d="M6.2 8.9c4.15-1.15 8.35-.7 11.9 1.3" stroke="currentColor" strokeLinecap="round" strokeWidth="2.2" />
-        <path d="M7 12.1c3.18-.82 6.35-.45 9.05 1.08" stroke="currentColor" strokeLinecap="round" strokeWidth="1.9" />
-        <path d="M7.65 15.05c2.48-.58 4.78-.32 6.82.78" stroke="currentColor" strokeLinecap="round" strokeWidth="1.65" />
+        <path
+          d="M6.2 8.9c4.15-1.15 8.35-.7 11.9 1.3"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="2.2"
+        />
+        <path
+          d="M7 12.1c3.18-.82 6.35-.45 9.05 1.08"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.9"
+        />
+        <path
+          d="M7.65 15.05c2.48-.58 4.78-.32 6.82.78"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.65"
+        />
       </svg>
     );
   }
@@ -125,7 +149,12 @@ export function LinkTypeIcon({ type }: { type: string }) {
     return (
       <svg aria-hidden="true" className="size-5" fill="none" viewBox="0 0 24 24">
         <path d="M6 8h12v11H6z" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" />
-        <path d="M9 8V6.8A2.8 2.8 0 0 1 11.8 4h.4A2.8 2.8 0 0 1 15 6.8V8" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+        <path
+          d="M9 8V6.8A2.8 2.8 0 0 1 11.8 4h.4A2.8 2.8 0 0 1 15 6.8V8"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="2"
+        />
       </svg>
     );
   }
@@ -145,8 +174,16 @@ function IconCircleLink({
   const display = profileLinkPresentation(link);
   if (display.kind) {
     return (
-      <a className={cn(buttonVariants({ variant: "secondary" }), "lookup-destination-action h-auto max-w-full gap-3 whitespace-normal py-2 text-left", className)}
-        href={link.url} rel="noreferrer" target="_blank">
+      <a
+        className={cn(
+          buttonVariants({ variant: "secondary" }),
+          "lookup-destination-action h-auto max-w-full gap-3 whitespace-normal py-2 text-left",
+          className,
+        )}
+        href={link.url}
+        rel="noreferrer"
+        target="_blank"
+      >
         <ProfileDestinationArtwork kind={display.kind} src={display.artworkUrl} />
         <span className="min-w-0 [overflow-wrap:anywhere]">
           <span className="block">{display.label}</span>
@@ -160,7 +197,11 @@ function IconCircleLink({
     const label = display.label.trim() || hostLabel(link.url);
     return (
       <a
-        className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "lookup-commission-action min-h-[2.65rem] max-w-full gap-1.5 px-2.5 text-left", className)}
+        className={cn(
+          buttonVariants({ variant: "secondary", size: "sm" }),
+          "lookup-commission-action min-h-[2.65rem] max-w-full gap-1.5 px-2.5 text-left",
+          className,
+        )}
         href={link.url}
         rel="noreferrer"
         target="_blank"
@@ -174,17 +215,26 @@ function IconCircleLink({
   const hostname = hostLabel(link.url);
   const linkName = `${link.label}: ${link.handle || hostname}`;
   const destinationLabel = showDestinationLabels
-    ? (link.type === "website" ? hostname : link.type === "twitch" ? "Twitch" : undefined)
+    ? link.type === "website"
+      ? hostname
+      : link.type === "twitch"
+        ? "Twitch"
+        : undefined
     : undefined;
 
   return (
     <a
-      aria-label={destinationLabel && !linkName.toLowerCase().includes(destinationLabel.toLowerCase())
-        ? `${destinationLabel}, ${linkName}`
-        : linkName}
+      aria-label={
+        destinationLabel && !linkName.toLowerCase().includes(destinationLabel.toLowerCase())
+          ? `${destinationLabel}, ${linkName}`
+          : linkName
+      }
       className={cn(
         destinationLabel
-          ? cn(buttonVariants({ variant: "secondary", size: "sm" }), "min-h-11 min-w-11 max-w-full gap-1.5 whitespace-normal px-2.5 text-left text-xs [&>svg]:size-4 [&>svg]:shrink-0")
+          ? cn(
+              buttonVariants({ variant: "secondary", size: "sm" }),
+              "min-h-11 min-w-11 max-w-full gap-1.5 whitespace-normal px-2.5 text-left text-xs [&>svg]:size-4 [&>svg]:shrink-0",
+            )
           : `lookup-brand-circle lookup-brand-circle--${link.type}`,
         className,
       )}
@@ -199,9 +249,21 @@ function IconCircleLink({
   );
 }
 
-function VrcdnPreviewLink({ link, accessibleName }: { link: { label: string; url: string }; accessibleName?: string }) {
+function VrcdnPreviewLink({
+  link,
+  accessibleName,
+}: {
+  link: { label: string; url: string };
+  accessibleName?: string;
+}) {
   return (
-    <a aria-label={accessibleName ?? link.label} className="lookup-feature-link" href={link.url} rel="noreferrer" target="_blank">
+    <a
+      aria-label={accessibleName ?? link.label}
+      className="lookup-feature-link"
+      href={link.url}
+      rel="noreferrer"
+      target="_blank"
+    >
       <span className="lookup-feature-link__label">{link.label}</span>
       <ExternalIcon className="size-4" />
     </a>
@@ -259,7 +321,15 @@ function CopyableUrlBar({
   );
 }
 
-function TwitchFeatureLink({ labelCh, link, valueCh }: { labelCh: number; link: PublicProfileLink; valueCh: number }) {
+function TwitchFeatureLink({
+  labelCh,
+  link,
+  valueCh,
+}: {
+  labelCh: number;
+  link: PublicProfileLink;
+  valueCh: number;
+}) {
   return (
     <CopyableUrlBar
       className="lookup-primary-url-card--twitch"
@@ -271,36 +341,18 @@ function TwitchFeatureLink({ labelCh, link, valueCh }: { labelCh: number; link: 
   );
 }
 
-export function PublicProfileLinks({
-  links,
-  showDestinationLabels = false,
-  streamAnchor,
-}: {
-  links: PublicSearchPerson["outboundLinks"];
-  showDestinationLabels?: boolean;
-  streamAnchor?: string;
-}) {
-  if (links.length === 0) {
-    return <span className="text-muted">No public links</span>;
-  }
-
-  const explicitVrcdnPreviewLinks = links.filter(isVrcdnPreviewLink);
-  const vrcdnStreamLinks = links.filter(isVrcdnStreamLink);
-  const twitchCopyLinks = links.filter((link) => link.type === "twitch" && link.presentation === "copy");
-  const discordCopyLinks = links.flatMap((link) => {
-    if (link.type !== "discord") {
-      return [];
-    }
-
-    const value = discordCopyValue(link);
-
-    return value ? [{ key: `${link.type}-${link.url}`, label: "Discord", value }] : [];
-  });
+function groupStreamLinks(
+  explicitVrcdnPreviewLinks: PublicProfileLink[],
+  vrcdnStreamLinks: PublicProfileLink[],
+) {
   const previewsByUrl = new Map<string, PublicProfileLink>();
   for (const link of explicitVrcdnPreviewLinks) {
     if (!previewsByUrl.has(link.url)) previewsByUrl.set(link.url, link);
   }
-  const streamGroups = new Map<string, { link: PublicProfileLink; stream: ReturnType<typeof parseVrcdnStreamLinks> }>();
+  const streamGroups = new Map<
+    string,
+    { link: PublicProfileLink; stream: ReturnType<typeof parseVrcdnStreamLinks> }
+  >();
   for (const link of vrcdnStreamLinks) {
     const stream = parseVrcdnStreamLinks(link.url);
     const key = stream?.reference ?? link.url;
@@ -323,6 +375,23 @@ export function PublicProfileLinks({
     const key = (link.label.trim() || "VRCDN").toLowerCase();
     groupLabels.set(key, (groupLabels.get(key) ?? 0) + 1);
   }
+  return { previewsByUrl, streamGroups, groupPreviews, standalonePreviews, groupLabels };
+}
+
+function profileLinkBoard(links: PublicSearchPerson["outboundLinks"]) {
+  const explicitVrcdnPreviewLinks = links.filter(isVrcdnPreviewLink);
+  const vrcdnStreamLinks = links.filter(isVrcdnStreamLink);
+  const twitchCopyLinks = links.filter((link) => link.type === "twitch" && link.presentation === "copy");
+  const discordCopyLinks = links.flatMap((link) => {
+    if (link.type !== "discord") {
+      return [];
+    }
+
+    const value = discordCopyValue(link);
+
+    return value ? [{ key: `${link.type}-${link.url}`, label: "Discord", value }] : [];
+  });
+  const groups = groupStreamLinks(explicitVrcdnPreviewLinks, vrcdnStreamLinks);
   const handled = new Set([
     ...explicitVrcdnPreviewLinks,
     ...vrcdnStreamLinks,
@@ -336,22 +405,75 @@ export function PublicProfileLinks({
   ];
   const copyValueCh = Math.max(18, ...copyRows.map((row) => row.value.length));
   const copyLabelCh = Math.max(0, ...copyRows.map((row) => row.label.length));
-  const hasPrimaryActions = standalonePreviews.length > 0 || iconLinks.length > 0;
+  const hasPrimaryActions = groups.standalonePreviews.length > 0 || iconLinks.length > 0;
   const hasCopyRows = copyRows.length > 0;
   const linkBoardStyle = hasCopyRows
-    ? ({ "--lookup-board-label-ch": copyLabelCh, "--lookup-board-url-ch": Math.min(Math.max(copyValueCh, 18), 68) } as CSSProperties)
+    ? ({
+        "--lookup-board-label-ch": copyLabelCh,
+        "--lookup-board-url-ch": Math.min(Math.max(copyValueCh, 18), 68),
+      } as CSSProperties)
     : undefined;
+  return {
+    ...groups,
+    twitchCopyLinks,
+    discordCopyLinks,
+    iconLinks,
+    copyValueCh,
+    copyLabelCh,
+    hasPrimaryActions,
+    hasCopyRows,
+    linkBoardStyle,
+  };
+}
 
+export function PublicProfileLinks({
+  links,
+  showDestinationLabels = false,
+  streamAnchor,
+}: {
+  links: PublicSearchPerson["outboundLinks"];
+  showDestinationLabels?: boolean;
+  streamAnchor?: string;
+}) {
+  if (links.length === 0) {
+    return <span className="text-muted">No public links</span>;
+  }
+  const {
+    previewsByUrl,
+    streamGroups,
+    groupPreviews,
+    standalonePreviews,
+    groupLabels,
+    twitchCopyLinks,
+    discordCopyLinks,
+    iconLinks,
+    copyValueCh,
+    copyLabelCh,
+    hasPrimaryActions,
+    hasCopyRows,
+    linkBoardStyle,
+  } = profileLinkBoard(links);
   return (
-    <div className={cn("lookup-link-board", hasCopyRows ? "lookup-link-board--copy-aligned" : undefined)} style={linkBoardStyle}>
+    <div
+      className={cn("lookup-link-board", hasCopyRows ? "lookup-link-board--copy-aligned" : undefined)}
+      style={linkBoardStyle}
+    >
       {hasPrimaryActions ? (
         <div className="lookup-link-actions">
           {iconLinks.length > 0 ? (
             <div className="lookup-icon-actions">
-              {iconLinks.map((link) => <IconCircleLink key={`${link.type}-${link.url}`} link={link} showDestinationLabels={showDestinationLabels} />)}
+              {iconLinks.map((link) => (
+                <IconCircleLink
+                  key={`${link.type}-${link.url}`}
+                  link={link}
+                  showDestinationLabels={showDestinationLabels}
+                />
+              ))}
             </div>
           ) : null}
-          {standalonePreviews.map((link) => <VrcdnPreviewLink key={link.url} link={link} />)}
+          {standalonePreviews.map((link) => (
+            <VrcdnPreviewLink key={link.url} link={link} />
+          ))}
         </div>
       ) : null}
       {hasCopyRows ? (
@@ -384,7 +506,10 @@ export function PublicProfileLinks({
         return (
           <div
             aria-label={name}
-            className={cn("lookup-vrcdn-group", anchor && "scroll-mt-24 focus-visible:outline-2 focus-visible:outline-accent")}
+            className={cn(
+              "lookup-vrcdn-group",
+              anchor && "scroll-mt-24 focus-visible:outline-2 focus-visible:outline-accent",
+            )}
             data-community-submitted={link.source === "community_submitted" || undefined}
             id={anchor}
             key={key}
@@ -398,7 +523,9 @@ export function PublicProfileLinks({
                   <span className="block text-xs font-normal text-muted">Community-submitted</span>
                 ) : null}
               </span>
-              {previews?.map((preview) => <VrcdnPreviewLink key={preview.url} link={preview} />)}
+              {previews?.map((preview) => (
+                <VrcdnPreviewLink key={preview.url} link={preview} />
+              ))}
               {stream && !previewsByUrl.has(stream.previewUrl) ? (
                 <VrcdnPreviewLink
                   accessibleName={`${name} preview`}
@@ -409,8 +536,19 @@ export function PublicProfileLinks({
             <div className="lookup-copy-list">
               {stream ? (
                 <>
-                  <CopyableUrlBar copyName={`Copy ${name} Quest MPEG-TS`} label="Quest MPEG-TS" value={stream.questUrl} wrap />
-                  <CopyableUrlBar copyName={`Copy ${name} PC RTSPT`} label="PC RTSPT" labelCh={"Quest MPEG-TS".length} value={stream.pcUrl} wrap />
+                  <CopyableUrlBar
+                    copyName={`Copy ${name} Quest MPEG-TS`}
+                    label="Quest MPEG-TS"
+                    value={stream.questUrl}
+                    wrap
+                  />
+                  <CopyableUrlBar
+                    copyName={`Copy ${name} PC RTSPT`}
+                    label="PC RTSPT"
+                    labelCh={"Quest MPEG-TS".length}
+                    value={stream.pcUrl}
+                    wrap
+                  />
                 </>
               ) : (
                 <CopyableUrlBar copyName={`Copy ${name}`} label="VRCDN stream" value={link.url} wrap />

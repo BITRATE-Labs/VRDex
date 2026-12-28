@@ -2,18 +2,11 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { clickedLocalLink, updateHistoryEntry } from "./navigation-links";
 
 const disclosureKey = "vrdexSearchDisclosures";
 const focusKey = "vrdexSearchResultFocus";
 const resultSelector = "a[data-search-result]";
-
-function updateHistoryEntry(state: Record<string, unknown>) {
-  try {
-    history.replaceState(state, "");
-  } catch {
-    // Native disclosures and navigation still work if history storage is unavailable.
-  }
-}
 
 function readOpenDisclosures(): string[] {
   const value: unknown = history.state?.[disclosureKey];
@@ -32,7 +25,8 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
     if (!results) return;
     const currentSearch = () => `${location.pathname}?${new URLSearchParams(location.search)}`;
     const mountedSearch = currentSearch();
-    const disclosures = () => Array.from(results.querySelectorAll<HTMLDetailsElement>("details[data-search-disclosure]"));
+    const disclosures = () =>
+      Array.from(results.querySelectorAll<HTMLDetailsElement>("details[data-search-disclosure]"));
 
     const restore = () => {
       if (currentSearch() !== mountedSearch) return;
@@ -49,8 +43,9 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
       updateHistoryEntry(state);
 
       if (document.activeElement !== document.body) return;
-      const link = Array.from(results.querySelectorAll<HTMLAnchorElement>(resultSelector))
-        .find(candidate => candidate.href === href);
+      const link = Array.from(results.querySelectorAll<HTMLAnchorElement>(resultSelector)).find(
+        (candidate) => candidate.href === href,
+      );
       link?.focus({ preventScroll: true });
     };
 
@@ -58,10 +53,11 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
       if (currentSearch() !== mountedSearch) return;
       const previous = readOpenDisclosures();
       const open = disclosures()
-        .filter(detail => detail.open)
-        .map(detail => detail.dataset.searchDisclosure!);
+        .filter((detail) => detail.open)
+        .map((detail) => detail.dataset.searchDisclosure!);
       const changesFocus = href !== undefined && (href ?? undefined) !== history.state?.[focusKey];
-      if (!changesFocus && open.length === previous.length && open.every(key => previous.includes(key))) return;
+      if (!changesFocus && open.length === previous.length && open.every((key) => previous.includes(key)))
+        return;
 
       // Preserve Next's router state and any other UI state on this entry.
       const nextState = { ...history.state };
@@ -74,10 +70,9 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
 
     const saveDisclosures = () => save();
     const handleLink = (event: MouseEvent) => {
-      if (currentSearch() !== mountedSearch || event.defaultPrevented || event.button !== 0
-        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = event.target instanceof Element ? event.target.closest("a") : null;
-      if (!link || link.origin !== location.origin || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      if (currentSearch() !== mountedSearch) return;
+      const link = clickedLocalLink(event, "a");
+      if (!link) return;
       // A link can leave before a pending native toggle event is delivered.
       const keyboard = event.isTrusted && event.detail === 0;
       const keyboardResult = keyboard && link.matches(resultSelector);
@@ -123,5 +118,14 @@ export function SearchResultsHistory({ children }: { children: ReactNode }) {
     };
   }, [children, router, searchParams]);
 
-  return <section aria-describedby="search-results-query" aria-label="Search results" className="space-y-3 sm:space-y-5" ref={resultsRef}>{children}</section>;
+  return (
+    <section
+      aria-describedby="search-results-query"
+      aria-label="Search results"
+      className="space-y-3 sm:space-y-5"
+      ref={resultsRef}
+    >
+      {children}
+    </section>
+  );
 }

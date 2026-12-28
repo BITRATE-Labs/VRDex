@@ -97,14 +97,16 @@ describe("claim analytics journey correlation", () => {
 
   it("carries the journey through Discord OAuth with one click handler", async () => {
     const flow = await readFile("apps/web/src/app/claim/[slug]/claim-flow.tsx", "utf8");
+    const methods = await readFile("apps/web/src/app/claim/[slug]/claim-methods.tsx", "utf8");
     const callback = await readFile("apps/web/src/app/api/discord/verify/callback/route.ts", "utf8");
     assert.match(flow, /analyticsJourneyId/);
     assert.match(flow, /analyticsEntrySource/);
     assert.match(flow, /analyticsProfileType/);
     assert.match(flow, /discordVerificationHref\(nextActionAnalyticsJourneyId\)/);
-    assert.match(flow, /onClick=\{prepareDiscordVerification\}/);
-    assert.doesNotMatch(flow, /onContextMenu=\{prepareDiscordVerification\}/);
-    assert.doesNotMatch(flow, /onMouseDown=\{prepareDiscordVerification\}/);
+    assert.match(flow, /prepareDiscordVerification/);
+    assert.equal(methods.match(/onClick=\{prepareDiscordVerification\}/g)?.length, 2);
+    assert.doesNotMatch(flow + methods, /onContextMenu=\{prepareDiscordVerification\}/);
+    assert.doesNotMatch(flow + methods, /onMouseDown=\{prepareDiscordVerification\}/);
     assert.match(callback, /withStatus\(returnTo, "verified", verifiedGuildCount, analyticsJourneyId\)/);
   });
 

@@ -1,15 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
-import {
-  getProfileFieldVisibility,
-  type ProfileFieldVisibilityKey,
-} from "./_profileFieldVisibility";
-import { isPubliclySurfaced } from "./_profileSurfacing";
+import { getProfileFieldVisibility, type ProfileFieldVisibilityKey } from "./_profileFieldVisibility";
 
-export type ProfilePermissionSubject =
-  | "public"
-  | "community_submitter"
-  | "claimed_owner"
-  | "moderator";
+export type ProfilePermissionSubject = "public" | "community_submitter" | "claimed_owner" | "moderator";
 
 export const PROFILE_EDITABLE_FIELDS = [
   "displayName",
@@ -52,9 +44,7 @@ export type ProfileEditableField = (typeof PROFILE_EDITABLE_FIELDS)[number];
  * never shows it, which is a narrower claim and the one `PAGE_INVISIBLE_FIELDS`
  * below carries.
  */
-export const COMMUNITY_UNEDITABLE_FIELDS = [
-  "slug",
-] as const satisfies readonly ProfileEditableField[];
+export const COMMUNITY_UNEDITABLE_FIELDS = ["slug"] as const satisfies readonly ProfileEditableField[];
 
 /**
  * The visibility keys an editable field writes.
@@ -134,9 +124,7 @@ function isFieldWithheldFromCommunity(
   return VISIBILITY_KEYS_BY_FIELD[field].some((key) => {
     const visibility = getProfileFieldVisibility(profile, key);
 
-    return (
-      visibility === "private" || (visibility === "unlisted" && UNRELIABLY_SHOWN_KEYS.has(key))
-    );
+    return visibility === "private" || (visibility === "unlisted" && UNRELIABLY_SHOWN_KEYS.has(key));
   });
 }
 
@@ -155,6 +143,23 @@ function isFieldCompatibleWithProfileType(
   return true;
 }
 
+/**
+ * Whether a profile is currently readable by the public.
+ *
+ * The one definition, so a new hidden state is hidden everywhere by adding a
+ * literal rather than by finding every comparison. `canReadProfile` and the seed
+ * pipeline's `isPubliclyReadableProfile` both ask this question, and both used
+ * to spell it out inline -- which is why adding `archived` needed this first.
+ */
+export function isPubliclySurfaced(
+  profile: Pick<Doc<"profiles">, "publicSurfacingState"> &
+    // Optional because the seed queue gate's callers do not all load it, and its
+    // absence has to read as "not known to be published" rather than as
+    // published.
+    Partial<Pick<Doc<"profiles">, "publicationState">>,
+): boolean {
+  return profile.publicationState === "published" && profile.publicSurfacingState === "public";
+}
 export function canReadProfile(
   subject: ProfilePermissionSubject,
   profile: Pick<Doc<"profiles">, "publicationState" | "publicSurfacingState">,
@@ -168,10 +173,7 @@ export function canReadProfile(
 
 export function canEditProfileField(
   subject: ProfilePermissionSubject,
-  profile: Pick<
-    Doc<"profiles">,
-    "claimState" | "profileType" | "publicationState" | "publicSurfacingState"
-  > &
+  profile: Pick<Doc<"profiles">, "claimState" | "profileType" | "publicationState" | "publicSurfacingState"> &
     Partial<Pick<Doc<"profiles">, "fieldVisibility">>,
   field: ProfileEditableField,
 ): boolean {
