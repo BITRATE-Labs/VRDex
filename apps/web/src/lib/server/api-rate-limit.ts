@@ -19,6 +19,9 @@ export type ApiRateLimitIdentity = {
 
 export type ApiRateLimitQuotaTier = "standard" | "trusted_partner";
 
+// Website polling uses the same backing store, not a public API quota or policy.
+type RateLimitBucket = ApiRouteClass | "event_live_display";
+
 export type ApiRateLimitResult = {
   allowed: boolean;
   key: string;
@@ -177,11 +180,11 @@ export async function hashedApiRateLimitIdentityValue(namespace: string, value: 
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function rateLimitKey(routeClass: ApiRouteClass, identity: ApiRateLimitIdentity) {
+function rateLimitKey(routeClass: RateLimitBucket, identity: ApiRateLimitIdentity) {
   return `${rateLimitPrefix()}:${routeClass}:${identitySegment(identity)}`;
 }
 
-export function apiRateLimitRouteClassRequestCounterKey(routeClass: ApiRouteClass) {
+export function apiRateLimitRouteClassRequestCounterKey(routeClass: RateLimitBucket) {
   return `${rateLimitPrefix()}:${routeClass}:requests`;
 }
 
@@ -283,7 +286,7 @@ export function checkMemoryApiRateLimit(args: {
   increment?: boolean;
   now?: number;
   policy: ApiRateLimitPolicy;
-  routeClass: ApiRouteClass;
+  routeClass: RateLimitBucket;
   store: MemoryApiRateLimitStore;
   trackRouteClassRequest?: boolean;
 }) {
@@ -340,7 +343,7 @@ export async function checkRedisRestApiRateLimit(args: {
   increment?: boolean;
   now: number;
   policy: ApiRateLimitPolicy;
-  routeClass: ApiRouteClass;
+  routeClass: RateLimitBucket;
   trackRouteClassRequest?: boolean;
 }) {
   const restUrl = process.env.VRDEX_RATE_LIMIT_REDIS_REST_URL?.trim();
@@ -401,11 +404,13 @@ export async function checkApiRateLimit(args: {
   increment?: boolean;
   now?: number;
   quotaTier?: ApiRateLimitQuotaTier;
-  routeClass: ApiRouteClass;
+  routeClass: RateLimitBucket;
   limitMultiplier?: number;
   trackRouteClassRequest?: boolean;
 }) {
-  const basePolicy = apiRateLimitPolicyForRouteClass(args.routeClass, args.quotaTier);
+  const basePolicy = args.routeClass === "event_live_display"
+    ? { limit: 120, windowMs: 60_000 }
+    : apiRateLimitPolicyForRouteClass(args.routeClass, args.quotaTier);
   const limitMultiplier = args.limitMultiplier ?? 1;
 
   if (!Number.isInteger(limitMultiplier) || limitMultiplier < 1) {

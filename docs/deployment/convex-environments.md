@@ -119,6 +119,68 @@ shutdown. None of these deployment steps was executed by the local checkpoint.
 See [source controls](../backend/event-intake-sources.md) and
 [verification evidence](../testing/event-intake-checkpoint.md).
 
+## Selecta set rooms
+
+`VRDEX_SELECTA_ROOMS_ENABLED=true` on the Convex deployment enables optional
+[event set rooms](../backend/event-schema.md#selecta-rooms). BASIC owns this
+switch. It defaults off. Display uses the existing server-only Convex client
+[described above](#event-intake-adapter-configuration). Without those existing
+bindings the web routes omit the listing. Do not add admin access to previews.
+
+The Selecta directory accepts an anonymous server GET to
+`https://selecta-rooms.basicbit.net/v1/rooms`. The relay enforces a maximum
+of 100 public rooms in `Rooms/worker.mjs` via `LISTED`. If the provider raises
+that ceiling, update `SELECTA_DIRECTORY_LIMIT` and its boundary test first.
+VRDex treats larger responses as unavailable rather than truncating them and
+missing a duplicate six-character code. Never use the short-code lookup
+endpoint as a visibility check. Selecta 0.8.0 can resolve unlisted rooms
+there. Use only the public list for both attachment and display.
+
+Convex checks the directory on every attach. Picker and attach requests share
+limits of 10 attempts per account and 45 reads per deployment per fixed
+one-minute window. A verified account spends an attempt even if the credit
+check fails, the slot has changed or the deployment budget is full. Exhausted
+accounts stop before lineup projection. Only authorized requests spend the
+deployment budget, including failed reads. The disabled switch creates no
+counters. Each action allows 2.5 seconds for the read.
+Display allows 800 ms. Each warm web process shares one sanitized directory
+read for four seconds across events and viewers, including empty results and
+failures. It never reuses an expired result. The relay budget is 180 requests
+per minute per IP, shared with room sockets. Check aggregate traffic across
+web instances and Convex before enabling the switch. Allow for bursts at
+window boundaries. Also measure rate-limit store calls and Convex load.
+
+Status requests for the same event share an initial lookup for four seconds
+per warm process. This holds up to 128 slugs. Extra slugs bypass the cache.
+For events without attachments, this lookup skips lineup projection and
+access to the directory. The separate `eventSetRooms.forLineup` subscription
+can still project sets for verified event managers and viewers with any
+active ownership grant. The subscription reads up to 101 active grants per
+viewer. For accounts with more than 100, it checks each distinct eligible
+artist on the lineup instead of reading more grants. Include those accounts
+and managers in the Convex load check.
+
+A new attachment may miss one poll. Both public set routes use their own
+fresh references instead. Every response that shows a room still needs a
+fresh Convex check of the grant, slot, time window and exact attachment.
+
+A visible, online event page starts polls at least ten seconds apart, even
+across tab switches, reconnects and set changes. The `event_live_display`
+bucket allows 120 requests per minute per IP, separate from `/api/v0` quotas.
+That covers 20 tabs at six polls per minute before any page reloads. Verify
+[trusted client IP forwarding](../developers/api-rate-limits.md#trusted-client-ip)
+and shared-network capacity before rollout. Without a valid address from the
+trusted header, the website status route returns no rooms before reading the
+rate-limit store, Convex or Selecta. The public set API keeps its own quotas.
+The browser clears the link on HTTP 429 and respects `Retry-After` across set
+transitions.
+
+Before enabling, check a real listing in both set routes during its set.
+Open the listener link with multiple rooms listed. Verify Selecta selects
+the exact ID, and that rotating or unlisting it never redirects listeners
+to another room. The set stays visible when its link disappears. Disable the
+switch to stop new links and public listings. Removal and cleanup continue.
+
 ## Event connectors
 
 `VRDEX_EVENT_CONNECTORS_ENABLED` turns event connectors on when set to `true`.

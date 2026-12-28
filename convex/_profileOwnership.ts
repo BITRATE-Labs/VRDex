@@ -38,10 +38,12 @@ export async function getActiveProfileOwner(db: DatabaseReader, profileId: Id<"p
 }
 
 export async function getActiveProfileOwnerForUser(db: DatabaseReader, profileId: Id<"profiles">, userId: Id<"users">) {
+  // Look up this profile's active owner. Filtering a user's grants by
+  // profile would scan their entire inventory on every non-owner check.
   const owners = await db
     .query("profileOwners")
-    .withIndex("by_userId_state", (query) => query.eq("userId", userId).eq("state", "active"))
-    .filter((query) => query.eq(query.field("profileId"), profileId))
+    .withIndex("by_profileId_state", (query) => query.eq("profileId", profileId).eq("state", "active"))
+    .filter((query) => query.eq(query.field("userId"), userId))
     .take(1);
 
   return owners[0] ?? null;

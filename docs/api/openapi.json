@@ -18613,6 +18613,9 @@
             "items": {
               "$ref": "#/components/schemas/SetRecordingSummary"
             }
+          },
+          "room": {
+            "$ref": "#/components/schemas/PublicSetRoom"
           }
         },
         "required": [
@@ -18684,6 +18687,25 @@
           "entryCount"
         ],
         "additionalProperties": false
+      },
+      "PublicSetRoom": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{6}$"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "additionalProperties": false,
+        "description": "Off by default. A listed Selecta room during this set. Use the full ID for matching and listener links. The six-character Selecta code can collide."
       },
       "PublicSetObservation": {
         "type": "object",
@@ -18811,6 +18833,9 @@
             "items": {
               "$ref": "#/components/schemas/PublicSetRecording"
             }
+          },
+          "room": {
+            "$ref": "#/components/schemas/PublicSetRoom"
           }
         },
         "required": [

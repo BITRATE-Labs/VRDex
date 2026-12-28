@@ -1,17 +1,215 @@
 import { expect, test, type Page } from "@playwright/test";
 import { makeFunctionReference as ref } from "convex/server";
-import { tsImport } from "tsx/esm/api";
+import { require as tsxRequire } from "tsx/cjs/api";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { recording } from "../../../packages/api-contracts/tests/fixtures/event-sets";
 
 const { timeline, url } = recording;
 
+// Use one CommonJS transform for the fixture, Convex schema and ESM contract sources.
+const loadFixture = (): typeof import("../../../tests/backend/helpers/event-sets-fixture") =>
+  tsxRequire("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+
+test("Selecta shows a current listing and leaves the lineup intact on withdrawal @flow @fixture", async ({ page }, info) => {
+  test.setTimeout(100_000);
+  const { fixture, slug } = loadFixture();
+  const f = await fixture({ bindOutput: false });
+  const endAt = f.now + 180_000;
+  await f.patch(f.eventId, { watchSurfaceEnabled: false });
+  await f.patch(f.duoId, { endAt });
+  const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "JI2134", name: "Open decks", dj: "Room operator" };
+  const credit = { eventId: f.eventId, setId: f.duoId, artistId: f.noa.id, expectedSlotUpdatedAt: f.now };
+  let linked = false, available = true, pickerReady = false, delayed = false;
+  await page.clock.install({ time: f.now });
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    const now = await page.evaluate(() => Date.now());
+    await route.fulfill({ json: available ? [
+      { id: room.id, listeners: 0, ref: "link", setId: f.duoId, expiresAt: now + 15_000 },
+    ] : [] });
+  });
+  await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
+    const reply = (result: unknown) => ({ ok: true, result });
+    if (type === "snapshot") return reply({ staffPublic });
+    if (name === "eventSetRooms:forLineup") {
+      const controls = linked && !delayed ? { ref: "link", removalRef: "link", editors: [] }
+        : { expectedSlotUpdatedAt: f.now, editors: [
+          { artistId: f.noa.id, label: "Noa" }, { artistId: f.ellis.id, label: "Ellis" },
+        ] };
+      return reply({ eventId: f.eventId, endAt, rows: [
+        { setId: f.duoId, startAt: f.now - 1_000, endAt, ...controls },
+      ] });
+    }
+    if (name === "eventSetRooms:choices") return pickerReady ? reply([room]) : { ok: false, error: { message: "Unavailable" } };
+    if (name === "eventSetRooms:attach") {
+      expect(args).toEqual({ ...credit, code: room.code, expectedId: room.id });
+      linked = true;
+      return reply(null);
+    }
+    if (name === "eventSetRooms:remove") {
+      expect(args).toEqual({ ref: "link" });
+      linked = false;
+      return reply(null);
+    }
+    return reply(await f.t.query(ref<"query">(name), args));
+  });
+  await page.goto("/playwright/event-workspace?view=staff-public");
+  const row = page.locator("#set-" + f.duoId);
+  const add = row.getByRole("button", { name: "Link Selecta room for Noa" });
+  const listen = row.getByRole("link", { name: /Listen in Selecta/ });
+  const capture = async (name: string, width: number) => {
+    await page.setViewportSize({ width, height: 860 });
+    await expect.poll(() => row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await info.attach(`selecta-${name}-${width}`, { body: await row.screenshot({ scale: "css" }), contentType: "image/png" });
+  };
+  // A manager must be able to tell the two credits apart before opening the picker.
+  await page.setViewportSize({ width: 320, height: 860 });
+  const largeText = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const buttons = row.getByRole("button", { name: /^Link Selecta room for / });
+  await expect(buttons).toHaveText(["Link Selecta · Noa", "Link Selecta · Ellis"]);
+  await expect.poll(() => buttons.evaluateAll(items => items.every(button =>
+    [button, ...button.querySelectorAll("span")].every(el => el.scrollWidth <= el.clientWidth + 1),
+  ))).toBe(true);
+  await capture("credits", 320);
+  await largeText.evaluate(el => { el.parentNode?.removeChild(el); });
+  await add.click();
+  await expect(row.getByRole("alert")).toHaveText("Room unavailable");
+  await expect(row.getByText("No public rooms")).toHaveCount(0);
+  pickerReady = true;
+  await row.getByRole("button", { name: "Refresh" }).click();
+  const input = row.getByLabel(/Public room/);
+  await input.fill("AB12CD".padEnd(20, "0"));
+  await expect(input).toHaveValue("");
+  const save = row.getByRole("button", { name: "Link room", exact: true });
+  await expect(save).toBeDisabled();
+  await input.fill("ab12cd");
+  await expect(save).toBeDisabled();
+  await input.fill("ji2134");
+  await expect(save).toBeEnabled();
+  await capture("picker", 320);
+  await save.click();
+  await expect(listen).toHaveAttribute("target", "_blank");
+  await expect(listen).toHaveAttribute("href", "https://selecta.basicbit.net/#listen=" + room.id);
+  await expect(listen).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(listen).toHaveAccessibleName("Listen in Selecta 0 listening in this room");
+  await expect(row).not.toContainText(room.name);
+  await expect(row).not.toContainText(room.dj);
+  await capture("linked", 375);
+  await capture("linked", 840);
+  available = false;
+  await page.clock.fastForward(10_000);
+  await expect(listen).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "Noa", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Remove Selecta room" }).click();
+  await expect(add).toBeEnabled();
+
+  // The action can finish before the lineup subscription catches up.
+  delayed = true;
+  await add.click();
+  await input.fill(room.code);
+  await save.click();
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveText("Link Selecta · Noa");
+  expect(linked).toBe(true);
+});
+
+async function overlappingRooms(page: Page, firstDuration: number) {
+  const { fixture, slug } = loadFixture();
+  const f = await fixture({ bindOutput: false });
+  await f.patch(f.eventId, { watchSurfaceEnabled: false });
+  const startAt = f.now + 60_000, endAt = startAt + 120_000;
+  const rows = [
+    { setId: f.duoId, ref: "first", editors: [], startAt, endAt: startAt + firstDuration },
+    { setId: f.soloId, ref: "second", editors: [], startAt, endAt },
+  ];
+  const staffPublic = await f.t.query(ref<"query">("events:getPublicBySlug"), { slug });
+  await page.clock.install({ time: f.now });
+  await page.exposeBinding("organizerCheckpoint", async (_, { type, name, args }) => {
+    if (type === "snapshot") return { ok: true, result: { staffPublic } };
+    if (name === "eventSetRooms:forLineup") return { ok: true, result: { eventId: f.eventId, rows, endAt } };
+    return { ok: true, result: await f.t.query(ref<"query">(name), args) };
+  });
+  const link = (setId: string) => page.locator("#set-" + setId).getByRole("link", { name: /Listen in Selecta/ });
+  const open = async () => {
+    await page.goto("/playwright/event-workspace?view=staff-public");
+    await expect(page.locator("#set-" + f.duoId)).toBeVisible();
+    await page.clock.pauseAt(startAt + 100);
+    await expect(link(f.duoId)).toBeVisible();
+    await expect(link(f.soloId)).toBeVisible();
+  };
+  return { slug, rows, startAt, open, first: link(f.duoId), second: link(f.soloId) };
+}
+
+test("Selecta expires overlapping rooms separately while the next read is pending @flow @fixture", async ({ page }) => {
+  const { slug, rows, startAt, open, first, second } = await overlappingRooms(page, 6_000);
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    if (++requests > 1) await gate.promise;
+    await route.fulfill({ json: rows.map(({ ref, setId }, i) => ({
+      ref, setId, id: String(i).repeat(64), listeners: i, expiresAt: startAt + (i ? 12_000 : 5_000),
+    })) });
+  });
+  try {
+    await open();
+    await page.evaluate(() => {
+      for (let i = 0; i < 5; i++) {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("online"));
+      }
+    });
+    await page.clock.fastForward(5_000);
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
+    await page.clock.fastForward(1_000);
+    await expect(second).toBeVisible();
+    expect(requests).toBe(1);
+    await page.clock.fastForward(4_000);
+    await expect.poll(() => requests).toBe(2);
+    await expect(second).toBeVisible();
+    await page.clock.fastForward(2_000);
+    await expect(second).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("Selecta honors a pending rate limit when an overlapping set ends @flow @fixture", async ({ page }) => {
+  const { slug, rows, open, first, second } = await overlappingRooms(page, 11_000);
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(`**/api/event-live/${slug}/selecta`, async route => {
+    if (++requests === 2) {
+      await gate.promise;
+      return route.fulfill({ status: 429, headers: { "Retry-After": "35" }, json: [] });
+    }
+    const now = await page.evaluate(() => Date.now());
+    await route.fulfill({ json: rows.filter(row => row.endAt > now).map(({ ref, setId, endAt }) => ({
+      ref, setId, id: "a".repeat(64), listeners: 0, expiresAt: Math.min(endAt, now + 15_000),
+    })) });
+  });
+  try {
+    await open();
+    await page.clock.fastForward(10_000);
+    await expect.poll(() => requests).toBe(2);
+    await page.clock.fastForward(1_000);
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  await expect(second).toHaveCount(0);
+  await page.clock.fastForward(34_000);
+  expect(requests).toBe(2);
+  await page.clock.fastForward(1_000);
+  await expect(second).toBeVisible();
+  expect(requests).toBe(3);
+});
+
 test("a billed artist can preview, publish, edit and withdraw their set @fixture", async ({ page }, info) => {
   test.setTimeout(100_000);
-  // Load the backend with its own TS module loader, scoped to this test.
-  const { fixture, slug }: typeof import("../../../tests/backend/helpers/event-sets-fixture") =
-    await tsImport("../../../tests/backend/helpers/event-sets-fixture.ts", __filename);
+  const { fixture, slug } = loadFixture();
   const f = await fixture({ bindOutput: false });
   await f.patch(f.eventId, { watchSurfaceEnabled: false, endAt: f.now - 1_000 });
   const artist = f.as(f.noa);
@@ -19,7 +217,7 @@ test("a billed artist can preview, publish, edit and withdraw their set @fixture
   const published: unknown[] = [];
   let visitor = false;
   let detailGate: Promise<void> | undefined;
-  const queries = new Set(["eventSets:forLineup", "eventSets:getPublic", "eventSets:publicOnAir", "events:getPublicBySlug",
+  const queries = new Set(["eventSetRooms:forLineup", "eventSets:forLineup", "eventSets:getPublic", "eventSets:publicOnAir", "events:getPublicBySlug",
     "events:getHostAccess", "eventCorrections:getEventContributionAccess", "eventCorrections:getEventReportAccess"]);
   const mutations = new Set(["eventSets:publish", "eventSets:remove", "eventSets:allow"]);
   async function connect(tab: Page, viewer: typeof artist) {

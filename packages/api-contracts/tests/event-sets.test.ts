@@ -17,6 +17,23 @@ test("the on-air set can run past its scheduled end and retains both profile ref
   }
 });
 
+test("both set responses allow only a public room ID and its matching short label", () => {
+  const room = { id: "ab12cd".padEnd(64, "0"), code: "JI2134" };
+  const valid = (value: unknown) => [
+    PublicEventSetSchema.safeParse({ ...detail, set: { ...detail.set, room: value } }).success,
+    PublicEventSetsSchema.safeParse({ ...catalog, sets: [{ ...catalog.sets[0], room: value }] }).success,
+  ];
+  // Reference values from Selecta 0.8.0 publicCode, including leading zeroes and a collision.
+  for (const [prefix, code] of [["000000000a", "00000A"], ["ffffffffff", "3WU1OF"], ["ab948c1000", room.code]] as const) {
+    assert.deepEqual(valid({ id: prefix.padEnd(64, "0"), code }), [true, true]);
+  }
+  assert.deepEqual(valid(room), [true, true]);
+  for (const extra of [{ key: "private" }, { listeners: 0 }, { code: "AB12CD" }, { code: "ji2134" },
+    { id: room.id.toUpperCase() }, { id: "ab12cd" }, { code: "private" }]) {
+    assert.deepEqual(valid({ ...room, ...extra }), [false, false]);
+  }
+});
+
 test("overlapping and returning tracks keep exact frame boundaries after a trim", () => {
   assert.deepEqual(trimSetTimeline(timeline.entries, { start: 0, end: timeline.frames }), timeline);
   assert.deepEqual(trimSetTimeline(timeline.entries, { start: 2_118_621, end: 2_913_104 }), {

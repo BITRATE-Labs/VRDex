@@ -9,29 +9,31 @@ import { identityEmailVerified } from "./_identity";
 import { getBrowserAdminMode } from "./adminMode";
 import { canUpdateEvent } from "./events";
 import { setBilling } from "./_eventSetBilling";
+import { roomHints, type RoomHints } from "./_eventSetRooms";
 import { type SetRow, artistOwner, findEventSets, observedPublicSet, projectEventSets, readRecordings, readTimeline } from "./_eventSets";
 
 export const listPublic = query({
   args: { slug: v.string() },
-  handler: async ({ db }, { slug }): Promise<PublicEventSets | null> => {
+  handler: async ({ db }, { slug }): Promise<(PublicEventSets & RoomHints) | null> => {
     const source = await findEventSets(db, slug);
     if (!source) return null;
     const { event, header, rows } = source;
-    const [{ visible }, onAir] = await Promise.all([
+    const [{ visible }, onAir, hints] = await Promise.all([
       readRecordings(db, event._id, rows),
       observedPublicSet(db, event, rows, Date.now()),
+      roomHints(db, event, rows),
     ]);
     const sets = rows.map(({ summary }) => ({
       ...summary,
       recordings: visible.filter(item => item.link.slotId === summary.id).map(item => item.summary),
     }));
-    return { ...header, sets, ...(onAir ? { onAir } : {}) };
+    return { ...header, sets, ...hints, ...(onAir ? { onAir } : {}) };
   },
 });
 
 export const getPublic = query({
   args: { slug: v.string(), setId: v.string() },
-  handler: async ({ db }, { slug, setId }): Promise<PublicEventSet | null> => {
+  handler: async ({ db }, { slug, setId }): Promise<(PublicEventSet & RoomHints) | null> => {
     const source = await findEventSets(db, slug);
     const row = source?.rows.find(item => item.slot._id === setId);
     if (!source || !row) return null;
@@ -40,7 +42,7 @@ export const getPublic = query({
       const timeline = await readTimeline(db, link);
       return { ...summary, ...(timeline ? { timeline } : {}) };
     }));
-    return { ...source.header, set: { ...row.summary, recordings } };
+    return { ...source.header, ...await roomHints(db, source.event, [row]), set: { ...row.summary, recordings } };
   },
 });
 

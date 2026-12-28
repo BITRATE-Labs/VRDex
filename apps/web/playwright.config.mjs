@@ -109,6 +109,9 @@ export default defineConfig({
   // would make CI report one lane's totals under another lane's name.
   reporter: [
     ["list"],
+    // Make the failing test and assertion visible on the local data-flow check,
+    // even when its diagnostic archive cannot be downloaded. Exclude hosted runs.
+    ...(process.env.GITHUB_ACTIONS === "true" && process.env.CI_SHARD && !hostedBaseURL ? [["github"]] : []),
     [
       "html",
       {

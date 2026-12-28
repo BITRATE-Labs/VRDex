@@ -30,6 +30,7 @@ import { EventPublicHero } from "./event-public-hero";
 import { useEventLineupReturn } from "./event-lineup-return";
 import { useEventOnAir } from "./use-event-on-air";
 import { SetRecordings, type RecordingRow } from "./set-recordings";
+import { useSetRooms, SetRoom, type RoomProps } from "./set-room";
 import { useEventVenueReturn } from "./event-venue-return";
 import { LineupBilling } from "./lineup-billing";
 import { useFragmentBackFocus } from "./use-fragment-back-focus";
@@ -385,6 +386,7 @@ function lineupItem(
   currentLabel: CurrentLabel | undefined,
   slug: string,
   links: RecordingRow | undefined,
+  room: RoomProps | undefined,
   repeatedTimedDj: boolean,
   lineupMetadataId: string,
   rememberLineupRow: LineupReturn["rememberLineupRow"],
@@ -430,6 +432,7 @@ function lineupItem(
       ) : (
         <div className={styles.lineupEntry}>{content}</div>
       )}
+      {room ? <SetRoom {...room} /> : null}
       {links ? <SetRecordings slug={slug} row={links} /> : null}
     </li>
   );
@@ -449,6 +452,7 @@ function EventPublicLineup({
   const lineupMetadataId = useId();
   const hasSets = event.status === "scheduled" && Boolean(event.lineup?.some(row => row.startAt !== undefined));
   const recordings = useLineupRecordings(event, hasSets);
+  const rooms = useSetRooms(event.id, hasSets ? event.slug : undefined);
   const watchWindow = lineupWatchWindow(event, resolved, hasSets);
   const { onAir, scheduledRow } = useCurrentLineupRow(event, lineup, watchWindow);
   const current = onAir ?? scheduledRow;
@@ -501,6 +505,7 @@ function EventPublicLineup({
             row.key === current?.key ? label : undefined,
             event.slug,
             recordings?.find(item => item.eventId === event.id && item.setId === row.key),
+            rooms.get(row.key),
             repeatedTimedDj,
             lineupMetadataId,
             rememberLineupRow,

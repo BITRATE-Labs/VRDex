@@ -302,6 +302,51 @@ newest first within each group. It skips timelines and workers. Generic `Session
 rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
+## Selecta rooms
+
+`eventSetRooms` stores one public room ID per event and timed set, bound to a
+credited artist and their active ownership grant. A verified owner or verified
+`manage_events` staff member can attach it. The owner or an event manager can
+remove it even when the directory is down. Revoking the grant hides the link.
+An event manager must remove it before a new owner or co-artist can link
+another room. Cancelling the event, removing a slot or changing its billing
+clears the link. A scheduled job deletes links at the event end, including the
+six-hour fallback for an unknown end. An earlier end advances cleanup. A later
+end defers it. If duplicate attachments exist, display hides them and a
+lineup change that removes or recasts the set clears all of them.
+
+When staff act for another credit, `communityActionLog` records
+`set_room_attached` or `set_room_removed`, the actor, event, slot, attachment
+reference and any admin activation. The log never includes the Selecta room ID,
+name, listener key or count. Owners acting on their own grant do not generate
+staff actions.
+
+Artists can attach before their set. Display requires both the event and the
+set to be current. `eventSetRooms.linked` rechecks the credit and matches the
+stored full ID against the listed IDs supplied by the web server. Only the
+matching index leaves Convex, never an unlisted room ID.
+
+The authorized picker shows Selecta's six-character code and current room
+and DJ names, not listener counts. It skips ambiguous codes. The server
+requires the same full ID on recheck, even if a new room has the same code.
+An operator can rename the room after attachment. Neither name reaches the
+public lineup or its rate-limited route `/api/event-live/:slug/selecta`.
+That route returns the ID from the current public listing for the exact
+`#listen=` link, the listener count, opaque references and expiry.
+The count belongs to the public Selecta room. It is not VRDex attendance or an
+artist metric. Selecta does not verify the operator against the credited artist.
+Visitors can use **Report event** to flag a wrong link for review. Reports
+never grant removal rights. Both public set routes omit the count.
+
+VRDex stores no listener key, name or listener count. The separate
+`eventRoomReadLimits` table counts verified account attempts, including denied
+credit checks, separately from authorized directory reads for the deployment.
+These counters have no event, set, artist or room data. A scheduled mutation
+deletes each counter after one minute. Expired counters never block a new window.
+A visible page refreshes every ten seconds. Each link expires independently
+at its set end or after fifteen seconds, whichever comes first. A failed read
+clears all links. This does not change `onAir`, broadcasts, recordings or Live now.
+
 ## Participant associations
 
 `eventParticipants` links person profiles to events. This keeps profile-facing event views derived from a canonical event record rather than making `appearance` the core object.

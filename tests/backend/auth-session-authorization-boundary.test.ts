@@ -151,6 +151,12 @@ describe("browser auth-session authorization boundary", () => {
         ],
       ],
       [
+        // Only choices and attach fetch Selecta here. Both check the owner or
+        // manager before that request. Display uses a rate-limited web route.
+        "convex/eventSetRooms.ts",
+        ["internal.eventSetRooms.prepare", "requireVerifiedActiveBrowserSession(ctx)", "internal.eventSetRooms.save"],
+      ],
+      [
         "convex/eventIntake.ts",
         ["internal.eventIntake.currentIntakeActor", "requireUser(ctx)"],
       ],

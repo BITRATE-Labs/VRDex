@@ -23,6 +23,15 @@ test("the local Playwright origin survives Next and Clerk middleware without an 
   assert.equal(config.webServer[0].port, 3210);
 });
 
+test("only local GitHub data-flow shards add assertion annotations to the existing reports", () => {
+  const reporters = (shard: string, hosted = "") => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    'import config from "./apps/web/playwright.config.mjs"; console.log(JSON.stringify(config.reporter.map(([name]) => name)));',
+  ], { env: { ...process.env, GITHUB_ACTIONS: "true", CI_SHARD: shard, PLAYWRIGHT_BASE_URL: hosted }, encoding: "utf8" }));
+  assert.deepEqual(reporters("3/3"), ["list", "github", "html", "json"]);
+  assert.deepEqual(reporters(""), ["list", "html", "json"]);
+  assert.deepEqual(reporters("3/3", "https://staging.example.test"), ["list", "html", "json"]);
+});
+
 test("an explicit hosted target keeps its origin and starts no local servers", () => {
   const output = execFileSync(process.execPath, ["--input-type=module", "-e",
     'import config from "./apps/web/playwright.config.mjs"; console.log(JSON.stringify({ origin: config.use.baseURL, servers: config.webServer.length }));',
