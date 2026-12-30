@@ -341,7 +341,8 @@ describe("Wardrobe desktop sync", () => {
     assert.deepEqual((await first.query(library.listMine, page)).page.map(row => row.entry.key), ["boots"]);
     const upload = { ownerId, ...write, items: [sample("cuff"), sample("cuff")] };
     await assert.rejects(t.mutation(sync.syncWrite, upload), /BATCH/);
-    await first.mutation(library.importMissing, { entries: [sample("hat")] });
+    const entries = [sample("boots"), sample("hat"), sample("hat")];
+    assert.deepEqual(await first.mutation(library.importMissing, { entries }), { added: 1, skipped: 2 });
     const diff = await t.query(sync.syncHead, { ownerId, since: write.version });
     assert.deepEqual("changed" in diff && diff.changed, ["hat"]);
     const layout = await first.query(library.listGroups, {});

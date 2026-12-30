@@ -47,7 +47,7 @@ Open a piece to change the creator, category, store link or stock version. Choos
 ## Connect a computer
 
 1. Open the local [Wardrobe app](https://github.com/BITRATE-Labs/wardrobe). Choose **Connect to VRDex** in the sidebar.
-2. In the browser, check the signed-in account and match the six characters on both screens. Only choose **Connect** if you started the request.
+2. In the browser, check the signed-in account and match the six characters on both screens. Only choose **Connect** if you started the request. If you cancel or the code expires, choose **Connect to VRDex** again for a new code.
 3. Wardrobe sends new items, fits, pictures and sets to your account and imports the ones you saved online. Edit either copy. The app checks for changes on opening, after edits and every minute while open. It retries interruptions. You can pause it from the sidebar.
 4. If both copies changed the same field, open **Review changes** on the computer. Choose the values to keep. Removing a piece online keeps a local copy marked **Removed on VRDex**. Remove this tag to send it again.
 

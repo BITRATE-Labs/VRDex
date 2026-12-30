@@ -139,6 +139,17 @@ export function hasRequiredApiScopes(grantedScopes: readonly ApiScope[], require
   return requiredScopes.every((scope) => granted.has(scope));
 }
 
+export function tokenAccessProblem(
+  token: { status: "active" | "revoked"; scopes: readonly ApiScope[] },
+  request: { requiredScopes: readonly ApiScope[]; now?: number },
+  expiresAt: number | undefined,
+): "revoked" | "expired" | "missing_scope" | null {
+  if (token.status === "revoked") return "revoked";
+  if (expiresAt !== undefined && expiresAt <= (request.now ?? Date.now())) return "expired";
+  if (!hasRequiredApiScopes(token.scopes, request.requiredScopes)) return "missing_scope";
+  return null;
+}
+
 // An abandoned browser window cannot clean up a pairing. Limit the first
 // authenticated request on the server. Keep any owner-specified expiry.
 export function effectiveApiTokenExpiry(token: {
@@ -176,18 +187,8 @@ export function validateApiTokenRecord(
     return { ok: false, reason: "not_found" };
   }
 
-  if (token.status === "revoked") {
-    return { ok: false, reason: "revoked" };
-  }
-
-  const expiresAt = effectiveApiTokenExpiry(token);
-  if (expiresAt !== undefined && expiresAt <= (input.now ?? Date.now())) {
-    return { ok: false, reason: "expired" };
-  }
-
-  if (!hasRequiredApiScopes(token.scopes, input.requiredScopes)) {
-    return { ok: false, reason: "missing_scope" };
-  }
+  const reason = tokenAccessProblem(token, input, effectiveApiTokenExpiry(token));
+  if (reason) return { ok: false, reason };
 
   return {
     ok: true,

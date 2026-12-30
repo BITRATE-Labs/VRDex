@@ -79,7 +79,7 @@ async function insertMissing(ctx: MutationCtx, ownerId: Id<"users">, entries: Li
     else await ctx.db.insert("libraryLayouts", { ownerId, groups: [], revision: 0, ...index });
     for (const entry of next) await ctx.db.insert("libraryItems", newItem(ownerId, entry));
   }
-  return { added: next.length, skipped: entries.length - next.length };
+  return next.map(entry => entry.key);
 }
 
 function covers(ctx: QueryCtx, ownerId: Id<"users">) {
@@ -232,8 +232,8 @@ export const save = mutation({
     if (current) {
       await replaceEntry(ctx, current, entry);
     } else {
-      const result = await insertMissing(ctx, userId, [entry]);
-      if (!result.added) throw new ConvexError("LIBRARY_CONFLICT");
+      const inserted = await insertMissing(ctx, userId, [entry]);
+      if (!inserted.length) throw new ConvexError("LIBRARY_CONFLICT");
     }
     await markChange(ctx, userId, [entry.key]);
     return null;
@@ -262,9 +262,9 @@ export const importMissing = mutation({
     if (!entries.length || entries.length > LIBRARY_BATCH_SIZE) {
       throw new ConvexError("INVALID_LIBRARY_BATCH");
     }
-    const result = await insertMissing(ctx, userId, entries.map(normalize));
-    if (result.added) await markChange(ctx, userId, entries.map(e => e.key));
-    return result;
+    const inserted = await insertMissing(ctx, userId, entries.map(normalize));
+    if (inserted.length) await markChange(ctx, userId, inserted);
+    return { added: inserted.length, skipped: entries.length - inserted.length };
   },
 });
 

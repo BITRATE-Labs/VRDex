@@ -56,7 +56,7 @@ function sendToOpener(peer: Pair, value: DeviceToken): Promise<"connected" | "un
 export function LibraryConnect({ account, label }: { account: string; label: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [peer, setPeer] = useState<Pair | null>(null);
-  const [phase, setPhase] = useState<"ready" | "pending" | "connected" | "cancelled" | "failed" | "unknown">("ready");
+  const [phase, setPhase] = useState<"ready" | "pending" | "connected" | "cancelled" | "expired" | "failed" | "unknown">("ready");
   const revoke = useMutation(api.apiTokens.revokePersonalToken);
 
   useEffect(() => {
@@ -72,7 +72,7 @@ export function LibraryConnect({ account, label }: { account: string; label: str
   useEffect(() => {
     if (!peer || phase !== "ready") return;
     dialog.current?.showModal();
-    const expiry = window.setTimeout(() => setPhase("cancelled"), 120_000);
+    const expiry = window.setTimeout(() => setPhase("expired"), 120_000);
     return () => clearTimeout(expiry);
   }, [peer, phase]);
 
@@ -91,10 +91,15 @@ export function LibraryConnect({ account, label }: { account: string; label: str
   }
 
   if (!peer || phase === "cancelled") return null;
-  const close = () => setPhase("cancelled");
+  const close = () => {
+    setPhase("cancelled");
+    // Each attempt opens a fresh window. Returning to the desktop stops
+    // the old request without letting a delayed ping reopen it.
+    if (phase === "ready" || phase === "expired") window.close();
+  };
   const titles = {
     ready: "Connect Wardrobe", pending: "Connect Wardrobe", connected: "Wardrobe connected",
-    failed: "Connection failed", unknown: "Check desktop",
+    failed: "Connection failed", unknown: "Check desktop", expired: "Request expired",
   };
   return (
     <dialog ref={dialog} data-ph-no-capture="" aria-labelledby="connect-title"
@@ -110,6 +115,9 @@ export function LibraryConnect({ account, label }: { account: string; label: str
           <p className="rounded-control bg-background px-3 py-2 font-mono text-lg tracking-widest">{pairingCode(peer)}</p>
         </>
       )}
+      {phase === "expired" && (
+        <p className="mt-3 text-sm">Choose Connect to VRDex in the desktop app for a new code.</p>
+      )}
       {(phase === "unknown" || phase === "connected") && (
         <p className="mt-3 text-sm">Wardrobe desktop {pairingCode(peer)}</p>
       )}
@@ -121,6 +129,8 @@ export function LibraryConnect({ account, label }: { account: string; label: str
               {phase === "pending" ? "Connecting…" : "Connect"}
             </Button>
           </>
+        ) : phase === "expired" ? (
+          <Button onClick={close}>Return to Wardrobe</Button>
         ) : (
           <>
             <Link href="/developers/tokens" className="mr-auto text-sm underline">Manage access</Link>
