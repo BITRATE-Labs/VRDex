@@ -1,3 +1,4 @@
+import { clearTestLibrary } from "./itemLibrary";
 import { queueProfileLinkDestinations } from "./_profileLinkDestinationCache";
 import { v } from "convex/values";
 
@@ -119,6 +120,7 @@ async function cleanupE2eUserByEmail(ctx: MutationCtx, email: string) {
   }
 
   await cleanupE2eDeveloperCredentials(ctx, user._id);
+  await clearTestLibrary(ctx, user._id);
 
   // Clerk owns accounts and sessions, so there are no auth tables left to
   // sweep. The Clerk-side test user is torn down by the Playwright fixture.

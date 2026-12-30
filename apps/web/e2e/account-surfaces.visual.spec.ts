@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { gunzipSync } from "node:zlib";
+import { exerciseLibrary } from "./item-library";
 
 import {
   CLEANUP_DRAIN_PASSES,
@@ -639,6 +640,17 @@ test.describe("account surfaces @visual @flow @account-visual", () => {
       });
     });
   }
+
+  test("private item library", async ({ page, request }, testInfo) => {
+    if (process.env.PLAYWRIGHT_BASE_URL && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(process.env.PLAYWRIGHT_BASE_URL)) {
+      await skipUntilHostedTargetRunsCurrentRevision(request);
+    }
+    await exerciseLibrary(page);
+    await waitForVisualReady(page);
+    await captureRouteScreenshot(page, testInfo, "item-library", {
+      mask: unstableSignedInRegions(page, account?.email),
+    });
+  });
 
   test("developer tokens", async ({ page }, testInfo) => {
     await page.goto("/developers/tokens");

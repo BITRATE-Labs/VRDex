@@ -4,6 +4,8 @@ Planning docs capture product, architecture, roadmap, and backlog decisions befo
 
 ## Core planning set
 
+- [Private item library](./private-item-library.md) covers original items, personal fits, portable exports and a future creator directory.
+
 - [Community displays in VRChat](./world-displays.md) covers club artwork and in-world event selection.
 
 - `docs/planning/research.md` - ecosystem scan and adjacent-code notes

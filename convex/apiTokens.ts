@@ -166,6 +166,9 @@ async function createUserOwnedToken(
   const verifierHash = normalizeApiTokenVerifierHash(args.verifierHash);
   const label = normalizeApiTokenLabel(args.label);
   const scopes = normalizeApiTokenScopes(args.scopes);
+  if (scopes.includes("wardrobe:sync") && scopes.length !== 1) {
+    throw new Error("Wardrobe requires a separate personal token.");
+  }
   if (scopes.includes("time:parse")) {
     const [owner, access] = await Promise.all([
       ctx.db.get(args.ownerUserId),
@@ -276,6 +279,8 @@ export const createDeveloperTokenForApiOwner = internalMutation({
     expiresAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    // A third-party developer credential must not create private library access.
+    if (args.scopes?.includes("wardrobe:sync")) throw new Error("Connect Wardrobe from the account page.");
     return await createUserOwnedToken(ctx, args);
   },
 });

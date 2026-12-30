@@ -6429,6 +6429,7 @@ components:
               - mcp:read
               - mcp:write
               - time:parse
+              - wardrobe:sync
             description: Public API or MCP credential scope.
         expiresAt:
           type: integer
@@ -7809,6 +7810,7 @@ components:
                   - mcp:read
                   - mcp:write
                   - time:parse
+                  - wardrobe:sync
                 description: Public API or MCP credential scope.
             tokenId:
               type: string
@@ -7870,6 +7872,7 @@ components:
                   - mcp:read
                   - mcp:write
                   - time:parse
+                  - wardrobe:sync
                 description: Public API or MCP credential scope.
             subjectType:
               type: string
@@ -8347,6 +8350,7 @@ components:
               - mcp:read
               - mcp:write
               - time:parse
+              - wardrobe:sync
             description: Public API or MCP credential scope.
         status:
           type: string

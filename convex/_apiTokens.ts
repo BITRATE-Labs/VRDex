@@ -35,6 +35,7 @@ export const apiScopeValidator = v.union(
   v.literal("mcp:read"),
   v.literal("mcp:write"),
   v.literal("time:parse"),
+  v.literal("wardrobe:sync"),
 );
 
 export const apiRouteClassValidator = v.union(

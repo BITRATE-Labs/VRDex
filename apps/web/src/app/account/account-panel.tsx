@@ -147,6 +147,9 @@ function ConnectedAccountPanel() {
               actually made in. */}
           <div className="mt-5 flex flex-wrap gap-2">
             <AccountSignOutControl />
+            <Link className={buttonVariants({ variant: "secondary" })} href="/account/library">
+              Wardrobe
+            </Link>
             <Link className={buttonVariants({ variant: "secondary" })} href="/account/media-contributions">
               Media contributions
             </Link>

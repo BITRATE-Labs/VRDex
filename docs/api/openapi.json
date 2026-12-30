@@ -11969,7 +11969,8 @@
                 "developer:write",
                 "mcp:read",
                 "mcp:write",
-                "time:parse"
+                "time:parse",
+                "wardrobe:sync"
               ],
               "description": "Public API or MCP credential scope."
             }
@@ -13934,7 +13935,8 @@
                     "developer:write",
                     "mcp:read",
                     "mcp:write",
-                    "time:parse"
+                    "time:parse",
+                    "wardrobe:sync"
                   ],
                   "description": "Public API or MCP credential scope."
                 }
@@ -14013,7 +14015,8 @@
                     "developer:write",
                     "mcp:read",
                     "mcp:write",
-                    "time:parse"
+                    "time:parse",
+                    "wardrobe:sync"
                   ],
                   "description": "Public API or MCP credential scope."
                 }
@@ -14641,7 +14644,8 @@
                 "developer:write",
                 "mcp:read",
                 "mcp:write",
-                "time:parse"
+                "time:parse",
+                "wardrobe:sync"
               ],
               "description": "Public API or MCP credential scope."
             }
