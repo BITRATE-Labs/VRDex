@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { DeveloperTokenCreateRequestSchema } from "../../packages/api-contracts/src/schemas.account";
 import { normalizeOAuthScopes } from "../../packages/api-contracts/src/oauth";
 import { runApiProbe } from "./_apiRouteProbe";
 
 describe("desktop Wardrobe authority", () => {
   it("does not offer delegated personal-library access to OAuth clients", () => {
     assert.throws(() => normalizeOAuthScopes(["wardrobe:sync"]), /Unsupported OAuth scope/);
+  });
+
+  it("rejects Wardrobe in the public developer token creation schema", () => {
+    const create = (scope: string) => DeveloperTokenCreateRequestSchema.safeParse({ label: "Desktop", scopes: [scope] });
+    assert.equal(create("wardrobe:sync").success, false);
+    assert.equal(create("profile:read").success, true);
   });
 
   it("allows only a dedicated, personal token to choose its own owner", () => {
@@ -39,6 +46,11 @@ describe("desktop Wardrobe authority", () => {
       const large = JSON.stringify({ value: "a".repeat(12_000) });
       assert.equal((await parseBody(request(large), false)).status, 413);
       assert.equal((await parseBody(request(large), true)).value.length, 12000);
+      const batch = JSON.stringify({ items: Array(48).fill("a".repeat(32766)) });
+      assert.equal((await parseBody(request(batch), true)).items.length, 48);
+      const oversized = await parseBody(request("a".repeat(1_600_001)), true);
+      assert.equal(oversized.status, 413);
+      assert.equal((await oversized.json()).error, "body_too_large");
       assert.equal((await parseBody(request("{}", { "content-length": "4" }), false)).status, 400);
       assert.equal((await parseBody(request("{}", { "content-encoding": "gzip" }), false)).status, 413);
       console.log("done");

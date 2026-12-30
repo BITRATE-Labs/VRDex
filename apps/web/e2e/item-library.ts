@@ -59,7 +59,8 @@ async function addFit(page: Page) {
   await editor.getByRole("button", { name: "Save item" }).click();
   await expect(editor).toHaveCount(0, wait);
   await page.reload();
-  await expect(page.getByRole("button", { name: /Sailor jacket/ }).locator("img")).toBeVisible(wait);
+  const privateCards = page.locator(".ph-no-capture[data-ph-no-capture]");
+  await expect(privateCards.getByRole("button", { name: /Sailor jacket/ }).locator("img")).toBeVisible(wait);
 }
 
 async function editAndRemoveFit(page: Page) {
@@ -146,6 +147,10 @@ async function exerciseGroups(page: Page) {
   await page.getByRole("button", { name: "Enlarge Late autumn image" }).click();
   const preview = page.getByRole("dialog", { name: "Late autumn" });
   await expect(preview.locator("img")).toBeVisible();
+  // Both the full-screen image and the underlying cards must stay inside
+  // the account layout's replay block, even if a dialog moves into a portal.
+  const privateContent = page.locator(".ph-no-capture[data-ph-no-capture]");
+  await expect(privateContent.getByRole("dialog", { name: "Late autumn" }).locator("img")).toBeVisible();
   await preview.getByRole("button", { name: "Close image" }).click();
   await page.getByLabel("Show all pieces together").check();
   await expect(page.getByRole("button", { name: /Linen jacket/ })).toHaveCount(1);

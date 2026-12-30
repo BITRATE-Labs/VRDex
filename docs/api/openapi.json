@@ -11969,10 +11969,8 @@
                 "developer:write",
                 "mcp:read",
                 "mcp:write",
-                "time:parse",
-                "wardrobe:sync"
-              ],
-              "description": "Public API or MCP credential scope."
+                "time:parse"
+              ]
             }
           },
           "expiresAt": {
@@ -11984,7 +11982,7 @@
         "required": [
           "label"
         ],
-        "description": "Create a user-owned personal API token. The raw token value is returned once."
+        "description": "Create a user-owned personal API token. The raw token value is returned once. Only the signed-in account page can connect Wardrobe."
       },
       "DeveloperOAuthAppCreateRequest": {
         "type": "object",

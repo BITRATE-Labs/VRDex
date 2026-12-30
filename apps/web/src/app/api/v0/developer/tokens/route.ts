@@ -68,9 +68,6 @@ export async function POST(request: Request) {
     );
   }
 
-  if (body.data.scopes?.includes("wardrobe:sync")) {
-    return tokenProblem(403, "Browser session required", "Connect Wardrobe from the account page.");
-  }
   const token = await prepareDeveloperToken(body.data);
   if (!token.ok) {
     return token.response;

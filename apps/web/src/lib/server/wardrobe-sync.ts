@@ -8,7 +8,7 @@ import { convexAdminHttpClient } from "./convex-http";
 
 const sync = internal.itemLibrary;
 const headers = { "Cache-Control": "private, no-store" };
-const reject = (status: number) => Response.json({ error: "sync" }, { status, headers });
+const reject = (status: number, error = "sync") => Response.json({ error }, { status, headers });
 
 export function wardrobeOwner(credential: ApiBearerCredentialContext) {
   if (credential.kind !== "api_token" || credential.ownerKind !== "user" ||
@@ -77,7 +77,7 @@ async function writeBatch(ownerId: Id<"users">, body: Payload) {
 function failure(error: unknown) {
   if (error instanceof ConvexError) {
     if (error.data === "LIBRARY_CONFLICT") return reject(409);
-    if (error.data === "LIBRARY_FULL") return reject(413);
+    if (error.data === "LIBRARY_FULL") return reject(413, "library_full");
     return reject(400);
   }
   return reject(503);
@@ -91,14 +91,15 @@ function decodeBody(bytes: Uint8Array): Payload | Response {
 
 export async function parseBody(request: Request, write: boolean): Promise<Payload | Response> {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return reject(415);
-  const limit = write ? 1_500_000 : 12_000;
+  // 48 items at the 32 KiB entry limit, plus the account and revision envelope.
+  const limit = write ? 1_600_000 : 12_000;
   const length = request.headers.get("content-length");
-  if (request.headers.has("content-encoding") || (length !== null && Number(length) > limit)) return reject(413);
+  if (request.headers.has("content-encoding") || (length !== null && Number(length) > limit)) return reject(413, "body_too_large");
   const reader = request.body?.getReader();
   if (!reader) return reject(400);
   try {
     const bytes = await boundedBytes(reader, limit);
-    if (!bytes) return reject(413);
+    if (!bytes) return reject(413, "body_too_large");
     if (length !== null && bytes.length !== Number(length)) return reject(400);
     return decodeBody(bytes);
   } catch {
