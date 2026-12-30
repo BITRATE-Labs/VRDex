@@ -3,7 +3,7 @@ import { normalizeOAuthRedirectUris } from "../packages/api-contracts/src/oauth"
 import { isLoopbackHostname, normalizeUrlString } from "../packages/api-contracts/src/oauth-url";
 
 import type { Id } from "./_generated/dataModel";
-import { apiScopeValidator, hasRequiredApiScopes, type ApiScope } from "./_apiTokens";
+import { apiScopeValidator, tokenAccessProblem, type ApiScope } from "./_apiTokens";
 
 // The wire contract and Convex accept the same client metadata. Ownership,
 // redirect matching and granted scopes are checked separately below.
@@ -401,17 +401,8 @@ export function validateOAuthAccessTokenRecord(
     return { ok: false, reason: "wrong_resource" };
   }
 
-  if (token.status === "revoked") {
-    return { ok: false, reason: "revoked" };
-  }
-
-  if (token.expiresAt <= (input.now ?? Date.now())) {
-    return { ok: false, reason: "expired" };
-  }
-
-  if (!hasRequiredApiScopes(token.scopes, input.requiredScopes)) {
-    return { ok: false, reason: "missing_scope" };
-  }
+  const reason = tokenAccessProblem(token, input, token.expiresAt);
+  if (reason) return { ok: false, reason };
 
   return {
     ok: true,

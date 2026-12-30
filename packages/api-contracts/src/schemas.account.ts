@@ -267,11 +267,11 @@ export const ApiTokenSummarySchema = z
 export const DeveloperTokenCreateRequestSchema = z
   .object({
     label: z.string().min(1).max(80),
-    scopes: z.array(ApiScopeSchema).optional(),
+    scopes: z.array(ApiScopeSchema.exclude(["wardrobe:sync"])).optional(),
     expiresAt: timestampMs.optional(),
   })
   .meta({
-    description: "Create a user-owned personal API token. The raw token value is returned once.",
+    description: "Create a user-owned personal API token. The raw token value is returned once. Only the signed-in account page can connect Wardrobe.",
     id: "DeveloperTokenCreateRequest",
   });
 

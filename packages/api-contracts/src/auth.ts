@@ -19,12 +19,14 @@ export const apiScopes = [
   "mcp:read",
   "mcp:write",
   "time:parse",
+  "wardrobe:sync",
 ] as const;
 
 export type ApiScope = (typeof apiScopes)[number];
 
 export const oauthApiScopes = apiScopes.filter(
-  (scope): scope is Exclude<ApiScope, "time:parse"> => scope !== "time:parse",
+  (scope): scope is Exclude<ApiScope, "time:parse" | "wardrobe:sync"> =>
+    scope !== "time:parse" && scope !== "wardrobe:sync",
 );
 
 export const apiRouteClasses = [

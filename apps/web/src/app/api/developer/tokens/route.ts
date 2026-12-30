@@ -33,6 +33,12 @@ export async function POST(request: Request) {
     return tokenProblem(400, "Invalid JSON", "Send a JSON object when creating an API token.");
   }
 
+  if (Array.isArray(body.scopes) && body.scopes.includes("wardrobe:sync")) {
+    if (body.scopes.length !== 1 || request.headers.get("origin") !== new URL(request.url).origin
+        || request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+      return tokenProblem(403, "Wardrobe sync", "Open Wardrobe on this account to connect.");
+    }
+  }
   const token = await prepareDeveloperToken(body);
   if (!token.ok) {
     return token.response;

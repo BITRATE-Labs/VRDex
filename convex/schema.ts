@@ -4,6 +4,7 @@ import { broadcastTables } from "./schema.broadcast";
 import { authorityTables, foundationTables, invitationTables } from "./schema.clubs";
 import { discoveryTables, seedTables } from "./schema.discovery";
 import { eventIntakeTables, eventTables } from "./schema.events";
+import { libraryTables } from "./schema.library";
 import { mediaTables } from "./schema.media";
 import { operationsTables } from "./schema.operations";
 import { profileTables, worldTables } from "./schema.profiles";
@@ -13,6 +14,7 @@ import { defineSchema } from "convex/server";
 export default defineSchema({
   ...foundationTables,
   ...profileTables,
+  ...libraryTables,
   ...mediaTables,
   ...worldTables,
   ...eventIntakeTables,

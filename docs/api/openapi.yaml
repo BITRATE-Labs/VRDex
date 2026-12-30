@@ -6429,14 +6429,13 @@ components:
               - mcp:read
               - mcp:write
               - time:parse
-            description: Public API or MCP credential scope.
         expiresAt:
           type: integer
           minimum: 0
           maximum: 9007199254740991
       required:
         - label
-      description: Create a user-owned personal API token. The raw token value is returned once.
+      description: Create a user-owned personal API token. The raw token value is returned once. Only the signed-in account page can connect Wardrobe.
     DeveloperOAuthAppCreateRequest:
       type: object
       properties:
@@ -7809,6 +7808,7 @@ components:
                   - mcp:read
                   - mcp:write
                   - time:parse
+                  - wardrobe:sync
                 description: Public API or MCP credential scope.
             tokenId:
               type: string
@@ -7870,6 +7870,7 @@ components:
                   - mcp:read
                   - mcp:write
                   - time:parse
+                  - wardrobe:sync
                 description: Public API or MCP credential scope.
             subjectType:
               type: string
@@ -8347,6 +8348,7 @@ components:
               - mcp:read
               - mcp:write
               - time:parse
+              - wardrobe:sync
             description: Public API or MCP credential scope.
         status:
           type: string
