@@ -52,7 +52,11 @@ describe("desktop Wardrobe authority", () => {
       assert.equal(oversized.status, 413);
       assert.equal((await oversized.json()).error, "body_too_large");
       assert.equal((await parseBody(request("{}", { "content-length": "4" }), false)).status, 400);
-      assert.equal((await parseBody(request("{}", { "content-encoding": "gzip" }), false)).status, 413);
+      for (const write of [true, false]) {
+        const compressed = await parseBody(request("{}", { "content-encoding": "gzip" }), write);
+        assert.equal(compressed.status, 415);
+        assert.equal((await compressed.json()).error, "content_encoding");
+      }
       console.log("done");
     `);
     assert.match(output, /done/);

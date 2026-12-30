@@ -140,7 +140,8 @@ export function OutfitGrid({ groups, items, views, open, onEdit, query }: Galler
   );
 }
 
-export function InsideOutfit({ groups, items, views, open, onEdit, trail, back, create, edit }: Gallery & {
+export function InsideOutfit({ groups, items, views, open, onEdit, trail, back, create, edit, loading }: Gallery & {
+  loading: boolean;
   trail: LibraryGroup[];
   back: (length: number) => void;
   create: () => void;
@@ -173,10 +174,10 @@ export function InsideOutfit({ groups, items, views, open, onEdit, trail, back, 
             <p className="mt-1 text-sm text-muted">{count(all)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={edit} type="button" aria-haspopup="dialog">
+            <Button onClick={edit} disabled={loading} type="button" aria-haspopup="dialog">
               <Pencil className="size-4" aria-hidden="true" /> {trail.length > 1 ? "Edit group" : "Edit outfit"}
             </Button>
-            <Button onClick={create} type="button" aria-haspopup="dialog">
+            <Button onClick={create} disabled={loading} type="button" aria-haspopup="dialog">
               <Plus className="size-4" aria-hidden="true" /> New group
             </Button>
           </div>
@@ -195,7 +196,7 @@ export function InsideOutfit({ groups, items, views, open, onEdit, trail, back, 
               <GroupGrid groups={children} views={views} open={open} compact={!!current.cover} />
             </section>
           )}
-          {!all.length && !children.length && <p className="py-12 text-center text-muted">Use Edit to add pieces or groups.</p>}
+          {!loading && !all.length && !children.length && <p className="py-12 text-center text-muted">Use Edit to add pieces or groups.</p>}
         </div>
       </div>
     </section>

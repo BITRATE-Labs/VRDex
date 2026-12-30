@@ -43,7 +43,8 @@ function OwnedLibrary() {
   const remove = useMutation(api.itemLibrary.remove);
   const importMissing = useMutation(api.itemLibrary.importMissing);
 
-  // Import review, filtering and export all operate on the same bounded collection.
+  // Display the first page with the complete membership graph. Later pages
+  // fill in the same shelf without resetting the current search or outfit.
   useEffect(() => {
     if (status === "CanLoadMore") loadMore(72);
   }, [loadMore, status]);
@@ -51,18 +52,22 @@ function OwnedLibrary() {
   useEffect(() => {
     if (imageStatus === "CanLoadMore") loadImages(16);
   }, [imageStatus, loadImages]);
-  if (status !== "Exhausted" || !links || imageStatus !== "Exhausted") return <Loading />;
+  if (!links || status === "LoadingFirstPage") return <Loading />;
+  const loading = status !== "Exhausted" || imageStatus !== "Exhausted";
   const layout = withCovers(links, images.results);
   const saveLayout = (next: LibraryLayout) => commit(() => saveGroups(layoutChanges(layout, next)));
 
   return (
     <LibraryWorkspace
       items={results}
+      loading={loading}
       layout={layout}
       onLayout={saveLayout}
       onSave={(entry, revision, membership) => commit(() => save({ entry: readEntry(entry), revision, membership }))}
       onRemove={({ entry, revision }) => commit(() => remove({ key: entry.key, revision }))}
-      tools={<LibraryTools items={results} layout={layout} saveGroups={saveLayout}
+      tools={loading
+        ? <p role="status" className="text-sm text-muted">{status === "Exhausted" ? "Loading covers…" : "Loading more pieces…"}</p>
+        : <LibraryTools items={results} layout={layout} saveGroups={saveLayout}
         savePicture={update => commit(() => save(update))}
         write={entries => importMissing({ entries })} />}
     />

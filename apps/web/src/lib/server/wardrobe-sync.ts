@@ -94,7 +94,8 @@ export async function parseBody(request: Request, write: boolean): Promise<Paylo
   // 48 items at the 32 KiB entry limit, plus the account and revision envelope.
   const limit = write ? 1_600_000 : 12_000;
   const length = request.headers.get("content-length");
-  if (request.headers.has("content-encoding") || (length !== null && Number(length) > limit)) return reject(413, "body_too_large");
+  if (request.headers.has("content-encoding")) return reject(415, "content_encoding");
+  if (length !== null && Number(length) > limit) return reject(413, "body_too_large");
   const reader = request.body?.getReader();
   if (!reader) return reject(400);
   try {

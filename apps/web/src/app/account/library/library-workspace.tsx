@@ -12,6 +12,7 @@ import { InsideOutfit, OutfitGrid } from "./library-lookbook";
 import { LibraryPieces, options } from "./library-pieces";
 
 type Workspace = LibraryActions & {
+  loading?: boolean;
   items: LibraryItem[];
   layout: LibraryLayout;
   tools: ReactNode;
@@ -101,6 +102,7 @@ function useGroupBuilder(layout: LibraryLayout, onLayout: Workspace["onLayout"],
 }
 
 type ShelfProps = {
+  loading: boolean;
   groups: LibraryGroup[];
   path: ReturnType<typeof useOutfitPath>;
   items: LibraryItem[];
@@ -109,7 +111,7 @@ type ShelfProps = {
   edit: () => void;
 };
 
-function WardrobeShelf({ groups, items, path, onEdit, create, edit }: ShelfProps) {
+function WardrobeShelf({ groups, items, path, onEdit, create, edit, loading }: ShelfProps) {
   const [query, setQuery] = useState("");
   const views = useMemo(() => groupViews(groups, items), [groups, items]);
   const assigned = new Set(groups.flatMap(group => group.items));
@@ -149,13 +151,13 @@ function WardrobeShelf({ groups, items, path, onEdit, create, edit }: ShelfProps
       {!path.showPieces && path.active && (
         <InsideOutfit key={path.active.key} {...gallery}
           trail={path.trail} back={n => path.navigate(path.keys.slice(0, n))}
-          create={() => create(path.active)} edit={edit} />
+          loading={loading} create={() => create(path.active)} edit={edit} />
       )}
     </>
   );
 }
 
-export function LibraryWorkspace({ items, layout, onLayout, onSave, onRemove, tools }: Workspace) {
+export function LibraryWorkspace({ items, layout, onLayout, onSave, onRemove, tools, loading = false }: Workspace) {
   const [editing, setEditing] = useState<{ item: LibraryItem | null; layout: LibraryLayout } | null>(null);
   const { groups } = layout;
   const start = useRef<HTMLDivElement>(null);
@@ -196,14 +198,14 @@ export function LibraryWorkspace({ items, layout, onLayout, onSave, onRemove, to
             <Plus aria-hidden="true" className="size-4" /> <span className={primary ? "" : "hidden sm:inline"}>Add item</span>
           </Button>
           {!path.active && items.length > 0 && (
-            <Button type="button" className="px-3 sm:px-4" variant={primary ? "secondary" : "primary"} aria-haspopup="dialog" onClick={() => create()}>
+            <Button type="button" disabled={loading} className="px-3 sm:px-4" variant={primary ? "secondary" : "primary"} aria-haspopup="dialog" onClick={() => create()}>
               <Layers aria-hidden="true" className="size-4" /> New outfit
             </Button>
           )}
         </div>
       </header>
       <div ref={start} tabIndex={-1} className="grid min-w-0 scroll-mt-24 gap-3 outline-none sm:gap-5">
-        <WardrobeShelf groups={groups} items={items} path={path} onEdit={onEdit} create={create} edit={edit} />
+        <WardrobeShelf loading={loading} groups={groups} items={items} path={path} onEdit={onEdit} create={create} edit={edit} />
       </div>
       {editing && (
         <LibraryEditor item={editing.item} layout={editing.layout} initialGroup={path.active?.key}
