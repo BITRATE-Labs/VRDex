@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/notice";
 import { LibraryArtwork } from "./library-artwork";
 import type { LibraryGroup, LibraryItem, LibraryLayout } from "./library-data";
 import { applyTransfer, reviewTransfer, type LibraryActions } from "./library-review";
-import { CATALOG_MB, exportLibrary, parseWardrobe, type LibraryBundle } from "./library-transfer";
+import { exportLibrary, importProblem, parseWardrobe, type LibraryBundle } from "./library-transfer";
 
 type Props = LibraryActions & {
   items: LibraryItem[];
@@ -95,6 +95,7 @@ function ImportReview(props: Review) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [progress, setProgress] = useState(0);
   const [total, setTotal] = useState(0);
+  const [savingOutfits, setSavingOutfits] = useState(false);
   const [failed, setFailed] = useState(false);
   const review = reviewTransfer(items, layout, props, fill);
   const { excess, groups: merged, newGroups } = review;
@@ -109,12 +110,19 @@ function ImportReview(props: Review) {
   }, []);
 
   async function accept() {
-    setFailed(false);
-    setProgress(0);
     if (!hasChanges || !merged || busy) return;
+    setFailed(false);
+    setSavingOutfits(false);
+    setProgress(0);
     setTotal(review.total);
     try {
-      close(await applyTransfer(review, props, setProgress));
+      close(await applyTransfer(review, {
+        ...props,
+        saveGroups: async next => {
+          setSavingOutfits(true);
+          await props.saveGroups(next);
+        },
+      }, setProgress));
     } catch {
       setTotal(0);
       setFailed(true);
@@ -128,7 +136,9 @@ function ImportReview(props: Review) {
     >
       <h2 className="text-xl font-semibold" id="import-title">Import items</h2>
       {busy ? (
-        <p className="mt-4" role="status">Adding {progress} of {total}…</p>
+        <p className="mt-4" role="status">
+          {savingOutfits ? "Saving outfits…" : `Adding ${progress} of ${total}…`}
+        </p>
       ) : (
         <ImportSelection review={review} totalGroups={groups.length} fill={fill} setFill={setFill} failed={failed} />
       )}
@@ -158,8 +168,8 @@ export function LibraryTools(props: Props) {
     setMessage("");
     try {
       setBundle(await parseWardrobe(file));
-    } catch {
-      setMessage("Choose a Wardrobe JSON export up to " + CATALOG_MB + " MB.");
+    } catch (error) {
+      setMessage(importProblem(error, file.size));
     } finally {
       setReading(false);
     }

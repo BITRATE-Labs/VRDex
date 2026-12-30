@@ -16,6 +16,16 @@ export function exportLibrary(items: LibraryItem[], groups: LibraryGroup[] = [])
 
 export type LibraryBundle = { entries: LibraryEntry[]; groups: LibraryGroup[] };
 
+class OutfitImportError extends LibraryInputError {}
+
+export function importProblem(error: unknown, size: number) {
+  if (size > CATALOG_MB * 1024 * 1024) return `Choose a Wardrobe export up to ${CATALOG_MB} MB.`;
+  if (error instanceof SyntaxError) return "This file isn't valid JSON. Try a fresh Wardrobe export.";
+  if (error instanceof OutfitImportError) return "Check the outfits and covers. Include every piece and set they use.";
+  if (error instanceof LibraryInputError) return "Check the file format and item details in your Wardrobe export.";
+  return "Couldn't read this file. Check that you can open it and try again.";
+}
+
 export async function parseWardrobe(file: Pick<File, "size" | "text">): Promise<LibraryBundle> {
   // Bound both item photos and the optional larger outfit renders in a full backup.
   if (file.size > CATALOG_MB * 1024 * 1024) throw new LibraryInputError();
@@ -26,7 +36,12 @@ export async function parseWardrobe(file: Pick<File, "size" | "text">): Promise<
   if (Object.keys(body).some(key => key !== "format" && key !== "items")) throw new LibraryInputError();
   const empty = Array.isArray(body.items) && !body.items.length;
   const entries = empty ? [] : readLibrary({ ...body, format: LIBRARY_FORMAT });
-  return { entries, groups: readGroups(groups, entries.map(item => item.key)) };
+  try {
+    return { entries, groups: readGroups(groups, entries.map(item => item.key)) };
+  } catch (error) {
+    if (error instanceof LibraryInputError) throw new OutfitImportError();
+    throw error;
+  }
 }
 
 export async function parseLibraryFile(file: Pick<File, "size" | "text">) {

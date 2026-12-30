@@ -6,7 +6,7 @@ import {
   groupAncestors, groupItemKeys, groupRoots, layoutChanges, mergeGroups, saveGroup, ungroup, withCovers,
 } from "../../apps/web/src/app/account/library/library-groups";
 import {
-  CATALOG_MB, exportLibrary, parseLibraryFile, parseWardrobe, reviewLibrary, importLibrary,
+  CATALOG_MB, exportLibrary, importProblem, parseLibraryFile, parseWardrobe, reviewLibrary, importLibrary,
 } from "../../apps/web/src/app/account/library/library-transfer";
 import {
   MAX_LIBRARY_ITEMS, LIBRARY_FORMAT, LIBRARY_BATCH_SIZE, type LibraryItem,
@@ -150,6 +150,14 @@ describe("outfit navigation and transfer", () => {
     await assert.rejects(parseWardrobe(new Blob([portable.replace(cover, "file:///private")])));
   });
 
+  it("distinguishes a missing outfit member from file size, syntax and item errors", async () => {
+    const file = makeFile({ format: "vrdex.library/2", items: [], groups: [shared] });
+    await assert.rejects(parseWardrobe(file), error => /Include every piece/.test(importProblem(error, file.size)));
+    assert.match(importProblem(new SyntaxError(), 50), /JSON/);
+    assert.match(importProblem(new Error(), CATALOG_MB * 1024 * 1024 + 1), /MB/);
+    await assert.rejects(parseWardrobe(makeFile({})), error => /item details/.test(importProblem(error, 2)));
+  });
+
   it("round-trips a nested export and preserves edited groups on a second import", async () => {
     const portable = JSON.parse(exportLibrary([a, b, c], groups));
     assert.equal(portable.format, "vrdex.library/2");
@@ -225,11 +233,33 @@ describe("missing images on a repeat import", () => {
         calls.push("set");
       },
     };
-    assert.equal(await applyTransfer(changes, actions, () => {}), "Added 2 images");
+    const progress: number[] = [];
+    assert.equal(await applyTransfer(changes, actions, n => progress.push(n)), "Added 2 images");
+    assert.deepEqual(progress, [1, changes.total]);
+    assert.equal(changes.total, 2);
     const retry = reviewTransfer([{ ...current, entry }], layout, bundle, true);
-    assert.equal(await applyTransfer(retry, actions, () => {}), "Added 1 image");
+    progress.length = 0;
+    assert.equal(await applyTransfer(retry, actions, n => progress.push(n)), "Added 1 image");
+    assert.deepEqual(progress, [1]);
     assert.deepEqual(calls, ["piece", "set", "set"]);
     assert.equal(current.entry.thumbnail, "");
+  });
+
+  it("advances once after the outfit commit and never reports a failed layout as saved", async () => {
+    const extra = { ...set, key: "spare" };
+    const incoming = { ...bundle, groups: [...bundle.groups, extra] };
+    const change = reviewTransfer([{ ...current, entry }], layout, incoming, true);
+    const steps: number[] = [];
+    const actions: LibraryActions = {
+      write: async () => assert.fail("unexpected items"),
+      savePicture: async () => assert.fail("unexpected pictures"),
+      saveGroups: async () => { throw new Error("revision conflict"); },
+    };
+    await assert.rejects(applyTransfer(change, actions, n => steps.push(n)), /revision conflict/);
+    assert.deepEqual(steps, []);
+    await applyTransfer(change, { ...actions, saveGroups: async () => {} }, n => steps.push(n));
+    assert.deepEqual(steps, [2]);
+    assert.equal(change.total, 2);
   });
 
   it("stops before touching the outfit on a concurrent edit", async () => {

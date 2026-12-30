@@ -81,7 +81,10 @@ export async function applyTransfer(
     await actions.savePicture(update);
     progress(++done);
   }
-  if (newGroups.length || covers.length) await actions.saveGroups({ revision, groups });
+  if (newGroups.length || covers.length) {
+    await actions.saveGroups({ revision, groups });
+    progress(review.total);
+  }
   const changes = [label(added, "item"), label(newGroups.length, "group"), label(count, "image")];
   const parts = changes.filter(Boolean);
   return parts.length ? "Added " + new Intl.ListFormat("en", { type: "conjunction" }).format(parts) : "";
