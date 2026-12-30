@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
 import { LibraryArtwork } from "./library-artwork";
-import { makeLibraryThumbnail } from "./library-thumbnail";
+import { makeLibraryThumbnail, pictureErrorMessage } from "./library-thumbnail";
 import type { LibraryGroup, LibraryItem } from "./library-data";
 import { groupPickerChoices, LibraryGroupPicker } from "./library-group-picker";
 
@@ -98,8 +98,8 @@ function GroupDetails({ group, resize, resizing, update }: GroupDetailsProps) {
       const next = await makeLibraryThumbnail(files[0], "cover");
       update({ cover: next });
       setRemoved(undefined);
-    } catch {
-      setError("Choose a JPG, PNG or WebP up to 12 MB.");
+    } catch (cause) {
+      setError(pictureErrorMessage(cause));
     } finally {
       resize(false);
     }

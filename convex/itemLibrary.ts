@@ -1,7 +1,7 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import {
-  coverFields, groupFields, layoutFields, readGroups, withinLinkBudget, type LibraryGroup,
+  coverFields, groupFields, groupLinks, layoutFields, readGroups, withinLinkBudget, type LibraryGroup,
 } from "./_libraryGroups";
 import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -297,7 +297,16 @@ async function expectVersion(ctx: QueryCtx, ownerId: Id<"users">, version: numbe
 
 // These functions are internal. The web server supplies the authenticated user's
 // ID. Device commands never identify another account or gain browser authority.
+const syncHeader = { account: v.id("users"), version: v.number() };
+
 export const syncHead = internalQuery({
+  returns: v.union(
+    v.object(syncHeader),
+    v.object({
+      ...syncHeader, keys: v.array(v.string()), changed: v.array(v.string()),
+      groups: v.array(groupLinks), layout: v.number(),
+    }),
+  ),
   args: { ownerId: v.id("users"), since: v.number() },
   handler: async (ctx, { ownerId, since }) => {
     const state = await stateFor(ctx, ownerId);
@@ -319,6 +328,7 @@ async function getCover(ctx: QueryCtx, ownerId: Id<"users">, key: string) {
 }
 
 export const syncPage = internalQuery({
+  returns: v.union(v.array(entryFields), v.array(coverFields)),
   args: {
     ownerId: v.id("users"), version: v.number(), keys: v.array(v.string()),
     kind: v.union(v.literal("items"), v.literal("covers")),
@@ -346,6 +356,7 @@ async function upsertBatch(ctx: MutationCtx, ownerId: Id<"users">, entries: Libr
 }
 
 export const syncWrite = internalMutation({
+  returns: v.object({ version: v.number() }),
   args: {
     ownerId: v.id("users"), version: v.number(), items: v.array(entryFields),
     groups: v.optional(v.array(groupFields)),

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
 
 import { api, internal } from "../../convex/_generated/api";
-import { type LibraryEntry, MAX_LIBRARY_ITEMS, LIBRARY_BATCH_SIZE } from "../../convex/_libraryEntry";
+import { readEntry, type LibraryEntry, MAX_LIBRARY_ITEMS, LIBRARY_BATCH_SIZE } from "../../convex/_libraryEntry";
 import schemaModule from "../../convex/schema";
 import { clerkTestIdentity } from "./_clerkTestIdentity";
 
@@ -299,6 +299,21 @@ describe("Wardrobe desktop sync", () => {
     assert.deepEqual("keys" in removed && removed.keys, []);
     assert.deepEqual("changed" in removed && removed.changed, []);
     assert.ok(removed.version > after.version);
+  });
+
+  it("requires an explicit thumbnail even when a desktop clears a picture", async () => {
+    const { t, ownerId } = await connected();
+    const thumbnail = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+    const original = { ...sample(), thumbnail };
+    const first = await t.mutation(sync.syncWrite, { ownerId, version: 0, items: [original] });
+    const missing: Partial<LibraryEntry> = { ...sample() };
+    delete missing.thumbnail;
+    assert.throws(() => readEntry(missing), /Invalid library entry/);
+    await assert.rejects(t.mutation(sync.syncWrite, { ownerId, ...first, items: [missing as LibraryEntry] }));
+    const opts = { ownerId, keys: [original.key], kind: "items" as const };
+    assert.deepEqual(await t.query(sync.syncPage, { ...opts, ...first }), [original]);
+    const cleared = await t.mutation(sync.syncWrite, { ownerId, ...first, items: [sample()] });
+    assert.deepEqual(await t.query(sync.syncPage, { ...opts, ...cleared }), [sample()]);
   });
 
   it("commits a layout with its item, preserves covers, and rejects collisions atomically", async () => {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { makeLibraryThumbnail, pictureErrorMessage } from "../../apps/web/src/app/account/library/library-thumbnail";
 import { applyTransfer, reviewTransfer, type LibraryActions } from "../../apps/web/src/app/account/library/library-review";
 import {
   groupAncestors, groupItemKeys, groupRoots, layoutChanges, mergeGroups, saveGroup, ungroup, withCovers,
@@ -38,6 +39,14 @@ function fixture(index: number): LibraryItem {
 const makeFile = (value: unknown) => new Blob([JSON.stringify(value)]);
 
 describe("private item library file transfer", () => {
+  it("distinguishes invalid pictures from missing browser support and keeps native errors private", async () => {
+    const reason = (type: string, size = 1) => makeLibraryThumbnail({ type, size } as File).catch(pictureErrorMessage);
+    assert.match(await reason("text/plain"), /12 MB/);
+    assert.match(await reason("image/jpeg", 13 * 1024 * 1024), /12 MB/);
+    assert.match(await reason("image/png"), /browser.*WebP/);
+    assert.doesNotMatch(pictureErrorMessage(new Error("sensitive name")), /sensitive/);
+  });
+
   it("round trips fits without server timestamps or internal fields", async () => {
     const items = [fixture(0), fixture(1)];
     const result = exportLibrary(items);

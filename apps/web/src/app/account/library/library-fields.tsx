@@ -9,7 +9,7 @@ import { LibraryChoice } from "./library-choice";
 import type { LibraryEntry } from "./library-data";
 import { LibraryNotes, LibraryVersion } from "./library-optional";
 import { storeLink } from "./library-original";
-import { makeLibraryThumbnail } from "./library-thumbnail";
+import { makeLibraryThumbnail, pictureErrorMessage } from "./library-thumbnail";
 
 type PhotoProps = {
   entry: LibraryEntry;
@@ -32,8 +32,8 @@ function PhotoPicker({ entry, update, resizing, onResize }: PhotoProps) {
     try {
       update({ thumbnail: await makeLibraryThumbnail(file) });
       setRemoved("");
-    } catch {
-      setError("Choose a JPG, PNG or WebP up to 12 MB.");
+    } catch (cause) {
+      setError(pictureErrorMessage(cause));
     } finally {
       onResize(false);
     }

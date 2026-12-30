@@ -76,11 +76,19 @@ flowchart LR
 - An export without groups uses `vrdex.library/1`. Version 2 adds `groups`, each with its own key, title, piece keys, group keys and optional cover. Both versions import here. The file limit is 48 MB.
 - Creator listings, store synchronization, purchases and changes to the source project are outside the private library.
 
+### Short-lived previews
+
+For a disposable preview only, set `VRDEX_LIBRARY_PREVIEW_EXPIRES` to the UTC retirement date in ISO 8601 format, such as `2027-01-13T00:00:00Z`. The account page displays an export reminder. The date has no effect on storage or access. The preview operator retires the environment separately. Leave this setting unset in production.
+
 ### Sync protocol
 
 The desktop client opens the signed-in account page. Only the requesting loopback window can receive the confirmation. The page sends a dedicated personal credential with the single `wardrobe:sync` scope to the exact loopback origin. It revokes an unacknowledged token if the handoff times out while the page is open. OAuth clients and developer API tokens cannot request this scope.
 
 The browser shows the first page of pieces as soon as it has the outfit links. Search and browsing stay available as other pieces and covers arrive. Import, export and outfit editing wait for the full collection.
+
+Pairing uses the signed-in browser route `POST /api/developer/tokens` with a same-origin JSON request. The public `POST /api/v0/developer/tokens` uses `DeveloperTokenCreateRequest` and rejects the desktop scope.
+
+Every item in a sync write must include a thumbnail field. Send an empty string to clear it. Omitting the field rejects the whole batch. Group covers may be omitted to retain the current image.
 
 The client posts its last version to `/api/wardrobe/sync`. The response includes changed keys and the current group layout when a refresh is needed. Item and cover pages return up to 40 rows. Writes use PUT with the paired account, expected revision and up to 48 items or an updated layout. The authenticated owner determines record access. A stale revision returns 409. Read again before retrying. Client uploads preserve unmentioned covers and existing groups. The server rejects cyclic groups and missing members. Keep request bodies, credentials, catalog fields and pictures out of telemetry. The account layout blocks the entire library from replay, including preview images.
 
