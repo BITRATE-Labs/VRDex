@@ -18,29 +18,34 @@ function localRequest(event: MessageEvent): Pair | null {
   return { source: event.source as Window, origin: event.origin, nonce };
 }
 
-async function createConnection() {
+function pairingCode(peer: Pair) {
+  return peer.nonce.slice(0, 6).toUpperCase();
+}
+
+async function createConnection(peer: Pair) {
   const response = await fetch("/api/developer/tokens", {
     method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-    body: JSON.stringify({ label: "Wardrobe desktop", scopes: ["wardrobe:sync"] }),
+    body: JSON.stringify({ label: `Wardrobe desktop ${pairingCode(peer)}`, scopes: ["wardrobe:sync"] }),
   });
   if (!response.ok) throw new Error("Connection failed");
   return await response.json() as DeviceToken;
 }
 
-function sendToOpener(peer: Pair, value: DeviceToken): Promise<void> {
+function sendToOpener(peer: Pair, value: DeviceToken): Promise<"connected" | "unknown"> {
   return new Promise((resolve, reject) => {
-    function finish(ok: boolean) {
+    function finish(result: "connected" | "unknown" | "rejected") {
       clearTimeout(deadline);
       window.removeEventListener("message", received);
-      if (ok) resolve();
-      else reject(new Error("No confirmation"));
+      if (result === "rejected") reject(new Error("Connection refused"));
+      else resolve(result);
     }
     function received(event: MessageEvent) {
       if (event.source !== peer.source || event.origin !== peer.origin) return;
       if (event.data?.type !== "wardrobe.received" || event.data.nonce !== peer.nonce) return;
-      finish(event.data.ok === true);
+      finish(event.data.ok === true ? "connected" : "rejected");
     }
-    const deadline = window.setTimeout(() => finish(false), 45_000);
+    // A lost acknowledgement can follow a successful desktop save.
+    const deadline = window.setTimeout(() => finish("unknown"), 45_000);
     window.addEventListener("message", received);
     peer.source.postMessage({
       type: "wardrobe.authorized", nonce: peer.nonce, account: value.token.ownerUserId, token: value.tokenValue,
@@ -51,7 +56,7 @@ function sendToOpener(peer: Pair, value: DeviceToken): Promise<void> {
 export function LibraryConnect({ account, label }: { account: string; label: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [peer, setPeer] = useState<Pair | null>(null);
-  const [phase, setPhase] = useState<"ready" | "pending" | "connected" | "cancelled" | "failed">("ready");
+  const [phase, setPhase] = useState<"ready" | "pending" | "connected" | "cancelled" | "failed" | "unknown">("ready");
   const revoke = useMutation(api.apiTokens.revokePersonalToken);
 
   useEffect(() => {
@@ -76,10 +81,9 @@ export function LibraryConnect({ account, label }: { account: string; label: str
     setPhase("pending");
     let token: DeviceToken | undefined;
     try {
-      token = await createConnection();
+      token = await createConnection(peer);
       if (token.token.ownerUserId !== account) throw new Error("Account changed");
-      await sendToOpener(peer, token);
-      setPhase("connected");
+      setPhase(await sendToOpener(peer, token));
     } catch {
       if (token) await revoke({ tokenId: token.token.id }).catch(() => undefined);
       setPhase("failed");
@@ -88,19 +92,26 @@ export function LibraryConnect({ account, label }: { account: string; label: str
 
   if (!peer || phase === "cancelled") return null;
   const close = () => setPhase("cancelled");
+  const titles = {
+    ready: "Connect Wardrobe", pending: "Connect Wardrobe", connected: "Wardrobe connected",
+    failed: "Connection failed", unknown: "Check desktop",
+  };
   return (
     <dialog ref={dialog} data-ph-no-capture="" aria-labelledby="connect-title"
       className="m-auto w-[min(26rem,92vw)] rounded-panel border border-border bg-surface p-6 text-foreground backdrop:bg-black/60"
       onCancel={event => { if (phase === "pending") event.preventDefault(); else close(); }}>
       <h2 id="connect-title" className="text-xl font-semibold">
-        {phase === "connected" ? "Wardrobe connected" : phase === "failed" ? "Connection failed" : "Connect Wardrobe"}
+        {titles[phase]}
       </h2>
       <p className="mt-2 break-words text-sm text-muted">{label}</p>
       {phase === "ready" && (
         <>
           <p className="my-4 text-sm">Allow this desktop app to read and update your private items, pictures, fits and outfits. Connect only if the code matches.</p>
-          <p className="rounded-control bg-background px-3 py-2 font-mono text-lg tracking-widest">{peer.nonce.slice(0, 6).toUpperCase()}</p>
+          <p className="rounded-control bg-background px-3 py-2 font-mono text-lg tracking-widest">{pairingCode(peer)}</p>
         </>
+      )}
+      {(phase === "unknown" || phase === "connected") && (
+        <p className="mt-3 text-sm">Wardrobe desktop {pairingCode(peer)}</p>
       )}
       <div className="mt-6 flex items-center justify-end gap-3">
         {phase === "ready" || phase === "pending" ? (

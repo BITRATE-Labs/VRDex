@@ -53,7 +53,7 @@ Open a piece to change the creator, category, store link or stock version. Choos
 
 File links, local tags, receipts, and the history of your edits stay on the computer. The title, creator, store link, versions, notes and pictures are shared with the signed-in account. Keep private information out of those fields. A **Local only** tag skips a record. It does not remove a copy previously saved online.
 
-**Disconnect** forgets the credential on that computer. In VRDex, open **Developers → Tokens** and revoke **Wardrobe desktop** to disable it at the server. If you lose the computer, revoke its token from another device.
+**Disconnect** forgets the credential on that computer. In VRDex, open **Developers → Tokens** and revoke the **Wardrobe desktop** entry ending in the matching six characters. If you lose the computer, revoke its token from another device.
 
 ```mermaid
 flowchart LR
@@ -82,7 +82,7 @@ For a disposable preview only, set `VRDEX_LIBRARY_PREVIEW_EXPIRES` to the UTC re
 
 ### Sync protocol
 
-The desktop client opens the signed-in account page. Only the requesting loopback window can receive the confirmation. The page sends a dedicated personal credential with the single `wardrobe:sync` scope to the exact loopback origin. It revokes an unacknowledged token if the handoff times out while the page is open. OAuth clients and developer API tokens cannot request this scope.
+The desktop client opens the signed-in account page. Only the requesting loopback window can receive the confirmation. The page sends a dedicated personal credential with the single `wardrobe:sync` scope to the exact loopback origin. The desktop contacts VRDex before saving the credential. The server gives unused credentials three minutes for that first authenticated request, even if the browser closes. An explicit refusal revokes access. If the acknowledgement times out, check the desktop sync status before reconnecting. OAuth clients and developer API tokens cannot request this scope.
 
 The browser shows the first page of pieces as soon as it has the outfit links. Search and browsing stay available as other pieces and covers arrive. Import, export and outfit editing wait for the full collection.
 

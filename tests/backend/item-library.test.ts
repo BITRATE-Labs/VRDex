@@ -269,7 +269,12 @@ describe("Wardrobe desktop sync", () => {
       tokenPrefix: credential.tokenPrefix, verifierHash: credential.verifierHash,
       routeClass: "authenticated_public_read", requiredScopes: [scope],
     });
+    assert.equal(token.expiresAt, token.createdAt + 180_000);
+    assert.equal((await validate("profile:read")).ok, false);
+    const list = async () => (await first.query(api.apiTokens.listPersonalTokens, {}))?.find(row => row.id === token.id);
+    assert.equal((await list())?.expiresAt, token.expiresAt);
     assert.equal((await validate("wardrobe:sync")).ok, true);
+    assert.equal((await list())?.expiresAt, undefined);
     assert.equal((await validate("profile:read")).ok, false);
     await first.mutation(api.apiTokens.revokePersonalToken, { tokenId: token.id });
     assert.equal((await validate("wardrobe:sync")).ok, false);

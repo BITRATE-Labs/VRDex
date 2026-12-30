@@ -139,6 +139,19 @@ export function hasRequiredApiScopes(grantedScopes: readonly ApiScope[], require
   return requiredScopes.every((scope) => granted.has(scope));
 }
 
+// An abandoned browser window cannot clean up a pairing. Limit the first
+// authenticated request on the server. Keep any owner-specified expiry.
+export function effectiveApiTokenExpiry(token: {
+  scopes: readonly ApiScope[];
+  createdAt: number;
+  lastUsedAt?: number;
+  expiresAt?: number;
+}) {
+  if (token.lastUsedAt !== undefined || !token.scopes.includes("wardrobe:sync")) return token.expiresAt;
+  const firstUseBy = token.createdAt + 180_000;
+  return Math.min(token.expiresAt ?? firstUseBy, firstUseBy);
+}
+
 export function validateApiTokenRecord(
   token: {
     _id: Id<"apiTokens">;
@@ -148,6 +161,8 @@ export function validateApiTokenRecord(
     ownerCommunityProfileId?: Id<"profiles">;
     scopes: ApiScope[];
     status: "active" | "revoked";
+    createdAt: number;
+    lastUsedAt?: number;
     expiresAt?: number;
     trustTier: "personal" | "trusted_partner";
   } | null,
@@ -165,7 +180,8 @@ export function validateApiTokenRecord(
     return { ok: false, reason: "revoked" };
   }
 
-  if (token.expiresAt !== undefined && token.expiresAt <= (input.now ?? Date.now())) {
+  const expiresAt = effectiveApiTokenExpiry(token);
+  if (expiresAt !== undefined && expiresAt <= (input.now ?? Date.now())) {
     return { ok: false, reason: "expired" };
   }
 

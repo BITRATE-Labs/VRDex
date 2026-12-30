@@ -25,6 +25,7 @@ type TokenRecord = NonNullable<Parameters<typeof validateApiTokenRecord>[0]>;
 function tokenRecord(overrides: Partial<TokenRecord> = {}): TokenRecord {
   return {
     _id: tokenId,
+    createdAt: 0,
     verifierHash: "a".repeat(64),
     ownerKind: "user" as const,
     ownerUserId,
@@ -140,6 +141,20 @@ describe("API token helpers", () => {
       }),
       { ok: false, reason: "missing_scope" },
     );
+  });
+
+  it("expires unused Wardrobe connections without extending an explicit expiry", () => {
+    const pending = tokenRecord({ createdAt: 100, scopes: ["wardrobe:sync"] });
+    const check = (record: TokenRecord, now: number) => validateApiTokenRecord(record, {
+      verifierHash: pending.verifierHash, requiredScopes: record.scopes, now,
+    });
+    const expired = { ok: false, reason: "expired" };
+    assert.equal(check(pending, 180_099).ok, true);
+    assert.deepEqual(check(pending, 180_100), expired);
+    assert.deepEqual(check({ ...pending, expiresAt: 500 }, 500), expired);
+    assert.equal(check({ ...pending, lastUsedAt: 200 }, 190_000).ok, true);
+    assert.deepEqual(check({ ...pending, lastUsedAt: 200, expiresAt: 500 }, 190_000), expired);
+    assert.equal(check(tokenRecord(), 190_000).ok, true);
   });
 
   it("maps revoked token validation to a rejected usage event", () => {
