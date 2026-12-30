@@ -1,5 +1,5 @@
 import { v, type Infer } from "convex/values";
-import { LibraryInputError, readLibraryPhoto } from "./_libraryEntry";
+import { LibraryInputError, MAX_LIBRARY_ITEMS, readLibraryPhoto } from "./_libraryEntry";
 
 // References are local to one owner. A garment can occur in multiple looks.
 export const MAX_LIBRARY_GROUPS = 120;
@@ -74,4 +74,20 @@ export function readGroups(input: unknown, pieceKeys: string[]) {
   ensure(withinLinkBudget(groups));
   checkNesting(groups);
   return groups;
+}
+
+// A partial upload can reference pieces saved in earlier requests. Validate
+// key syntax and the whole graph here. The mutation checks owner membership.
+export function readSyncGroups(input: unknown) {
+  ensure(Array.isArray(input) && input.length <= MAX_LIBRARY_GROUPS);
+  const pieces = new Set<string>();
+  for (const group of input) {
+    ensure(Array.isArray(group?.items) && group.items.length <= MAX_LIBRARY_ITEMS);
+    for (const key of group.items) {
+      ensure(isKey(key));
+      pieces.add(key);
+    }
+  }
+  ensure(pieces.size <= MAX_LIBRARY_ITEMS);
+  return readGroups(input, [...pieces]);
 }

@@ -329,7 +329,7 @@ describe("Wardrobe desktop sync", () => {
     const read = await t.query(sync.syncPage, { ownerId, ...write, keys: ["dusk"], kind: "covers" });
     assert.deepEqual(read, [{ key: "dusk", cover }]);
     await assert.rejects(t.mutation(sync.syncWrite, { ownerId, ...write, items: [sample("dusk")] }), /LAYOUT/);
-    await assert.rejects(t.mutation(sync.syncWrite, { ownerId, ...write, items: [sample("new")], groups: [] }), /CONFLICT/);
+    await assert.rejects(t.mutation(sync.syncWrite, { ownerId, ...write, items: [sample("new")], groups: [] }), /LIBRARY_CONFLICT_MISSING_GROUP/);
     await assert.rejects(t.mutation(sync.syncWrite, {
       ownerId, ...write, items: [sample("new")], groups: [group, { ...group, key: "new" }],
     }), /LAYOUT/);

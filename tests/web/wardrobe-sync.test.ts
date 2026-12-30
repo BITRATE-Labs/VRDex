@@ -31,6 +31,25 @@ describe("desktop Wardrobe authority", () => {
     assert.match(output, /done/);
   });
 
+  it("rejects malformed outfit uploads before calling Convex and accepts existing piece references", () => {
+    const output = runApiProbe(`
+      import assert from "node:assert/strict";
+      import { parseUpload } from "./apps/web/src/lib/server/wardrobe-sync.ts";
+      const set = { key: "main", title: "Main", items: ["older"], groups: [] };
+      const put = groups => parseUpload({ account: "owner", version: 3, items: [], groups });
+      assert.deepEqual(put([set]), { version: 3, items: [], groups: [set] });
+      for (const invalid of [
+        null, [null], ["set"], [{ ...set, title: 3 }], [{ ...set, extra: "bad" }],
+        [{ ...set, items: [null] }], [{ ...set, items: ["a/b"] }], [{ ...set, cover: 0 }],
+        [{ ...set, groups: ["main"] }], [{ ...set, groups: ["unknown"] }],
+      ]) {
+        assert.equal(put(invalid).status, 400);
+      }
+      console.log("done");
+    `);
+    assert.match(output, /done/);
+  });
+
   it("bounds streamed bodies without requiring a content length from the proxy", () => {
     const output = runApiProbe(`
       import assert from "node:assert/strict";

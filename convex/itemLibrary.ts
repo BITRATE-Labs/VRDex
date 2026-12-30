@@ -372,7 +372,9 @@ export const syncWrite = internalMutation({
       const row = await layout(ctx, ownerId);
       // Desktop sync never implicitly deletes an outfit or its picture.
       const retained = new Set(groups.map(g => g.key));
-      if (row?.groups.some(g => !retained.has(g.key))) stale();
+      if (row?.groups.some(g => !retained.has(g.key))) {
+        throw new ConvexError("LIBRARY_CONFLICT_MISSING_GROUP");
+      }
       await writeLayout(ctx, ownerId, { groups, revision: row?.revision ?? 0 });
     }
     return { version: await markChange(ctx, ownerId, keys) };

@@ -2,7 +2,7 @@ import { internal } from "@convex-generated-api";
 import { ConvexError } from "convex/values";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import { readEntry } from "../../../../../convex/_libraryEntry";
-import type { LibraryGroup } from "../../../../../convex/_libraryGroups";
+import { readSyncGroups } from "../../../../../convex/_libraryGroups";
 import { type ApiBearerCredentialContext, evaluateOptionalApiBearerRequest, rejectBearerTokenQuery } from "./api-v0";
 import { convexAdminHttpClient } from "./convex-http";
 
@@ -52,30 +52,32 @@ async function read(ownerId: Id<"users">, body: Payload) {
   return Response.json({ rows, version }, { headers });
 }
 
-async function writeBatch(ownerId: Id<"users">, body: Payload) {
-  const { account, version, items, groups } = body;
-  // Account is a pin set on first connection. Only the verified credential
-  // supplies the owner for Convex, even if a different account is requested.
-  if (account !== ownerId) return reject(403);
+export function parseUpload(body: Payload) {
+  const { version, items, groups } = body;
   if (!only(body, ["account", "version", "items", "groups"]) || !integer(version) ||
-      !Array.isArray(items) || items.length > 48 || (groups !== undefined && !Array.isArray(groups))) {
+      !Array.isArray(items) || items.length > 48 || (!items.length && groups === undefined)) {
     return reject(400);
   }
-  let entries;
   try {
-    entries = items.map(readEntry);
+    const layout = groups === undefined ? {} : { groups: readSyncGroups(groups) };
+    return { version, items: items.map(readEntry), ...layout };
   } catch {
     return reject(400);
   }
-  // Convex validates the group fields and graph against the post-write keys.
-  const result = await convexAdminHttpClient().mutation(sync.syncWrite, {
-    ownerId, version, items: entries, ...(groups === undefined ? {} : { groups: groups as LibraryGroup[] }),
-  });
+}
+
+async function writeBatch(ownerId: Id<"users">, body: Payload) {
+  // Only the credential supplies the owner. The account in the request is a pin.
+  if (body.account !== ownerId) return reject(403);
+  const batch = parseUpload(body);
+  if (batch instanceof Response) return batch;
+  const result = await convexAdminHttpClient().mutation(sync.syncWrite, { ownerId, ...batch });
   return Response.json(result, { headers });
 }
 
 function failure(error: unknown) {
   if (error instanceof ConvexError) {
+    if (error.data === "LIBRARY_CONFLICT_MISSING_GROUP") return reject(409, "group_omitted");
     if (error.data === "LIBRARY_CONFLICT") return reject(409);
     if (error.data === "LIBRARY_FULL") return reject(413, "library_full");
     return reject(400);
