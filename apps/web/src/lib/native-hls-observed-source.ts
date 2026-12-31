@@ -1,8 +1,9 @@
 import type { PlaybackMode } from "@vrdex/media-relay";
 import { createNativeHlsAdapter, type ReadyPlayback } from "./native-hls-adapter";
 import type { AudioObservationSample } from "./event-audio-observation";
+import { createHlsMeter } from "./native-hls-level";
 
-/** Decoded native progress is available; decoded audio amplitude is deliberately unavailable. */
+/** Keep native output independent of Web Audio. Levels follow the playing media clock. */
 export async function createNativeObservedSource({ grant, mode, isCurrent, mount, onNativePause, onNativePlay }: {
   grant: ReadyPlayback;
   mode: PlaybackMode;
@@ -15,7 +16,8 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
   let currentGrant = grant;
   let selectedMode = mode;
   let failed = false, released = false, previousTime = 0, progressCount = 0;
-  const make = () => createNativeHlsAdapter({ grant: currentGrant, mode: selectedMode, mount, onNativePause, onNativePlay, notify: patch => {
+  const readLevel = createHlsMeter();
+  const make = () => createNativeHlsAdapter({ grant: currentGrant, mode: selectedMode, lineup: true, mount, onNativePause, onNativePlay, notify: patch => {
     if (patch.status === "unavailable") failed = true;
   } });
   let adapter = make();
@@ -50,14 +52,17 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
     setVolume(value: number) { volume = value; applyOutput(); },
     async setMode(next: PlaybackMode) { selectedMode = next; previousTime = 0; progressCount = 0; return adapter.setMode(next); },
     ready() { return !released && progressCount >= 3 && !adapter.media.paused && adapter.media.readyState >= 2; },
-    sample(observedAt: number, paused: boolean): AudioObservationSample & { audioLevel: { kind: "unavailable" } } {
+    sample(observedAt: number, paused: boolean): AudioObservationSample {
       const media = adapter.media;
-      const progressing = !released && !media.paused && media.readyState >= 2 && media.currentTime > previousTime;
+      const delta = media.currentTime - previousTime;
+      const progressing = !released && !media.paused && media.readyState >= 2 && delta > 0;
       progressCount = progressing ? progressCount + 1 : 0;
       previousTime = media.currentTime;
-      return { observedAt, progressing, audioLevel: { kind: "unavailable" },
-        analysisActive: !released, paused,
+      const sample = { observedAt, progressing, analysisActive: !released, paused,
         disconnected: !progressing && (failed || !!media.error || media.ended) };
+      const dbfs = readLevel(media, delta, progressing && !paused);
+      if (dbfs === undefined) return { ...sample, audioLevel: { kind: "unavailable" } };
+      return { ...sample, dbfs, audioLevel: { kind: "measured", dbfs } };
     },
   };
 }

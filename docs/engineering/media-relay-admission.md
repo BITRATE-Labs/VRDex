@@ -93,8 +93,8 @@ any late capability they return. Target installation publishes only its own
 admitted metadata and releases the old proof. The backend still reauthorizes the
 unreleased proof and target independently; retirement never extends authority.
 
-The native lineup uses the existing lineup coordinator and boundary/failure
-policy. Prepared playback is silent and owns no public current metadata.
+The native lineup uses the [shared viewer handoff policy](event-lineup-player.md#following-policy).
+Prepared playback is silent and owns no public current metadata.
 Chromium can pause a muted element before the page receives a visibility change.
 The lineup adapter therefore sets both audio and video volume to zero during
 preparation and viewer mute. It clears the element mute flag only if both
@@ -102,13 +102,12 @@ elements confirm zero volume. Devices with hardware-only volume keep using
 element mute. Promotion silences the old source before applying the listener's
 current mute and volume settings to its successor.
 A blocked promotion retains the old identity and existing Enable playback gesture.
-Decoded progress and media readiness are observed directly. Native audio level is
-`unavailable`; native media never connects to Web Audio. Silence handoff remains
-disabled. An active listener following the lineup can prepare the next grant,
-advance an authorized same-stream identity and switch after a confirmed failure
-while the tab is hidden. A hidden tab still needs an authorized successor with
-decoded progress. The grant lifetime and foreground renewal rules are unchanged.
-A healthy source can play beyond its authored interval or the event calendar.
+The adapter checks progress and readiness on the playing media element.
+Following lineup can prepare the next grant, advance an authorized same-stream
+identity and switch on failure, silence or audible overrun in a hidden tab.
+The successor must still be authorized and decoding. A suspended muted element
+retains its grant in the background so a browser pause cannot repeatedly spend
+admission quota. Grant lifetime and foreground renewal rules are unchanged.
 
 The retained owner publishes `PlaybackSnapshot.metadata` only from an installed
 current admission, successful same-stream identity rebind or current metadata
@@ -124,6 +123,43 @@ currently authorized profile artwork, with an icon when no asset is selected,
 and remains selected across performer changes. Phone-sized browser screenshots
 and synthetic desktop HLS playback do not establish physical iPhone/Safari,
 lock-screen, background or hardware-volume behavior.
+
+## Timed audio levels
+
+The packager copies the original H.264 and AAC packets to both HLS outputs.
+One extra FFmpeg output decodes audio from the same input, measures stereo
+RMS over 100 ms windows and discards the samples. No second acquisition or
+viewer polling endpoint is needed. The meter keeps up to two minutes of
+readings per active source. It aligns source timestamps to each rendition's
+first program date and audio offset, then uses actual segment dates for
+variable keyframe spacing. A new attempt starts a new timeline.
+
+Each segment can carry `audioLevels` in the authorized snapshot. The gateway
+emits an `EXT-X-DATERANGE` at the segment program date with
+`X-VRDEX-RMS-V1` containing the epoch, a colon and two hex digits per
+100 ms. Subtract 120 from each byte to get whole dBFS. `00` includes digital
+silence and `ff` means unknown. Segments over the 600-bin limit omit the
+field. A late reading can populate a later window. Once published, levels for
+the same range ID stay fixed.
+
+The player reads the cue at the element's current media time, including on
+the silently prepared stream. A playlist can move past segments still in
+the browser's buffer. The player retains up to 32 ranges per metadata track
+across overlapping windows. It only reuses readings for their original time
+range and drops the history on a seek or timeline jump.
+
+Native HLS stays in use on browsers that expose
+DataCue. Lineups use hls.js where Media Source Extensions can expose the cues
+and native playback lacks DataCue. Other relay surfaces keep native-first
+selection. No relay media connects to Web Audio. Missing or malformed samples,
+seeks and epoch changes break continuous level evidence. Streams without cues
+still play and can hand off on confirmed failure.
+
+Roll out snapshot readers in Convex and the gateway before metering workers.
+Older strict readers reject the new field. When rolling back, stop emitting
+the field and drain metered snapshots before reverting readers. Recheck the
+[worker capacity proof](media-relay-verification.md) with the extra audio
+decode before sizing a live deployment.
 
 ## Server configuration
 
@@ -232,7 +268,7 @@ same window threshold and current server lease; a premature ready observation
 cannot expose a short playlist. With the measured three-second target this moves
 cold native startup to approximately ten seconds, within the existing thirty-second
 budget. It avoids the observed Chromium native demux failure on a one-segment
-live playlist without changing native-first transport selection.
+live playlist. The window threshold applies to both HLS playback paths.
 
 Only qualifying playable output advances registry progress and resets the
 recovery budget. Fresh partial fragments cannot retain an unplayable source

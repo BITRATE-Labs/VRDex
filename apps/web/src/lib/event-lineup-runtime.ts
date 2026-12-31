@@ -4,9 +4,9 @@ import type { AudioObservationSample } from "./event-audio-observation";
 import { createObservedVrcdnSource, type ObservedVrcdnSource } from "./vrcdn-observed-source";
 import { AUDIO_OBSERVATION_INTERVAL_MS, clearPlaybackEvidence, observeAudio } from "./event-audio-observation";
 import {
-  FAILURE_CONFIRMATION_MS, LINEUP_SILENCE, handoffEligibleAt, joinSlot, shouldHandoff, shouldPrepareLineup,
+  FAILURE_CONFIRMATION_MS, LINEUP_SILENCE, joinSlot, shouldHandoff, shouldPrepareLineup,
 } from "./event-playback";
-import { browserFollowSlot, followingSlot, nextSlot, reconcileSlot, sameLineupSource, type LineupSlot } from "./event-lineup-session";
+import { followSlot, followingSlot, reconcileSlot, sameLineupSource, type LineupSlot } from "./event-lineup-session";
 
 export type LineupEvent = { title: string; startAt: number; doorsOpenAt?: number; endAt?: number; slots: LineupSlot[] };
 export type LineupSnapshot = { started: boolean; following: boolean; paused: boolean; muted: boolean; volume: number; current?: string; connected: boolean; unavailable: boolean; initializing?: boolean; selectionRequired?: boolean; nextPlaybackBlocked?: boolean; playbackBlocked?: boolean };
@@ -59,6 +59,11 @@ function failedConnection(connection: Connection, at: number) {
 }
 const retryConnection = (connection: Connection, at: number) =>
   failedConnection(connection, at) && (connection.progressed || at >= connection.retryDeadline);
+function suspendedPreparation(media: HTMLMediaElement) {
+  // Some platforms suspend muted background media. Reopening the same grant
+  // cannot wake it. Keep a real error or end eligible for transport recovery.
+  return document.visibilityState === "hidden" && (media.muted || media.paused) && !media.error && !media.ended;
+}
 const backoff = [1000, 2000, 4000, 10000];
 
 /** One mounted event session owns every media node, request generation and retry deadline. */
@@ -337,7 +342,7 @@ export class EventLineupSession {
       scheduleNow, observationNow, current, next: next.slot,
       following: this.state.following, paused: this.state.paused, nextReady: next.source.ready(),
       evidence: active?.evidence, incoming: next.evidence,
-      silence: this.native ? undefined : LINEUP_SILENCE,
+      silence: LINEUP_SILENCE,
     });
   }
   private installPendingIdentity() {
@@ -376,7 +381,7 @@ export class EventLineupSession {
 
   private canPromote(connection: Connection, gesture: boolean) {
     if (this.disposed || this.state.paused || !this.state.following || this.next !== connection || (this.nextPlayPending && !gesture)) return false;
-    const candidate = this.selected && nextSlot(this.selected, this.event.slots, Date.now());
+    const candidate = this.followTarget(Date.now());
     return candidate?.key === connection.slot.key;
   }
 
@@ -394,7 +399,7 @@ export class EventLineupSession {
   private finishPromotion(connection: Connection, active: Connection | undefined, accepted: boolean) {
     this.nextPlayPending = false; this.promoting = undefined;
     if (!accepted) return this.revertPromotion(connection, active, true);
-    const stillCandidate = this.selected && nextSlot(this.selected, this.event.slots, Date.now());
+    const stillCandidate = this.followTarget(Date.now());
     if (!active || stillCandidate?.key !== connection.slot.key || !this.canHandoff(active, connection)) {
       return this.revertPromotion(connection, active, false);
     }
@@ -528,15 +533,13 @@ export class EventLineupSession {
 
   private shouldPrepare(candidate: LineupSlot, scheduleNow: number, at: number) {
     if (!this.selected || !candidate.stream || sameLineupSource(candidate, this.selected)) return false;
-    return this.native
-      ? !!this.current && scheduleNow >= handoffEligibleAt(this.selected, candidate)
-      : shouldPrepareLineup(this.selected, candidate, scheduleNow, at);
+    if (this.native && !this.current) return false; // Continuation requires the current grant.
+    return shouldPrepareLineup(this.selected, candidate, scheduleNow, at);
   }
 
   private followTarget(scheduleNow: number) {
     if (!this.selected || !this.state.following) return;
-    const resolve = this.native ? nextSlot : browserFollowSlot;
-    return resolve(this.selected, this.event.slots, scheduleNow);
+    return followSlot(this.selected, this.event.slots, scheduleNow);
   }
 
   private handoffCandidate(scheduleNow: number, at: number) {
@@ -578,6 +581,7 @@ export class EventLineupSession {
   }
 
   private prepareNext(candidate: LineupSlot, at: number) {
+    if (this.native && this.next && suspendedPreparation(this.next.source.media)) return;
     if (!this.state.nextPlaybackBlocked && !this.nextPlayPending && !this.nextPending && at >= this.nextRetryAt && (!this.next || retryConnection(this.next, at))) {
       this.next?.source.release(); this.next = undefined; void this.connect(candidate, true);
     }

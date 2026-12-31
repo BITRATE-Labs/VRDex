@@ -77,9 +77,10 @@ on mount, including server rendering and hydration, then refreshes on the
 queued initial subscription tick, every minute and on visibility changes. Reading the timestamp never samples a new clock value during rendering;
 timers and listeners are removed when the hook unmounts.
 
-The local browser player calls the broadcast worker's pure `decideHandoff`
-function for preparation and switching. It runs in the viewer's tab without a
-broadcast session. It uses the public schedule and locally decoded media.
+Both viewer transports call the broadcast worker's pure `decideHandoff`
+function for preparation and switching. The decision runs in the viewer's tab
+without a broadcast session. It uses the public schedule, decoded media
+progress and audio levels at the current playback position.
 Private operator settings and commands do not control viewer playback.
 
 While **Following lineup** is active, a healthy DJ gets one minute past their
@@ -100,15 +101,17 @@ Wall time selects schedule candidates. Monotonic `performance.now()` timestamps
 measure audio progress and failure intervals. The two clock domains are never
 subtracted. The incoming audio check runs before the muted preparation gain.
 Silence, stalled media, missing level data or a sampling gap over 500 ms
-resets the two-second interval. The native relay lacks a decoded audio meter
-and retains its failure-only rule.
+resets the two-second interval. HLS levels come from
+[timed relay metadata](media-relay-admission.md#timed-audio-levels).
+An older playlist without levels can still replace a failed source at the boundary.
 
 The player prepares one successor at a time. Missing, freeform and unplayable
 slots are barriers. Out-of-order or simultaneous starts adjacent to the current or
 candidate slot block that transition, including a candidate with a same-time sibling.
 Ambiguity later in the lineup does not block an earlier unambiguous transition.
-Native relay preparation begins 120 seconds before the later of current end and
-next start. Local browser preparation begins five minutes before that boundary.
+Both transports can prepare five minutes before the later of current end and
+next start, once the current set has begun. A relay listener needs a valid
+current grant for continuation.
 Failure promotion waits for the later boundary. A current source that fails
 before the boundary is retried while the next source stays muted. If reopening
 the old connection fails, the browser can still use the ready successor at the
@@ -120,8 +123,8 @@ When a prepared DJ's slot expires, the player releases that source and
 invalidates any pending connection. If the browser missed an entire set, it
 can prepare the one DJ scheduled now, provided every intervening row has a
 stream and the order is unambiguous. It never plays an expired set to catch
-up or jumps to a future DJ in a gap. The native relay still considers only
-the immediate successor.
+up or jumps to a future DJ in a gap. The relay checks the target's authorization
+even when the player catches up across missed sets.
 
 Consecutive slots with the same normalized stream ID advance logical identity at
 `max(current.endAt ?? next.startAt, next.startAt)`. They retain the current media
@@ -129,10 +132,11 @@ connection and never prepare a duplicate. After a delayed or hidden observation,
 following can catch up across consecutive expired same-source slots. Different,
 missing or unplayable sources and ambiguous ordering still block that traversal.
 
-Each decoded source routes through an analyser and source gain before the shared
-viewer gain. Prepared source gain is zero. Three consecutive progressing samples
-are required before it is ready to replace the current source. Viewer mute and
-volume affect output gain, not silence measurements.
+The local MPEG-TS player routes each decoded source through an analyser and
+source gain before the shared viewer gain. The relay player uses media element
+volume and mute. Both keep prepared playback silent and require three consecutive
+progressing samples before it is ready to replace the current source. Listener
+volume and mute leave both measurements unchanged.
 
 UI subscribers receive a new snapshot only when a snapshot field changes.
 The player requests samples every 100 ms independently of UI notifications.
@@ -228,11 +232,11 @@ The local player requires a running audio context in the background. If the
 browser suspends it, the player stops preparing and waits for usable audio.
 Returning to the tab can resume the context and recheck the schedule. No
 switch can run while the browser or operating system freezes the whole page.
-Native playback can advance an authorized shared stream or replace a failed
-source while hidden. Its lack of an audio meter still rules out silence and
-audible-overrun switches. [Native lineup output](media-relay-admission.md#lineup-continuation)
-keeps preparation silent across tab changes, including when the listener
-adjusts volume or mutes the player.
+[Native lineup output](media-relay-admission.md#lineup-continuation) keeps
+preparation silent across tab changes. If the device suspends a muted or paused
+successor in the background, the player retains its grant. Progress can resume
+in place. Returning to the tab allows normal retries. A media error or the end
+of a stream still allows recovery in the background.
 
 ## Verification
 
@@ -244,6 +248,9 @@ consecutive handoffs and a missed set while the earlier source remains audible.
 The test advances the schedule clock. The background case also simulates a
 hidden document and a one-second timer because Playwright normally keeps the
 page visible. Media decoding, progress events and Web Audio run in the browser.
+
+The [HLS cases](event-playback-proof.md#relay-level-checks) exercise the same
+overrun policy using the relay's timed readings in video and audio-only mode.
 
 The guarded `/playwright/event-lineup-live` route uses the actual query hook,
 public playback normalization and standalone player for legacy lifecycle tests.

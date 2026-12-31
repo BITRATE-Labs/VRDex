@@ -1,4 +1,5 @@
 import type { RenditionSnapshot } from "../contracts";
+import { HLS_RMS_ATTRIBUTE, validAudioLevels } from "../audio-levels";
 import type { SignSegment } from "./signing";
 
 export function renderPlaylist(
@@ -19,9 +20,18 @@ export function renderPlaylist(
     // Prevent playlist tag injection even if a deployment supplies a bad signer.
     if (/[\r\n]/.test(url) || new URL(url).protocol !== "https:")
       throw Error("Invalid segment URL");
+    const date = new Date(segment.programDateTime).toISOString();
+    const duration = segment.durationSeconds.toFixed(6);
+    if (segment.audioLevels && validAudioLevels(segment.audioLevels, segment.durationSeconds)) {
+      const id = `vrdex-${snapshot.epoch}-${snapshot.rendition}-${segment.sequence}`;
+      lines.push(
+        `#EXT-X-DATERANGE:ID="${id}",START-DATE="${date}",DURATION=${duration},` +
+          `${HLS_RMS_ATTRIBUTE}="${snapshot.epoch}:${segment.audioLevels}"`,
+      );
+    }
     lines.push(
-      `#EXT-X-PROGRAM-DATE-TIME:${new Date(segment.programDateTime).toISOString()}`,
-      `#EXTINF:${segment.durationSeconds.toFixed(6)},`,
+      `#EXT-X-PROGRAM-DATE-TIME:${date}`,
+      `#EXTINF:${duration},`,
       url,
     );
   }

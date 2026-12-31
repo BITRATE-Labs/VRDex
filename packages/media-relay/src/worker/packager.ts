@@ -18,6 +18,7 @@ import {
   type RenditionSnapshot,
 } from "../contracts";
 import { RELAY_POLICY } from "../policy";
+import { METER_FILTER, RelayAudioMeter } from "./audio-meter";
 
 export type PackagerFailure = {
   kind: "unsupported" | "source" | "packaging" | "timestamp" | "pressure";
@@ -47,7 +48,7 @@ export const STARTUP_VIDEO_TIMESTAMPS =
   "setts=dts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),DTS+1,DTS)':pts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),max(PTS,DTS+1),PTS)'";
 const modes = ["video", "audio"] as const;
 const probeSchema = z.object({
-  streams: z.array(z.object({ codec_name: z.string(), codec_type: z.string() })),
+  streams: z.array(z.object({ codec_name: z.string(), codec_type: z.string(), start_time: z.string().optional() })),
 });
 class PackagingError extends Error {
   constructor(readonly failure: PackagerFailure) {
@@ -235,6 +236,8 @@ function packagerArguments(url: string, directory: string, continuity: PackagerC
   const args = [
     "-hide_banner",
     "-nostdin",
+    "-filter_threads",
+    "1",
     "-copyts",
     "-start_at_zero",
     "-analyzeduration",
@@ -275,6 +278,7 @@ function packagerArguments(url: string, directory: string, continuity: PackagerC
       join(directory, `${rendition}.m3u8`),
     );
   }
+  args.push("-map", "0:a:0", "-vn", "-af", METER_FILTER, "-f", "null", "-");
   return args;
 }
 function inspectSegment(
@@ -289,7 +293,7 @@ function inspectSegment(
     );
     const inspector = execFile(
       ffprobePath,
-      ["-v", "error", "-show_entries", "stream=codec_name,codec_type", "-of", "json", path],
+      ["-v", "error", "-show_entries", "stream=codec_name,codec_type,start_time", "-of", "json", path],
       {
         timeout: 5000,
         killSignal: "SIGKILL",
@@ -313,7 +317,7 @@ function inspectSegment(
   });
 }
 
-/** One attempt, one guarded upstream and one copy-only FFmpeg input. Recovery belongs to the registry. */
+/** One guarded FFmpeg input feeds both copy outputs and the meter. Recovery belongs to the registry. */
 export function createPackager({
   createRelay = () => createSourceRelay({ inputFormat: "vrcdn_fmp4" }),
   ffmpegPath = "ffmpeg",
@@ -337,6 +341,7 @@ export function createPackager({
       throw error;
     }
     const prefix = basename(directory);
+    const meter = new RelayAudioMeter();
     const abort = new AbortController();
     let relay: SourceRelay | undefined,
       input: RelayInput | undefined,
@@ -463,6 +468,10 @@ export function createPackager({
             : video.length !== 0)
         )
           throw failWith("unsupported", "Source requires H.264 video and AAC audio");
+        if (first.sequence === continuity[snapshot.rendition].nextSequence) {
+          const offset = video.length ? Number(audio[0].start_time) - Number(video[0]?.start_time) : 0;
+          meter.anchor(snapshot.rendition, first.programDateTime, offset * 1000);
+        }
       }
       return true;
     }
@@ -488,6 +497,7 @@ export function createPackager({
         if (stopped) return;
         const last = snapshot.segments.at(-1);
         if (!last || last.sequence <= lastSequence[snapshot.rendition]) continue;
+        meter.attach(snapshot);
         // External upload work may stall. Cancellation fences this attempt and
         // detaches its callback; the publisher must honour this signal and lease.
         let cancel: (() => void) | undefined;
@@ -553,7 +563,8 @@ export function createPackager({
         return { stop };
       }
       const args = packagerArguments(url, directory, continuity);
-      child = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+      child = spawn(ffmpegPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout?.on("data", (chunk: Buffer) => meter.push(chunk.toString("utf8")));
       exited = new Promise((resolve) => {
         child?.once("close", () => resolve());
       });

@@ -6,7 +6,7 @@ import { decideHandoff } from "../../workers/restream/handoff-policy.mjs";
 import {
   FAILURE_CONFIRMATION_MS,
   LINEUP_SILENCE,
-  handoffEligibleAt,
+  shouldPrepareLineup,
   joinSlot,
   shouldHandoff,
   type HandoffInput,
@@ -80,35 +80,16 @@ describe("joinSlot", () => {
 });
 
 describe("handoff policy", () => {
-  it("arms two minutes before the later boundary for gaps and overlaps", () => {
-    assert.equal(
-      handoffEligibleAt(
-        { key: "a", startAt: 0, endAt: 600_000 },
-        { key: "b", startAt: 600_000 },
-      ),
-      480_000,
-    );
-    assert.equal(
-      handoffEligibleAt(
-        { key: "a", startAt: 0, endAt: 500_000 },
-        { key: "b", startAt: 600_000 },
-      ),
-      480_000,
-    );
-    assert.equal(
-      handoffEligibleAt(
-        { key: "a", startAt: 0, endAt: 700_000 },
-        { key: "b", startAt: 600_000 },
-      ),
-      580_000,
-    );
-    assert.equal(
-      handoffEligibleAt(
-        { key: "a", startAt: 0 },
-        { key: "b", startAt: 600_000 },
-      ),
-      480_000,
-    );
+  it("prepares distinct feeds five minutes before the later boundary for gaps and overlaps", () => {
+    const pair = handoffInput();
+    const next = { ...pair.next, startAt: 600_000 };
+    for (const [endAt, prepareAt] of [
+      [600_000, 300_000], [500_000, 300_000], [700_000, 400_000], [undefined, 300_000],
+    ] as const) {
+      const current = { ...pair.current, endAt };
+      assert.equal(shouldPrepareLineup(current, next, prepareAt - 1, 0), false);
+      assert.equal(shouldPrepareLineup(current, next, prepareAt, 0), true);
+    }
   });
 
   it("requires eligibility, follow mode, playback, and a ready next source", () => {

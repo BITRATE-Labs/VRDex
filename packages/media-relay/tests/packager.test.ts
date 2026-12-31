@@ -15,7 +15,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { type RenditionSnapshot } from "../src/contracts";
+import type { RenditionSnapshot, Segment } from "../src/contracts";
+import { readAudioLevel } from "../src/audio-levels";
 import {
   createPackager,
   type PackagerFailure,
@@ -247,6 +248,43 @@ test(
     });
   },
 );
+function checkSilentIntro(segment: Segment, start: number) {
+  for (let offset = 0.05; offset < segment.durationSeconds; offset += 0.1) {
+    const level = readAudioLevel(`1:${segment.audioLevels}`, offset, segment.durationSeconds);
+    assert(level, `${segment.objectKey} missing audio at ${start + offset}`);
+    if (start + offset < 6.8) assert.equal(level.dbfs, -120);
+    if (start + offset > 7.2) assert(level.dbfs > -35);
+  }
+}
+
+function checkMeteredWindows(windows: RenditionSnapshot[]) {
+  const first = windows[0]!.segments[0]!.programDateTime;
+  const seen = new Map<number, string>();
+  for (const segment of windows.flatMap(s => s.segments)) {
+    if (!segment.audioLevels) continue;
+    const prior = seen.get(segment.sequence);
+    if (prior) assert.equal(segment.audioLevels, prior);
+    seen.set(segment.sequence, segment.audioLevels);
+    checkSilentIntro(segment, (segment.programDateTime - first) / 1000);
+  }
+  assert(seen.has(0));
+  assert(seen.has(windows[0]!.rendition === "video" ? 1 : 4), "meter crosses different keyframe boundaries");
+}
+
+test("the same acquisition meters a silent intro and a tone on both HLS timelines", { timeout: 25000 }, async () => {
+  const audio = "sine=frequency=440:sample_rate=44100,volume=0:enable='lt(t,7)'";
+  const f = await fixture("libx264", null, false, undefined, "aac", audio);
+  await withPackager(f, async ({ snapshots, failures }) => {
+    await until(() =>
+      snapshots.some(s => s.rendition === "video" && s.segments.length >= 3) &&
+      snapshots.some(s => s.rendition === "audio" && s.segments.some(segment => segment.sequence === 4)),
+    );
+    assert.deepEqual(failures, []);
+    assert.equal(f.counts().acquisitions, 1);
+    checkMeteredWindows(snapshots.filter(s => s.rendition === "audio"));
+    checkMeteredWindows(snapshots.filter(s => s.rendition === "video"));
+  });
+});
 test(
   "restart continuity retains increasing media and discontinuity sequence without overwriting objects",
   { timeout: 25000 },

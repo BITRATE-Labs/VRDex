@@ -1,4 +1,5 @@
 import { lineupEvidencePage, attachLineupEvidence } from "./helpers/lineup-browser-evidence";
+import { meteredLineup } from "./helpers/lineup-relay";
 import { chromium, firefox, expect, test, type Browser } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -451,6 +452,39 @@ for (const engine of [chromium, firefox]) {
    try { await attachLineupEvidence(browser, info); }
    finally { try { await browser?.close(); } finally { await transport.close(); } }
   }
+ });
+}
+
+for (const mode of ["video", "audio"]) {
+ test(`@fixture native HLS follows measured ${mode} through a silent intro and a healthy overrun`, async ({ page }) => {
+  test.skip(process.env.NATIVE_HLS_PLAYBACK_PROOF !== "true", "Opt-in local HLS fixture");
+  test.setTimeout(60_000);
+  await meteredLineup(page);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "AudioContext", { value: class { constructor() { throw Error("Native lineup must not construct Web Audio"); } } });
+    document.addEventListener("ended", () => { throw Error("Handoff must precede end of media"); }, true);
+  });
+  await page.goto("/playwright/event-lineup-live?native=true");
+  const fixture = page.locator("[data-native-current]");
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Play Harbor Sessions");
+  if (mode === "audio") await click("Audio only");
+  const media = fixture.locator(mode);
+  const time = (index: number) => media.nth(index).evaluate(node => (node as HTMLMediaElement).currentTime);
+  await expect.poll(() => time(0), { timeout: 16000 }).toBeGreaterThan(4.2);
+  await click("Overrun");
+  await expect(fixture).toHaveAttribute("data-native-opened", "2");
+  await expect.poll(() => time(1), { timeout: 8000 }).toBeGreaterThan(3);
+  await expect(fixture).toHaveAttribute("data-native-current", "aurora");
+  expect(await time(0)).toBeGreaterThan(7);
+  await expect(fixture).toHaveAttribute("data-native-current", "lumen", { timeout: 6000 });
+  await expect(fixture).toHaveAttribute("data-native-released", "1");
+  expect(await time(0)).toBeGreaterThan(5.7);
+  await click("Close event playback");
+  await expect(fixture).toHaveAttribute("data-native-released", "2");
+  expect(errors).toEqual([]);
  });
 }
 

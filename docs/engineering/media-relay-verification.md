@@ -32,8 +32,11 @@ group within the original cleanup deadline. Capture verifies direct-child parent
 group leadership and start identity before retaining signal authority. Exited zombies
 cannot execute; owned media identities still must disappear/reap for cleanup zero.
 
-The real shared registry, lease watchdog, copy-only FFmpeg packager, publication
-queues and immutable upload cache run against generated loopback H.264/AAC input.
+The real shared registry, lease watchdog, FFmpeg packager, publication queues
+and immutable upload cache run against generated loopback H.264/AAC input.
+The packager copies both media outputs and decodes audio once for the
+[timed meter](media-relay-admission.md#timed-audio-levels). Capacity results
+from builds without that decode need a fresh run before reuse.
 The storage double sits below the production adapter's digest cache: PUT/GET/LIST
 counts are actual calls reaching that double, **not AWS billed operations**.
 HEAD/DELETE remain zero unless exercised. Successful callback count is separate

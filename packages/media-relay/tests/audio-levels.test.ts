@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { encodeAudioLevel, readAudioLevel, validAudioLevels } from "../src/audio-levels";
+import { SegmentSchema, type RenditionSnapshot } from "../src/contracts";
+import { renderPlaylist } from "../src/gateway/playlist";
+import { RelayAudioMeter } from "../src/worker/audio-meter";
+
+function windowAt(sequence = 10): RenditionSnapshot {
+  return {
+    epoch: 2, streamKey: "vrcdn/Alpha/1", rendition: "audio", sequence,
+    generatedAt: 5000, targetDurationSeconds: 2, discontinuitySequence: 1,
+    segments: [{
+      sequence, objectKey: `audio-${sequence}.ts`, durationSeconds: 0.4,
+      programDateTime: 1000 + (sequence - 10) * 400, discontinuity: sequence === 10,
+    }],
+  };
+}
+function frame(index: number, level: string) {
+  return `frame:${index}    pts:${48_000 + index * 4800}    pts_time:1\r\nlavfi.astats.Overall.RMS_level=${level}\n`;
+}
+
+test("the relay meter preserves silence, thresholds and unknowns on the playback timeline", () => {
+  for (const [input, expected] of [[-Infinity, -120], [-90.1, -91], [-90, -90], [-60.1, -61], [-60, -60], [3, 0]]) {
+    assert.deepEqual(readAudioLevel(`4:${encodeAudioLevel(input)}`, 0, 0.1), { epoch: 4, dbfs: expected });
+  }
+  const packet = "4:0078ff3c";
+  assert.equal(readAudioLevel(packet, 0.1, 0.4)?.dbfs, 0);
+  assert.equal(readAudioLevel(packet, 0.2, 0.4), undefined);
+  assert.equal(readAudioLevel(packet, 0.401, 0.402)?.dbfs, -60);
+  for (const offset of [-0.1, 0.4, Infinity, NaN]) assert.equal(readAudioLevel(packet, offset, 0.4), undefined);
+  for (const invalid of [null, 1, {}, "4:fe", "4:79", "00:00", "10", "4:0", "4:00\n", "4:0000"]) {
+    assert.equal(readAudioLevel(invalid, 0, 0.1), undefined);
+  }
+  assert.equal(validAudioLevels("00".repeat(601), 60.1), false);
+});
+
+test("split lines, missing timestamps, delayed stdout and an offset video start preserve alignment", () => {
+  const meter = new RelayAudioMeter();
+  const audio = windowAt(), video = { ...windowAt(), rendition: "video" as const };
+  meter.anchor("audio", 1000, 0);
+  meter.anchor("video", 1000, 100);
+  const data = frame(0, "-inf") + frame(1, "-20.0") + frame(2, "nan") + frame(3, "-60.0");
+  for (let i = 0; i < data.length; i += 11) meter.push(data.slice(i, i + 11));
+  meter.attach(audio);
+  assert.equal(audio.segments[0]?.audioLevels, "0064ff3c");
+  meter.attach(video);
+  assert.equal(video.segments[0]?.audioLevels, "ff0064ff");
+  const next = windowAt(11);
+  meter.attach(next);
+  assert.equal(next.segments[0]?.audioLevels, undefined);
+  meter.push(frame(4, "-120") + frame(6, "-30") + frame(7, "-10"));
+  meter.attach(next);
+  assert.equal(next.segments[0]?.audioLevels, "00ff5a6e");
+  meter.push(frame(5, "-5"));
+  const repeated = windowAt(11);
+  meter.attach(repeated);
+  assert.deepEqual(repeated, next, "published ranges must remain immutable");
+  const restart = new RelayAudioMeter();
+  restart.push(frame(1, "-inf") + frame(9, "-inf"));
+  restart.anchor("audio", 1000, 0);
+  const unanchored = windowAt();
+  restart.attach(unanchored);
+  assert.equal(unanchored.segments[0]?.audioLevels, undefined);
+});
+
+test("optional meter metadata is bounded and never changes segment access", () => {
+  const snapshot = windowAt();
+  const segment = snapshot.segments[0]!;
+  const playlist = () => renderPlaylist(snapshot, ({ objectKey }) => `https://test.invalid/${objectKey}`, 555);
+  const original = playlist();
+  assert(SegmentSchema.safeParse(segment).success);
+  assert(!original.includes("DATERANGE"));
+  segment.audioLevels = '00"\n#EXT-X-ENDLIST';
+  assert(!SegmentSchema.safeParse(segment).success);
+  assert.equal(playlist(), original);
+  segment.audioLevels = "ff78003c";
+  assert(SegmentSchema.safeParse(segment).success);
+  const range = '#EXT-X-DATERANGE:ID="vrdex-2-audio-10",START-DATE="1970-01-01T00:00:01.000Z",DURATION=0.400000,X-VRDEX-RMS-V1="2:ff78003c"\n';
+  assert(playlist().includes(range));
+  assert.equal(playlist().replace(range, ""), original);
+});

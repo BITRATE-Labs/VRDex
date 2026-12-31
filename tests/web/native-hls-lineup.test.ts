@@ -13,6 +13,12 @@ class Media extends PlaybackMedia {
   readyState = 3;
   ended = false;
   error = null;
+  textTracks: Array<{ kind: string; mode: string; activeCues: unknown[] }> = [];
+  meter(level: string, epoch = 1) {
+    this.textTracks = [{ kind: "metadata", mode: "hidden", activeCues: [{
+      startTime: 0, endTime: 60, value: { key: "X-VRDEX-RMS-V1", data: `${epoch}:${level.repeat(600)}` },
+    }] }];
+  }
 }
 test("native observed media measures progress without Web Audio or invented levels", async () => {
   const before = globalThis.document;
@@ -107,14 +113,14 @@ test("native same-source identity advances authorization without replacing media
 import { createNativeLineupAdapter } from "../../apps/web/src/lib/native-lineup-adapter";
 import type { RelayPlaybackClient } from "../../apps/web/src/lib/relay-playback-adapter";
 import type { PlaybackRequest } from "../../apps/web/src/lib/event-playback-owner";
-async function adapterFixture(run: (f: { adapter: ReturnType<typeof createNativeLineupAdapter>; nodes: Media[]; opened: Array<{ key: string; proof?: string }>; released: string[]; step(wall: number, duration?: number): Promise<void>; visibility(value: string): void; deferGet(): () => void }) => Promise<void>) {
+async function adapterFixture(run: (f: { adapter: ReturnType<typeof createNativeLineupAdapter>; nodes: Media[]; opened: Array<{ key: string; proof?: string }>; released: string[]; step(wall: number, duration?: number): Promise<void>; visibility(value: string): void; deferGet(): () => void }) => Promise<void>, eventSlots = slots) {
   const before = globalThis.document;
   let wall = 0, clock = 0, tick = () => {};
   const nodes: Media[] = [], opened: Array<{ key: string; proof?: string }> = [], released: string[] = [];
   let getWait: Promise<void> | undefined;
   const admissions = new Map<string, ReadyPlayback>();
   const doc = Object.assign(new EventTarget(), { visibilityState: "visible", createElement() { const n = new Media(); nodes.push(n); return n; } });
-  const request: Extract<PlaybackRequest, { kind: "performer_sequence" }> = { kind: "performer_sequence", eventId: "event", eventSlug: "event", title: "Event", href: "/events/event", startAt: 0, endAt: 90_000, event: { title: "Event", startAt: 0, endAt: 90_000, slots } };
+  const request: Extract<PlaybackRequest, { kind: "performer_sequence" }> = { kind: "performer_sequence", eventId: "event", eventSlug: "event", title: "Event", href: "/events/event", startAt: 0, endAt: 90_000, event: { title: "Event", startAt: 0, endAt: 90_000, slots: eventSlots } };
   const client: RelayPlaybackClient = {
     async open(context, streamId, _mode, proof) { assert.equal(context.kind, "event"); if (context.kind !== "event") throw Error("event only"); opened.push({ key: context.selectedSourceId, proof }); const value: ReadyPlayback = { ...grant, grant: { ...grant.grant, id: `grant-${context.selectedSourceId}`, context, streamKey: `vrcdn/${streamId}/1` }, metadata: { ...grant.metadata, displayName: context.selectedSourceId } }; admissions.set(value.grant.id, value); return value; },
     async get(id) { await getWait; return admissions.get(id); }, async restart(id) { return admissions.get(id); }, async refresh(id) { return admissions.get(id); }, async release(id) { released.push(id); },
@@ -129,6 +135,83 @@ async function adapterFixture(run: (f: { adapter: ReturnType<typeof createNative
     await run({ adapter, nodes, opened, released, visibility(value) { doc.visibilityState = value; doc.dispatchEvent(new Event("visibilitychange")); }, async step(at, duration = 100) { wall = at; for (let t = 0; t < duration; t += 100) { clock += 100; nodes.forEach(n => { if (!n.paused) n.currentTime += 0.1; }); tick(); await flush(); } }, deferGet() { let finish!: () => void; getWait = new Promise(resolve => { finish = resolve; }); return finish; } });
   } finally { adapter?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: before }); }
 }
+const extendedSlots = [slots[0], { ...slots[1], endAt: 300_000 }];
+test("HLS follows the active performer after a missed set with a fresh continuation grant", () => adapterFixture(async ({ adapter, nodes, opened, released, step, visibility }) => {
+  await step(50_000, 500);
+  visibility("hidden");
+  await step(125_000, 1500);
+  assert.deepEqual(opened.map(row => row.key), ["a", "b", "c"]);
+  assert.equal(opened[2].proof, "grant-a");
+  assert.deepEqual(released, ["grant-b"]);
+  await step(125_000, 2400);
+  assert.equal(adapter.media, nodes[1], "without meter data a healthy source keeps playing");
+  nodes[5].meter("64");
+  await step(125_000, 2400);
+  assert.equal(adapter.media, nodes[5]);
+  assert.deepEqual(released, ["grant-b", "grant-a"]);
+}, [...slots, { key: "c", performerId: "c", label: "DJ C", startAt: 120_000, endAt: 240_000, stream: stream("CC") }]));
+
+test("hidden HLS waits for the grace period and continuous audio on the prepared stream", () => adapterFixture(async ({ adapter, nodes, released, step, visibility }) => {
+  visibility("hidden");
+  await step(50_000, 500);
+  const current = nodes[1], next = nodes[3];
+  current.meter("64"); next.meter("64");
+  await step(119_999, 2500);
+  assert.equal(adapter.media, current);
+  next.meter("00");
+  await step(120_000, 2500);
+  assert.equal(adapter.media, current, "a silent intro must not interrupt a healthy DJ");
+  next.meter("64");
+  await step(120_000, 1500);
+  next.meter("64", 2);
+  await step(120_000, 1200);
+  assert.equal(adapter.media, current, "an epoch change breaks continuous audio");
+  await step(120_000, 1100);
+  assert.equal(adapter.media, next);
+  assert.deepEqual(released, ["grant-a"]);
+  assert.equal(next.volume, 1);
+}, extendedSlots));
+
+test("HLS uses the broadcast preparation window and requires 15 seconds of measured silence", () => adapterFixture(async ({ adapter, nodes, opened, step }) => {
+  await step(299_999);
+  assert.equal(opened.length, 1);
+  await step(300_000, 500);
+  assert.equal(opened.length, 2);
+  nodes[1].meter("00"); nodes[3].meter("64");
+  await step(320_000, 14_900);
+  assert.equal(adapter.media, nodes[1]);
+  nodes[1].meter("ff");
+  await step(320_000, 300);
+  nodes[1].meter("00");
+  await step(335_000, 14_900);
+  assert.equal(adapter.media, nodes[1], "unknown levels break continuous silence");
+  await step(335_000, 300);
+  assert.equal(adapter.media, nodes[3]);
+}, [{ ...slots[0], endAt: 600_000 }, { ...slots[1], startAt: 600_000, endAt: 900_000 }]));
+
+test("a suspended, hardware-muted HLS element cannot churn grants in the background", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "iPhone" } });
+  try {
+    await adapterFixture(async ({ nodes, opened, released, step, visibility }) => {
+      visibility("hidden");
+      await step(50_000, 500);
+      assert.equal(nodes[3].muted, true);
+      nodes[3].pause();
+      await step(60_000, 35_000);
+      assert.equal(opened.length, 2);
+      assert.deepEqual(released, []);
+      visibility("visible");
+      await step(60_000, 1500);
+      assert.equal(opened.length, 3);
+      assert.deepEqual(released, ["grant-b"]);
+    });
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "navigator", previous);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+});
+
 test("real native lineup adapter keeps prepared muted and respects native pause", () => adapterFixture(async ({ adapter, nodes, opened, released, step }) => {
   await step(50_000, 500); assert.deepEqual(opened, [{ key: "a", proof: undefined }, { key: "b", proof: "grant-a" }]);
   assert.equal(nodes[1].muted, false); assert.equal(nodes[1].volume, 1);

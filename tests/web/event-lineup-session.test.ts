@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handoffEligibleAt } from "../../apps/web/src/lib/event-playback";
+import { shouldPrepareLineup } from "../../apps/web/src/lib/event-playback";
 import { reconcileSlot, nextSlot } from "../../apps/web/src/lib/event-lineup-session";
 const stream = { streamId: "one", pcUrl: "https://example.com/one", questUrl: "https://example.com/one" };
 const a = { key: "a", performerId: "person", startAt: 0, endAt: 1000, stream };
@@ -32,8 +32,8 @@ test("an ended immediate next slot blocks automatic handoff without skipping ahe
   assert.equal(nextSlot(current, [current, contained, later], at(21, 58)), undefined);
   assert.equal(nextSlot(current, [current, contained, later], at(20, 58))?.key, "b");
   const ordinaryCurrent = { ...current, endAt: at(21) };
-  const ordinaryNext = { ...contained, endAt: at(21, 30) };
-  assert.equal(handoffEligibleAt(ordinaryCurrent, ordinaryNext), at(20, 58));
+  const ordinaryNext = { ...contained, endAt: at(21, 30), stream: { ...stream, streamId: "two", questUrl: "https://example.com/two" } };
+  assert.equal(shouldPrepareLineup(ordinaryCurrent, ordinaryNext, at(20, 55), 0), true);
   assert.equal(nextSlot(ordinaryCurrent, [ordinaryCurrent, ordinaryNext], at(20, 58))?.key, "b");
   assert.equal(nextSlot(ordinaryCurrent, [ordinaryCurrent, ordinaryNext], at(21, 30)), undefined);
 });

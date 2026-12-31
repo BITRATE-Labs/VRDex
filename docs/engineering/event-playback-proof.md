@@ -222,11 +222,37 @@ to the second after audio confirmation and then reached the third without a
 foreground gesture. Muted Chromium playback also advanced and stayed muted.
 
 In a separate Chromium check, the native lineup adapter played local HLS
-through its hls.js fallback in audio-only mode. The test hid the tab both
+in audio-only mode. The test hid the tab both
 before and after preparing the successor. In both runs the successor's media
 clock advanced at zero volume. When the first playlist ended naturally, the
 successor took over at the viewer's volume. Each run opened two fixture grants,
 released the first on promotion and released the second on close.
+
+## Relay level checks
+
+With `NATIVE_HLS_PLAYBACK_PROOF=true`, the native HLS cases in
+`event-lineup-live.spec.ts` run the packager and playlist renderer on generated
+H.264/AAC. The fixture captures segments before pruning and serves a finite
+playlist for each mode. Both performers play independently. The first is
+already past the four-second silent intro when the test moves the schedule
+past the grace period. The second starts from the beginning. The first must
+remain selected through the intro. The second must take over while the first
+is still playing. The test makes Web Audio construction throw.
+
+In December 2026, Chromium reported native HLS support but exposed no timed
+metadata for these playlists. The lineup player used hls.js to read the cues.
+The video and audio-only cases passed. In separate desktop Chromium runs a
+second tab took focus before the next grant opened. Both modes switched while
+hidden, preserved 35% volume and released the first grant. A muted audio-only
+run switched and stayed muted. These checks establish hls.js behavior. A
+physical Safari test still needs to verify native DataCue delivery.
+
+For the silence check, two independent synthetic HLS sources played in a
+hidden Chromium tab. The current source decoded digital silence. The prepared
+source measured about -25 dBFS at zero output volume. At handoff the current
+source had accumulated 15.11 seconds below the silence threshold. Neither
+playlist had ended. Confirm the duration from monotonic observations because
+a gap over 500 ms restarts the interval.
 
 For a repeat check, record visibility changes, the selected slot, both media
 clocks and the output levels before returning to the tab. A page that remains

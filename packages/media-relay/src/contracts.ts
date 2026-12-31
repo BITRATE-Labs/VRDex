@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RELAY_POLICY } from "./policy";
+import { validAudioLevels } from "./audio-levels";
 
 const opaqueId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const reserved = new Set([
@@ -139,7 +140,8 @@ export const SegmentSchema = z.strictObject({
   durationSeconds: measurement.positive(),
   programDateTime: measurement,
   discontinuity: z.boolean(),
-});
+  audioLevels: z.string().optional(),
+}).refine(s => s.audioLevels === undefined || validAudioLevels(s.audioLevels, s.durationSeconds));
 export type Segment = z.infer<typeof SegmentSchema>;
 export const RenditionSnapshotSchema = z.strictObject({
   streamKey: StreamKeySchema,

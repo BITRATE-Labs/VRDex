@@ -41,14 +41,17 @@ export default function NativeFixture() {
     }));
   const state = useEventPlaybackSnapshot(owner);
   useEffect(() => { void owner.setMode("video"); return () => owner.close(); }, [owner]);
-  const boundary = () => {
+  const boundary = (elapsed: number) => {
     const now = Date.now();
-    const event = { ...request.event, endAt: now - 1, slots: [{ ...request.event.slots[0], endAt: now - 10 }, { ...request.event.slots[1], startAt: now - 10 }] };
+    const event = { ...request.event, endAt: now - 1, slots: [{ ...request.event.slots[0], startAt: now - 120_000, endAt: now - elapsed }, { ...request.event.slots[1], startAt: now - elapsed }] };
     const next = { ...request, event, endAt: event.endAt }; setRequest(next); owner.update(next);
   };
   return <main className="mx-auto w-full max-w-3xl space-y-6 p-5" data-native-current={state.lineup?.current ?? ""} data-native-opened={counts.opened} data-native-released={counts.released}>
     <h1 className="text-2xl">Harbor Sessions</h1>
-    <button type="button" onClick={boundary}>Boundary</button>
+    <div className="flex gap-4">
+      <button type="button" onClick={() => boundary(10)}>Boundary</button>
+      <button type="button" onClick={() => boundary(60_001)}>Overrun</button>
+    </div>
     <EventPlaybackInline owner={owner} request={request} />
     <EventCompactPlayer owner={owner} state={state} mount={mount} />
   </main>;

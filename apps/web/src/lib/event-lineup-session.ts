@@ -29,8 +29,8 @@ export function nextSlot(current: LineupSlot, slots: readonly LineupSlot[], sche
   return effectiveEnd !== undefined && scheduleNow >= effectiveEnd ? undefined : candidate;
 }
 
-/** A missed set must not pin a browser listener to the old source for the rest of the night. */
-export function browserFollowSlot(current: LineupSlot, slots: readonly LineupSlot[], now: number) {
+/** A missed set must not pin a listener to the old source for the rest of the night. */
+export function followSlot(current: LineupSlot, slots: readonly LineupSlot[], now: number) {
   const next = nextSlot(current, slots, now);
   if (next) return next;
 

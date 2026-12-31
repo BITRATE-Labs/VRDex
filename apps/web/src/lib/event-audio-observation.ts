@@ -5,7 +5,7 @@ const AUDIBLE_SUCCESSOR_DBFS = -60;
 export const AUDIO_OBSERVATION_INTERVAL_MS = 100;
 export const AUDIO_OBSERVATION_FRESHNESS_MS = 500;
 
-/** Values come from decoded playback and an analyser upstream of viewer gain. */
+/** Levels come from a pre-gain analyser or timed relay metadata on progressing media. */
 export type AudioObservationSample = {
   observedAt: number;
   progressing: boolean;

@@ -1,10 +1,7 @@
-import {
-  decideHandoff,
-  PREPARE_MS as HANDOFF_PREPARE_MS,
-} from "../../../../workers/restream/handoff-policy.mjs";
+import { decideHandoff } from "../../../../workers/restream/handoff-policy.mjs";
 import { AUDIO_OBSERVATION_FRESHNESS_MS, AUDIO_SILENCE_THRESHOLD_DBFS } from "./event-audio-observation";
 
-export { FAILURE_CONFIRMATION_MS, PREPARE_MS as HANDOFF_PREPARE_MS } from "../../../../workers/restream/handoff-policy.mjs";
+export { FAILURE_CONFIRMATION_MS } from "../../../../workers/restream/handoff-policy.mjs";
 export const LINEUP_SILENCE = { thresholdDb: AUDIO_SILENCE_THRESHOLD_DBFS, durationMs: 15_000 };
 const OVERRUN_GRACE_MS = 60_000;
 const INCOMING_AUDIO_MS = 2_000;
@@ -50,27 +47,7 @@ export type HandoffInput = {
   silence?: typeof LINEUP_SILENCE;
 };
 
-function validTimestamp(value: number): boolean {
-  return Number.isFinite(value);
-}
-
 export { joinLineupSlot as joinSlot } from "../../../../packages/api-contracts/src/lineup-timing";
-
-/** Returns the first wall-clock instant at which the next source may be prepared. */
-export function handoffEligibleAt(
-  current: PlaybackSlot,
-  next: PlaybackSlot,
-): number {
-  return handoffBoundaryAt(current, next) - HANDOFF_PREPARE_MS;
-}
-
-/** Preparation does not authorize promotion before either authored boundary. */
-export function handoffBoundaryAt(current: PlaybackSlot, next: PlaybackSlot): number {
-  const boundary = current.endAt ?? next.startAt;
-  return validTimestamp(boundary) && validTimestamp(next.startAt)
-    ? Math.max(boundary, next.startAt)
-    : Number.POSITIVE_INFINITY;
-}
 
 function policySlot(slot: PlaybackSlot, available = true) {
   return {

@@ -181,6 +181,40 @@ test("native controls pause stays paused when selecting a new mode", () =>
     adapter.dispose();
   }),
 );
+test("lineup keeps native HLS with DataCue and falls back to native if MSE cannot load", async () => {
+  const f = dom();
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "MediaSource");
+  const priorCue = Object.getOwnPropertyDescriptor(globalThis, "DataCue");
+  let loads = 0;
+  const make = (lineup: boolean) => createNativeHlsAdapter({
+    grant, mode: "audio", mount: f.mount, notify() {}, lineup,
+    loadHls: async () => { loads++; throw Error("MSE module unavailable"); },
+  });
+  try {
+    Object.defineProperty(globalThis, "MediaSource", { configurable: true, value: class {} });
+    Object.defineProperty(globalThis, "DataCue", { configurable: true, value: class {} });
+    const native = make(true);
+    assert.equal(await native.play(), true);
+    assert.equal(native.media.src, grant.audioPlaylist);
+    native.dispose();
+    Reflect.deleteProperty(globalThis, "DataCue");
+    const direct = make(false);
+    assert.equal(await direct.play(), true);
+    assert.equal(loads, 0, "other relay playback keeps native-first selection");
+    direct.dispose();
+    const fallback = make(true);
+    assert.equal(await fallback.play(), true);
+    assert.equal(loads, 1);
+    assert.equal(fallback.media.src, grant.audioPlaylist);
+    fallback.dispose();
+  } finally {
+    if (prior) Object.defineProperty(globalThis, "MediaSource", prior);
+    else Reflect.deleteProperty(globalThis, "MediaSource");
+    if (priorCue) Object.defineProperty(globalThis, "DataCue", priorCue);
+    else Reflect.deleteProperty(globalThis, "DataCue");
+    f.restore();
+  }
+});
 test("desktop MSE attaches HLS only when native capability is absent and destroys inactive rendition", async () => {
   const f = dom();
   const sources: string[] = [];

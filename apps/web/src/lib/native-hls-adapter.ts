@@ -3,6 +3,15 @@ import { RELAY_POLICY, type Admission, type PlaybackMode } from "@vrdex/media-re
 import type Hls from "hls.js";
 import type { AdapterNotify } from "./event-playback-owner";
 export type ReadyPlayback = Extract<Admission, { kind: "ready" }>;
+const HLS_TYPE = "application/vnd.apple.mpegurl";
+
+/** A native HLS decoder may play media without exposing date-range cues. */
+function preferNativeHls(node: HTMLMediaElement, lineup: boolean) {
+  if (!node.canPlayType(HLS_TYPE)) return false;
+  if (!lineup || !("MediaSource" in globalThis)) return true;
+  return "DataCue" in globalThis || "WebKitDataCue" in globalThis;
+}
+
 /** Native media is never connected to Web Audio. Only the selected rendition loads. */
 export function createNativeHlsAdapter({
   grant,
@@ -12,6 +21,7 @@ export function createNativeHlsAdapter({
   loadHls = () => import("hls.js"),
   onNativePause, onNativePlay,
   hardwareVolume,
+  lineup = false,
 }: {
   grant: ReadyPlayback;
   mode: PlaybackMode;
@@ -21,6 +31,7 @@ export function createNativeHlsAdapter({
   onNativePause?: () => void;
   onNativePlay?: () => void;
   hardwareVolume?: boolean;
+  lineup?: boolean;
 }) {
   const video = document.createElement("video");
   video.playsInline = true;
@@ -88,16 +99,22 @@ export function createNativeHlsAdapter({
   function prepare(
     node: HTMLMediaElement,
     selected: PlaybackMode,
+    useNative: boolean,
   ): Promise<void> {
     const existing = ready.get(node);
     if (existing) return existing;
     const src =
       selected === "video" ? grant.videoPlaylist : grant.audioPlaylist;
-    const pending = node.canPlayType("application/vnd.apple.mpegurl")
+    const pending = useNative
       ? ((node.src = src), Promise.resolve())
-      : loadHls().then(({ default: Hls }) => {
+      : loadHls().catch(() => undefined).then(module => {
           if (disposed || ready.get(node) !== pending) return;
-          if (!Hls.isSupported()) throw Error("Unsupported HLS");
+          const Hls = module?.default;
+          if (!Hls?.isSupported()) {
+            if (!node.canPlayType(HLS_TYPE)) throw Error("Unsupported HLS");
+            node.src = src;
+            return;
+          }
           const player = new Hls({
             autoStartLoad: false,
             playlistLoadPolicy: {
@@ -134,8 +151,9 @@ export function createNativeHlsAdapter({
     intent = true;
     const token = ++version;
     const node = nodes[mode];
-    const preparing = prepare(node, mode);
-    if (!node.canPlayType("application/vnd.apple.mpegurl")) await preparing;
+    const useNative = preferNativeHls(node, lineup);
+    const preparing = prepare(node, mode, useNative);
+    if (!useNative) await preparing;
     if (disposed || !intent || token !== version) return false;
     players.get(node)?.startLoad();
     try {
