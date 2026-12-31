@@ -2,14 +2,20 @@ import { randomUUID } from "node:crypto";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { withTimelineFixtureLease } from "./home-timeline-lease";
 export const TIMELINE_NOW = Date.UTC(2026, 9, 26, 21, 30);
+export const HOME_DATA_TIMEOUT_MS = 20_000;
+export async function waitForScheduleReady(page: Page) {
+  await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready", {
+    timeout: HOME_DATA_TIMEOUT_MS,
+  });
+}
 export async function loadCompleteSchedule(page: Page) {
   const state = page.getByLabel("Schedule data state");
   for (let batch = 0; batch < 5; batch++) {
-    await expect(state).toHaveAttribute("data-state", /^(ready|partial)$/, { timeout: 20000 });
+    await expect(state).toHaveAttribute("data-state", /^(ready|partial)$/, { timeout: HOME_DATA_TIMEOUT_MS });
     if (await state.getAttribute("data-state") === "ready") return;
     await page.getByRole("button", { name: "More", exact: true }).click();
   }
-  await expect(state).toHaveAttribute("data-state", "ready", { timeout: 20000 });
+  await waitForScheduleReady(page);
 }
 export async function activateTimelineEventPreference(page: Page, opener: Locator, action: string | RegExp) {
   await opener.click();
