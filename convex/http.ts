@@ -132,9 +132,32 @@ http.route({
     ) {
       return json({ error: "invalid_request" }, 400);
     }
-    return json({
-      connectors: await ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId }),
-    });
+    const historyOnly = guildId === undefined && params.get("history") === "cursor";
+    const list = () => ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId, historyOnly });
+    const connectors = await list();
+    if (guildId !== undefined) return json({ connectors });
+    const legacy = (row: (typeof connectors)[number]) =>
+      row.kind === "discord_announcements" && row.readAfter === undefined;
+    const connectorIds = connectors.filter(legacy).map(row => row.connectorId);
+    if (!connectorIds.length) return json({ connectors });
+    await ctx.runMutation(internal.discordIntake.initializeHistory, { connectorIds });
+    // Older gateways may still use lastMessageId. Only expose initialized imports to a sweep.
+    return json({ connectors: (await list()).filter(row => !legacy(row)) });
+  }),
+});
+
+http.route({
+  path: "/discord-intake/checkpoint",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = discordIntakeGate(request);
+    if (denied) return denied;
+    const { connectorId, after, through } = (await readJson(request)) ?? {};
+    if (typeof connectorId !== "string" || !isSnowflake(after) || !isSnowflake(through))
+      return json({ error: "invalid_request" }, 400);
+    return json({ advanced: await ctx.runMutation(internal.discordIntake.checkpointHistory, {
+      connectorId, after, through,
+    }) });
   }),
 });
 

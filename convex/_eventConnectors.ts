@@ -21,6 +21,7 @@ export const connectorState = v.union(v.literal("active"), v.literal("paused"), 
 export const connectorTarget = v.object({
   guildId: v.optional(v.string()), channelId: v.optional(v.string()), calendarId: v.optional(v.string()), groupId: v.optional(v.string()),
   guildName: v.optional(v.string()), channelName: v.optional(v.string()), calendarName: v.optional(v.string()), groupName: v.optional(v.string()),
+  categoryName: v.optional(v.string()),
   watchChannelId: v.optional(v.string()), watchResourceId: v.optional(v.string()), watchExpiresAt: v.optional(v.number()), watchRenewedAt: v.optional(v.number()),
   syncToken: v.optional(v.string()),
   // vrchat_calendar: the zone imports read local dates in.

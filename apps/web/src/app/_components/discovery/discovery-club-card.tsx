@@ -1,18 +1,13 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
-import type { CSSProperties } from "react";
-
 import { FavoriteButton } from "@/components/ui/favorite-button";
+import { initialsFor } from "@/lib/initials";
 import { publicSearchGenreLabel } from "@/lib/public-search-genres";
 import { EntityImage } from "@/components/ui/entity-image";
 import type { DiscoverySnapshot } from "@/lib/discovery/controller";
 import type { TimelinePreferences } from "@/lib/timeline/preferences";
 import type { TimelineActions } from "../timeline/timeline-event-bar";
 import styles from "./discovery.module.css";
-
-const clubImageSizes =
-  "(max-width: 420px) 100vw, (max-width: 760px) 78vw, (max-width: 880px) 256px, 23vw";
 
 type Available = Extract<DiscoverySnapshot, { kind: "available" }>;
 export type DiscoveryClubCardProps = {
@@ -38,24 +33,16 @@ export function DiscoveryClubCard({
           src={club.logoImageUrl ?? club.imageUrl}
           className={styles.clubLogo}
           padTransparent
-          fallback={cover ? undefined : <span className={styles.clubArtworkFallback} />}
+          fallback={<span className={styles.clubArtworkFallback}>{initialsFor(club.displayName)}</span>}
           imageClassName={styles.contained}
-          sizes={cover ? "224px" : clubImageSizes}
+          sizes={cover ? "104px" : "72px"}
         />
       </span>
       <div className={styles.clubMetadata}>
         <div className={styles.clubName}>
-          <h4
-            className={styles.name}
-            style={{
-              "--club-artwork-name-size": `clamp(1rem, ${Math.min(12, 64 / Math.sqrt(club.displayName.length))}cqi, 2.7rem)`,
-            } as CSSProperties}
-          >
+          <h4 className={styles.name}>
             <a href={`/${club.slug}`} className={styles.clubLink}>
               <span>{club.displayName}</span>
-              <span className={styles.clubProfileCue} aria-hidden="true">
-                View club <ArrowRight size={16} />
-              </span>
             </a>
           </h4>
           <FavoriteButton

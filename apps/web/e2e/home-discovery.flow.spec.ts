@@ -1,4 +1,5 @@
 import { expect, test as browserTest } from "@playwright/test";
+import { decodeVisualImages } from "./image-readiness";
 import {
   test,
   TIMELINE_NOW,
@@ -145,6 +146,8 @@ test.describe("Home discovery @flow @fixture", () => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await page.goBack();
       await usableDiscovery(page);
+      await expect.poll(() => page.evaluate(() => history.state?.vrdexHomeRailPosition))
+        .toMatchObject({ rail: "clubs", left: openedPosition, index: 1, count: 2 });
       await expect.poll(offset).toBe(openedPosition);
       await expect.poll(openedClubInRail).toBe(true);
       await expect(previous).toHaveAttribute("aria-disabled", "false");
@@ -333,7 +336,10 @@ test.describe("Home discovery @flow @fixture", () => {
     expect(readyBounds?.width).toBe(shellBounds?.width);
     expect(readyBounds?.height).toBe(shellBounds?.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await expect.poll(() => discover.locator("img").evaluateAll(images => images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toBe(true);
+    const images = discover.locator("img");
+    await expect(images).toHaveCount(4);
+    await decodeVisualImages(images);
+    await expect(images).toHaveCount(4);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: info.outputPath("ready-home.png"), fullPage: true });
     await info.attach("loading-geometry.json", { body: JSON.stringify({ before, after, shellBounds, readyBounds, releaseToReadyMs: performance.now() - releasedAt }), contentType: "application/json" });

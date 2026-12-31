@@ -34,11 +34,11 @@ it("labels new posts with their IDs apart from earlier context, and drops contex
     { messageId: M1, authorDisplayName: "Ari", content: "Friday 9pm", createdAt: Date.UTC(2026, 10, 1, 20, 0) },
     { messageId: M3, authorDisplayName: "Ari", content: "oops", createdAt: 0, deletedAt: 1 },
   ] as Doc<"discordIntakeMessages">[];
-  assert.equal(buildSourceText(rows, [M2, M3]), `New or changed posts:\n[message ${M2}] Ari (created 2026-11-01T20:01:00.000Z): flyer\n\nEarlier posts, for context only:\nAri (created 2026-11-01T20:00:00.000Z): Friday 9pm`);
-  assert.equal(buildSourceText(rows, [M1, M2]), `New or changed posts:\n[message ${M1}] Ari (created 2026-11-01T20:00:00.000Z): Friday 9pm\n[message ${M2}] Ari (created 2026-11-01T20:01:00.000Z): flyer`);
-  const longContext = buildSourceText([rows[0], { ...rows[1], content: "x".repeat(12_000) }], [M2]);
+  assert.equal(buildSourceText(rows, [M2, M3]).modelText, `New or changed posts:\n[message ${M2}] Ari (created 2026-11-01T20:01:00.000Z): flyer\n\nEarlier posts, for context only:\nAri (created 2026-11-01T20:00:00.000Z): Friday 9pm`);
+  assert.equal(buildSourceText(rows, [M1, M2]).modelText, `New or changed posts:\n[message ${M1}] Ari (created 2026-11-01T20:00:00.000Z): Friday 9pm\n[message ${M2}] Ari (created 2026-11-01T20:01:00.000Z): flyer`);
+  const longContext = buildSourceText([rows[0], { ...rows[1], content: "x".repeat(12_000) }], [M2]).modelText;
   assert.ok(longContext.includes("flyer") && !longContext.includes("xxx") && !longContext.includes("Earlier posts"));
-  const longTrigger = buildSourceText([{ ...rows[0], content: "x".repeat(12_000) }, rows[1]], [M2]);
+  const longTrigger = buildSourceText([{ ...rows[0], content: "x".repeat(12_000) }, rows[1]], [M2]).modelText;
   assert.ok(longTrigger.length <= 12_000 && longTrigger.startsWith("New or changed posts:\n[message"));
 });
 

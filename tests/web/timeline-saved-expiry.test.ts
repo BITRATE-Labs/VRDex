@@ -29,6 +29,8 @@ it("Next saved skips expired and cancelled entries when wrapping or looking ahea
   const cancelled = { ...saved({ kind: "timed", startAt: now + hour, endAt: now + 2 * hour }), status: "cancelled" } as SavedResolution;
   const unavailable: SavedResolution = { kind: "unavailable", reference: { kind: "event", eventId: "private" } };
   assert.equal(nextSavedStart([expired, cancelled, unavailable, future], now, now), now + 24 * hour);
+  const atEdge = saved({ kind: "timed", startAt: now + hour, endAt: now + 2 * hour });
+  assert.equal(nextSavedStart([future, atEdge], now + hour, now), now + hour);
   assert.equal(nextSavedStart([expired, future], now + 48 * hour, now), now + 24 * hour);
   assert.equal(nextSavedStart([expired, cancelled, unavailable], now, now), undefined);
   assert.equal(isPastSaved(unavailable, now), false, "keep removal available when dates cannot be resolved");

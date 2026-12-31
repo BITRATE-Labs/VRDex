@@ -274,7 +274,7 @@ function inventoryEventState(event: Doc<"events">, managed: boolean): EventIdent
   if (event.eventStatus === "cancelled") return "cancelled";
   return event.publicationState === "published" ? "published" : "draft";
 }
-function publicInventoryRoute(event: Doc<"events">, community: Doc<"profiles"> | null) {
+export function publicInventoryRoute(event: Doc<"events">, community: Doc<"profiles"> | null) {
   return Boolean(
     event.slug &&
     community?.profileType === "community" &&

@@ -1,3 +1,4 @@
+import { announcementBoundaries, pausedByDailyCap } from "./_discordIntake";
 import { discordIntakeAlertKey } from "./_eventSync";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
@@ -40,12 +41,26 @@ async function closeFailedRun(ctx: MutationCtx, run: Doc<"discordIntakeRuns">, r
   }
 }
 
+// Unseen deletes and clears only guard in-flight deliveries. Age from receipt
+// even if the post was old or the channel never advances again.
+const MARKER_MS = 6 * 3_600_000;
+async function expireReplayMarkers(ctx: MutationCtx, now: number) {
+  const markers = await ctx.db
+    .query("discordIntakeMessages")
+    .withIndex("by_authorId_updatedAt", (q) =>
+      q.eq("authorId", "").lte("updatedAt", now - MARKER_MS),
+    )
+    .take(100);
+  for (const marker of markers) await ctx.db.delete(marker._id);
+}
+
 /** The only closer of running rows past their lease: alerts ops and requeues each one's posts once. */
 export const sweepStalledRuns = internalMutation({
   args: {},
   returns: v.object({ closed: v.number(), retried: v.number() }),
   handler: async (ctx) => {
     const now = Date.now();
+    await expireReplayMarkers(ctx, now);
     const stalled = await ctx.db
       .query("discordIntakeRuns")
       .withIndex("by_state_startedAt", (q) => q.eq("state", "running").lte("startedAt", now - RUNNING_LEASE_MS))
@@ -55,7 +70,8 @@ export const sweepStalledRuns = internalMutation({
       const connector = await ctx.db.get(row.connectorId);
       let retryId: Id<"discordIntakeRuns"> | undefined;
       // Safe to redo: finishRun writes events and links atomically, so a dead action wrote neither. Once only: a post that kills the action must not burn the daily cap.
-      if (!row.stalledRetry && connector?.state === "active" && connector.direction !== "off") {
+      if (!row.stalledRetry && connector && connector.direction !== "off" &&
+        (connector.state === "active" || pausedByDailyCap(connector))) {
         for (const messageId of row.triggerMessageIds)
           retryId = await restartQuietWindow(ctx, connector, row.authorId, messageId);
       }
@@ -82,8 +98,14 @@ export const resumeConnector = internalMutation({
   returns: v.null(),
   handler: async (ctx, { connectorId }) => {
     const connector = await ctx.db.get(connectorId);
-    if (connector?.state === "paused" && connector.lastError === "binding_cap")
-      await ctx.db.patch(connectorId, { state: "active", lastError: undefined, updatedAt: Date.now() });
+    if (connector && pausedByDailyCap(connector)) {
+      // A budget reset continues the same import, including its acknowledged page.
+      const now = Date.now();
+      await ctx.db.patch(connectorId, {
+        state: "active", lastError: undefined, updatedAt: now,
+        ...announcementBoundaries(connector, { state: "active" }, now),
+      });
+    }
     await resolveOps(ctx, capAlertKey(connectorId));
     return null;
   },

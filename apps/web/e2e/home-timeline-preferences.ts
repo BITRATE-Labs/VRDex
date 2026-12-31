@@ -2,8 +2,10 @@ import { expect } from "@playwright/test";
 import {
   test,
   TIMELINE_NOW,
+  HOME_DATA_TIMEOUT_MS,
   changeTimelineFixture,
   activateTimelineEventPreference,
+  waitForScheduleReady,
 } from "./home-timeline-fixture";
 import { waitForPublicSearchHydration } from "./public-search-fixture";
 import { saveInInspector, toggleAuroraFavorite } from "./home-timeline-actions";
@@ -185,7 +187,7 @@ export function registerTimelinePreferences() {
         await input.fill("BASICBIT");
         await expect(
           page.getByRole("option", { name: /BASICBIT/ }).first(),
-        ).toBeVisible();
+        ).toBeVisible({ timeout: HOME_DATA_TIMEOUT_MS });
       }
       const destination =
         departure === "discovery"
@@ -209,14 +211,12 @@ export function registerTimelinePreferences() {
           await route.continue();
         },
       );
-      await page.clock.install({ time: TIMELINE_NOW });
-      await page.clock.pauseAt(TIMELINE_NOW + 1000);
       const expectedAnchor = TIMELINE_NOW - 3_600_000 + 1.2 * 3_600_000;
       const expectedScroll = await page
         .getByRole("region", { name: "Timeline chart" })
         .evaluate((element) => element.scrollLeft + 120);
       // Pan and depart in one browser task: no waits between user actions.
-      await page.evaluate((departure) => {
+      const committedAnchor = await page.evaluate((departure) => {
         const chart = document.querySelector('[aria-label="Timeline chart"]');
         if (!chart) throw Error("Missing chart");
         chart.scrollLeft += 120;
@@ -229,9 +229,12 @@ export function registerTimelinePreferences() {
           document
             .querySelector<HTMLAnchorElement>('a[href="/discovery"]')
             ?.click();
+        return new URL(location.href).searchParams.get("at");
       }, departure);
       await requested;
       try {
+        // The departure must flush the pan synchronously, before the debounce fires.
+        expect(committedAnchor).toBe(String(expectedAnchor));
         await page.clock.runFor(500);
         expect(new URL(page.url()).searchParams.get("at")).toBe(
           String(expectedAnchor),
@@ -239,8 +242,6 @@ export function registerTimelinePreferences() {
       } finally {
         release();
       }
-      // The pan is committed. Let Next run its timers while loading the destination.
-      await page.clock.resume();
       await page.waitForURL(
         departure === "submit"
           ? /\/search\?q=BASICBIT$/
@@ -248,10 +249,8 @@ export function registerTimelinePreferences() {
         { waitUntil: "commit" },
       );
       await page.goBack();
-      await expect(page.getByLabel("Schedule data state")).toHaveAttribute(
-        "data-state",
-        "ready",
-      );
+      // Back may refetch the whole viewport. It must finish without clicking More.
+      await waitForScheduleReady(page);
       expect(new URL(page.url()).searchParams.get("at")).toBe(
         String(expectedAnchor),
       );

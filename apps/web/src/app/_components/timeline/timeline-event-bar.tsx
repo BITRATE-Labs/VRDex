@@ -53,6 +53,7 @@ export function TimelineEventBar({
   const reference: PlanReference = { kind: "event", eventId: event.id };
   const saved = isSaved(actions.plan, reference);
   const selected = actions.selection?.eventId === event.id;
+  const host = event.host?.displayName ?? event.communityName;
   return (
     <article
       data-testid={`event-${event.id}`}
@@ -85,7 +86,7 @@ export function TimelineEventBar({
           )}
           <span className={styles.identity}>
             <strong>{event.title}</strong>
-            <small>{event.host?.displayName ?? event.communityName}</small>
+            {host !== event.title && <small>{host}</small>}
           </span>
           {saved && <BookmarkCheck size={14} aria-label="Saved" />}
         </button>

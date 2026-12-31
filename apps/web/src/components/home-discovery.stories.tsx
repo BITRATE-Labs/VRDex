@@ -1,8 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { HomeDiscoveryView } from "@/app/_components/discovery/home-discovery";
 import type { DiscoverySnapshot } from "@/lib/discovery/controller";
-import poster from "../../public/test-media/event-poster.png";
-import logo from "../../public/brand/vrdex-wordmark.svg";
 
 type Available = Extract<DiscoverySnapshot, { kind: "available" }>;
 const genre: Available["clubs"][number]["genres"][number] = {
@@ -16,7 +14,7 @@ const clubs: Available["clubs"] = [
     displayName: "Prism Collective",
     profileType: "community",
     genres: [genre],
-    logoImageUrl: typeof logo === "string" ? logo : logo.src,
+    logoImageUrl: "/test-media/discovery/prism.svg",
   },
   {
     id: "tidal",
@@ -24,6 +22,7 @@ const clubs: Available["clubs"] = [
     displayName: "Tidal Society",
     profileType: "community",
     genres: [genre],
+    logoImageUrl: "/test-media/discovery/tidal.svg",
   },
 ];
 const events: Available["events"] = [
@@ -38,7 +37,7 @@ const events: Available["events"] = [
       startAt: Date.UTC(2026, 10, 2, 22),
       endAt: Date.UTC(2026, 10, 3, 2),
     },
-    posterImageUrl: poster.src,
+    posterImageUrl: "/test-media/discovery/orbit.svg",
   },
   {
     id: "low-tide",
@@ -47,7 +46,7 @@ const events: Available["events"] = [
     title: "Low Tide",
     host: clubs[1],
     schedule: { kind: "date_only", eventDate: "2026-12-05" },
-    posterImageUrl: poster.src,
+    posterImageUrl: "/test-media/discovery/low-tide.svg",
   },
 ];
 const eventSignals: Available["eventSignals"] = [
@@ -233,9 +232,9 @@ export const LongCustomLabels: Story = {
   args: {
     snapshot: {
       ...available,
-      events: events.map((event) => ({
+      events: events.map((event, index) => ({
         ...event,
-        title: "ORBIT: Interstellar Bassline Orchestra Beyond the Horizon",
+        title: index === 0 ? "ORBIT: Interstellar Bassline Orchestra Beyond the Horizon" : "Low Tide: Oceanic Drum and Bass Sessions",
       })),
       clubs: clubs.map((club) => ({
         ...club,

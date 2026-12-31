@@ -1,8 +1,9 @@
 "use client";
 import { LoaderCircle } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { PlanReference, TimelineRange } from "../../../../../../convex/_eventTimelineTypes";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { formatZonedDateTimeInput, parseZonedDateTimeInput } from "@/lib/calendar/zoned-date-time";
 import {
   readTimelineNavigation,
@@ -205,10 +206,10 @@ type ScheduleProps = {
   onScheduleSettled: () => void;
 };
 function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }: ScheduleProps) {
-  const [navigation, setNavigation] = useState<TimelineNavigation>({
-    ...runtime.navigation,
-    anchor: runtime.navigation.anchor ?? runtime.now - HOUR,
-  });
+  const [navigation, setNavigation] = useState(runtime.navigation);
+  // The first hour of Now is context. Keep it on screen without making
+  // yesterday the selected date, or moving the chart on every clock tick.
+  const [nowView, setNowView] = useState(runtime.now);
   const [now, setNow] = useState(runtime.now);
   const [width, setWidth] = useState(1000);
   const browse = useHomeBrowse();
@@ -227,7 +228,7 @@ function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }
     flush: () => void;
   } | null>(null);
   const timeZone = browse.timeZone ?? runtime.timeZone;
-  const anchor = navigation.anchor ?? now - HOUR;
+  const anchor = navigation.anchor ?? nowView - HOUR;
   const range: TimelineRange = {
     startAt: anchor,
     endAt: anchor + (width / 100) * HOUR,
@@ -274,8 +275,12 @@ function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }
     else cancelReplace();
     const next = { ...navigation, timeZone, ...changes };
     if (changes.timeZone) setDisplayTimeZone(changes.timeZone);
-    const valid = normalizeTimelineAnchor(next.anchor);
-    next.anchor = valid ?? now - HOUR;
+    next.anchor = normalizeTimelineAnchor(next.anchor);
+    if (changes.anchor !== undefined && next.anchor === null) {
+      const current = Date.now();
+      setNowView(current);
+      setNow(current);
+    }
     setNavigation(next);
     if (push) writeUrl(next, true);
     else {
@@ -292,7 +297,8 @@ function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }
     const pop = () => {
       cancelReplace();
       const parsed = readTimelineNavigation(new URLSearchParams(window.location.search));
-      setNavigation({ ...parsed, anchor: parsed.anchor ?? Date.now() - HOUR });
+      if (parsed.anchor === null) setNowView(Date.now());
+      setNavigation(parsed);
       setDisplayTimeZone(parsed.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone);
     };
     // Next can keep Home mounted while a destination loads. Flush before its
@@ -355,6 +361,7 @@ function useScheduleNavigation({ runtime, onSelectionChange, onScheduleSettled }
     range,
     now,
     anchor,
+    dateInstant: navigation.anchor ?? (now >= range.startAt && now < range.endAt ? now : nowView),
     timeZone,
     setWidth,
     navigate,
@@ -402,27 +409,54 @@ function loadingState({ data }: Navigation, { visible }: ReturnType<typeof viewp
   return { loadingEvents, showChartLoading, backgroundLoading };
 }
 
-function upcomingStart({ data, range, timeZone }: Navigation, empty: boolean) {
-  const nextEvent = empty
-    ? data.records
-        .flatMap((event) => {
-          const schedule = event.schedule;
-          if (schedule.kind === "date_only") {
-            const nominal = Date.parse(schedule.eventDate);
-            const day = localDayBands({
-              startAt: nominal - 36 * HOUR,
-              endAt: nominal + 36 * HOUR,
-              timeZone,
-            }).find(
-              (day) => formatZonedDateTimeInput(day.startAt, timeZone).slice(0, 10) === schedule.eventDate,
-            );
-            return day && day.startAt >= range.endAt ? [day.startAt] : [];
-          }
-          return schedule.startAt >= range.endAt ? [schedule.startAt] : [];
-        })
-        .sort((a, b) => a - b)[0]
-    : undefined;
-  return nextEvent;
+type NextEvent = { title: string; startAt: number; dateOnly: boolean };
+
+function upcomingEvent({ data, range, timeZone }: Navigation): NextEvent | undefined {
+  let next: NextEvent | undefined;
+  for (const { title, schedule, status } of data.records) {
+    if (status === "cancelled") continue;
+    let startAt: number | undefined;
+    if (schedule.kind === "date_only") {
+      const nominal = Date.parse(schedule.eventDate);
+      const days = localDayBands({ startAt: nominal - 36 * HOUR, endAt: nominal + 36 * HOUR, timeZone });
+      startAt = days.find(day => formatZonedDateTimeInput(day.startAt, timeZone).slice(0, 10) === schedule.eventDate)?.startAt;
+    } else startAt = schedule.startAt;
+    if (startAt === undefined || startAt < range.endAt || (next && startAt >= next.startAt)) continue;
+    next = { title, startAt, dateOnly: schedule.kind === "date_only" };
+  }
+  return next;
+}
+
+function QuietHours({ next, timeZone, hour12, onJump }: {
+  next?: NextEvent;
+  timeZone: string;
+  hour12: boolean;
+  onJump: (instant: number) => void;
+}) {
+  return (
+    <div className={styles.quietHours}>
+      <div>
+        {next ? (
+          <>
+            <div className={styles.upcoming}>
+              <strong>{next.title}</strong>
+              <span>{new Intl.DateTimeFormat(undefined, {
+                timeZone, weekday: "short", month: "short", day: "numeric",
+                ...(!next.dateOnly && { hour: "numeric", minute: "2-digit", hour12 }),
+              }).format(next.startAt)}</span>
+            </div>
+            <Button size="sm" onClick={() => onJump(next.startAt)}>Next event</Button>
+          </>
+        ) : (
+          <>
+            <span>No events</span>
+            <Link href="/discovery" className={buttonVariants({ size: "sm" })}>Browse events</Link>
+            <Link href="/events/new" className={buttonVariants({ size: "sm", variant: "ghost" })}>Add event</Link>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 function ScheduleStatus({
   navigation: { data, browse, preference, pastSelections },
@@ -491,6 +525,17 @@ function ScheduleStatus({
   );
 }
 
+function quietHoursState(state: Navigation, empty: boolean) {
+  const { data, navigation, range, now } = state;
+  if (!empty || !data.isCurrentViewport || data.kind !== "ready" || data.revalidating || data.savedState !== "ready") {
+    return { nextEvent: undefined, showQuietHours: false };
+  }
+  return {
+    nextEvent: upcomingEvent(state),
+    showQuietHours: !navigation.favoritesOnly && nextSavedStart(data.saved, range.endAt, now) === undefined,
+  };
+}
+
 function ScheduleContent(props: ScheduleProps) {
   const { runtime } = props;
   const state = useScheduleNavigation(props);
@@ -498,7 +543,7 @@ function ScheduleContent(props: ScheduleProps) {
   const chartScroller = useRef<HTMLDivElement>(null);
   // Keep the current row while panning. Explicit jumps start at the saved
   // sets and the first public lane, even when Now keeps the same time.
-  const jumpTo = (instant: number) => {
+  const jumpTo = (instant: number | null) => {
     if (chartScroller.current) chartScroller.current.scrollTop = 0;
     navigate({ anchor: instant });
   };
@@ -519,7 +564,7 @@ function ScheduleContent(props: ScheduleProps) {
       document.getElementById("schedule-favorites")?.focus();
     }
   }, [showFavoritesEmptyState, showInlineFavoritesRecovery]);
-  const nextEvent = upcomingStart(state, empty);
+  const { nextEvent, showQuietHours } = quietHoursState(state, empty);
   const clearFavoritesFilter = (
     <Button
       size="sm"
@@ -545,11 +590,11 @@ function ScheduleContent(props: ScheduleProps) {
     try {
       jumpTo(parseZonedDateTimeInput(`${value}T12:00`, timeZone, "Date"));
     } catch {
-      jumpTo(Date.now() - HOUR);
+      jumpTo(null);
     }
   }
   function selectNow() {
-    jumpTo(Date.now() - HOUR);
+    jumpTo(null);
   }
   return (
     <section data-home-schedule className={styles.schedule} aria-labelledby="schedule-heading">
@@ -558,7 +603,7 @@ function ScheduleContent(props: ScheduleProps) {
         loadingEvents={loadingEvents && !showChartLoading}
         timeZone={timeZone}
         hour12={runtime.hour12}
-        date={formatZonedDateTimeInput(anchor, timeZone).slice(0, 10)}
+        date={formatZonedDateTimeInput(state.dateInstant, timeZone).slice(0, 10)}
         onNavigate={navigate}
         onDate={selectDate}
         onPan={(hours) => {
@@ -573,7 +618,7 @@ function ScheduleContent(props: ScheduleProps) {
           navigation={state}
           favorites={favorites}
           clearFavoritesFilter={clearFavoritesFilter}
-          nextEvent={nextEvent}
+          nextEvent={showQuietHours ? undefined : nextEvent?.startAt}
           jumpTo={jumpTo}
         />
       </TimelineToolbar>
@@ -598,6 +643,9 @@ function ScheduleContent(props: ScheduleProps) {
         hour12={runtime.hour12}
         viewportLoading={!data.isCurrentViewport || data.kind === "loading"}
         loadingStatus={showChartLoading ? <ScheduleChartLoading /> : undefined}
+        quietState={showQuietHours && (
+          <QuietHours next={nextEvent} timeZone={timeZone} hour12={runtime.hour12} onJump={jumpTo} />
+        )}
         emptyState={
           showFavoritesEmptyState ? (
             <div className={styles.emptyState}>

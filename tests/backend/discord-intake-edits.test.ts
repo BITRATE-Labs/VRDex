@@ -130,6 +130,13 @@ it("gives a later flyer's run its own poster, then a context poster no run has u
   await record(t, "create", message(M3));
   const third = await startRun(t);
   assert.deepEqual(third.claim.kind === "run" && third.claim.posters, [flyer("second", 100)]);
+  await record(t, "delete", { messageId: M2 });
+  const stale = await t.mutation(internal.discordIntake.finishRun, {
+    runId: third.runId, draftId: third.draftId, candidate: candidate({ kind: "new" }),
+  });
+  assert.equal(stale.outcome, "superseded");
+  const retry = await startRun(t);
+  assert.deepEqual(retry.claim.kind === "run" && retry.claim.posters, []);
 });
 
 it("writes an edit of a held post into the pending draft, keeping staff's fields and moving new posters", async () => {

@@ -87,7 +87,7 @@ describe("Convex intake calls", () => {
     assert.deepEqual(calls.map(call => call.url), [
       `https://example.convex.site/discord-intake/connectors?guildId=${guildId}&channelId=${channelId}`,
       `https://example.convex.site/discord-intake/connectors?guildId=${guildId}`,
-      "https://example.convex.site/discord-intake/connectors",
+      "https://example.convex.site/discord-intake/connectors?history=cursor",
     ]);
     assert.equal(new Headers(calls[0].init.headers).get("authorization"), "Bearer secret");
   });
@@ -112,6 +112,18 @@ describe("Convex intake calls", () => {
     assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)) as unknown), posts.map(({ id }) => ({ kind: "message", action: "delete", guildId, channelId, payload: { messageId: id } })));
   });
 
+  it("ignores known bot and system deletes but still relays partial and human messages", async () => {
+    const base = { guildId, channelId };
+    const posts = [
+      { ...base, id: "300000000000000001", author: { bot: true } },
+      { ...base, id: "300000000000000002", system: true },
+      { ...base, id: "300000000000000003", author: null },
+      { ...base, id: "300000000000000004", author: { bot: false } },
+    ];
+    await relayBulkDelete(async () => [connector()], posts);
+    assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)).payload), posts.slice(2).map(({ id }) => ({ messageId: id })));
+  });
+
   describe("relayConnected", () => {
     const post = { id: "300000000000000001", guildId, channelId };
     const relayedPayloads = () => calls.map(call => (JSON.parse(String(call.init.body)) as { payload: unknown }).payload);
@@ -123,6 +135,24 @@ describe("Convex intake calls", () => {
       assert.equal(calls.length, 0);
       await relayConnected(async () => [connector()], "update", post, () => ({ messageId: post.id }));
       assert.deepEqual(relayedPayloads(), [{ messageId: post.id }]);
+    });
+
+    it("relays corrections and deletions only for a daily pause and skips new posts", async () => {
+      const paused = connector({ state: "paused", revisionsOnly: true });
+      const binding = async () => [paused];
+      let built = 0;
+      const build = () => { built++; return { messageId: post.id }; };
+      await relayConnected(binding, "create", post, build);
+      for (const row of [connector({ state: "paused" }), { ...paused, direction: "off" },
+        { ...paused, kind: "discord_board" }, { ...paused, state: "removed" }]) {
+        await relayConnected(async () => [row], "update", post, build);
+        await relayBulkDelete(async () => [row], [post]);
+      }
+      assert.equal(built, 0);
+      assert.equal(calls.length, 0);
+      await relayConnected(binding, "update", post, build);
+      await relayBulkDelete(binding, [post]);
+      assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)).action), ["update", "delete"]);
     });
 
     it("skips direct messages and posts with no payload", async () => {

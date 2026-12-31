@@ -7,6 +7,7 @@ export type DestinationResolution =
   | { status: "resolved"; entityId: string; displayName: string; groupMetadata?: GroupMetadata; artworkSourceUrl?: string; bannerSourceUrl?: string; artworkType?: "user_icon" | "group_icon" | "server_icon" }
   | { status: "invalid" | "inaccessible" | "transient"; retryAfterMs?: number; groupMetadata?: GroupMetadata };
 export function allowedDestinationArtworkUrl(value: unknown, kind: DestinationKind): string | undefined;
+export function groupIconThumbnailUrl(source: string): string | undefined;
 export function resolveProfileLinkDestination(target: DestinationTarget, dependencies?: {
   requestVrchat?: (path: string) => Promise<unknown>;
   fetcher?: typeof fetch;

@@ -20,6 +20,12 @@ export class ProfileAssetSourceHttpError extends Error {
   }
 }
 
+export class ProfileAssetSourceMimeTypeError extends Error {
+  constructor(readonly mimeType: string) {
+    super("Profile media assets must be PNG, SVG, JPEG, or WebP images.");
+  }
+}
+
 export type ProfileAssetSourceUpload = {
   body: Uint8Array;
   mimeType: string;
@@ -52,7 +58,7 @@ function normalizedContentType(value: string | null): string {
 
 function assertAllowedMimeType(mimeType: string) {
   if (!PROFILE_ASSET_MIME_TYPES.has(mimeType)) {
-    throw new Error("Profile media assets must be PNG, SVG, JPEG, or WebP images.");
+    throw new ProfileAssetSourceMimeTypeError(mimeType);
   }
 }
 

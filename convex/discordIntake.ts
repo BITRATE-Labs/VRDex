@@ -1,3 +1,4 @@
+import { discordCommandReplies } from "../apps/discord-gateway/src/commandReplies";
 import { getAccountFeatureAccess } from "./_accountFeatures";
 import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import {
@@ -5,10 +6,12 @@ import {
   clampQuietWindowSeconds,
   connectDiscordAnnouncements,
   discordBotInviteUrl,
-  discordCommandReplies,
   discordIntakeEnabled,
-  isConnectableChannelType,
+  initializeAnnouncementHistory,
+  TARGET_NAME_MAX,
   liveChannelConnectors,
+  latestAnnouncementImport,
+  pausedByDailyCap,
   readableTextChannels,
   resolveDiscordUserId,
   type DiscordChannel,
@@ -19,6 +22,7 @@ import {
   connectorKind,
   connectorMode,
   connectorState,
+  connectorsEnabled,
   requireConnectorAuthority,
   userAuthSubject,
   userHasCommunityPermission,
@@ -26,7 +30,7 @@ import {
 import { removeConnector } from "./_eventSync";
 import { getActiveProfileLinks, requireControlProof } from "./_externalControl";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   action,
   internalAction,
@@ -49,9 +53,47 @@ export { listEventsForAgent, getEventForAgent } from "./discordIntake.agent";
 
 const DISCORD_KINDS = ["discord_announcements", "discord_board", "discord_scheduled_events"] as const;
 
-/** Discord connectors for the gateway: a channel's or a guild's live ones, or with no filter every active one. */
+// Discord's "after" is exclusive. Include every post in the activation millisecond.
+function historyCursor(row: Doc<"eventConnectors">) {
+  const from = row.discordImportFrom;
+  if (from === undefined) return undefined;
+  return row.discordReadThrough ?? (((BigInt(from) - 1420070400000n) << 22n) - 1n).toString();
+}
+
+/** Only the authenticated full sweep bootstraps old imports. Recheck each binding after the lookup. */
+export const initializeHistory = internalMutation({
+  args: { connectorIds: v.array(v.id("eventConnectors")) },
+  returns: v.null(),
+  handler: async (ctx, { connectorIds }) => {
+    if (!discordIntakeEnabled() || !connectorsEnabled()) return null;
+    for (const id of connectorIds.slice(0, 50)) {
+      const row = await ctx.db.get(id);
+      if (row?.kind === "discord_announcements" && row.direction === "import" && row.state === "active")
+        await initializeAnnouncementHistory(ctx, row);
+    }
+    return null;
+  },
+});
+
+/** Advance only from the exact page we issued. Live deliveries never advance this cursor. */
+export const checkpointHistory = internalMutation({
+  args: { connectorId: v.string(), after: v.string(), through: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { connectorId, after, through }) => {
+    const id = ctx.db.normalizeId("eventConnectors", connectorId);
+    const row = id && await ctx.db.get(id);
+    if (!row || row.kind !== "discord_announcements" || row.state !== "active" ||
+      row.direction !== "import" || !discordIntakeEnabled() || !connectorsEnabled() ||
+      historyCursor(row) !== after || BigInt(through) <= BigInt(after) ||
+      (BigInt(through) >> 22n) + 1420070400000n > BigInt(Date.now() + 60_000)) return false;
+    await ctx.db.patch(row._id, { discordReadThrough: through });
+    return true;
+  },
+});
+
+/** Live bindings, announcement recovery cursors, or the legacy list used during gateway rollout. */
 export const listChannelConnectors = internalQuery({
-  args: { guildId: v.optional(v.string()), channelId: v.optional(v.string()) },
+  args: { guildId: v.optional(v.string()), channelId: v.optional(v.string()), historyOnly: v.optional(v.boolean()) },
   returns: v.array(
     v.object({
       connectorId: v.id("eventConnectors"),
@@ -59,15 +101,18 @@ export const listChannelConnectors = internalQuery({
       direction: connectorDirection,
       mode: connectorMode,
       state: connectorState,
+      revisionsOnly: v.optional(v.literal(true)),
       guildId: v.string(),
       channelId: v.optional(v.string()),
       lastMessageId: v.optional(v.string()),
+      readAfter: v.optional(v.string()),
     }),
   ),
-  handler: async (ctx, { guildId, channelId }) => {
+  handler: async (ctx, { guildId, channelId, historyOnly }) => {
     // ponytail: guild and unfiltered lookups scan each Discord kind's index prefix; add a guildId index if connector counts grow.
     const connectors = [];
-    for (const kind of DISCORD_KINDS) {
+    const kinds = historyOnly ? ["discord_announcements"] as const : DISCORD_KINDS;
+    for (const kind of kinds) {
       const rows = await ctx.db
         .query("eventConnectors")
         .withIndex("by_kind_target_channelId", (q) =>
@@ -83,21 +128,28 @@ export const listChannelConnectors = internalQuery({
     return Promise.all(
       connectors
         .filter((row) => row.target.guildId !== undefined)
+        .filter((row) => row.kind !== "discord_announcements" ||
+          (discordIntakeEnabled() && connectorsEnabled() && row.direction === "import"))
         .map(async (row) => {
-          const last = await ctx.db
-            .query("discordIntakeMessages")
-            .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", row._id))
-            .order("desc")
-            .first();
+          // Only older gateways start recovery from a stored message instead of readAfter.
+          const last = !historyOnly && guildId === undefined && row.kind === "discord_announcements"
+            ? await ctx.db
+              .query("discordIntakeMessages")
+              .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", row._id))
+              .order("desc")
+              .first()
+            : null;
           return {
             connectorId: row._id,
             kind: row.kind,
             direction: row.direction,
             mode: row.mode,
             state: row.state,
+            revisionsOnly: pausedByDailyCap(row) ? true as const : undefined,
             guildId: row.target.guildId!,
             channelId: row.target.channelId,
             lastMessageId: last?.messageId,
+            readAfter: guildId === undefined && row.kind === "discord_announcements" ? historyCursor(row) : undefined,
           };
         }),
     );
@@ -154,6 +206,7 @@ const commandOptions = v.object({
   mode: v.optional(connectorMode),
   quiet_window: v.optional(v.number()),
   channelName: v.optional(v.string()),
+  categoryName: v.optional(v.string()),
   guildName: v.optional(v.string()),
   query: v.optional(v.string()),
 });
@@ -238,10 +291,28 @@ async function connectCommand(
     guildName: options.guildName ?? guildId,
     channelId,
     channelName: channel,
+    categoryName: options.categoryName,
     mode,
     quietWindowSeconds: options.quiet_window === undefined ? undefined : clampQuietWindowSeconds(options.quiet_window),
   });
   return { reply: connected(channel, community.displayName, mode) };
+}
+
+async function channelStatus(ctx: QueryCtx, connector: Doc<"eventConnectors">, channel: string, userId: Id<"users">) {
+  const { connected, notConnected, off, pausedSuffix } = discordCommandReplies;
+  const community = await ctx.db.get(connector.communityProfileId);
+  if (!community) return { reply: notConnected };
+  if (connector.direction === "off" || !connectorsEnabled()) {
+    return { reply: off(channel, community.displayName) };
+  }
+  const latest = await userHasCommunityPermission(ctx.db, connector.communityProfileId, userId, ["manage_integrations"])
+    ? await latestAnnouncementImport(ctx.db, connector, userId) : undefined;
+  return {
+    reply:
+      connected(channel, community.displayName, connector.mode) +
+      (connector.state === "paused" ? pausedSuffix : "") +
+      (latest ? `\n${latest.label} · <t:${Math.floor(latest.at / 1000)}:R>` : ""),
+  };
 }
 
 /** Runs a channel command for a resolved invoker. Every refusal, including a channel another community holds, reads the same. */
@@ -250,22 +321,14 @@ export const applyCommand = internalMutation({
   returns: v.object({ reply: v.string() }),
   handler: async (ctx, args) => {
     const { userId, command, guildId, channelId, invokerHasManageGuild, options } = args;
-    const { connected, disconnected, noPermission, notConnected, pausedSuffix } = discordCommandReplies;
+    const { disconnected, noPermission, notConnected } = discordCommandReplies;
     if (!invokerHasManageGuild) return { reply: noPermission };
     const connector = (await liveChannelConnectors(ctx.db, channelId)).find((row) => row.target.guildId === guildId);
     const channel = options.channelName ?? connector?.target.channelName ?? channelId;
     try {
       if (command === "connect") return await connectCommand(ctx, args, channel);
       if (!connector) return { reply: notConnected };
-      if (command === "status") {
-        const community = await ctx.db.get(connector.communityProfileId);
-        if (!community) return { reply: notConnected };
-        return {
-          reply:
-            connected(channel, community.displayName, connector.mode) +
-            (connector.state === "paused" ? pausedSuffix : ""),
-        };
-      }
+      if (command === "status") return await channelStatus(ctx, connector, channel, userId);
       await requireConnectorAuthority(ctx, connector.communityProfileId, userId);
       await removeConnector(ctx, connector);
       return { reply: disconnected(channel) };
@@ -377,12 +440,17 @@ export const connectContext = query({
 
 type ConnectableChannels =
   | { state: "bot_missing"; inviteUrl: string }
-  | { state: "ready"; channels: Array<{ channelId: string; name: string }> };
+  | { state: "ready"; channels: ReturnType<typeof readableTextChannels> };
 
 export const listConnectableChannels = action({
   args: { communityProfileId: v.id("profiles"), guildId: v.string() },
   handler: async (ctx, { communityProfileId, guildId }): Promise<ConnectableChannels> => {
     await ctx.runQuery(internal.discordIntake.authorizeSiteConnect, { communityProfileId, guildId });
+    return await guildChannels(guildId);
+  },
+});
+
+async function guildChannels(guildId: string): Promise<ConnectableChannels> {
     const { id: botUserId } = await discordJson<{ id: string }>("/users/@me");
     const member = await discordRequest({ method: "GET", path: `/guilds/${guildId}/members/${botUserId}` });
     if (botLacksAccess(member.status)) {
@@ -397,8 +465,7 @@ export const listConnectableChannels = action({
       discordJson<DiscordChannel[]>(`/guilds/${guildId}/channels`),
     ]);
     return { state: "ready", channels: readableTextChannels(channels, { guildId, botUserId, botRoleIds, roles }) };
-  },
-});
+}
 
 const siteConnectArgs = {
   communityProfileId: v.id("profiles"),
@@ -406,17 +473,19 @@ const siteConnectArgs = {
   guildName: v.string(),
   channelId: v.string(),
   channelName: v.string(),
+  categoryName: v.optional(v.string()),
   mode: connectorMode,
 };
 
 export const connectProvenChannel = internalMutation({
   args: siteConnectArgs,
   returns: v.id("eventConnectors"),
-  handler: async (ctx, args) =>
-    connectDiscordAnnouncements(ctx, {
-      ...args,
-      userId: await requireSiteConnect(ctx, args.communityProfileId, args.guildId),
-    }),
+  handler: async (ctx, args) => {
+    const userId = await requireSiteConnect(ctx, args.communityProfileId, args.guildId);
+    const guilds = await manageableDiscordGuilds(ctx.db, userId, Date.now());
+    const guildName = guilds.find(row => row.guildId === args.guildId)?.guildName ?? args.guildId;
+    return connectDiscordAnnouncements(ctx, { ...args, userId, guildName });
+  },
 });
 
 /** Connects a channel after Discord itself places it in the proved guild, so a guild proof cannot claim another server's channel. */
@@ -428,13 +497,16 @@ export const connectChannel = action({
       communityProfileId: args.communityProfileId,
       guildId: args.guildId,
     });
-    if (!DISCORD_SNOWFLAKE.test(args.channelId)) throw new ConvexError({ code: "CONNECTOR_TARGET" });
-    const response = await discordRequest({ method: "GET", path: `/channels/${args.channelId}` });
-    if (botLacksAccess(response.status)) throw new ConvexError({ code: "CONNECTOR_TARGET" });
-    if (!response.ok) throw new ConvexError({ code: `discord_${response.status}` });
-    const channel = (await response.json()) as { guild_id?: string; type: number };
-    if (channel.guild_id !== args.guildId || !isConnectableChannelType(channel.type))
+    if (!DISCORD_SNOWFLAKE.test(args.channelId) ||
+      args.guildName.length > TARGET_NAME_MAX || args.channelName.length > TARGET_NAME_MAX)
       throw new ConvexError({ code: "CONNECTOR_TARGET" });
-    return ctx.runMutation(internal.discordIntake.connectProvenChannel, args);
+    // Refresh Discord permissions and the channel path at save time. An open picker can be stale.
+    const listing = await guildChannels(args.guildId);
+    const channel = listing.state === "ready" && listing.channels.find(row => row.channelId === args.channelId);
+    if (!channel || channel.name !== args.channelName || channel.categoryName !== args.categoryName)
+      throw new ConvexError({ code: "CONNECTOR_TARGET" });
+    return ctx.runMutation(internal.discordIntake.connectProvenChannel, {
+      ...args, channelName: channel.name, categoryName: channel.categoryName,
+    });
   },
 });

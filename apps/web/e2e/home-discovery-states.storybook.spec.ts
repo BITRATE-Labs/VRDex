@@ -12,6 +12,7 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
   );
   const clubs = page.getByRole("group", { name: "Clubs", exact: true });
   const cards = clubs.getByTestId("discovery-club-card");
+  await expect(cards).toHaveCount(2, { timeout: 20_000 });
   const rail = cards.first().locator("../..");
   const previous = clubs.getByRole("button", { name: "Previous clubs", exact: true });
   const next = clubs.getByRole("button", { name: "Next clubs", exact: true });
@@ -19,10 +20,16 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
 
   await expect(next).toBeEnabled();
   await expect(previous).toBeDisabled();
-  await expect(previous).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await expect(next).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  for (const arrow of [previous, next]) {
+    const box = (await arrow.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await expect(arrow.locator("svg")).toBeVisible();
+  }
+  const disabledColor = await previous.evaluate(element => getComputedStyle(element).color);
+  await expect(next).not.toHaveCSS("color", disabledColor);
   await expect(rail).toHaveAttribute("data-scroll-right", "");
-  await expect(rail).toHaveCSS("mask-image", /linear-gradient/);
+  await expect(rail).toHaveCSS("mask-image", "none");
   await cards.first().getByRole("button").focus();
   await expect(rail).toHaveCSS("mask-image", "none");
 
@@ -30,7 +37,9 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
     await page.setViewportSize({ width, height: 800 });
     await expect(rail).toHaveCSS("mask-image", "none");
     await expect(cards.first()).toBeInViewport({ ratio: 0.99 });
-    await expect(cards.last()).not.toBeInViewport();
+    // A sliver of the next card is the touch affordance, with no fade over the active item.
+    await expect(cards.last()).toBeInViewport();
+    await expect(cards.last()).not.toBeInViewport({ ratio: 0.2 });
     await clubs.getByRole("heading", { name: "Clubs", exact: true }).focus();
     await page.keyboard.press("Tab");
     await expect(browse).toBeFocused();
@@ -38,15 +47,15 @@ test("club rail controls follow overflow and keep keyboard focus at the ends @st
     await expect(next).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(next).toBeDisabled();
-    await expect(next).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(next).toHaveCSS("color", disabledColor);
     await expect(next).toBeFocused();
     await expect(previous).toBeEnabled();
-    await expect(cards.first()).not.toBeInViewport();
+    await expect(cards.first()).not.toBeInViewport({ ratio: 0.2 });
     await expect(cards.last()).toBeInViewport({ ratio: 0.99 });
     const activeClub = cards.last().getByRole("link").first();
     await page.keyboard.press("Tab");
     await expect(activeClub).toBeFocused();
-    await expect(cards.first()).not.toBeInViewport();
+    await expect(cards.first()).not.toBeInViewport({ ratio: 0.2 });
     await next.focus();
     await page.keyboard.press("Shift+Tab");
     await expect(previous).toBeFocused();
@@ -122,7 +131,7 @@ test("enlarged event cards keep the title, time and action clear of the rail edg
   }
 });
 
-test("missing or failed club artwork shows one linked name in the art tile", async ({ page }) => {
+test("missing or failed artwork keeps the logo linked without duplicating the club name", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 840 });
   await page.route("https://example.invalid/broken.png", (route) => route.abort());
 
@@ -132,18 +141,25 @@ test("missing or failed club artwork shows one linked name in the art tile", asy
     const title = card.getByRole("heading").getByRole("link", { name: "Prism Collective", exact: true });
     const artwork = card.locator('[class*="clubArtwork_"]').first();
     await expect(title).toBeVisible();
-    await expect(title.getByText("View club", { exact: true })).toBeVisible();
+    await expect(artwork).toHaveText("PC");
     await expect(artwork.locator("img")).toHaveCount(0);
     await expect(card.getByText("Prism Collective", { exact: true })).toHaveCount(1);
     await expect(card.getByRole("link")).toHaveCount(1);
     const [tile, name] = await Promise.all([artwork.boundingBox(), title.boundingBox()]);
     if (!tile || !name) throw new Error("Missing club name or artwork");
-    expect(name.y).toBeGreaterThan(tile.y);
-    expect(name.y + name.height).toBeLessThan(tile.y + tile.height);
+    expect(name.x).toBeGreaterThanOrEqual(tile.x + tile.width);
+    await artwork.scrollIntoViewIfNeeded();
+    const logoHref = await artwork.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2)?.closest("a")?.getAttribute("href");
+    });
+    expect(logoHref).toBe("/prism");
 
     await title.focus();
     await page.keyboard.press("Tab");
-    await expect(card.getByRole("button", { name: /favorite: Prism Collective$/i })).toBeFocused();
+    const favorite = card.getByRole("button", { name: /favorite: Prism Collective$/i });
+    await expect(favorite).toBeFocused();
+    await favorite.click({ trial: true });
   }
 });
 
@@ -181,28 +197,38 @@ for (const state of [
       const clubs = page.getByTestId("discovery-club-card");
       await expect(page.getByTestId("discovery-event-card")).toHaveCount(1);
       await expect(clubs).toHaveCount(2);
-      const posterBounds = (await event.locator("..").boundingBox())!;
+      const viewport = page.viewportSize()!;
+      const compactCard = (await page.getByTestId("discovery-event-card").boundingBox())!;
+      const compactClubs = (await clubs.first().boundingBox())!;
+      expect(compactCard.width).toBeCloseTo(compactClubs.width);
+      expect(compactCard.y).toBeCloseTo(compactClubs.y);
+      await page.setViewportSize({ width: 1280, height: viewport.height });
+      const eventBounds = (await page.getByTestId("discovery-event-card").boundingBox())!;
       const firstClub = (await clubs.first().boundingBox())!;
       const secondClub = (await clubs.last().boundingBox())!;
-      expect(posterBounds.width).toBeCloseTo(firstClub.width);
-      expect(posterBounds.width).toBeCloseTo(secondClub.width);
-      expect(firstClub.x - posterBounds.x - posterBounds.width).toBe(24);
+      expect(eventBounds.width).toBeCloseTo(firstClub.width);
+      expect(eventBounds.width).toBeCloseTo(secondClub.width);
+      expect(firstClub.x - eventBounds.x - eventBounds.width).toBe(24);
+      expect(firstClub.y).toBeCloseTo(eventBounds.y);
+      expect(secondClub.y + secondClub.height).toBeCloseTo(eventBounds.y + eventBounds.height, 0);
       const browse = page.getByRole("link", { name: "Browse", exact: true });
       const browseBounds = (await browse.boundingBox())!;
-      expect(browseBounds.x + browseBounds.width).toBeCloseTo(secondClub.x + secondClub.width);
+      expect(browseBounds.x + browseBounds.width).toBeLessThan(firstClub.x);
       await event.focus();
       await expect(event).toBeFocused();
       await event.blur();
+      await page.setViewportSize(viewport);
     }
     if (state === "mixed") {
       const event = page.getByTestId("discovery-event-card").first();
       const interest = event.getByRole("button", { name: /^Interested:/ });
       const favorite = page.getByTestId("discovery-club-card").getByRole("button", { name: /^Favorite:/ }).first();
-      for (const [action, label] of [[interest, "Interested"], [favorite, "Favorite"]] as const) {
-        const visualLabel = action.getByText(label, { exact: true });
-        await expect(visualLabel).toHaveAttribute("aria-hidden", "true");
-        await expect(visualLabel).toBeVisible();
-        await expect(action).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+      const visualLabel = interest.getByText("Interested", { exact: true });
+      await expect(visualLabel).toHaveAttribute("aria-hidden", "true");
+      await expect(visualLabel).toBeVisible();
+      await expect(interest).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+      await expect(favorite.locator("svg")).toBeVisible();
+      for (const action of [interest, favorite]) {
         const bounds = (await action.boundingBox())!;
         expect(bounds.width).toBeGreaterThanOrEqual(44);
         expect(bounds.height).toBeGreaterThanOrEqual(44);
@@ -211,11 +237,13 @@ for (const state of [
       const artwork = (await event.getByRole("link", { name: /^Open / }).boundingBox())!;
       const action = (await interest.boundingBox())!;
       const caption = (await event.locator("p").first().boundingBox())!;
-      expect(caption.y + caption.height).toBeLessThanOrEqual(artwork.y);
-      expect(action.y + action.height).toBeLessThanOrEqual(artwork.y);
+      expect(caption.x).toBeGreaterThan(artwork.x + artwork.width);
+      expect(action.x).toBeGreaterThan(artwork.x + artwork.width);
+      expect(action.y).toBeGreaterThanOrEqual(caption.y + caption.height);
+      expect(action.y + action.height).toBeLessThanOrEqual(artwork.y + artwork.height);
       const nextArtwork = (await page.getByTestId("discovery-event-card").nth(1).getByRole("link", { name: /^Open / }).boundingBox())!;
       expect(artwork.y).toBeCloseTo(nextArtwork.y);
-      expect(caption.width).toBeCloseTo(artwork.width + 2);
+      expect(artwork.width).toBeCloseTo(nextArtwork.width);
     }
     if (state.includes("-no-")) {
       const emptyName = state.endsWith("-no-events") ? "Events" : "Clubs";
@@ -235,7 +263,9 @@ for (const state of [
       await expect(browse).toHaveAttribute("href", "/discovery");
       const bounds = (await browse.boundingBox())!;
       expect(bounds.height).toBeGreaterThanOrEqual(44);
-      expect(bounds.x + bounds.width).toBeCloseTo(populatedBounds.x + populatedBounds.width, 0);
+      const heading = (await populated.getByRole("heading", { name: populatedName, exact: true }).boundingBox())!;
+      expect(bounds.x).toBeGreaterThan(heading.x + heading.width);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(populatedBounds.x + populatedBounds.width);
     }
     await decodeVisualImages(page.locator("img"));
     expect(
@@ -252,9 +282,9 @@ for (const state of [
       await page.keyboard.press("Tab");
       await expect(event.getByRole("link", { name: "Prism Collective" })).toBeFocused();
       await page.keyboard.press("Tab");
-      await expect(event.getByRole("button", { name: "Interested: ORBIT" })).toBeFocused();
-      await page.keyboard.press("Tab");
       await expect(event.getByRole("link", { name: "Aurora" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(event.getByRole("button", { name: "Interested: ORBIT" })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(events.nth(1).getByRole("link", { name: "Low Tide", exact: true })).toBeFocused();
     }

@@ -17,6 +17,7 @@ import {
   seedEvent,
   seedPost,
 } from "./_discordIntakeRunFixture";
+import { DISPLAY, routedFetch, type Requests } from "./_discordIntakeFetchFixture";
 
 it("pauses the connector at 20 runs in a UTC day", async () => {
   const { t, connectorId } = await seedDiscordIntake();
@@ -245,32 +246,6 @@ it("keeps connector posters out of the authority's own poster quota", async () =
 });
 
 const POSTER = { url: "https://cdn.discordapp.com/attachments/1/2/f.png", contentType: "image/png", byteLength: 10 };
-const LINK = "https://bucket.example/profile-assets/quarantine/x?X-Amz-Signature=sig";
-const DISPLAY = Buffer.from([1, 2, 3, 250, 251, 252, 7]);
-type Requests = { bridge: Array<Record<string, unknown>>; model: Array<{ input: Array<{ content: Array<{ type: string; image_url?: string; detail?: string }> }> }> };
-/** A run's fetches: the poster bridge, the signed link it returns, and a model that answers not_event. */
-const routedFetch = (t: T, requests: Requests, routes: { store?: () => Response; read?: () => Response; link?: () => Response } = {}): typeof fetch => async (url, init) => {
-  const href = String(url);
-  if (href === LINK) {
-    assert.equal(init?.redirect, "error");
-    return routes.link?.() ?? new Response(DISPLAY);
-  }
-  if (href === "https://api.openai.com/v1/responses") {
-    requests.model.push(JSON.parse(String(init?.body)));
-    const text = JSON.stringify(candidate({ kind: "not_event", reason: "" }));
-    return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 1, output_tokens: 1 } });
-  }
-  assert.equal(href, "https://vrdex.test/api/internal/discord-intake/poster");
-  assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${"p".repeat(40)}`);
-  const body = JSON.parse(String(init?.body));
-  requests.bridge.push(body);
-  if (body.op === "read") return routes.read?.() ?? Response.json({ url: LINK, mimeType: "image/webp" });
-  if (routes.store) return routes.store();
-  const now = Date.now();
-  // The ready source the web bridge leaves behind after its upload and freeze.
-  const posterAssetId = await t.run(ctx => ctx.db.insert("eventPosterSources", { purpose: "event_poster", actorUserId: body.actorUserId, draftId: body.draftId, contentType: body.contentType, byteLength: body.byteLength, sha256: "a".repeat(64), reservedBytes: 20, state: "ready", uploadedAt: now, lastActivityAt: now, expiresAt: now + 86_400_000, uploadExpiresAt: now }));
-  return Response.json({ posterAssetId });
-};
 const opsSends = (t: T) => t.run(async ctx => (await ctx.db.system.query("_scheduled_functions").collect()).filter(job => job.name.includes("opsAlertEmail")).map(job => job.args[0] as { to: string; subject: string; body: string }));
 
 it("stores the run's poster and gives the model the data URL rebuilt from the signed link", async () => {

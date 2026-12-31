@@ -2,14 +2,20 @@ import { randomUUID } from "node:crypto";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { withTimelineFixtureLease } from "./home-timeline-lease";
 export const TIMELINE_NOW = Date.UTC(2026, 9, 26, 21, 30);
+export const HOME_DATA_TIMEOUT_MS = 20_000;
+export async function waitForScheduleReady(page: Page) {
+  await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready", {
+    timeout: HOME_DATA_TIMEOUT_MS,
+  });
+}
 export async function loadCompleteSchedule(page: Page) {
   const state = page.getByLabel("Schedule data state");
   for (let batch = 0; batch < 5; batch++) {
-    await expect(state).toHaveAttribute("data-state", /^(ready|partial)$/, { timeout: 20000 });
+    await expect(state).toHaveAttribute("data-state", /^(ready|partial)$/, { timeout: HOME_DATA_TIMEOUT_MS });
     if (await state.getAttribute("data-state") === "ready") return;
     await page.getByRole("button", { name: "More", exact: true }).click();
   }
-  await expect(state).toHaveAttribute("data-state", "ready", { timeout: 20000 });
+  await waitForScheduleReady(page);
 }
 export async function activateTimelineEventPreference(page: Page, opener: Locator, action: string | RegExp) {
   await opener.click();
@@ -135,20 +141,14 @@ export const test = base.extend<{
     }
     // Only the run-owned image URL is bridged to original local artwork.
     // Public event/profile query responses always come from the real backend.
-    const artwork = await request.get("/api/e2e/fixture-assets/fixture-prism-timeline-logo");
-    await expect(artwork).toBeOK();
-    const artworkBody = await artwork.body();
-    await page
-      .context()
-      .route(
-        `https://timeline-artwork.invalid/${timelineFixture.runId}/prism.svg`,
-        async (route) => {
-          await route.fulfill({
-            body: artworkBody,
-            contentType: "image/svg+xml",
-          });
-        },
+    for (const mark of ["prism", "tidal"]) {
+      const artwork = await request.get(`/test-media/discovery/${mark}.svg`);
+      await expect(artwork).toBeOK();
+      const body = await artwork.body();
+      await page.context().route(`https://timeline-artwork.invalid/${timelineFixture.runId}/${mark}.svg`, route =>
+        route.fulfill({ body, contentType: "image/svg+xml" }),
       );
+    }
     try {
       await provide(page);
     } finally {

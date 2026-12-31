@@ -27,7 +27,7 @@ export function toMessagePayload(message: RelayableMessage): MessagePayload | nu
   if (message.author.bot || message.system) return null;
   const attachments = [...message.attachments.values()].flatMap(({ url, contentType, size }) =>
     contentType?.startsWith("image/") ? [{ url, contentType, byteLength: size }] : []);
-  if (message.content.trim() === "" && attachments.length === 0) return null;
+  if (message.content.trim() === "" && attachments.length === 0 && message.editedTimestamp === null) return null;
   return {
     messageId: message.id,
     authorId: message.author.id,
@@ -75,9 +75,16 @@ export async function relay(
   requireOk(await postIntake("/discord-intake/relay", { kind, action, guildId, channelId, payload }));
 }
 
+export async function checkpointHistory(connectorId: string, after: string, through: string): Promise<boolean> {
+  const response = await postIntake("/discord-intake/checkpoint", { connectorId, after, through });
+  requireOk(response);
+  return ((await response.json()) as { advanced: boolean }).advanced;
+}
+
 export async function fetchConnectors(query?: { guildId: string; channelId?: string }): Promise<ConnectorSummary[]> {
   const url = new URL(intakeUrl("/discord-intake/connectors"));
   if (query) url.searchParams.set("guildId", query.guildId);
+  else url.searchParams.set("history", "cursor");
   if (query?.channelId) url.searchParams.set("channelId", query.channelId);
   const response = await fetch(url, { headers: { authorization: intakeAuthorization() } });
   requireOk(response);
@@ -98,6 +105,11 @@ export async function sendHeartbeat(client: { isReady(): boolean }, instanceId: 
 export const logRejections = <Args extends unknown[]>(event: string, listener: (...args: Args) => Promise<void>) =>
   (...args: Args): void => void listener(...args).catch((error: unknown) => logFailure(event, error));
 
+function acceptsMessage(row: ConnectorSummary, action: "create" | "update" | "delete") {
+  if (row.kind !== "discord_announcements" || row.direction !== "import") return false;
+  return row.state === "active" || (row.state === "paused" && row.revisionsOnly === true && action !== "create");
+}
+
 /** Relays one gateway message event when its channel is connected. Failures log one line and never reach the event handler. */
 export async function relayConnected(
   getConnectors: (query: { guildId: string; channelId: string }) => Promise<ConnectorSummary[]>,
@@ -108,7 +120,7 @@ export async function relayConnected(
   if (guildId === null) return;
   try {
     const connectors = await getConnectors({ guildId, channelId });
-    if (!connectors.some(row => row.kind === "discord_announcements" && row.state === "active")) return;
+    if (!connectors.some(row => acceptsMessage(row, action))) return;
     const payload = await buildPayload();
     if (payload !== null) await relay("message", action, guildId, channelId, payload);
   } catch (error) {
@@ -116,9 +128,20 @@ export async function relayConnected(
   }
 }
 
-export async function relayBulkDelete(
-  getConnectors: (query: { guildId: string; channelId: string }) => Promise<ConnectorSummary[]>,
-  messages: Iterable<{ id: string; guildId: string | null; channelId: string }>,
-): Promise<void> {
-  await Promise.all(Array.from(messages, message => relayConnected(getConnectors, "delete", message, () => ({ messageId: message.id }))));
+type DeletedMessage = {
+  id: string;
+  guildId: string | null;
+  channelId: string;
+  author?: { bot: boolean } | null;
+  system?: boolean | null;
+};
+
+// An uncached delete can have just an ID. It still needs to beat history replay.
+export async function relayDelete(getConnectors: Parameters<typeof relayConnected>[0], message: DeletedMessage) {
+  if (message.author?.bot || message.system) return;
+  await relayConnected(getConnectors, "delete", message, () => ({ messageId: message.id }));
+}
+
+export async function relayBulkDelete(getConnectors: Parameters<typeof relayConnected>[0], messages: Iterable<DeletedMessage>) {
+  await Promise.all(Array.from(messages, message => relayDelete(getConnectors, message)));
 }

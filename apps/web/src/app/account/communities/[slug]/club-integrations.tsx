@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionArgs } from "convex/server";
@@ -23,7 +24,7 @@ import {
   DIRECTION_HELP,
   KIND_LABELS,
   MODE_LABELS,
-  STATE_LABELS,
+  connectorStateLabel,
   syncedLabel,
   type Connector,
 } from "./club-integrations-model";
@@ -52,6 +53,7 @@ function ConnectorRow({
   const { connectorId, kind, direction, mode, state, lastError } = connector;
   const target = connectorTargetName(connector);
   const synced = syncedLabel(connector.lastSyncedAt, now);
+  const latest = connector.latestImport;
   const help = DIRECTION_HELP[direction];
   const update = (patch: ConnectorPatch) => run(() => onUpdate(connectorId, patch));
   // The state label and Reconnect already say this; lastError would only add an internal code.
@@ -63,9 +65,16 @@ function ConnectorRow({
         {target ? <p className="break-words text-sm text-muted">{target}</p> : null}
         <p className="mt-2 flex flex-wrap gap-x-3 text-sm">
           <span className={cn(state === "active" ? "text-muted" : "font-medium")}>
-            {state === "removed" ? null : STATE_LABELS[state]}
+            {connectorStateLabel(connector)}
           </span>
-          {synced ? <span className="text-muted">{synced}</span> : null}
+          {latest ? (
+            <span className="inline-flex flex-wrap gap-x-2">
+              {latest.href ? <Link href={latest.href} className="text-accent underline">{latest.label}</Link> : latest.label}
+              <time className="text-muted" dateTime={new Date(latest.at).toISOString()} suppressHydrationWarning>
+                {new Date(latest.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              </time>
+            </span>
+          ) : synced ? <span className="text-muted">{synced}</span> : null}
         </p>
         {lastError && !reconnect ? <p className="mt-1 break-words text-sm text-muted">{lastError}</p> : null}
       </div>

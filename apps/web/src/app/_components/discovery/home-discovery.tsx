@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import {
   clearHomeRailPosition,
   isHomeRailNavigation,
   readHomeRailPosition,
+  restoreHomeRailPosition,
   saveHomeRailPosition,
 } from "../home-rail-history";
 import {
@@ -106,23 +107,14 @@ function useCardRail({ children, title, standalone = false, restoreRailPosition 
   useLayoutEffect(() => {
     const rail = ref.current;
     if (!restoreRailPosition || !rail || restoredRailPosition.current) return;
-    const saved = readHomeRailPosition();
-    if (saved?.rail !== group) return;
-
-    const cards = Array.from(rail.children);
-    const index = cards.findIndex((card) => card.getAttribute("data-home-rail-item") === saved.itemId);
-    const card = cards[index];
-    if (!card) return;
-
-    restoredRailPosition.current = true;
-    const left =
-      index === saved.index && rail.clientWidth === saved.width
-        ? saved.left
-        : card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
-    rail.scrollTo({ left, behavior: "instant" });
-    if (group === "clubs" && document.activeElement === document.body) {
-      card.querySelector<HTMLAnchorElement>("a[href]")?.focus({ preventScroll: true });
-    }
+    if (readHomeRailPosition()?.rail !== group) return;
+    // Let the browser finish its own history restoration and scroll snap first.
+    const frame = requestAnimationFrame(() => {
+      if (userPanFrom.current === null) {
+        restoredRailPosition.current = restoreHomeRailPosition(rail, group);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [children, group, restoreRailPosition]);
 
   useLayoutEffect(() => {
@@ -206,7 +198,7 @@ function RailHeading({
   rail: ReturnType<typeof useCardRail>;
 }) {
   const { ref, controlsRef, count, edges, group, headingId, railId, move } = rail;
-  const canScroll = count > 1 && (edges?.left || edges?.right);
+  const canScroll = count > 1 && edges && (edges.left || edges.right);
   return (
     <div className={styles.railHeading} data-reserve-controls={placeholder && canScroll ? "" : undefined}>
       <h3
@@ -217,7 +209,7 @@ function RailHeading({
         {title}
       </h3>
       {/* Tab from the arrows can move straight into the visible card. */}
-      {standalone && <BrowseLink />}
+      {!placeholder && (title === "Events" || standalone) && <BrowseLink />}
       {!placeholder && canScroll && (
         <div
           className={styles.railControls}
@@ -435,7 +427,7 @@ function AvailableDiscovery({
       data-empty-group={emptyGroup}
       data-single-event-with-clubs={
         (events.length === 1 &&
-          clubs.length === 2 &&
+          clubs.length > 0 &&
           clubs.every((club) => club.profileType === "community")) ||
         undefined
       }
@@ -454,7 +446,7 @@ function AvailableDiscovery({
             }}
             onBlur={onBlur}
           />
-          {events.length === 0 && (noEvents ? <p className={styles.status}>No events</p> : <BrowseLink />)}
+          {noEvents && <p className={styles.status}>No events</p>}
         </div>
       )}
       {emptyGroup !== "clubs" && (
@@ -478,7 +470,7 @@ function AvailableDiscovery({
                 >
                   <DiscoveryClubCard
                     club={club}
-                    cover={emptyGroup === "events"}
+                    cover={emptyGroup === "events" || (events.length === 1 && clubs.length === 1)}
                     preferences={props.preferences}
                     onFavorite={props.onFavorite}
                   />
@@ -486,7 +478,7 @@ function AvailableDiscovery({
               ) : null,
             )}
           </CardRail>
-          {clubs.length === 0 && (noClubs ? <p className={styles.status}>No clubs</p> : <BrowseLink />)}
+          {noClubs && <p className={styles.status}>No clubs</p>}
         </div>
       )}
       {emptyGroup && (
@@ -518,22 +510,16 @@ function DiscoveryFrames() {
                     data-testid="discovery-placeholder"
                   >
                     <div className={styles.eventMetadata}>
-                      <span className={`${styles.name} ${styles.skeletonLabel}`}>&nbsp;</span>
-                      <p className={styles.date}>
-                        <span className={styles.hostDetails}>
-                          <span className={`${styles.host} ${styles.skeletonLabel}`}>&nbsp;</span>
-                        </span>
-                      </p>
+                      <span className={styles.skeletonLine} />
+                      <span className={styles.skeletonLabel} />
+                      <span className={styles.skeletonLine} />
                       <span className={`${styles.save} ${styles.skeleton}`} />
-                      <div className={styles.favoriteSummary}>
-                        <span className={styles.skeletonLine} />
-                      </div>
                     </div>
                     <div className={`${styles.artwork} ${styles.skeleton}`} />
                   </article>
                 </div>
               ) : (
-                <div key={slot} data-testid="discovery-placeholder" className={styles.card}>
+                <div key={slot} data-testid="discovery-placeholder" className={`${styles.card} ${styles.clubCard}`}>
                   <div className={`${styles.clubArtwork} ${styles.skeleton}`} />
                   <div className={styles.clubMetadata}>
                     <span className={styles.skeletonLine} />
@@ -570,8 +556,8 @@ export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
       aria-labelledby="discover-heading"
       aria-busy={snapshot.kind === "loading"}
     >
-      <header className={groups?.emptyGroup ? "sr-only" : styles.heading}>
-        <h2 id="discover-heading" tabIndex={-1}>
+      <header className={groups ? undefined : styles.pendingHeading}>
+        <h2 id="discover-heading" className="sr-only" tabIndex={-1}>
           Discover
         </h2>
         {snapshot.kind === "loading" && showLoading && (
@@ -588,14 +574,7 @@ export function HomeDiscoveryView(props: HomeDiscoveryViewProps) {
             </button>
           </div>
         )}
-        {snapshot.kind === "available" &&
-          snapshot.events.length > 1 &&
-          snapshot.clubs.some((club) => club.profileType === "community") && (
-            <a href="#discovery-clubs-heading" className={styles.clubsShortcut}>
-              Clubs <ArrowDown size={14} aria-hidden="true" />
-            </a>
-          )}
-        {!groups?.emptyGroup && <BrowseLink />}
+        {!groups && <BrowseLink />}
       </header>
       {groups ? <AvailableDiscovery {...props} groups={groups} setFocused={setFocused} /> : <DiscoveryFrames />}
     </section>

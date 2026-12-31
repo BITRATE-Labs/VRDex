@@ -85,6 +85,12 @@ A cold S3 cache read can return `AccessDenied` when the role lacks bucket-list p
 wait an hour before retrying. Concurrent requests for one source share the import. Changed
 sources use separate keys, and every origin request still checks current visibility.
 
+If a VRChat group icon is served as `application/octet-stream`, the importer
+rejects the download and requests VRChat's 512px thumbnail for the same file
+ID and version. Both requests share the ten-second limit and provider checks.
+The thumbnail must pass the usual raster and size checks. This fallback does
+not apply to banners, user portraits or arbitrary uploads.
+
 Browser caching is limited to five minutes; shared CDN caching is disabled so it cannot
 bypass the visibility check. The storage lifecycle expires unused thumbnail cache objects
 after 90 days. This uses existing asset storage configuration and requires the checked-in

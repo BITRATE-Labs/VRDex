@@ -32,6 +32,19 @@ it("needs Read Message History as well as View Channel, and a member overwrite d
   assert.deepEqual(readableTextChannels([denied], access), []);
 });
 
+it("shows the category for duplicate names and omits channels outside the verified guild", () => {
+  const rows = [
+    { id: "a", type: 4, name: "Events" }, { id: "b", type: 4, name: "Staff" },
+    { ...channel("600000000000000001", 5), parent_id: "a", name: "news" },
+    { ...channel("600000000000000002", 0), parent_id: "b", name: "news" },
+    { ...channel("600000000000000003", 0), guild_id: "foreign" },
+  ];
+  assert.deepEqual(readableTextChannels(rows, access), [
+    { channelId: "600000000000000001", name: "news", categoryName: "Events" },
+    { channelId: "600000000000000002", name: "news", categoryName: "Staff" },
+  ]);
+});
+
 it("returns the channels in Discord's position order", () => {
   const rows = [channel("600000000000000002", 0, [], 2), channel("600000000000000001", 5, [], 1)];
   assert.deepEqual(readableTextChannels(rows, access), [{ channelId: "600000000000000001", name: "c1" }, { channelId: "600000000000000002", name: "c2" }]);

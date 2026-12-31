@@ -13,9 +13,9 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 
 const NOW = Date.UTC(2026, 9, 29, 12);
 const id = (value: string) => value as Id<"eventConnectors">;
-type Optional = "lastSyncedAt" | "lastError";
+type Optional = "lastSyncedAt" | "lastError" | "latestImport";
 const row = (connector: Omit<Connector, Optional> & Partial<Pick<Connector, Optional>>): Connector =>
-  ({ lastSyncedAt: undefined, lastError: undefined, ...connector });
+  ({ lastSyncedAt: undefined, lastError: undefined, latestImport: undefined, ...connector });
 const fixtures: Connector[] = [
   row({
     connectorId: id("google"), kind: "google_calendar", direction: "bidirectional", mode: "hold", state: "active",
@@ -32,7 +32,8 @@ const fixtures: Connector[] = [
   }),
   row({
     connectorId: id("announcements"), kind: "discord_announcements", direction: "import", mode: "hold", state: "active",
-    target: { guildId: "123456789012345678", channelId: "323456789012345678", channelName: "#announcements" }, lastSyncedAt: NOW - 30_000,
+    latestImport: { label: "In review", at: NOW - 30_000, href: "/events/new?draft=fixture-draft" },
+    target: { guildId: "123456789012345678", guildName: "Afterhours", categoryName: "Public", channelId: "323456789012345678", channelName: "#announcements" }, lastSyncedAt: NOW - 30_000,
   }),
   row({
     connectorId: id("vrchat"), kind: "vrchat_calendar", direction: "off", mode: "hold", state: "active",

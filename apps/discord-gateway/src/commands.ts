@@ -1,4 +1,5 @@
 import {
+  ChannelType,
   InteractionContextType,
   MessageFlags,
   PermissionFlagsBits,
@@ -8,6 +9,7 @@ import {
   type ChatInputCommandInteraction,
 } from "discord.js";
 
+import { discordCommandReplies } from "./commandReplies";
 import { logFailure, postIntake, requireOk } from "./relay";
 
 const AUTOCOMPLETE_CHOICE_LIMIT = 25;
@@ -57,6 +59,7 @@ async function postCommand<T>(
   options: CommandInvocation["options"],
 ): Promise<T> {
   const { guild, channel, guildId, channelId, user, memberPermissions } = interaction;
+  const category = channel && "parent" in channel ? channel.parent : null;
   const response = await postIntake("/discord-intake/command", buildCommandRequest({
     subcommand,
     guildId: guildId!,
@@ -65,7 +68,7 @@ async function postCommand<T>(
     channelName: (channel && "name" in channel && channel.name) || channelId!,
     userId: user.id,
     memberPermissions: memberPermissions?.bitfield.toString() ?? "0",
-    options,
+    options: subcommand === "connect" && category?.name ? { ...options, categoryName: category.name } : options,
   }));
   requireOk(response);
   return await response.json() as T;
@@ -84,12 +87,21 @@ export async function handleVrdexInteraction(interaction: ChatInputCommandIntera
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
+      const command = interaction.options.getSubcommand() as "connect" | "disconnect" | "status";
+      if (command === "connect") {
+        const type = interaction.channel?.type;
+        if ((type !== ChannelType.GuildText && type !== ChannelType.GuildAnnouncement) ||
+            !interaction.appPermissions.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) {
+          await interaction.editReply({ content: discordCommandReplies.channelUnavailable, allowedMentions: { parse: [] } });
+          return;
+        }
+      }
       // Discord omits unset options, so `quiet_window` is absent here unless the invoker gave it.
       const given = Object.fromEntries((interaction.options.data[0]?.options ?? []).map(({ name, value }) => [name, value as string | number]));
-      const { reply } = await postCommand<{ reply: string }>(interaction, interaction.options.getSubcommand() as "connect" | "disconnect" | "status", given);
+      const { reply } = await postCommand<{ reply: string }>(interaction, command, given);
       await interaction.editReply({ content: reply, allowedMentions: { parse: [] } });
     } catch (error) {
-      await interaction.deleteReply();
+      await interaction.editReply({ content: discordCommandReplies.tryAgain, allowedMentions: { parse: [] } });
       throw error;
     }
   } catch (error) {

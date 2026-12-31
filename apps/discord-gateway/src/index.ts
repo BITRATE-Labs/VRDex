@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import { Client, Events, GatewayIntentBits, Partials, type GatewayDispatchPayload, type Interaction } from "discord.js";
 
-import { catchUpMissedMessages } from "./catchUp";
+import { createHistorySweep, HISTORY_PAGE_SIZE, RECOVERY_INTERVAL_MS } from "./catchUp";
 import { handleVrdexInteraction } from "./commands";
 import { handlePersonalIntake, personalEventCommand } from "./personalIntake";
 import { createConnectorCache } from "./connectorCache";
 import { routeMediaInteraction, type DiscordMediaInteractionRoute } from "./mediaControlRouting";
-import { fetchConnectors, logFailure, logRejections, relay, relayBulkDelete, relayConnected, sendHeartbeat, toMessagePayload } from "./relay";
+import { fetchConnectors, logFailure, logRejections, relay, relayBulkDelete, relayConnected, relayDelete, sendHeartbeat, toMessagePayload } from "./relay";
 import { relayScheduledEventPacket } from "./scheduledEvents";
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
@@ -30,17 +30,31 @@ const client = new Client({
 });
 const connectors = createConnectorCache({ fetchConnectors });
 
-client.once(Events.ClientReady, (readyClient) => {
-  console.log(JSON.stringify({ event: "discord_gateway_ready", userId: readyClient.user.id }));
-  catchUpMissedMessages({ fetchConnectors, fetchMessagesAfter, relay })
-    .then(relayed => console.log(JSON.stringify({ event: "discord_gateway_catch_up_complete", relayed })))
-    .catch((error: unknown) => logFailure("discord_gateway_catch_up_failed", error));
+const sweep = createHistorySweep({
+  fetchConnectors, fetchMessagesAfter, relay, invalidate: connectors.invalidate,
+  cachedLastMessageId(channelId) {
+    const channel = client.channels.cache.get(channelId);
+    return channel?.isTextBased() && !channel.partial ? channel.lastMessageId : undefined;
+  },
 });
+function recoverPosts(reason?: "reconnect") {
+  if (!client.isReady()) return;
+  void sweep(reason)
+    .then(relayed => {
+      if (relayed) console.log(JSON.stringify({ event: "discord_gateway_catch_up_complete", relayed }));
+    })
+    .catch((error: unknown) => logFailure("discord_gateway_catch_up_failed", error));
+}
+client.on(Events.ClientReady, (readyClient) => {
+  console.log(JSON.stringify({ event: "discord_gateway_ready", userId: readyClient.user.id }));
+  recoverPosts("reconnect");
+});
+client.on(Events.ShardResume, () => recoverPosts("reconnect"));
 
 client.on(Events.MessageCreate, message => relayConnected(connectors.get, "create", message, () => toMessagePayload(message)));
 client.on(Events.MessageUpdate, (_previous, message) =>
   relayConnected(connectors.get, "update", message, async () => toMessagePayload(message.partial ? await message.fetch() : message)));
-client.on(Events.MessageDelete, message => relayConnected(connectors.get, "delete", message, () => ({ messageId: message.id })));
+client.on(Events.MessageDelete, message => relayDelete(connectors.get, message));
 client.on(Events.MessageBulkDelete, messages => relayBulkDelete(connectors.get, messages.values()));
 client.on(Events.Raw, logRejections("discord_gateway_scheduled_event_failed", async (packet: GatewayDispatchPayload) => {
   await relayScheduledEventPacket(packet, { botUserId: client.user?.id ?? null, getConnectors: connectors.get, relay });
@@ -54,6 +68,9 @@ client.on(Events.InteractionCreate, logRejections("discord_gateway_interaction_f
   }
   if ((interaction.isChatInputCommand() || interaction.isAutocomplete()) && interaction.commandName === "vrdex") {
     await handleVrdexInteraction(interaction);
+    if (interaction.isChatInputCommand() && interaction.guildId && interaction.channelId) {
+      connectors.invalidate({ guildId: interaction.guildId, channelId: interaction.channelId });
+    }
     return;
   }
 
@@ -68,11 +85,12 @@ const instanceId = randomUUID();
 const beat = () => sendHeartbeat(client, instanceId);
 void beat();
 setInterval(beat, HEARTBEAT_INTERVAL_MS);
+setInterval(recoverPosts, RECOVERY_INTERVAL_MS);
 
 async function fetchMessagesAfter(channelId: string, afterId: string) {
   const channel = await client.channels.fetch(channelId);
   if (!channel?.isTextBased()) throw new Error("Connected channel is not text based.");
-  return [...(await channel.messages.fetch({ after: afterId, limit: 100 })).values()];
+  return [...(await channel.messages.fetch({ after: afterId, limit: HISTORY_PAGE_SIZE, cache: false })).values()];
 }
 
 function routeDiscordInteraction(interaction: Interaction): DiscordMediaInteractionRoute {

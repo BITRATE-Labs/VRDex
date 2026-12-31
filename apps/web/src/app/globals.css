@@ -1639,7 +1639,7 @@ body > .ph-no-capture {
 /* Shared current-event discovery row. */
 .home-live-row {
   --live-gap: calc(3 * var(--bl-spacing));
-  padding-bottom: calc(6 * var(--bl-spacing));
+  padding-block: 1rem 0.25rem;
 }
 
 .home-live-heading {
@@ -1647,8 +1647,10 @@ body > .ph-no-capture {
   align-items: center;
   gap: var(--bl-control-gap);
   margin: 0 0 var(--live-gap);
-  font-size: var(--bl-text-base);
-  font-weight: var(--bl-control-weight);
+  font-size: 1.25rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.035em;
 }
 
 .home-live-dot {

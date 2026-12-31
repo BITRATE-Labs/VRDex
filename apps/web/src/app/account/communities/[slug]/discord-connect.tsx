@@ -15,6 +15,27 @@ import { MODE_LABELS, type Connector } from "./club-integrations-model";
 export type DiscordGuild = { guildId: string; guildName?: string };
 export type DiscordChannels = FunctionReturnType<typeof api.discordIntake.listConnectableChannels>;
 type Mode = Connector["mode"];
+type Channel = Extract<DiscordChannels, { state: "ready" }>["channels"][number];
+
+function botInvite(listing?: DiscordChannels) {
+  if (listing?.state !== "bot_missing") return null;
+  return (
+    <a className={`${connectLink} justify-self-start`} href={listing.inviteUrl} target="_blank" rel="noopener">
+      Connect Discord
+    </a>
+  );
+}
+
+function sameChannel(row: Channel, selected?: Channel) {
+  return row.channelId === selected?.channelId && row.name === selected.name && row.categoryName === selected.categoryName;
+}
+
+function channelLabel(row: Channel, channels: Channel[]) {
+  const label = row.categoryName ? `${row.categoryName} / #${row.name}` : row.name;
+  const duplicate = channels.some(other => other.channelId !== row.channelId &&
+    other.categoryName === row.categoryName && other.name === row.name);
+  return duplicate ? `${label} (${row.channelId})` : label;
+}
 
 const MODE_HELP: Record<Mode, string> = {
   hold: "New events wait in My events until you approve them.",
@@ -54,12 +75,7 @@ export function DiscordConnectView({
   const channels = listing?.state === "ready" ? listing.channels : null;
   const channel = channels?.find((row) => row.channelId === channelId);
   const severalGuilds = guilds.length > 1;
-  const invite =
-    listing?.state === "bot_missing" ? (
-      <a className={`${connectLink} justify-self-start`} href={listing.inviteUrl} target="_blank" rel="noopener">
-        Connect Discord
-      </a>
-    ) : null;
+  const invite = botInvite(listing);
   return (
     <section className="grid gap-3">
       <h2 className="text-lg font-semibold">Discord</h2>
@@ -82,7 +98,9 @@ export function DiscordConnectView({
                 ))}
               </Select>
             </Field>
-          ) : null}
+          ) : (
+            <p className="break-words font-semibold">{guilds[0]?.guildName ?? guildId}</p>
+          )}
           {invite}
           {channels ? (
             <form
@@ -102,7 +120,7 @@ export function DiscordConnectView({
                   <option value="" disabled hidden />
                   {channels.map((row) => (
                     <option key={row.channelId} value={row.channelId}>
-                      {row.name}
+                      {channelLabel(row, channels)}
                     </option>
                   ))}
                 </Select>
@@ -143,7 +161,7 @@ export function DiscordConnectView({
   );
 }
 
-type ConnectArgs = { guildId: string; guildName: string; channelId: string; channelName: string; mode: Mode };
+type ConnectArgs = { guildId: string; guildName: string; channelId: string; channelName: string; categoryName?: string; mode: Mode };
 
 /** The connect flow's state, free of Convex and routing so a story can run it with stubbed calls. */
 export function DiscordConnectFlow({
@@ -158,42 +176,54 @@ export function DiscordConnectFlow({
   connectChannel: (args: ConnectArgs) => Promise<unknown>;
 }) {
   const [chosenGuildId, setChosenGuildId] = useState<string>();
-  const [listing, setListing] = useState<DiscordChannels>();
-  const [channelId, setChannelId] = useState("");
+  const [response, setResponse] = useState<{ guildId: string; value: DiscordChannels }>();
+  const [selected, setSelected] = useState<Channel>();
   const [mode, setMode] = useState<Mode>("hold");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const guildId = chosenGuildId ?? context.preselectedGuildId ?? "";
+  const selectedGuild = chosenGuildId ?? context.preselectedGuildId;
+  const guildId = context.guilds.find(guild => guild.guildId === selectedGuild)?.guildId ?? "";
+  const listing = response?.guildId === guildId ? response.value : undefined;
+  const channels = listing?.state === "ready" ? listing.channels : [];
+  const channel = channels.find(row => sameChannel(row, selected));
 
   useEffect(() => {
     if (!guildId) return;
     // Drops a listing that arrives after the server changed. The focus reload picks up a bot invited in another tab.
-    let current = true;
-    const load = () =>
+    let revision = 0;
+    const load = () => {
+      const request = ++revision;
       listChannels(guildId)
         .then((result) => {
-          if (!current) return;
-          setListing(result);
+          if (request !== revision) return;
+          setResponse({ guildId, value: result });
+          setSelected(previous => result.state === "ready"
+            ? result.channels.find(row => sameChannel(row, previous)) : undefined);
           setFailed(false);
         })
-        .catch(() => current && setFailed(true));
+        .catch(() => {
+          if (request !== revision) return;
+          // Keep the last successful choices. Connect always rechecks the channel with Discord.
+          setFailed(true);
+        });
+    };
     load();
     window.addEventListener("focus", load);
     return () => {
-      current = false;
+      revision++;
       window.removeEventListener("focus", load);
     };
   }, [guildId, listChannels]);
 
   const chooseGuild = (next: string) => {
     setChosenGuildId(next);
-    setListing(undefined);
-    setChannelId("");
+    setResponse(undefined);
+    setSelected(undefined);
+    setMode("hold");
     setFailed(false);
   };
   const connect = () => {
-    const channel = listing?.state === "ready" ? listing.channels.find((row) => row.channelId === channelId) : undefined;
-    if (!channel) return;
+    if (!channel || pending) return;
     setPending(true);
     setFailed(false);
     connectChannel({
@@ -201,10 +231,11 @@ export function DiscordConnectFlow({
       guildName: context.guilds.find((guild) => guild.guildId === guildId)?.guildName ?? guildId,
       channelId: channel.channelId,
       channelName: channel.name,
+      categoryName: channel.categoryName,
       mode,
     })
       .then(() => {
-        setChannelId("");
+        setSelected(undefined);
         setMode("hold");
       })
       .catch(() => setFailed(true))
@@ -217,12 +248,12 @@ export function DiscordConnectFlow({
       guilds={context.guilds}
       guildId={guildId}
       listing={listing}
-      channelId={channelId}
+      channelId={channel?.channelId ?? ""}
       mode={mode}
       pending={pending}
       failed={failed}
       onGuildChange={chooseGuild}
-      onChannelChange={setChannelId}
+      onChannelChange={id => setSelected(channels.find(row => row.channelId === id))}
       onModeChange={setMode}
       onConnect={connect}
     />
