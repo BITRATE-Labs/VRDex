@@ -449,7 +449,7 @@ export function createPackager({
         segments,
       });
     }
-    async function inspectCodecs(snapshots: RenditionSnapshot[]) {
+    async function inspectFirstWindows(snapshots: RenditionSnapshot[]) {
       for (const snapshot of snapshots) {
         const first = snapshot.segments[0];
         if (!first) return false;
@@ -468,9 +468,20 @@ export function createPackager({
             : video.length !== 0)
         )
           throw failWith("unsupported", "Source requires H.264 video and AAC audio");
-        if (first.sequence === continuity[snapshot.rendition].nextSequence) {
-          const offset = video.length ? Number(audio[0].start_time) - Number(video[0]?.start_time) : 0;
-          meter.anchor(snapshot.rendition, first.programDateTime, offset * 1000);
+        const { rendition } = snapshot;
+        const openingSequence = continuity[rendition].nextSequence;
+        const anchored = await meter.anchor(snapshot, {
+          openingSequence,
+          audioPts: Number(audio[0].start_time),
+          videoPts: Number(video[0]?.start_time),
+          readOpeningAudioPts: async () => {
+            const path = join(directory, `${rendition}-${openingSequence}.ts`);
+            const opening = await inspectSegment(ffprobePath, path, abort.signal).catch(() => undefined);
+            return Number(opening?.streams.find(s => s.codec_type === "audio")?.start_time);
+          },
+        });
+        if (!anchored && !stopped) {
+          process.stderr.write(JSON.stringify({ kind: "relay_meter_unavailable", rendition, epoch: options.epoch }) + "\n");
         }
       }
       return true;
@@ -490,7 +501,7 @@ export function createPackager({
         snapshots.push(snapshot);
       }
       if (!codecsChecked) {
-        if (!(await inspectCodecs(snapshots))) return;
+        if (!(await inspectFirstWindows(snapshots))) return;
         codecsChecked = true;
       }
       for (const snapshot of snapshots) {

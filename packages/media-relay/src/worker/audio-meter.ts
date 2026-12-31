@@ -54,10 +54,28 @@ export class RelayAudioMeter {
     if (this.levels.size > HISTORY_BINS && oldest !== undefined) this.levels.delete(oldest);
   }
 
-  /** Program dates advance by actual segment durations, independently for each rendition. */
-  anchor(rendition: PlaybackMode, firstProgramDate: number, audioOffsetMs: number) {
-    if (!Number.isFinite(audioOffsetMs)) return;
-    this.timelines.set(rendition, { audioStart: firstProgramDate + audioOffsetMs, published: new Map() });
+  /** Map frame zero to the first available program date. Each output has its own timestamp origin. */
+  async anchor(snapshot: RenditionSnapshot, timing: {
+    openingSequence: number;
+    audioPts: number;
+    videoPts?: number;
+    readOpeningAudioPts: () => Promise<number>;
+  }) {
+    const first = snapshot.segments[0];
+    if (!first) return false;
+    const { rendition } = snapshot;
+    if (this.timelines.has(rendition)) return true;
+    const rolled = first.sequence > timing.openingSequence;
+    // A late scan can miss several variable-length segments. The opening file
+    // is still in scratch until the first window is published. Use its PTS,
+    // never sequence * target duration or the current segment's A/V skew.
+    const origin = rolled ? await timing.readOpeningAudioPts() : timing.audioPts;
+    const reference = rendition === "video" ? timing.videoPts : timing.audioPts;
+    const offset = !rolled && rendition === "audio" ? 0 : origin - Number(reference);
+    if (!Number.isFinite(offset) || (rolled && offset >= 0)) return false;
+    const audioStart = first.programDateTime + offset * 1000;
+    this.timelines.set(rendition, { audioStart, published: new Map() });
+    return true;
   }
 
   private measure(segment: Segment, audioStart: number) {

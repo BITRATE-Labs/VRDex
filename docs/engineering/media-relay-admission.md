@@ -107,7 +107,9 @@ Following lineup can prepare the next grant, advance an authorized same-stream
 identity and switch on failure, silence or audible overrun in a hidden tab.
 The successor must still be authorized and decoding. A suspended muted element
 retains its grant in the background so a browser pause cannot repeatedly spend
-admission quota. Grant lifetime and foreground renewal rules are unchanged.
+admission quota. A failed playlist still triggers the usual retry even when
+the browser leaves the element paused with no media error. Grant lifetime
+and foreground renewal rules are unchanged.
 
 The retained owner publishes `PlaybackSnapshot.metadata` only from an installed
 current admission, successful same-stream identity rebind or current metadata
@@ -132,7 +134,10 @@ RMS over 100 ms windows and discards the samples. No second acquisition or
 viewer polling endpoint is needed. The meter keeps up to two minutes of
 readings per active source. It aligns source timestamps to each rendition's
 first program date and audio offset, then uses actual segment dates for
-variable keyframe spacing. A new attempt starts a new timeline.
+variable keyframe spacing. If the first scan sees a window that has already
+rolled, it measures the elapsed media time against the opening file before
+cleanup. Missing timing emits `relay_meter_unavailable` once for the affected
+rendition and leaves levels unknown. A new attempt starts a new timeline.
 
 Each segment can carry `audioLevels` in the authorized snapshot. The gateway
 emits an `EXT-X-DATERANGE` at the segment program date with

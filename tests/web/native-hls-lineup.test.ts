@@ -212,6 +212,27 @@ test("a suspended, hardware-muted HLS element cannot churn grants in the backgro
   }
 });
 
+test("hidden HLS reopens a failed successor even when its paused element has no MediaError", () =>
+  adapterFixture(async ({ adapter, nodes, opened, released, step, visibility }) => {
+    visibility("hidden");
+    await step(50_000, 500);
+    const prepared = nodes[3];
+    prepared.pause();
+    await step(60_000, 2000);
+    assert.equal(opened.length, 2);
+    // The adapter also emits unavailable for fatal playlist failures.
+    prepared.dispatchEvent(new Event("error"));
+    assert.equal(prepared.error, null);
+    await step(60_000, 2500);
+    assert.deepEqual(opened.map(({ key }) => key), ["a", "b", "b"]);
+    assert.deepEqual(released, ["grant-b"]);
+    assert.equal(adapter.media, nodes[1]);
+    nodes[1].readyState = 0;
+    await step(60_000, 1500);
+    assert.equal(adapter.media, nodes[5]);
+    assert.deepEqual(released, ["grant-b", "grant-a"]);
+  }));
+
 test("real native lineup adapter keeps prepared muted and respects native pause", () => adapterFixture(async ({ adapter, nodes, opened, released, step }) => {
   await step(50_000, 500); assert.deepEqual(opened, [{ key: "a", proof: undefined }, { key: "b", proof: "grant-a" }]);
   assert.equal(nodes[1].muted, false); assert.equal(nodes[1].volume, 1);

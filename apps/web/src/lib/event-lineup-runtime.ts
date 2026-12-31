@@ -36,6 +36,7 @@ type Connection = {
   startupDeadline: number;
   retryDeadline: number;
   progressed: boolean;
+  disconnected?: boolean;
   hiddenStallSince?: number;
 };
 // Cold MSE/audio initialization can exceed the established-source failure window.
@@ -59,10 +60,12 @@ function failedConnection(connection: Connection, at: number) {
 }
 const retryConnection = (connection: Connection, at: number) =>
   failedConnection(connection, at) && (connection.progressed || at >= connection.retryDeadline);
-function suspendedPreparation(media: HTMLMediaElement) {
+function suspendedPreparation({ source: { media }, disconnected }: Connection) {
   // Some platforms suspend muted background media. Reopening the same grant
-  // cannot wake it. Keep a real error or end eligible for transport recovery.
-  return document.visibilityState === "hidden" && (media.muted || media.paused) && !media.error && !media.ended;
+  // cannot wake it. The adapter can also signal a fatal playlist error
+  // without the browser setting media.error.
+  return document.visibilityState === "hidden" && (media.muted || media.paused) &&
+    !disconnected && !media.error && !media.ended;
 }
 const backoff = [1000, 2000, 4000, 10000];
 
@@ -554,6 +557,7 @@ export class EventLineupSession {
     for (const connection of [active, this.next]) {
       if (!connection) continue;
       const sample = connection.source.sample(at, this.state.paused);
+      connection.disconnected = sample.disconnected;
       connection.hiddenStallSince = hiddenStallSince(connection, sample);
       connection.evidence = observeAudio(connection.evidence, sample);
       connection.progressed ||= connection.evidence.progressing;
@@ -581,7 +585,7 @@ export class EventLineupSession {
   }
 
   private prepareNext(candidate: LineupSlot, at: number) {
-    if (this.native && this.next && suspendedPreparation(this.next.source.media)) return;
+    if (this.native && this.next && suspendedPreparation(this.next)) return;
     if (!this.state.nextPlaybackBlocked && !this.nextPlayPending && !this.nextPending && at >= this.nextRetryAt && (!this.next || retryConnection(this.next, at))) {
       this.next?.source.release(); this.next = undefined; void this.connect(candidate, true);
     }

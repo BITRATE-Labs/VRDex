@@ -34,11 +34,16 @@ test("the relay meter preserves silence, thresholds and unknowns on the playback
   assert.equal(validAudioLevels("00".repeat(601), 60.1), false);
 });
 
-test("split lines, missing timestamps, delayed stdout and an offset video start preserve alignment", () => {
+const firstSegment = {
+  openingSequence: 10, audioPts: 1.5, videoPts: 1.4,
+  readOpeningAudioPts: async () => assert.fail("the opening segment was already inspected"),
+};
+
+test("split lines, missing timestamps, delayed stdout and an offset video start preserve alignment", async () => {
   const meter = new RelayAudioMeter();
   const audio = windowAt(), video = { ...windowAt(), rendition: "video" as const };
-  meter.anchor("audio", 1000, 0);
-  meter.anchor("video", 1000, 100);
+  await meter.anchor(audio, firstSegment);
+  await meter.anchor(video, firstSegment);
   const data = frame(0, "-inf") + frame(1, "-20.0") + frame(2, "nan") + frame(3, "-60.0");
   for (let i = 0; i < data.length; i += 11) meter.push(data.slice(i, i + 11));
   meter.attach(audio);
@@ -57,10 +62,33 @@ test("split lines, missing timestamps, delayed stdout and an offset video start 
   assert.deepEqual(repeated, next, "published ranges must remain immutable");
   const restart = new RelayAudioMeter();
   restart.push(frame(1, "-inf") + frame(9, "-inf"));
-  restart.anchor("audio", 1000, 0);
   const unanchored = windowAt();
+  await restart.anchor(unanchored, firstSegment);
   restart.attach(unanchored);
   assert.equal(unanchored.segments[0]?.audioLevels, undefined);
+});
+
+test("a late first scan recovers the original audio clock on each rolling rendition", async () => {
+  const meter = new RelayAudioMeter();
+  for (let n = 0; n < 14; ++n) meter.push(frame(n, n < 8 ? "-inf" : "-20"));
+  for (const rendition of ["audio", "video"] as const) {
+    const late = { ...windowAt(12), rendition };
+    let reads = 0;
+    const timing = {
+      openingSequence: 10, audioPts: 2.3, videoPts: 2.2,
+      readOpeningAudioPts: async () => { reads++; return 1.5; },
+    };
+    assert.equal(await meter.anchor(late, timing), true);
+    meter.attach(late);
+    assert.equal(late.segments[0]?.audioLevels, rendition === "audio" ? "64646464" : "00646464");
+    assert.equal(await meter.anchor({ ...windowAt(13), rendition }, timing), true);
+    assert.equal(reads, 1);
+  }
+  const unavailable = new RelayAudioMeter();
+  const late = windowAt(12);
+  assert.equal(await unavailable.anchor(late, { ...firstSegment, readOpeningAudioPts: async () => NaN }), false);
+  unavailable.attach(late);
+  assert.equal(late.segments[0]?.audioLevels, undefined);
 });
 
 test("optional meter metadata is bounded and never changes segment access", () => {
