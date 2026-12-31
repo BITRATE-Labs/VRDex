@@ -135,20 +135,14 @@ export const test = base.extend<{
     }
     // Only the run-owned image URL is bridged to original local artwork.
     // Public event/profile query responses always come from the real backend.
-    const artwork = await request.get("/api/e2e/fixture-assets/fixture-prism-timeline-logo");
-    await expect(artwork).toBeOK();
-    const artworkBody = await artwork.body();
-    await page
-      .context()
-      .route(
-        `https://timeline-artwork.invalid/${timelineFixture.runId}/prism.svg`,
-        async (route) => {
-          await route.fulfill({
-            body: artworkBody,
-            contentType: "image/svg+xml",
-          });
-        },
+    for (const mark of ["prism", "tidal"]) {
+      const artwork = await request.get(`/test-media/discovery/${mark}.svg`);
+      await expect(artwork).toBeOK();
+      const body = await artwork.body();
+      await page.context().route(`https://timeline-artwork.invalid/${timelineFixture.runId}/${mark}.svg`, route =>
+        route.fulfill({ body, contentType: "image/svg+xml" }),
       );
+    }
     try {
       await provide(page);
     } finally {

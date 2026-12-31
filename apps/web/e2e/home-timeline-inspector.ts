@@ -225,7 +225,7 @@ export function registerTimelineInspector() {
       releasePoster = resolve;
     });
     await page.route(
-      "**/api/e2e/fixture-assets/fixture-orbit-timeline-poster",
+      "**/test-media/discovery/orbit.svg",
       async (route) => {
         await posterHeld;
         await route.continue();

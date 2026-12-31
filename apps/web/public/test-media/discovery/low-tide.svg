@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200" viewBox="0 0 900 1200">
+  <rect width="900" height="1200" fill="#104e6b"/>
+  <circle cx="450" cy="397" r="277" fill="#ffc46b"/>
+  <path d="M0 445Q225 330 450 445T900 445V1200H0Z" fill="#083847"/>
+  <g fill="none" stroke="#6de3cd" stroke-width="18">
+    <path d="M-30 460 q235 -125 470 0t470 0"/>
+    <path d="M-30 508 q235 -125 470 0t470 0"/>
+    <path d="M-30 556 q235 -125 470 0t470 0"/>
+    <path d="M-30 604 q235 -125 470 0t470 0"/>
+    <path d="M-30 652 q235 -125 470 0t470 0"/>
+    <path d="M-30 700 q235 -125 470 0t470 0"/>
+    <path d="M-30 748 q235 -125 470 0t470 0"/>
+  </g>
+  <g font-family="Arial, sans-serif" fill="#fff4e4">
+    <text x="58" y="995" font-size="144" font-weight="800" letter-spacing="-6">LOW TIDE</text>
+    <path d="M65 1046h770" stroke="#fff4e4" stroke-width="4"/>
+    <text x="65" y="1135" font-size="50" letter-spacing="3">NORI / LIQUID DNB</text>
+  </g>
+</svg>

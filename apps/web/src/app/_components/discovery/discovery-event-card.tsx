@@ -4,6 +4,7 @@ import { Star } from "lucide-react";
 import type { MouseEvent } from "react";
 import { EntityImage } from "@/components/ui/entity-image";
 import { InterestButton } from "@/components/ui/interest-button";
+import { initialsFor } from "@/lib/initials";
 import { formatCalendarDate } from "@/lib/calendar/zoned-date-time";
 import type { FavoriteLineupResult } from "@/lib/discovery/favorite-lineup";
 import type { DiscoverySnapshot } from "@/lib/discovery/controller";
@@ -22,6 +23,27 @@ export type DiscoveryEventCardProps = {
   onSelect: HomeBrowse["selectEvent"];
   onSave: TimelineActions["onSave"];
 };
+
+function CalendarArt({ dateTime, timeZone, title }: { dateTime?: string; timeZone: string; title: string }) {
+  // A calendar date is a literal day. Only a timed event should shift with the viewer's zone.
+  const date = dateTime && new Date(dateTime);
+  const zone = dateTime?.includes("T") ? timeZone : "UTC";
+  return (
+    <span className={styles.calendarArt}>
+      {date ? (
+        <>
+          <span>{date.toLocaleString(undefined, { timeZone: zone, month: "short" })}</span>
+          <strong>{date.toLocaleString(undefined, { timeZone: zone, day: "numeric" })}</strong>
+        </>
+      ) : <strong>{initialsFor(title)}</strong>}
+      <svg aria-hidden="true" viewBox="0 0 120 48" fill="none" stroke="currentColor" strokeWidth="3">
+        {[0, 8, 16, 24].map((y) => (
+          <path key={y} transform={`translate(0 ${y})`} d="M-8 0 16 24 40 0 64 24 88 0 112 24 136 0" />
+        ))}
+      </svg>
+    </span>
+  );
+}
 
 export function DiscoveryEventCard({
   event,
@@ -79,32 +101,17 @@ export function DiscoveryEventCard({
   return (
     <article className={`${styles.card} ${styles.eventCard}`} data-testid="discovery-event-card">
       <div className={styles.eventMetadata}>
+        {date && <time className={styles.eventTime} dateTime={date.dateTime}>{date.label}</time>}
         <h4 className={styles.name}>
           <a href={event.href} onClick={open}>
             {event.title}
           </a>
         </h4>
-        <p className={styles.date}>
-          {date && (
-            <>
-              <time className={styles.eventTime} dateTime={date.dateTime}>{date.label}</time>
-              {" "}
-            </>
-          )}
-          <span className={styles.hostDetails}>
-            {date && <span aria-hidden="true">{"· "}</span>}
-            <a className={styles.host} href={`/${event.host.slug}`}>
-              {event.host.displayName}
-            </a>
-          </span>
+        <p>
+          <a className={styles.host} href={`/${event.host.slug}`}>
+            {event.host.displayName}
+          </a>
         </p>
-        <InterestButton
-          label={event.title}
-          state={saved ? "saved" : "unsaved"}
-          className={styles.save}
-          visibleLabelClassName={styles.preferenceLabel}
-          onToggle={() => onSave({ kind: "event", eventId: event.id })}
-        />
         <div className={styles.favoriteSummary}>
           {matchingPeople && matchingPeople.length > 0 && (
             <ul className={styles.performers} aria-label="Favorite people">
@@ -119,6 +126,13 @@ export function DiscoveryEventCard({
             </ul>
           )}
         </div>
+        <InterestButton
+          label={event.title}
+          state={saved ? "saved" : "unsaved"}
+          className={styles.save}
+          visibleLabelClassName={styles.preferenceLabel}
+          onToggle={() => onSave({ kind: "event", eventId: event.id })}
+        />
       </div>
       <div className={styles.artwork}>
         <a
@@ -133,7 +147,9 @@ export function DiscoveryEventCard({
             label={event.title}
             alt=""
             src={event.posterImageUrl}
-            sizes="(max-width: 760px) 78vw, (max-width: 880px) 256px, 23vw"
+            fallback={<CalendarArt dateTime={date?.dateTime} timeZone={timeZone} title={event.title} />}
+            imageClassName={styles.contained}
+            sizes="(max-width: 760px) 34vw, 160px"
           />
         </a>
       </div>

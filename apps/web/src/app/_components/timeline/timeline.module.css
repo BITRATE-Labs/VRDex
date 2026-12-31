@@ -23,7 +23,8 @@
   padding-bottom: 0.5rem;
 }
 .toolbar h2 {
-  font-size: 1.45rem;
+  font-size: 1.25rem;
+  line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.035em;
 }
@@ -136,6 +137,7 @@
   }
 }
 .scroller {
+  container-type: inline-size;
   --timeline-day-axis-height: calc(0.875rem + 10px);
   --timeline-hour-axis-height: 2.5rem;
   --timeline-axis-height: calc(var(--timeline-day-axis-height) + var(--timeline-hour-axis-height));
@@ -242,20 +244,54 @@
 }
 .hourAxis[data-loading-axis]::after {
   inset-inline-end: 0;
-  background: repeating-linear-gradient(
-    to right, var(--timeline-placeholder-fill) 0 1.5rem, transparent 1.5rem 100px
-  );
+  background: var(--timeline-placeholder-fill);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='8'%3E%3Crect width='24' height='8'/%3E%3C/svg%3E") repeat-x;
 }
 .lanes {
   --timeline-grid-line: var(--border);
   min-block-size: var(--timeline-plot-min-height);
   position: relative;
-  background-image:
-    linear-gradient(to right, var(--timeline-grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--timeline-grid-line) 1px, transparent 1px);
-  background-size:
-    100px 100%,
-    100% 94px;
+}
+.lanes:not([data-loading-placeholder])::before, .lanes[data-loading-placeholder]::after, .nightLanes::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  background: var(--timeline-grid-line, var(--border));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='94'%3E%3Cpath d='M0 94V0H100V1H1V94Z'/%3E%3C/svg%3E") repeat;
+}
+.quietHours {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100cqw;
+  min-height: var(--timeline-plot-min-height);
+  display: grid;
+  place-items: center;
+  padding: 0.75rem;
+  z-index: 3;
+  pointer-events: none;
+}
+.quietHours > div {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: var(--radius-card);
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  font-size: var(--bl-text-sm);
+  color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.quietHours :is(button, a) { pointer-events: auto; min-height: var(--bl-target-touch); }
+.upcoming { display: grid; gap: 0.125rem; min-width: 0; }
+.upcoming strong { color: var(--foreground); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+@container (width < 26rem) {
+  .quietHours > div { gap: 0.25rem; }
+  .quietHours > div > :first-child { flex-basis: 100%; text-align: center; }
 }
 /* Reserve two rows on quiet days, but never push an untimed listing below empty lanes. */
 .lanes:has(+ .dateMarkerRow) {
@@ -286,6 +322,7 @@
 }
 .event {
   position: absolute;
+  z-index: 1;
   height: 78px;
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--accent);
@@ -362,8 +399,8 @@
   text-overflow: ellipsis;
 }
 .identity small {
-  font-size: 0.58rem;
-  line-height: 1.15;
+  font-size: 0.75rem;
+  line-height: 1.05;
   color: color-mix(in srgb, var(--foreground) 20%, var(--muted));
   overflow: hidden;
   white-space: nowrap;
@@ -414,13 +451,23 @@
   min-width: 0;
   flex: 1;
   height: 100%;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   text-align: left;
 }
 .set > button:first-child span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.set[data-short="false"] > button:first-child {
+  padding-block: 1px;
+}
+.set[data-short="false"] > button:first-child span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.15;
 }
 .set[data-favorite="true"] {
   color: var(--warning);
@@ -437,7 +484,7 @@
   width: 1px;
   background: var(--accent);
   pointer-events: none;
-  z-index: 2;
+  z-index: 0;
 }
 .now:before {
   content: "";
@@ -522,12 +569,9 @@
 }
 .nightLanes {
   position: relative;
-  background-image: linear-gradient(
-    to right,
-    var(--border) 1px,
-    transparent 1px
-  );
-  background-size: 100px 100%;
+}
+.nightLanes::before {
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='1'%3E%3Crect width='1' height='1'/%3E%3C/svg%3E") repeat;
 }
 .nightBar {
   position: absolute;

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200" viewBox="0 0 900 1200">
+  <rect width="900" height="1200" fill="#221432"/>
+  <circle cx="450" cy="440" r="312" fill="#ff6449"/>
+  <circle cx="450" cy="440" r="214" fill="#221432"/>
+  <g fill="none" stroke="#ffd08f" stroke-width="9" transform="rotate(-37 450 440)">
+    <ellipse cx="450" cy="440" rx="544" ry="106"/>
+    <ellipse cx="450" cy="440" rx="514" ry="169"/>
+  </g>
+  <path d="M606 168l25 82 80 23-80 25-25 81-23-81-82-25 82-23z" fill="#fff4e4"/>
+  <circle cx="274" cy="476" r="32" fill="#fff4e4"/>
+  <g font-family="Arial, sans-serif" fill="#fff4e4">
+    <text x="58" y="995" font-size="144" font-weight="800" letter-spacing="-6">ORBIT</text>
+    <path d="M65 1046h770" stroke="#fff4e4" stroke-width="4"/>
+    <text x="65" y="1135" font-size="50" letter-spacing="3">AURORA / NEON HARBOR</text>
+  </g>
+</svg>

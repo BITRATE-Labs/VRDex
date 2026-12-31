@@ -70,7 +70,7 @@ async function timelineEvent(fixture: Fixture, detail: boolean, i: number) {
     slug: `${args.runId}-${i}`,
     title: titles[i],
     sortTitle: titles[i].toLowerCase(),
-    posterImageUrl: "/api/e2e/fixture-assets/fixture-orbit-timeline-poster",
+    posterImageUrl: "/test-media/discovery/orbit.svg",
     venueLabel: "Orbital Station",
     summary:
       "A night of deep rhythms beneath the orbital lights.\n\nHosted by Prism Collective, with sets from Aurora and Neon Harbor.",
@@ -141,7 +141,7 @@ async function extendVisualSchedule(fixture: Fixture) {
         displayName,
         sortName: kind,
         genres,
-        ...fixtureRole(kind === "community2", args.runId),
+        ...fixtureRole(kind === "community2", args.runId, "tidal"),
       }),
     );
   }

@@ -18,6 +18,41 @@ initial Home geometry. Discovery shows complete favorite-person matches for its
 two selected events and full-name club fallback artwork. Profile genres may
 inform ranking; event/set labels do not inherit performer genres.
 
+## December 31 Home revision
+
+**Current recommendation.** Put a real event, its local start and its host in
+the first screen on phones and desktop. A quiet hour used to put an empty
+time grid between search and every poster. In the mixed Home fixture the first
+poster started at 730px on desktop and 860px on a phone. A visitor should be
+able to decide what to open even if they have no favorites and nothing is live.
+
+```mermaid
+flowchart TD
+  A[Home] --> B[Search] --> C[Results]
+  A --> D[Live now when available] --> E[Play or open event]
+  A --> F[Events and clubs] --> G[Event Quick View]
+  F --> H[Club profile] -->|Back| F
+  F --> I[Browse] --> J[All events]
+  A --> K[Schedule] --> G
+  G --> L[Interested or My night]
+  G --> M[Event page]
+  G -->|Close| N[Return focus to opening card or time slot]
+```
+
+The previous order was search, live entries, Schedule, then discovery.
+Preserve the search destination and the calendar's date and pan controls.
+Keep the poster beside the title, host and time, with separate event interest
+and club favorite actions. Let long names wrap at a consistent size. Preserve
+the card positions through loading, keyboard navigation and Back. Keep an
+empty group distinct from a failed request. Only fresh live entries get Play.
+
+For comparison, the web music and concert flows in
+[SeatGeek Music](https://mobbin.com/flows/713dfba2-a2a2-4d02-85ca-52b518db5124)
+(screens 1 to 4) pair search and imagery with a chronological list.
+[Deezer Browse concerts](https://mobbin.com/flows/f35b4292-8c79-4918-a29e-b1a8e607fcad)
+(screens 1 to 3) keeps dates and titles near artwork. Neither sequence tested
+the return journey. Verify that in VRDex with both the card and timeline openers.
+
 This document captures homepage, discovery, event-calendar, privacy,
 personalization, and design-system implications that should not live only in
 chat. For the broader product compass, see
@@ -122,8 +157,9 @@ Current recommendation:
 - Schedule provides the time-oriented view for planning tonight. Home discovery
   provides a visually led familiar/new recommendation mix across future dates.
 - The homepage should lead with utility, not explanatory product copy.
-- Keep compact public search above Schedule, with Discover below it. Events
-  and Clubs sit alongside each other on desktop and stack on mobile.
+- Keep compact public search first, followed by any live entries, Events and
+  Clubs, then Schedule. Events and Clubs sit alongside each other on desktop
+  and stack on mobile.
 - The approved Schedule uses one continuous axis, with Now and date navigation;
   it does not split events into today/tonight/soon tabs.
 - Discovery dates have no seven-day cutoff. Poster availability, timestamp

@@ -73,13 +73,15 @@ test("static discovery cards preserve attribution, sparse evidence and canonical
       const pending = renderGroups(events, clubs, false);
       assert.doesNotMatch(pending, /No events|No clubs|data-empty-group/);
       assert.ok(pending.indexOf(group("events")) < pending.indexOf(group("clubs")));
-      assert.equal(pending.split('href="/discovery"').length, 3);
+      assert.equal(pending.split('href="/discovery"').length, 2, "one Browse link even with partial groups");
     }
     const complete = renderToStaticMarkup(React.createElement(HomeDiscoveryView, { ...base, snapshot: { ...base.snapshot, coverage: { ...coverage, events: [{ complete: true }], clubs: [{ complete: true }] } } }));
     assert.match(complete, /No events/); assert.match(complete, /No clubs/);
     for (const snapshot of [{ kind: 'loading' }, { kind: 'error', error: Error('secret') }]) {
       const state = renderToStaticMarkup(React.createElement(HomeDiscoveryView, { ...base, snapshot }));
       assert.match(state, /href="\\/discovery"/);
+      assert.equal(state.split('href="/discovery"').length, 2);
+      assert.doesNotMatch(state.slice(state.indexOf('data-testid="discovery-placeholder"')), /<a\\b|<button\\b/);
       assert.ok(!/No events|No clubs|secret/.test(state));
       if (snapshot.kind === 'loading') { assert.match(state, /aria-busy="true"/); assert.equal((state.match(/data-testid="discovery-placeholder"/g) ?? []).length, 4); }
     }

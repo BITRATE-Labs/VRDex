@@ -89,16 +89,22 @@ export function EventDetailContent({
   hour12?: boolean;
 } & DetailPreferenceProps) {
   const lineupHeading = useId();
+  const lineup = useRef<HTMLElement>(null);
   const selected = useRef<HTMLLIElement | null>(null);
   const selectedIndex = rows.findIndex((row) => row.key === slotId);
   const selectedKey = rows[selectedIndex]?.key;
   useEffect(() => {
     const row = selected.current,
       scroll = row?.closest<HTMLElement>('[data-testid="event-detail-scroll"]');
-    if (!row || !scroll) return;
+    if (!row || !scroll || !lineup.current) return;
+    const bounds = row.getBoundingClientRect();
+    const lineupTop = lineup.current.getBoundingClientRect().top;
+    // Keep the heading for early sets when the selection stays in the top half.
+    const top = bounds.bottom - lineupTop + 12 <= scroll.clientHeight / 2
+      ? lineupTop
+      : bounds.top;
     // Only scroll the panel; scrollIntoView would also move the page/chart.
-    scroll.scrollTop +=
-      row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12;
+    scroll.scrollTop += top - scroll.getBoundingClientRect().top - 12;
   }, [selectedKey, selectedIndex, slotId]);
   const poster = safeImageUrl(event.posterImageUrl);
   return (
@@ -157,7 +163,7 @@ export function EventDetailContent({
         <p className={styles.description}>{event.summary}</p>
       ) : null}
       {rows.length > 0 ? (
-        <section>
+        <section ref={lineup}>
           <h4 className={styles.lineupHeading} id={lineupHeading}>
             Lineup
           </h4>

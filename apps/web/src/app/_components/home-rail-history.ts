@@ -3,6 +3,7 @@ import type { MouseEvent } from "react";
 type Rail = "events" | "clubs";
 type RailScroll = {
   index: number;
+  count?: number;
   left: number;
   width: number;
   top?: number;
@@ -54,6 +55,7 @@ export function saveHomeRailPosition(origin: Element | null) {
     rail: group,
     itemId,
     index: Array.from(rail.children).indexOf(card),
+    count: rail.childElementCount,
     left: rail.scrollLeft,
     width: rail.clientWidth,
     top: window.scrollY,
@@ -61,4 +63,23 @@ export function saveHomeRailPosition(origin: Element | null) {
     viewportHeight: window.innerHeight,
   };
   window.history.replaceState({ ...window.history.state, vrdexHomeRailPosition: position }, "");
+}
+
+/** Back can paint one result or an unmeasured rail before its sibling arrives. */
+export function restoreHomeRailPosition(rail: HTMLElement, group: Rail) {
+  const saved = readHomeRailPosition();
+  if (saved?.rail !== group || !rail.clientWidth) return false;
+  const cards = Array.from(rail.children);
+  const index = cards.findIndex(card => card.getAttribute("data-home-rail-item") === saved.itemId);
+  const card = cards[index];
+  if (!card || cards.length < (saved.count ?? saved.index + 1)) return false;
+
+  const sameLayout = index === saved.index && rail.clientWidth === saved.width;
+  const target = sameLayout ? saved.left : card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
+  if (sameLayout && target > 0 && rail.scrollWidth <= rail.clientWidth) return false;
+  rail.scrollTo({ left: target, behavior: "instant" });
+  if (group === "clubs" && document.activeElement === document.body) {
+    card.querySelector<HTMLAnchorElement>("a[href]")?.focus({ preventScroll: true });
+  }
+  return true;
 }

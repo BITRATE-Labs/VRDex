@@ -54,12 +54,12 @@ export function fixtureProfile(args: TimelineArgs, hidden = false) {
   };
 }
 
-export function fixtureRole(community: boolean, artworkFor?: string) {
+export function fixtureRole(community: boolean, artworkFor?: string, mark: "prism" | "tidal" = "prism") {
   if (!community) return { profileType: "person" as const, person: { roleTags: ["DJ"] } };
   return {
     profileType: "community" as const,
     community: { categoryTags: [] },
-    ...(artworkFor === undefined ? {} : { avatarImageUrl: `https://timeline-artwork.invalid/${artworkFor}/prism.svg` }),
+    ...(artworkFor === undefined ? {} : { avatarImageUrl: `https://timeline-artwork.invalid/${artworkFor}/${mark}.svg` }),
   };
 }
 
@@ -96,8 +96,8 @@ export async function showcase({ ctx, args, eventIds, slotIds }: Fixture, show: 
     title: show.title,
     sortTitle: show.sortTitle,
     posterImageUrl: show.near
-      ? "/api/e2e/fixture-assets/fixture-orbit-timeline-poster"
-      : "/api/e2e/fixture-assets/fixture-low-tide-discovery-poster",
+      ? "/test-media/discovery/orbit.svg"
+      : "/test-media/discovery/low-tide.svg",
     communityProfileId: show.host,
     startAt,
     endAt: startAt + 4 * h,

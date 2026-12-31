@@ -43,6 +43,22 @@ test.describe("recent event timestamps @flow @fixture", () => {
 });
 
 test.describe("timeline time regressions @flow @fixture", () => {
+  test("Now selects today just after midnight and an explicit previous evening stays selected", async ({ page }) => {
+    const midnight = Date.UTC(2026, 9, 27, 4, 30);
+    await page.clock.setFixedTime(midnight);
+    const date = page.getByLabel("Schedule date", { exact: true });
+    await page.goto("/?tz=America%2FNew_York");
+    await expect(date).toHaveValue("2026-10-27");
+    await page.goto(`/?tz=America%2FNew_York&at=${midnight - 3_600_000}`);
+    await expect(date).toHaveValue("2026-10-26");
+    await page.getByRole("button", { name: "Now", exact: true }).click();
+    await expect(date).toHaveValue("2026-10-27");
+    await page.goBack();
+    await expect(date).toHaveValue("2026-10-26");
+    await page.goForward();
+    await expect(date).toHaveValue("2026-10-27");
+  });
+
   test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.clock.setFixedTime(TIMELINE_NOW);
@@ -233,13 +249,12 @@ test.describe("timeline time regressions @flow @fixture", () => {
           await expect(placeholder).toHaveCSS("height", "188px");
           expect(pendingChart?.height).toBe(64 + 188 + 16);
           const discovery = page.getByRole("region", { name: "Discover", exact: true });
-          const discoveryHeading = discovery.getByRole("heading", { name: "Discover", exact: true });
-          const browse = discovery.locator("header").getByRole("link", { name: "Browse", exact: true });
+          const browse = discovery.getByRole("link", { name: "Browse", exact: true });
           if (!isMobile) {
-            await expect(discoveryHeading).toBeInViewport({ ratio: 1 });
+            await expect(discovery).toBeInViewport({ ratio: 1 });
             await expect(browse).toBeInViewport({ ratio: 1 });
           }
-          const loadingDiscovery = await discoveryHeading.boundingBox();
+          const loadingDiscovery = await discovery.boundingBox();
           await page.screenshot({ path: info.outputPath(`startup-${size.width}.png`) });
           release();
           await expect(page.getByLabel("Schedule data state")).toHaveAttribute("data-state", "ready", { timeout: 20000 });
@@ -248,7 +263,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
           const ready = await shell.boundingBox();
           const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
           const lanes = page.getByTestId("public-timeline-lanes");
-          const readyDiscovery = await discoveryHeading.boundingBox();
+          const readyDiscovery = await discovery.boundingBox();
           const artwork = page.getByTestId("discovery-event-card").first().getByRole("link", { name: /^Open / });
           const artworkBox = await artwork.boundingBox();
           const bar = page.getByTestId(`event-${timelineFixture.eventIds[0]}`);
@@ -261,7 +276,7 @@ test.describe("timeline time regressions @flow @fixture", () => {
           expect((await lanes.boundingBox())?.height).toBe(188);
           await expect(page.getByRole("heading", { name: "My night", exact: true })).toHaveCount(0);
           if (!isMobile) {
-            await expect(discoveryHeading).toBeInViewport({ ratio: 1 });
+            await expect(discovery).toBeInViewport({ ratio: 1 });
             await expect(browse).toBeInViewport({ ratio: 1 });
             expect(readyDiscovery!.y).toBeCloseTo(loadingDiscovery!.y, 0);
             if (size.height === 900) expect(artworkBox!.y).toBeLessThan(size.height - 12);

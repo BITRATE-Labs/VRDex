@@ -100,6 +100,7 @@ export function registerDiscoverySchedule() {
   test("a native Schedule add rejection stays in view and a discovery removal clears it", async ({
     page,
     timelineFixture,
+    isMobile,
   }, info) => {
     await fillSchedule(page, timelineFixture, 1);
     // One initializer preserves the explicit scenario stored on this origin.
@@ -117,14 +118,20 @@ export function registerDiscoverySchedule() {
       name: "Schedule",
       exact: true,
     });
-    const add = schedule.getByRole("button", {
+    const panel = page.getByLabel("Event details", { exact: true });
+    const add = (isMobile ? panel : schedule).getByRole("button", {
       name: "Interested: ORBIT",
       exact: true,
     });
     const clickInterested = async () => {
-      // Hover the event header to expose its compact actions.
-      await bar.getByRole("button", { name: "Open ORBIT", exact: true }).hover();
-      await add.click();
+      const header = bar.getByRole("button", { name: "Open ORBIT", exact: true });
+      if (isMobile) {
+        await header.tap();
+        await add.tap();
+      } else {
+        await header.hover();
+        await add.click();
+      }
     };
     await clickInterested();
     const warning = page.getByText("Limit reached", { exact: true });
@@ -134,6 +141,8 @@ export function registerDiscoverySchedule() {
     await page.screenshot({
       path: info.outputPath("native-schedule-limit.png"),
     });
+    if (isMobile) await panel.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(warning).toHaveCount(1);
     const discover = page.getByRole("region", {
       name: "Discover",
       exact: true,
@@ -146,6 +155,7 @@ export function registerDiscoverySchedule() {
       .click();
     await expect(warning).toHaveCount(0);
     await clickInterested();
+    if (isMobile) await panel.getByRole("button", { name: "Close", exact: true }).tap();
     await expect(
       schedule
         .getByRole("button", {

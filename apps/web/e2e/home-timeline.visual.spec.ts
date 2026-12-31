@@ -164,6 +164,9 @@ test.describe("Home schedule images @visual @snapshot @fixture", () => {
       page.getByLabel("Schedule data state", { exact: true }),
     ).toHaveAttribute("data-state", "ready");
     await expect(page.getByRole("button", { name: "Next event", exact: true })).toHaveCount(0);
+    const chart = page.getByRole("region", { name: "Timeline chart", exact: true });
+    await expect(chart.getByRole("link", { name: "Browse events" })).toHaveAttribute("href", "/discovery");
+    await expect(chart.getByRole("link", { name: "Add event" })).toHaveAttribute("href", "/events/new");
     await capture(page, "empty");
   });
   test("failed range keeps search and Retry usable", async ({ page }) => {

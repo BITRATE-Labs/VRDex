@@ -125,6 +125,9 @@ export function registerTimelineRoster() {
         timelineFixture.slotIds[6],
       );
       await expect(row).toBeInViewport();
+      await expect(
+        panel.getByRole("heading", { name: "Lineup", exact: true }),
+      ).toBeInViewport({ ratio: 0.99 });
       expect(await page.evaluate(() => window.scrollY)).toBe(beforeSameEvent);
       if (isMobile) await panel.getByRole("button", { name: "Close", exact: true }).click();
       await later.focus();

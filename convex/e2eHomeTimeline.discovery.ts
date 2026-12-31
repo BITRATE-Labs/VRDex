@@ -34,7 +34,7 @@ async function favoriteProfiles({ ctx, args, profileIds }: Fixture) {
         slug: `${args.runId}-${kind}`,
         displayName: ["Prism Collective", "Aurora", "Tidal Society", "Nori"][index],
         sortName: kind,
-        ...fixtureRole(community, args.runId),
+        ...fixtureRole(community, args.runId, kind === "community2" ? "tidal" : "prism"),
         genres: [
           {
             slug: "fixture-liquid",

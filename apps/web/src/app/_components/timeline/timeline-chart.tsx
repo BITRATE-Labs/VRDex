@@ -75,6 +75,7 @@ export function TimelineChart({
   lanes,
   saved,
   loadingStatus,
+  quietState,
   viewportLoading,
   emptyState,
   hour12,
@@ -91,6 +92,7 @@ export function TimelineChart({
   lanes: ReadonlyArray<EventLane>;
   saved: SavedResolution[];
   loadingStatus?: ReactNode;
+  quietState?: ReactNode;
   viewportLoading: boolean;
   emptyState?: ReactNode;
   hour12: boolean;
@@ -322,6 +324,7 @@ export function TimelineChart({
             style={{ height }}
           >
             {loadingStatus}
+            {quietState}
             {lanes.map((lane) => {
               const event = records.find((e) => e.id === lane.eventId);
               return event ? (

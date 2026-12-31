@@ -16,7 +16,7 @@ export function nextSavedStart(saved: SavedResolution[], rangeEndAt: number, now
     const schedule = item.slot?.schedule ?? item.event.schedule;
     return schedule.kind === "date_only" ? [] : [schedule.startAt];
   }).sort((a, b) => a - b);
-  return instants.find(instant => instant > rangeEndAt) ?? instants[0];
+  return instants.find(instant => instant >= rangeEndAt) ?? instants[0];
 }
 
 export function planSaveState(

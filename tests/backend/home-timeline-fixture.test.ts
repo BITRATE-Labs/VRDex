@@ -221,7 +221,7 @@ it(`${scenario} owns and exactly cleans dense slots, hidden person and untimed l
     assert.equal(result.slotIds.length, scenario === "detail" ? 87 : 89);assert.equal(result.profileIds.length, scenario === "detail" ? 3 : 6);
     assert.equal(result.lineupEntryIds.length, 2);
     const row=await t.run(ctx=>ctx.db.get(result.eventIds[3]));
-    assert.equal(row?.posterImageUrl,"/api/e2e/fixture-assets/fixture-orbit-timeline-poster");
+    assert.equal(row?.posterImageUrl,"/test-media/discovery/orbit.svg");
     const canonical = await t.run(async ({db})=>getPublicEventBySlug(db,await db.get(result.eventIds[3])));
     assert.equal(canonical?.slots.length,80);
     assert.ok(!canonical?.lineup.some(entry=>entry.key === result.slotIds[86]));
