@@ -368,11 +368,21 @@ an unconfirmed association without a public lineup match does not qualify.
 The profile reads the current public lineup for existing and new events. Club
 confirmation remains separate. Showing an appearance never changes the
 participant record, approves its reuse or grants permission to edit the event.
-A contributor cannot clear a dispute by reordering, removing or restoring a
-lineup row. The dispute stays with that person and event.
 Only completed public timed sets qualify for [recent sets](#set-recordings).
 
-Approval, dispute handling, notifications, RSVP/interested state, and friend-aware discovery are follow-on work tracked outside this first `#35` association slice.
+The six-card profile preview checks up to 12 eligible events in order. If stale
+links leave space, it checks up to six later confirmed credits. This bounds
+roster reads even when many old links no longer match the lineup.
+
+Use **Report event** on the event page to [flag an incorrect link](./event-intake.md#reports-and-removal).
+Reporting does not hide the appearance. Club staff can correct the lineup.
+The original contributor can also correct it until staff take over the event.
+Performers cannot mark a link as disputed themselves. If a participant record already has the
+`disputed` state, contributor edits cannot clear it, even by removing and
+restoring the same person.
+
+Self-service disputes, approval, notifications, RSVP/interested state and
+friend-aware discovery remain future work.
 
 ## Event Slots
 

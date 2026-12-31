@@ -330,10 +330,12 @@ it("removing and relinking a disputed performer cannot restore their profile app
   const { t, contributor, event } = await fixture();
   const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   const link = { clientKey: "dj", position: 0, performerLabel: "Guest", personSlug: "guest" };
-  async function correct(lineup: Array<typeof link>) {
+  const schedule = { timeTba: null, timezone: "UTC", start: { time: "19:00" }, end: { time: "21:00" } };
+  async function correct(lineup: Array<typeof link>, timing?: typeof schedule) {
     const current = (await t.run(({ db }) => db.get(event._id)))!;
     await contributor.mutation(command("updateOwnContributedEvent"), {
-      eventId: event._id, expectedUpdatedAt: current.updatedAt, patch: { lineup },
+      eventId: event._id, expectedUpdatedAt: current.updatedAt,
+      patch: { lineup, ...timing },
     });
   }
   await correct([link]);
@@ -341,7 +343,16 @@ it("removing and relinking a disputed performer cannot restore their profile app
     .withIndex("by_eventId", q => q.eq("eventId", event._id)).unique());
   assert.ok(credit);
   await t.run(({ db }) => db.patch(credit._id, { confirmationState: "disputed" }));
-  await correct([]);
+  await correct([], schedule);
+  const retained = await t.run(({ db }) => db.get(credit._id));
+  const start = Date.parse(complete.eventDate + "T19:00:00Z");
+  const end = Date.parse(complete.eventDate + "T21:00:00Z");
+  assert.ok(retained);
+  assert.equal(retained.confirmationState, "disputed");
+  assert.equal(retained.eventStartAt, start);
+  assert.equal(retained.eventSortAt, start);
+  assert.equal(retained.eventEndAt, end);
+  assert.equal(retained.eventSortEndAt, end);
   await correct([{ ...link, clientKey: "return" }]);
   assert.equal((await t.run(({ db }) => db.get(credit._id)))?.confirmationState, "disputed");
   assert.deepEqual(await t.run(({ db }) => getPublicPersonUpcomingEvents(db, personId, Date.now())), []);

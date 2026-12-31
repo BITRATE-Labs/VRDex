@@ -72,7 +72,9 @@ Lineup, and Review on the event page with the same scoped command.
 Read the actor-scoped contribution endpoint before each correction and pass its
 `updatedAt` as `expectedUpdatedAt`. A public lineup link automatically shows
 the appearance on the person's profile. The participant credit stays unconfirmed
-until staff review. Disputed links stay off the profile.
+until staff review. The profile excludes records already marked `disputed`.
+To flag an incorrect match, use **Report event** on the event page.
+Club staff or a contributor with edit access must correct the lineup for the appearance to change.
 A contributor can retry a successful retraction; the replay returns `changed: false`.
 A contributor can submit a correction suggestion through the event report flow;
 it does not edit the canonical event. Removal excludes the event from public

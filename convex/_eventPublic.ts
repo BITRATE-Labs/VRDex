@@ -339,22 +339,31 @@ type PreviewOptions = {
   order?: "start" | "input";
   includeDiscoveryCredits?: boolean;
   includeClubCredits?: boolean;
-  requiredPersonId?: Id<"profiles">;
+  person?: { id: Id<"profiles">; confirmedEventIds: ReadonlySet<Id<"events">> };
 };
 
-async function previewRecords(db: DatabaseReader, events: Doc<"events">[], limit: number, options: PreviewOptions) {
+function previewCandidates(events: Doc<"events">[], limit: number, person: PreviewOptions["person"]) {
+  if (!person) return events.slice(0, limit);
+  // Allow one extra page for stale links, then check at most one page of
+  // confirmed credits so a long run of stale links cannot bury those either.
+  const window = Math.min(2 * limit, EVENT_PREVIEW_MAX_LIMIT);
+  const fallback = events.slice(window).filter(event => person.confirmedEventIds.has(event._id));
+  return [...events.slice(0, window), ...fallback.slice(0, limit)];
+}
+
+async function previewRecords(db: DatabaseReader, readableEvents: Doc<"events">[], limit: number, options: PreviewOptions) {
+  const events = previewCandidates(readableEvents, limit, options.person);
   const records: PublicEventRecord[] = [];
   // Check the same roster as discovery, including shared and untimed rows.
-  // A stale link must not consume a card or trigger loading every later roster.
   for (let offset = 0; records.length < limit && offset < events.length;) {
     const batch = events.slice(offset, offset + limit - records.length);
     offset += batch.length;
     const candidates = await Promise.all(batch.map(event => getPublicEventRecord(db, event, {
       includeAssociationMediaKits: false,
-      includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits || !!options.requiredPersonId,
+      includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits || !!options.person,
     })));
     for (const record of candidates) {
-      if (record && (!options.requiredPersonId || discoveryProfileIds(record).includes(options.requiredPersonId))) {
+      if (record && (!options.person || discoveryProfileIds(record).includes(options.person.id))) {
         records.push(record);
       }
     }
@@ -536,7 +545,12 @@ export async function getPublicPersonEventContext(
       event !== null && event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined)
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
 
-  const upcomingEvents = await getPublicEventPreviews(db, events, { now, limit, order: "input", requiredPersonId: personProfileId });
+  const confirmedEventIds = new Set(
+    participantLinks.filter(link => link.confirmationState === "confirmed").map(link => link.eventId),
+  );
+  const upcomingEvents = await getPublicEventPreviews(db, events, {
+    now, limit, order: "input", person: { id: personProfileId, confirmedEventIds },
+  });
   return { upcomingEvents, startedCandidates };
 }
 

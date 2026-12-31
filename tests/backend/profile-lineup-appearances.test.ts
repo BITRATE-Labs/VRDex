@@ -127,22 +127,46 @@ test("an undisputed, visible lineup match is required for an unconfirmed appeara
   assert.equal(await f.profile("ellis"), null);
 });
 
-test("a stale credit cannot crowd out the next public appearance", async () => {
+async function withStaleCredits(count: number) {
   const f = await contributedLineup();
   const link = (await f.credit(f.ellis.id))!;
   await f.t.run(async ({ db }) => {
     const { _id, _creationTime, ...credit } = link;
     const startAt = f.now - 5_000;
     const endAt = f.now + 5_000;
-    const eventId = await db.insert("events", {
-      slug: "stale", title: "Stale", sortTitle: "stale", communityProfileId: f.club.id,
-      startAt, endAt, eventStatus: "scheduled", publicationState: "published",
-      sourceType: "contributor", sourceLabel: "Fixture", updatedAt: f.now,
-    });
-    await db.insert("eventParticipants", {
-      ...credit, eventId, eventStartAt: startAt, eventEndAt: endAt, eventSortAt: startAt, eventSortEndAt: endAt,
-    });
+    for (let i = 0; i < count; i++) {
+      const eventId = await db.insert("events", {
+        slug: "stale-" + i, title: "Stale", sortTitle: "stale", communityProfileId: f.club.id,
+        startAt, endAt, eventStatus: "scheduled", publicationState: "published",
+        sourceType: "contributor", sourceLabel: "Fixture", updatedAt: f.now,
+      });
+      await db.insert("eventParticipants", {
+        ...credit, eventId, eventStartAt: startAt, eventEndAt: endAt, eventSortAt: startAt, eventSortEndAt: endAt,
+      });
+    }
   });
-  const events = await f.t.run(({ db }) => getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, 1));
+  return { ...f, link };
+}
+
+test("stale credits can be skipped across batches to find the next public appearance", async () => {
+  for (const [count, limit] of [[1, 1], [3, 2]]) {
+    const f = await withStaleCredits(count);
+    const events = await f.t.run(({ db }) => getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, limit));
+    assert.deepEqual(events.map(row => row.slug), [slug]);
+  }
+});
+
+test("many stale links cannot trigger unlimited roster reads or bury a confirmed appearance", async context => {
+  const f = await withStaleCredits(32);
+  await f.patch(f.link._id, { confirmationState: "confirmed", confirmedAt: f.now });
+  const limit = 2;
+  const { events, tables } = await f.t.run(async ({ db }) => {
+    const query = context.mock.method(db, "query");
+    const events = await getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, limit);
+    return { events, tables: query.mock.calls.map(c => c.arguments[0]) };
+  });
   assert.deepEqual(events.map(row => row.slug), [slug]);
+  for (const table of ["eventSlots", "eventLineupEntries", "eventMediaPrograms"]) {
+    assert.ok(tables.filter(name => name === table).length <= 3 * limit, table);
+  }
 });
