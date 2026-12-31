@@ -190,6 +190,58 @@ test("a public recording leads newer completed rows without collapsing repeat ap
   assert.deepEqual(history?.map(set => set.setId), [f.duoId, ids[4], ids[3], ids[2]]);
 });
 
+async function newerLinks(f: Awaited<ReturnType<typeof historyFixture>>, count: number, stale: number) {
+  return f.t.run(async ({ db }) => {
+    const ids = [];
+    for (let i = 0; i < count; i++) {
+      const startAt = f.now - (i + 1) * 60_000;
+      const endAt = startAt + 30_000;
+      const eventId = await db.insert("events", {
+        slug: "newer-" + i, title: "Newer", sortTitle: "newer", communityProfileId: f.club.id,
+        ...f.source, startAt, endAt, publicationState: "published", eventStatus: "scheduled",
+      });
+      ids.push(eventId);
+      await db.insert("eventParticipants", {
+        ...f.credit(f.ellis, eventId, startAt, endAt), confirmationState: "unconfirmed",
+      });
+      await db.insert("eventSlots", {
+        ...f.source, eventId, position: 0, startAt, endAt, personProfileId: f.ellis.id,
+        displayLabel: "Ellis", roleLabel: "DJ", confidence: 1, reviewState: i < stale ? "draft" : "confirmed",
+      });
+    }
+    return ids;
+  });
+}
+
+test("eight stale links cannot hide a completed linked set or an older confirmed B2B recording", async () => {
+  const f = await historyFixture();
+  await f.publish("ellis");
+  await newerLinks(f, 9, 8);
+  const sets = await f.recent("ellis");
+  assert.deepEqual(sets?.map(set => set.slug), [slug, "newer-8"]);
+  assert.equal(sets?.[0].setId, f.duoId);
+  assert.equal(sets?.[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+});
+
+test("a long stale history preserves confirmed sets with a bounded number of event reads", async context => {
+  const f = await historyFixture();
+  const ids = await newerLinks(f, 32, 32);
+  const { sets, reads } = await f.traceHistory(context);
+  assert.deepEqual(sets.map(set => set.setId), [f.duoId]);
+  assert.equal(reads.filter(id => id === f.eventId).length, 1);
+  const staleEvents = new Set<string>(ids);
+  assert.ok(reads.filter(id => staleEvents.has(id)).length <= 15);
+});
+
+test("eight matching linked events fill the history without reading the fallback", async context => {
+  const f = await historyFixture();
+  const ids = await newerLinks(f, 12, 0);
+  const { sets, reads } = await f.traceHistory(context);
+  assert.deepEqual(sets.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
+  assert.deepEqual(ids.filter(id => reads.includes(id)), ids.slice(0, 8));
+  assert.ok(!reads.includes(f.eventId));
+});
+
 test("history reuses the profile scan without loading every old event or the other DJs", async context => {
   const f = await historyFixture();
   const older = await f.t.run(async ({ db }) => {

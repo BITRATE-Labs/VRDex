@@ -295,10 +295,14 @@ Allowing a new link never restores them. Each action advances the version.
 Moving the set preserves links and pauses. Rebilling or deleting it clears both.
 New owners never inherit recordings.
 
-With `includeRecentSets`, `profiles.getPublicBySlug` checks eight started events
-for completed, confirmed sets with public club routes. Missing ends use the runtime
-window. Of the latest 16 matches, it returns up to four, recordings first, then
-newest first within each group. It skips timelines and workers. Generic `Session N`
+With `includeRecentSets`, `profiles.getPublicBySlug` looks for up to eight started
+events with completed public sets and public club routes. It reserves space for
+the eight latest confirmed event credits. It checks the newest candidates first
+and reads a second batch only if the first leaves gaps, up to 16 distinct events
+in total. A credit without a matching completed set never appears in this history.
+Missing ends use the runtime window. Of the latest 16 matching sets, it returns
+up to four, recordings first, then newest first within each group. It skips
+timelines and workers. Generic `Session N`
 rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 

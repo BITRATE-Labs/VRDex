@@ -63,13 +63,29 @@ export async function readRecordings(
   return { links, visible: visible.filter(item => item !== null) };
 }
 
+const HISTORY_EVENT_LIMIT = 8;
+
+function historyEventIds(candidates: Doc<"eventParticipants">[]) {
+  const ids = [...new Set(candidates.map(link => link.eventId))];
+  if (ids.length <= HISTORY_EVENT_LIMIT) return ids;
+  // Preserve the original confirmed window even after a long run of stale
+  // links. Spend the rest of two batches on linked events, in start order.
+  const confirmed = new Set(
+    candidates.filter(link => link.confirmationState === "confirmed").map(link => link.eventId),
+  );
+  const reserved = ids.filter(id => confirmed.has(id)).slice(0, HISTORY_EVENT_LIMIT);
+  const linked = ids.filter(id => !confirmed.has(id)).slice(0, 2 * HISTORY_EVENT_LIMIT - reserved.length);
+  const selected = new Set([...reserved, ...linked]);
+  return ids.filter(id => selected.has(id));
+}
+
 /** Reuse the profile's indexed participant scan. A second B2B credit need
  * not be the slot's primary person, and an event-wide credit isn't a set. */
 export async function recentPerformerSets(
   db: DatabaseReader, artistId: Id<"profiles">, candidates: Doc<"eventParticipants">[], now: number,
 ) {
-  const ids = [...new Set(candidates.map(link => link.eventId))].slice(0, 8);
-  const events = await Promise.all(ids.map(async id => {
+  const ids = historyEventIds(candidates);
+  const completedSets = async (id: Id<"events">) => {
     const event = await db.get(id);
     if (!event?.slug || !event.communityProfileId || event.scheduleKind === "date_only" ||
         event.startAt === undefined || event.startAt >= now) return [];
@@ -82,8 +98,14 @@ export async function recentPerformerSets(
       summary.startAt < now && (summary.endAt ?? eventEnd) < now &&
       summary.artists.some(artist => artist.profile?.id === artistId)
     ).map(row => ({ row, community, slug, title }));
-  }));
+  };
 
+  const first = await Promise.all(ids.slice(0, HISTORY_EVENT_LIMIT).map(completedSets));
+  const events = first.filter(rows => rows.length > 0);
+  if (events.length < HISTORY_EVENT_LIMIT && ids.length > HISTORY_EVENT_LIMIT) {
+    const extra = await Promise.all(ids.slice(HISTORY_EVENT_LIMIT).map(completedSets));
+    events.push(...extra.filter(rows => rows.length > 0).slice(0, HISTORY_EVENT_LIMIT - events.length));
+  }
   const recent = events.flat().sort((a, b) => b.row.summary.startAt - a.row.summary.startAt).slice(0, 16);
   const sets = await Promise.all(recent.map(async ({ row, community, slug, title }) => {
     const { id, displayLabel, startAt } = row.summary;
