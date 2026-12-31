@@ -190,7 +190,9 @@ test("a public recording leads newer completed rows without collapsing repeat ap
   assert.deepEqual(history?.map(set => set.setId), [f.duoId, ids[4], ids[3], ids[2]]);
 });
 
-async function newerLinks(f: Awaited<ReturnType<typeof historyFixture>>, count: number, stale: number) {
+async function newerLinks(
+  f: Awaited<ReturnType<typeof historyFixture>>, count: number, stale: number, setsPerEvent = 1,
+) {
   return f.t.run(async ({ db }) => {
     const ids = [];
     for (let i = 0; i < count; i++) {
@@ -204,10 +206,14 @@ async function newerLinks(f: Awaited<ReturnType<typeof historyFixture>>, count: 
       await db.insert("eventParticipants", {
         ...f.credit(f.ellis, eventId, startAt, endAt), confirmationState: "unconfirmed",
       });
-      await db.insert("eventSlots", {
-        ...f.source, eventId, position: 0, startAt, endAt, personProfileId: f.ellis.id,
-        displayLabel: "Ellis", roleLabel: "DJ", confidence: 1, reviewState: i < stale ? "draft" : "confirmed",
-      });
+      const duration = (endAt - startAt) / setsPerEvent;
+      for (let position = 0; position < setsPerEvent; position++) {
+        await db.insert("eventSlots", {
+          ...f.source, eventId, position, personProfileId: f.ellis.id,
+          startAt: startAt + position * duration, endAt: startAt + (position + 1) * duration,
+          displayLabel: "Ellis", roleLabel: "DJ", confidence: 1, reviewState: i < stale ? "draft" : "confirmed",
+        });
+      }
     }
     return ids;
   });
@@ -233,13 +239,38 @@ test("a long stale history preserves confirmed sets with a bounded number of eve
   assert.ok(reads.filter(id => staleEvents.has(id)).length <= 15);
 });
 
-test("eight matching linked events fill the history without reading the fallback", async context => {
+test("a confirmed recording stays first ahead of eight newer linked sets until withdrawal", async () => {
+  const f = await historyFixture();
+  const recording = await f.publish("ellis");
+  await newerLinks(f, 8, 0);
+  const sets = await f.recent("ellis");
+  assert.deepEqual(sets?.map(set => set.slug), [slug, "newer-0", "newer-1", "newer-2"]);
+  assert.equal(sets?.[0].setId, f.duoId);
+  assert.equal(sets?.[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+
+  await f.as(f.ellis).mutation(api.eventSets.remove, recording);
+  const after = await f.recent("ellis");
+  assert.deepEqual(after?.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
+});
+
+test("repeat slots at seven linked events cannot hide a confirmed recording", async context => {
+  const f = await historyFixture();
+  await f.publish("ellis");
+  await newerLinks(f, 7, 0, 3);
+  const { sets, tables } = await f.traceHistory(context);
+  assert.equal(sets[0].setId, f.duoId);
+  assert.equal(sets[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+  assert.deepEqual(sets.slice(1).map(set => set.startAt), [f.now - 40_000, f.now - 50_000, f.now - 60_000]);
+  assert.ok(tables.filter(table => table === "eventSetRecordings").length <= 17);
+});
+
+test("eight matching linked events skip older links but still check confirmed credits", async context => {
   const f = await historyFixture();
   const ids = await newerLinks(f, 12, 0);
   const { sets, reads } = await f.traceHistory(context);
   assert.deepEqual(sets.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
   assert.deepEqual(ids.filter(id => reads.includes(id)), ids.slice(0, 8));
-  assert.ok(!reads.includes(f.eventId));
+  assert.equal(reads.filter(id => id === f.eventId).length, 1);
 });
 
 test("history reuses the profile scan without loading every old event or the other DJs", async context => {

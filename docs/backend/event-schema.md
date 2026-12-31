@@ -295,15 +295,20 @@ Allowing a new link never restores them. Each action advances the version.
 Moving the set preserves links and pauses. Rebilling or deleting it clears both.
 New owners never inherit recordings.
 
-With `includeRecentSets`, `profiles.getPublicBySlug` looks for up to eight started
-events with completed public sets and public club routes. It reserves space for
-the eight latest confirmed event credits. It checks the newest candidates first
-and reads a second batch only if the first leaves gaps, up to 16 distinct events
-in total. A credit without a matching completed set never appears in this history.
-Missing ends use the runtime window. Of the latest 16 matching sets, it returns
-up to four, recordings first, then newest first within each group. It skips
-timelines and workers. Generic `Session N`
-rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
+With `includeRecentSets`, `profiles.getPublicBySlug` checks the eight most
+recent started events with confirmed credits, even when newer lineup links
+fill the profile. It also checks the eight most recent started events with
+unconfirmed links. If some links yield no completed public sets, it checks
+older links to fill the gaps, up to 16 distinct events across both groups.
+Each set needs a matching artist credit and a public club route. Missing
+ends use the runtime window.
+
+VRDex checks the latest 16 matching sets in each group for the artist's
+public recordings. It combines the results and returns up to four sets.
+Sets with recordings come first. Within each section, the newest set comes
+first regardless of club confirmation. The lookup skips timelines and
+workers. Generic `Session N` rows use the event's public feed artist.
+Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
 ## Selecta rooms

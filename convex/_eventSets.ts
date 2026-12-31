@@ -64,19 +64,20 @@ export async function readRecordings(
 }
 
 const HISTORY_EVENT_LIMIT = 8;
+const HISTORY_SET_LIMIT = 16;
 
 function historyEventIds(candidates: Doc<"eventParticipants">[]) {
-  const ids = [...new Set(candidates.map(link => link.eventId))];
-  if (ids.length <= HISTORY_EVENT_LIMIT) return ids;
-  // Preserve the original confirmed window even after a long run of stale
-  // links. Spend the rest of two batches on linked events, in start order.
-  const confirmed = new Set(
-    candidates.filter(link => link.confirmationState === "confirmed").map(link => link.eventId),
-  );
-  const reserved = ids.filter(id => confirmed.has(id)).slice(0, HISTORY_EVENT_LIMIT);
-  const linked = ids.filter(id => !confirmed.has(id)).slice(0, 2 * HISTORY_EVENT_LIMIT - reserved.length);
-  const selected = new Set([...reserved, ...linked]);
-  return ids.filter(id => selected.has(id));
+  const confirmed = new Set<Id<"events">>();
+  const linked = new Set<Id<"events">>();
+  for (const { eventId, confirmationState } of candidates) {
+    if (confirmationState === "confirmed") confirmed.add(eventId);
+    if (confirmationState === "unconfirmed") linked.add(eventId);
+  }
+  const reserved = [...confirmed].slice(0, HISTORY_EVENT_LIMIT);
+  return {
+    confirmed: reserved,
+    linked: [...linked].filter(id => !confirmed.has(id)).slice(0, 2 * HISTORY_EVENT_LIMIT - reserved.length),
+  };
 }
 
 /** Reuse the profile's indexed participant scan. A second B2B credit need
@@ -84,7 +85,7 @@ function historyEventIds(candidates: Doc<"eventParticipants">[]) {
 export async function recentPerformerSets(
   db: DatabaseReader, artistId: Id<"profiles">, candidates: Doc<"eventParticipants">[], now: number,
 ) {
-  const ids = historyEventIds(candidates);
+  const { confirmed, linked } = historyEventIds(candidates);
   const completedSets = async (id: Id<"events">) => {
     const event = await db.get(id);
     if (!event?.slug || !event.communityProfileId || event.scheduleKind === "date_only" ||
@@ -100,14 +101,23 @@ export async function recentPerformerSets(
     ).map(row => ({ row, community, slug, title }));
   };
 
-  const first = await Promise.all(ids.slice(0, HISTORY_EVENT_LIMIT).map(completedSets));
-  const events = first.filter(rows => rows.length > 0);
-  if (events.length < HISTORY_EVENT_LIMIT && ids.length > HISTORY_EVENT_LIMIT) {
-    const extra = await Promise.all(ids.slice(HISTORY_EVENT_LIMIT).map(completedSets));
-    events.push(...extra.filter(rows => rows.length > 0).slice(0, HISTORY_EVENT_LIMIT - events.length));
-  }
-  const recent = events.flat().sort((a, b) => b.row.summary.startAt - a.row.summary.startAt).slice(0, 16);
-  const sets = await Promise.all(recent.map(async ({ row, community, slug, title }) => {
+  // Apply both limits separately so neither a run of linked events nor
+  // repeat sets at one event can crowd out the artist's own recording.
+  const recentRows = async (ids: Id<"events">[]) => {
+    const events = await Promise.all(ids.slice(0, HISTORY_EVENT_LIMIT).map(completedSets));
+    if (ids.length > HISTORY_EVENT_LIMIT && events.some(rows => rows.length === 0)) {
+      const extra = await Promise.all(ids.slice(HISTORY_EVENT_LIMIT).map(completedSets));
+      events.push(...extra);
+    }
+    return events
+      .filter(rows => rows.length > 0)
+      .slice(0, HISTORY_EVENT_LIMIT)
+      .flat()
+      .sort((a, b) => b.row.summary.startAt - a.row.summary.startAt)
+      .slice(0, HISTORY_SET_LIMIT);
+  };
+  const groups = await Promise.all([recentRows(confirmed), recentRows(linked)]);
+  const sets = await Promise.all(groups.flat().map(async ({ row, community, slug, title }) => {
     const { id, displayLabel, startAt } = row.summary;
     const { visible: [recording] } = await readRecordings(db, row.slot.eventId, [row], id, artistId);
     return {
@@ -115,7 +125,9 @@ export async function recentPerformerSets(
       setId: id, displayLabel, startAt, ...(recording ? { recordingUrl: recording.summary.url } : {}),
     };
   }));
-  return sets.sort((a, b) => Number(Boolean(b.recordingUrl)) - Number(Boolean(a.recordingUrl))).slice(0, 4);
+  return sets.sort((a, b) =>
+    Number(Boolean(b.recordingUrl)) - Number(Boolean(a.recordingUrl)) || b.startAt - a.startAt
+  ).slice(0, 4);
 }
 
 export async function readTimeline(db: DatabaseReader, link: Link) {
