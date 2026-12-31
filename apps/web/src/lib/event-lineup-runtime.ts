@@ -16,7 +16,7 @@ export type LineupObservedSource = {
   readonly metadata?: DjMetadata;
   play(): Promise<boolean>; pause(): void; release(): void;
   retire?(): void;
-  setMuted(value: boolean): void; setVolume(value: number): void;
+  setMuted(value: boolean, role?: "standby"): void; setVolume(value: number): void;
   ready(): boolean; sample(at: number, paused: boolean): AudioObservationSample;
   setMode?(mode: PlaybackMode): Promise<boolean>;
   recover?(explicit: boolean): Promise<boolean>;
@@ -141,6 +141,7 @@ export class EventLineupSession {
     const visibility = ++this.visibilityGeneration;
     // Keep both connections but measure again at the new sampling cadence.
     this.resetEvidence();
+    if (this.native) this.setGain();
     const context = this.context;
     if (this.disposed || this.state.paused || document.visibilityState !== "visible" || !context || context.state === "closed" || (context.state === "running" && !this.current?.source.media.paused) || this.audioResume) return;
     const request = this.playRequest;
@@ -173,7 +174,7 @@ export class EventLineupSession {
     const released = !!this.next;
     this.state.nextPlaybackBlocked = false; this.nextPlayPending = false;
     this.promoting = undefined;
-    if (this.native) { this.next?.source.setMuted(true); this.current?.source.setMuted(this.state.muted); }
+    if (this.native) { this.next?.source.setMuted(true, "standby"); this.current?.source.setMuted(this.state.muted); }
     this.nextGeneration++; this.nextPending = undefined; this.next?.source.release(); this.next = undefined;
     this.nextAttempt = 0;
     this.nextRetryAt = released ? performance.now() + backoff[0] : 0;
@@ -221,7 +222,7 @@ export class EventLineupSession {
     const retainProof = !!(this.native && slot?.stream && previous?.grantId);
     if (retainProof && previous) {
       this.releaseContinuation();
-      previous.setMuted(true); previous.pause(); previous.media.hidden = true;
+      previous.setMuted(true, "standby"); previous.pause(); previous.media.hidden = true;
       previous.retire?.(); this.continuation = previous;
     } else if (!slot?.stream) this.releaseContinuation();
     this.releaseCurrent(retainProof); this.selected = slot;
@@ -320,8 +321,11 @@ export class EventLineupSession {
   private setGain() {
     if (this.viewer) this.viewer.gain.value = this.state.muted ? 0 : this.state.volume;
     if (this.native) {
-      this.current?.source.setVolume(this.state.volume); this.current?.source.setMuted(this.promoting ? true : this.state.muted);
-      this.next?.source.setVolume(this.state.volume); this.next?.source.setMuted(this.promoting ? this.state.muted : true);
+      const [standby, active] = this.promoting ? [this.current, this.next] : [this.next, this.current];
+      standby?.source.setMuted(true, "standby");
+      standby?.source.setVolume(this.state.volume);
+      active?.source.setVolume(this.state.volume);
+      active?.source.setMuted(this.state.muted);
     }
     this.emit();
   }
@@ -393,7 +397,7 @@ export class EventLineupSession {
   }
 
   private revertPromotion(connection: Connection, active: Connection | undefined, blocked: boolean) {
-    connection.source.setMuted(true);
+    connection.source.setMuted(true, "standby");
     active?.source.setMuted(this.state.muted);
     this.state.nextPlaybackBlocked = blocked;
     this.emit();
@@ -421,7 +425,7 @@ export class EventLineupSession {
     const active = this.current;
     this.nextPlayPending = true;
     if (gesture && (!active || !this.canHandoff(active, connection))) {
-      connection.source.setMuted(true);
+      connection.source.setMuted(true, "standby");
       const accepted = await connection.source.play().catch(() => false);
       if (attempt === this.nextPlayAttempt && this.isNextRequest(connection, generation, request)) {
         this.nextPlayPending = false; this.state.nextPlaybackBlocked = !accepted;
@@ -431,12 +435,12 @@ export class EventLineupSession {
     }
     this.promoting = connection;
     // Stop the old audible owner before unmuting. A rejection keeps next muted and explicit retry available.
-    active?.source.setMuted(true);
+    active?.source.setMuted(true, "standby");
     connection.source.setMuted(this.state.muted);
     const accepted = await connection.source.play().catch(() => false);
     if (attempt !== this.nextPlayAttempt) return;
     if (!this.isNextRequest(connection, generation, request)) {
-      if (connection !== this.current) connection.source.setMuted(true); if (active === this.current) active?.source.setMuted(this.state.muted);
+      if (connection !== this.current) connection.source.setMuted(true, "standby"); if (active === this.current) active?.source.setMuted(this.state.muted);
       this.promoting = undefined; return;
     }
     this.finishPromotion(connection, active, accepted);
@@ -459,7 +463,7 @@ export class EventLineupSession {
 
   private installConnection(source: LineupObservedSource, acceptedSlot: LineupSlot, prepared: boolean, token: number, request: number) {
     const connection = { slot: acceptedSlot, source, evidence: clearPlaybackEvidence(performance.now()), startupDeadline: performance.now() + STARTUP_ALLOWANCE_MS, retryDeadline: performance.now() + STARTUP_RETRY_ALLOWANCE_MS, progressed: false };
-    if (prepared) { this.next = connection; source.media.hidden = true; source.setMuted(true); }
+    if (prepared) { this.next = connection; source.media.hidden = true; source.setMuted(true, "standby"); }
     else { this.current = connection; source.media.hidden = this.mode === "audio"; source.setMuted(this.native ? this.state.muted : false); this.native?.onCurrent(source, acceptedSlot); }
     source.setVolume(this.state.volume);
     if (!this.native) this.mount.append(source.media);
@@ -575,7 +579,7 @@ export class EventLineupSession {
     if (active && !active.progressed && at < active.startupDeadline) return false;
     if (!this.canHandoff(active, next, scheduleNow, at)) return false;
     if (this.native) { void this.promoteNative(next); this.emit(); return true; }
-    active?.source.setMuted(true); this.releaseCurrent();
+    active?.source.setMuted(true, "standby"); this.releaseCurrent();
     this.current = next; this.next = undefined; this.nextGeneration++;
     this.nextAttempt = 0; this.nextRetryAt = 0; this.nextPending = undefined;
     this.state.connected = next.evidence.progressing; this.state.unavailable = false;

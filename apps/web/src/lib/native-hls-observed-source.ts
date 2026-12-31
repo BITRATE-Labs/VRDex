@@ -12,7 +12,7 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
   onNativePause?: () => void; onNativePlay?: () => void;
 }) {
   if (!isCurrent()) throw Error("Obsolete source request");
-  let volume = 1, muted = false;
+  let volume = 1, muted = false, standby = false;
   let currentGrant = grant;
   let selectedMode = mode;
   let failed = false, released = false, previousTime = 0, progressCount = 0;
@@ -22,9 +22,9 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
   } });
   let adapter = make();
   function applyOutput() {
-    // Chromium can pause muted media before visibilitychange. Keep decoding at
-    // zero volume only when both elements confirm it. Otherwise use mute.
-    if (muted && adapter.setVolume(0)) {
+    // Keep standby decoding across tab changes. Visible listener mute must
+    // remain a real mute so native controls can restore the selected volume.
+    if (muted && (standby || document.visibilityState === "hidden") && adapter.setVolume(0)) {
       adapter.setMuted(false);
       return;
     }
@@ -48,7 +48,11 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
     },
     pause() { progressCount = 0; adapter.pause(); },
     release() { if (!released) { released = true; adapter.dispose(); } },
-    setMuted(value: boolean) { muted = value; applyOutput(); },
+    setMuted(value: boolean, role?: "standby") {
+      muted = value;
+      standby = role === "standby";
+      applyOutput();
+    },
     setVolume(value: number) { volume = value; applyOutput(); },
     async setMode(next: PlaybackMode) { selectedMode = next; previousTime = 0; progressCount = 0; return adapter.setMode(next); },
     ready() { return !released && progressCount >= 3 && !adapter.media.paused && adapter.media.readyState >= 2; },

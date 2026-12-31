@@ -62,7 +62,7 @@ export function createNativeLineupAdapter({ request, mount, notify, mode: initia
           onNativePause: () => session.nativePlayback(true, observed.media),
           onNativePlay: () => session.nativePlayback(false, observed.media),
         });
-        observed.setMuted(prepared);
+        if (prepared) observed.setMuted(true, "standby");
         function canRecover() {
           return (
             !released &&

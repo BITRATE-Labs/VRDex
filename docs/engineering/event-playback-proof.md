@@ -247,6 +247,11 @@ hidden, preserved 35% volume and released the first grant. A muted audio-only
 run switched and stayed muted. These checks establish hls.js behavior. A
 physical Safari test still needs to verify native DataCue delivery.
 
+The native adapter tests also check the difference between standby and
+listener mute. A visible current player keeps its chosen volume and exposes
+mute to native controls. Standby and hidden muted elements use zero volume
+when the browser supports it. An element with hardware-only volume stays muted.
+
 For the silence check, two independent synthetic HLS sources played in a
 hidden Chromium tab. The current source decoded digital silence. The prepared
 source measured about -25 dBFS at zero output volume. At handoff the current

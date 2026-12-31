@@ -137,7 +137,10 @@ first program date and audio offset, then uses actual segment dates for
 variable keyframe spacing. If the first scan sees a window that has already
 rolled, it measures the elapsed media time against the opening file before
 cleanup. Missing timing emits `relay_meter_unavailable` once for the affected
-rendition and leaves levels unknown. A new attempt starts a new timeline.
+rendition. If the opening probe fails, the worker keeps that one segment for
+up to two more probes after window publication. The playlist keeps advancing
+with unknown levels until a probe recovers the original clock. A new worker
+attempt starts a new timeline.
 
 Each segment can carry `audioLevels` in the authorized snapshot. The gateway
 emits an `EXT-X-DATERANGE` at the segment program date with

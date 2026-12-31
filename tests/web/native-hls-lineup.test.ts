@@ -280,11 +280,29 @@ test("a prepared HLS element stays silent across tab changes and a muted promoti
   assert.equal(adapter.media, next);
   assert.equal(next.volume, 0);
   visibility("visible");
-  assert.equal(next.volume, 0);
+  assert.equal(next.muted, true);
+  assert.equal(next.volume, 0.4);
   adapter.setMuted(false);
   assert.equal(next.muted, false);
   assert.equal(next.volume, 0.4);
   assert.equal(opened.length, 2);
+}));
+test("a visible viewer mute preserves the native control and volume through a tab change", () => adapterFixture(async ({ adapter, nodes, step, visibility }) => {
+  await step(50_000, 500);
+  const active = nodes[1], standby = nodes[3];
+  adapter.setVolume(0.35);
+  adapter.setMuted(true);
+  assert.equal(active.muted, true);
+  assert.equal(active.volume, 0.35);
+  assert.equal(standby.volume, 0);
+  visibility("hidden");
+  assert.equal(active.volume, 0);
+  assert.equal(active.muted, false);
+  visibility("visible");
+  assert.equal(active.muted, true);
+  active.muted = false;
+  assert.equal(active.volume, 0.35, "unmuting from native controls restores audio");
+  assert.equal(standby.volume, 0);
 }));
 test("background HLS never unmutes an element that ignored the zero volume setting", () => adapterFixture(async ({ adapter, nodes, step, visibility }) => {
   await step(50_000, 500);

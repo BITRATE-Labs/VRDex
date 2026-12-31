@@ -91,6 +91,50 @@ test("a late first scan recovers the original audio clock on each rolling rendit
   assert.equal(late.segments[0]?.audioLevels, undefined);
 });
 
+test("a transient opening probe failure recovers without blocking or shifting later windows", async () => {
+  const meter = new RelayAudioMeter();
+  for (let n = 0; n < 16; ++n) meter.push(frame(n, n < 12 ? "-inf" : "-20"));
+  let reads = 0;
+  let resolve!: (pts: number) => void;
+  const late = windowAt(12);
+  assert.equal(await meter.anchor(late, {
+    openingSequence: 10, audioPts: 2.3,
+    readOpeningAudioPts: async () => {
+      if (++reads === 1) throw new Error("probe timed out");
+      return new Promise<number>(done => { resolve = done; });
+    },
+  }), false);
+  assert.equal(meter.retainedOpening("audio"), 10);
+  assert.equal(meter.retainedOpening("video"), undefined);
+  meter.afterPublish("audio");
+  meter.afterPublish("audio");
+  assert.equal(reads, 2, "only one recovery probe at a time");
+  meter.attach(late);
+  assert.equal(late.segments[0]?.audioLevels, undefined);
+  resolve(1.5);
+  await meter.drain();
+  assert.equal(meter.retainedOpening("audio"), undefined);
+  const later = windowAt(13);
+  meter.attach(later);
+  assert.equal(later.segments[0]?.audioLevels, "64646464");
+  meter.afterPublish("audio");
+  assert.equal(reads, 2);
+});
+
+test("a permanently unreadable opening file has a bounded lifetime", async () => {
+  const meter = new RelayAudioMeter();
+  let probes = 0;
+  await meter.anchor(windowAt(12), {
+    ...firstSegment, readOpeningAudioPts: async () => { probes++; return NaN; },
+  });
+  for (let i = 0; i < 6; i++) {
+    meter.afterPublish("audio");
+    await meter.drain();
+  }
+  assert.equal(probes, 3);
+  assert.equal(meter.retainedOpening("audio"), undefined);
+});
+
 test("optional meter metadata is bounded and never changes segment access", () => {
   const snapshot = windowAt();
   const segment = snapshot.segments[0]!;

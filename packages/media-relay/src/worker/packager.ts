@@ -368,6 +368,7 @@ export function createPackager({
         await input?.dispose();
         relay?.stop();
         await scanTask;
+        await meter.drain();
         await rm(directory, { recursive: true, force: true });
       });
       abort.abort();
@@ -476,8 +477,8 @@ export function createPackager({
           videoPts: Number(video[0]?.start_time),
           readOpeningAudioPts: async () => {
             const path = join(directory, `${rendition}-${openingSequence}.ts`);
-            const opening = await inspectSegment(ffprobePath, path, abort.signal).catch(() => undefined);
-            return Number(opening?.streams.find(s => s.codec_type === "audio")?.start_time);
+            const opening = await inspectSegment(ffprobePath, path, abort.signal);
+            return Number(opening.streams.find(s => s.codec_type === "audio")?.start_time);
           },
         });
         if (!anchored && !stopped) {
@@ -490,7 +491,8 @@ export function createPackager({
       // Published objects are immutable. Delete only older completed files from this attempt.
       for (const name of await readdir(directory)) {
         const match = new RegExp(`^${snapshot.rendition}-(\\d+)\\.ts$`).exec(name);
-        if (match && Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
+        if (!match || Number(match[1]) === meter.retainedOpening(snapshot.rendition)) continue;
+        if (Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
       }
     }
     const scan = async () => {
@@ -532,6 +534,7 @@ export function createPackager({
         if (stopped) return;
         lastSequence[snapshot.rendition] = last.sequence;
         await removeSupersededSegments(snapshot);
+        if (!stopped) meter.afterPublish(snapshot.rendition);
       }
     };
     const tick = () => {

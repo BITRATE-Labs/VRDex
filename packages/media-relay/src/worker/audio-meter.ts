@@ -18,6 +18,12 @@ type Timeline = {
   audioStart: number;
   published: Map<number, string>;
 };
+type OpeningRetry = {
+  sequence: number;
+  probe: () => Promise<boolean>;
+  remaining: number;
+  pending?: Promise<void>;
+};
 
 /** One attempt only. No samples or time origins survive a discontinuity. */
 export class RelayAudioMeter {
@@ -27,6 +33,7 @@ export class RelayAudioMeter {
   private latest = -1;
   private readonly levels = new Map<number, string>();
   private readonly timelines = new Map<PlaybackMode, Timeline>();
+  private readonly retries = new Map<PlaybackMode, OpeningRetry>();
 
   push(chunk: string) {
     const lines = (this.pending + chunk).split("\n");
@@ -66,16 +73,40 @@ export class RelayAudioMeter {
     const { rendition } = snapshot;
     if (this.timelines.has(rendition)) return true;
     const rolled = first.sequence > timing.openingSequence;
-    // A late scan can miss several variable-length segments. The opening file
-    // is still in scratch until the first window is published. Use its PTS,
-    // never sequence * target duration or the current segment's A/V skew.
-    const origin = rolled ? await timing.readOpeningAudioPts() : timing.audioPts;
     const reference = rendition === "video" ? timing.videoPts : timing.audioPts;
-    const offset = !rolled && rendition === "audio" ? 0 : origin - Number(reference);
-    if (!Number.isFinite(offset) || (rolled && offset >= 0)) return false;
-    const audioStart = first.programDateTime + offset * 1000;
-    this.timelines.set(rendition, { audioStart, published: new Map() });
-    return true;
+    // Keep this date and its matching PTS together, even if the playlist
+    // rolls again while we retry the opening file on disk.
+    const date = first.programDateTime;
+    const install = (origin: number) => {
+      const offset = !rolled && rendition === "audio" ? 0 : origin - Number(reference);
+      if (!Number.isFinite(offset) || (rolled && offset >= 0)) return false;
+      this.timelines.set(rendition, { audioStart: date + offset * 1000, published: new Map() });
+      return true;
+    };
+    if (!rolled) return install(timing.audioPts);
+    if (!Number.isFinite(reference)) return false;
+    const probe = async () => install(await timing.readOpeningAudioPts().catch(() => NaN));
+    if (await probe()) return true;
+    this.retries.set(rendition, { sequence: timing.openingSequence, probe, remaining: 2 });
+    return false;
+  }
+
+  retainedOpening(rendition: PlaybackMode) {
+    return this.retries.get(rendition)?.sequence;
+  }
+
+  /** Probe off the publication path, at most once per new window per rendition. */
+  afterPublish(rendition: PlaybackMode) {
+    const retry = this.retries.get(rendition);
+    if (!retry || retry.pending) return;
+    retry.pending = retry.probe().then(anchored => {
+      retry.pending = undefined;
+      if (anchored || --retry.remaining === 0) this.retries.delete(rendition);
+    });
+  }
+
+  async drain() {
+    await Promise.all(Array.from(this.retries.values(), retry => retry.pending));
   }
 
   private measure(segment: Segment, audioStart: number) {
