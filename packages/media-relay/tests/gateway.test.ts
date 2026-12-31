@@ -130,6 +130,19 @@ function fixture() {
     },
   };
 }
+test("only levels in the authorized immutable snapshot reach the playlist", async () => {
+  const h = fixture();
+  const metered = snapshot();
+  metered.segments[0]!.audioLevels = "64".repeat(20);
+  h.setSnapshot(metered);
+  assert.equal((await h.request()).status, 503, "the stored and authorized windows disagree");
+  h.publish(metered);
+  const authorized = await h.request();
+  assert.equal(authorized.status, 200);
+  assert((await authorized.text()).includes(`X-VRDEX-RMS-V1="1:${"64".repeat(20)}"`));
+  h.setAuth({ kind: "denied" });
+  assert.equal((await h.request()).status, 403);
+});
 test("serves no-store fresh immutable manifests with five-minute URLs and exact CORS", async () => {
   const h = fixture(),
     response = await h.request();

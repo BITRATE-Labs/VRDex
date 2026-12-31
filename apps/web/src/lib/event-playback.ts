@@ -1,7 +1,10 @@
-import { AUDIO_OBSERVATION_FRESHNESS_MS } from "./event-audio-observation";
+import { decideHandoff } from "../../../../workers/restream/handoff-policy.mjs";
+import { AUDIO_OBSERVATION_FRESHNESS_MS, AUDIO_SILENCE_THRESHOLD_DBFS } from "./event-audio-observation";
 
-export const HANDOFF_PREPARE_MS = 120_000;
-export const FAILURE_CONFIRMATION_MS = 1_000;
+export { FAILURE_CONFIRMATION_MS } from "../../../../workers/restream/handoff-policy.mjs";
+export const LINEUP_SILENCE = { thresholdDb: AUDIO_SILENCE_THRESHOLD_DBFS, durationMs: 15_000 };
+const OVERRUN_GRACE_MS = 60_000;
+const INCOMING_AUDIO_MS = 2_000;
 
 export type PlaybackStream = {
   streamId: string;
@@ -22,125 +25,93 @@ export type PlaybackSlot = {
 export type PlaybackEvidence = {
   failureSince?: number;
   silenceSince?: number;
+  audibleSince?: number;
+  audioLevelDb?: number;
   observedAt: number;
   progressing: boolean;
   analysisActive: boolean;
 };
 
-/**
- * Schedule timestamps and observation timestamps intentionally use separate clocks.
- * Task 5 should pass Date.now() as scheduleNow and performance.now() as observationNow.
- */
+/** Wall time selects the set. Audio evidence uses only the monotonic observation clock. */
 export type HandoffInput = {
   scheduleNow: number;
   observationNow: number;
-  eligibleAt: number;
+  current: PlaybackSlot;
+  next: PlaybackSlot;
   following: boolean;
   paused: boolean;
   nextReady: boolean;
-  evidence: PlaybackEvidence;
-  silenceDurationMs?: number;
-  silenceWindow?: { startAt: number; endAt: number };
+  /** Absent only when the selected connection has failed to reopen. */
+  evidence: PlaybackEvidence | undefined;
+  incoming: PlaybackEvidence;
+  silence?: typeof LINEUP_SILENCE;
 };
-
-function validTimestamp(value: number): boolean {
-  return Number.isFinite(value);
-}
 
 export { joinLineupSlot as joinSlot } from "../../../../packages/api-contracts/src/lineup-timing";
 
-/** Returns the first wall-clock instant at which the next source may be prepared. */
-export function handoffEligibleAt(
-  current: PlaybackSlot,
-  next: PlaybackSlot,
-): number {
-  return handoffBoundaryAt(current, next) - HANDOFF_PREPARE_MS;
+function policySlot(slot: PlaybackSlot, available = true) {
+  return {
+    slotKey: slot.key,
+    sourceId: slot.stream?.streamId ?? "",
+    startAt: slot.startAt,
+    endAt: slot.endAt,
+    available: available && !!slot.stream,
+  };
 }
 
-/** Preparation does not authorize promotion before either authored boundary. */
-export function handoffBoundaryAt(current: PlaybackSlot, next: PlaybackSlot): number {
-  const boundary = current.endAt ?? next.startAt;
-  return validTimestamp(boundary) && validTimestamp(next.startAt)
-    ? Math.max(boundary, next.startAt)
-    : Number.POSITIVE_INFINITY;
+function scheduledPair(current: PlaybackSlot, next: PlaybackSlot, available = true) {
+  return {
+    mode: "automatic" as const,
+    current: { ...policySlot(current, available), endAt: current.endAt ?? next.startAt },
+    next: policySlot(next),
+    sharesFeed: current.stream?.questUrl === next.stream?.questUrl,
+    // There is no worker lease in the browser. Never promote an expired slot.
+    sessionDeadline: next.endAt ?? Number.MAX_SAFE_INTEGER,
+  };
 }
 
-function inSilenceWindow(
-  scheduleNow: number,
-  eligibleAt: number,
-  silenceWindow: HandoffInput["silenceWindow"],
-  silenceDurationMs: number | undefined,
-) {
-  return (
-    scheduleNow >= (silenceWindow?.startAt ?? eligibleAt) &&
-    (!silenceWindow ||
-      (validTimestamp(silenceWindow.startAt) &&
-        validTimestamp(silenceWindow.endAt) &&
-        scheduleNow <= silenceWindow.endAt &&
-        scheduleNow - silenceWindow.startAt >= (silenceDurationMs ?? 0)))
-  );
-}
-
-function hasSustainedSilence({
-  evidence,
-  scheduleNow,
-  eligibleAt,
-  silenceWindow,
-  silenceDurationMs,
-}: Pick<
-  HandoffInput,
-  "evidence" | "scheduleNow" | "eligibleAt" | "silenceWindow" | "silenceDurationMs"
->) {
-  const silenceDuration =
-    evidence.silenceSince === undefined ? -1 : evidence.observedAt - evidence.silenceSince;
-  return (
-    inSilenceWindow(scheduleNow, eligibleAt, silenceWindow, silenceDurationMs) &&
-    typeof silenceDurationMs === "number" &&
-    Number.isFinite(silenceDurationMs) &&
-    silenceDurationMs >= 0 &&
-    evidence.progressing &&
-    evidence.analysisActive &&
-    validTimestamp(silenceDuration) &&
-    silenceDuration >= silenceDurationMs
-  );
-}
-
-/** Decides a handoff from fresh observed evidence without comparing clock domains. */
-export function shouldHandoff(input: HandoffInput): boolean {
-  const {
+/** Ask the same reducer as the broadcaster when the muted successor may open. */
+export function shouldPrepareLineup(current: PlaybackSlot, next: PlaybackSlot, scheduleNow: number, observationNow: number) {
+  if (scheduleNow < current.startAt) return false;
+  const decision = decideHandoff({
+    ...scheduledPair(current, next),
     scheduleNow,
     observationNow,
-    eligibleAt,
-    following,
-    paused,
-    nextReady,
-    evidence,
-    silenceDurationMs,
-    silenceWindow,
-  } = input;
-  if (
-    !following ||
-    paused ||
-    !nextReady ||
-    !validTimestamp(scheduleNow) ||
-    !validTimestamp(eligibleAt) ||
-    !validTimestamp(observationNow) ||
-    !validTimestamp(evidence.observedAt)
-  ) {
-    return false;
-  }
+    policy: { silence: LINEUP_SILENCE },
+  });
+  return decision.kind === "prepare";
+}
 
-  const age = observationNow - evidence.observedAt;
-  if (age < 0 || age > AUDIO_OBSERVATION_FRESHNESS_MS) return false;
+function fresh(sample: PlaybackEvidence, now: number) {
+  const age = now - sample.observedAt;
+  return age >= 0 && age <= AUDIO_OBSERVATION_FRESHNESS_MS;
+}
 
-  const failureDuration =
-    evidence.failureSince === undefined
-      ? -1
-      : evidence.observedAt - evidence.failureSince;
-  const failureQualified =
-    scheduleNow >= eligibleAt && validTimestamp(failureDuration) && failureDuration >= FAILURE_CONFIRMATION_MS;
+function audibleForOverrun({ observedAt, audibleSince }: PlaybackEvidence) {
+  return audibleSince !== undefined && audibleSince >= 0 && observedAt - audibleSince >= INCOMING_AUDIO_MS;
+}
 
-  const silenceQualified = hasSustainedSilence({ evidence, scheduleNow, eligibleAt, silenceWindow, silenceDurationMs });
-
-  return failureQualified || silenceQualified;
+/** A browser retains its source on hold, and only unmutes a confirmed switch. */
+export function shouldHandoff(input: HandoffInput): boolean {
+  const { scheduleNow, observationNow, current, next, evidence, incoming, silence } = input;
+  if (!input.following || input.paused || !input.nextReady) return false;
+  if (evidence && !fresh(evidence, observationNow)) return false;
+  if (!incoming.analysisActive || !incoming.progressing || !fresh(incoming, observationNow)) return false;
+  // A ready stream can replace a failed source even during a silent intro.
+  // Replacing a working source also requires measured incoming audio.
+  const hasAudio = silence && incoming.audioLevelDb !== undefined && incoming.audioLevelDb >= silence.thresholdDb;
+  const pair = scheduledPair(current, next, !!evidence);
+  const decision = decideHandoff({
+    ...pair,
+    scheduleNow,
+    observationNow,
+    evidence: evidence && { ...pair.current, ...evidence },
+    nextReadiness: { ...pair.next, ...incoming, ready: true },
+    policy: {
+      silence: hasAudio ? silence : undefined,
+      // A healthy DJ can run long until the next DJ actually has audio.
+      maxOverrunMs: hasAudio && audibleForOverrun(incoming) ? OVERRUN_GRACE_MS : undefined,
+    },
+  });
+  return decision.kind === "switch";
 }

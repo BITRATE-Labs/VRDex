@@ -18,6 +18,7 @@ variable "release" {
   description = "Owner-reviewed measured release inputs. No inferred production capacity or account. Secret values are never Terraform inputs."
   type = object({
     evidence              = string
+    audio_levels_enabled  = optional(bool, false)
     control_url           = string
     worker_secret_arn     = string
     gateway_secret_arn    = string

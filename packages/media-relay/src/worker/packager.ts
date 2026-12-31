@@ -18,6 +18,7 @@ import {
   type RenditionSnapshot,
 } from "../contracts";
 import { RELAY_POLICY } from "../policy";
+import { METER_FILTER, RelayAudioMeter } from "./audio-meter";
 
 export type PackagerFailure = {
   kind: "unsupported" | "source" | "packaging" | "timestamp" | "pressure";
@@ -47,7 +48,7 @@ export const STARTUP_VIDEO_TIMESTAMPS =
   "setts=dts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),DTS+1,DTS)':pts='if(eq(N,1)*eq(DTS,PREV_OUTDTS),max(PTS,DTS+1),PTS)'";
 const modes = ["video", "audio"] as const;
 const probeSchema = z.object({
-  streams: z.array(z.object({ codec_name: z.string(), codec_type: z.string() })),
+  streams: z.array(z.object({ codec_name: z.string(), codec_type: z.string(), start_time: z.string().optional() })),
 });
 class PackagingError extends Error {
   constructor(readonly failure: PackagerFailure) {
@@ -231,10 +232,11 @@ function packagerInputs(options: PackagerOptions) {
   if (options.signal.aborted) throw options.signal.reason ?? Error("Aborted");
   return { source, continuity, scratchLimitBytes };
 }
-function packagerArguments(url: string, directory: string, continuity: PackagerContinuity) {
+function packagerArguments(url: string, directory: string, continuity: PackagerContinuity, audioLevels: boolean) {
   const args = [
     "-hide_banner",
     "-nostdin",
+    ...(audioLevels ? ["-filter_threads", "1"] : []),
     "-copyts",
     "-start_at_zero",
     "-analyzeduration",
@@ -275,6 +277,7 @@ function packagerArguments(url: string, directory: string, continuity: PackagerC
       join(directory, `${rendition}.m3u8`),
     );
   }
+  if (audioLevels) args.push("-map", "0:a:0", "-vn", "-af", METER_FILTER, "-f", "null", "-");
   return args;
 }
 function inspectSegment(
@@ -289,7 +292,7 @@ function inspectSegment(
     );
     const inspector = execFile(
       ffprobePath,
-      ["-v", "error", "-show_entries", "stream=codec_name,codec_type", "-of", "json", path],
+      ["-v", "error", "-show_entries", "stream=codec_name,codec_type,start_time", "-of", "json", path],
       {
         timeout: 5000,
         killSignal: "SIGKILL",
@@ -313,12 +316,14 @@ function inspectSegment(
   });
 }
 
-/** One attempt, one guarded upstream and one copy-only FFmpeg input. Recovery belongs to the registry. */
+/** One guarded FFmpeg input feeds both copy outputs and, when enabled, the meter. */
 export function createPackager({
+  audioLevels = false,
   createRelay = () => createSourceRelay({ inputFormat: "vrcdn_fmp4" }),
   ffmpegPath = "ffmpeg",
   ffprobePath = "ffprobe",
 }: {
+  audioLevels?: boolean;
   createRelay?: () => Promise<SourceRelay>;
   ffmpegPath?: string;
   ffprobePath?: string;
@@ -337,6 +342,7 @@ export function createPackager({
       throw error;
     }
     const prefix = basename(directory);
+    const meter = audioLevels ? new RelayAudioMeter() : undefined;
     const abort = new AbortController();
     let relay: SourceRelay | undefined,
       input: RelayInput | undefined,
@@ -363,6 +369,7 @@ export function createPackager({
         await input?.dispose();
         relay?.stop();
         await scanTask;
+        await meter?.drain();
         await rm(directory, { recursive: true, force: true });
       });
       abort.abort();
@@ -444,7 +451,7 @@ export function createPackager({
         segments,
       });
     }
-    async function inspectCodecs(snapshots: RenditionSnapshot[]) {
+    async function inspectFirstWindows(snapshots: RenditionSnapshot[]) {
       for (const snapshot of snapshots) {
         const first = snapshot.segments[0];
         if (!first) return false;
@@ -463,6 +470,22 @@ export function createPackager({
             : video.length !== 0)
         )
           throw failWith("unsupported", "Source requires H.264 video and AAC audio");
+        if (!meter) continue;
+        const { rendition } = snapshot;
+        const openingSequence = continuity[rendition].nextSequence;
+        const anchored = await meter.anchor(snapshot, {
+          openingSequence,
+          audioPts: Number(audio[0].start_time),
+          videoPts: Number(video[0]?.start_time),
+          readOpeningAudioPts: async () => {
+            const path = join(directory, `${rendition}-${openingSequence}.ts`);
+            const opening = await inspectSegment(ffprobePath, path, abort.signal);
+            return Number(opening.streams.find(s => s.codec_type === "audio")?.start_time);
+          },
+        });
+        if (!anchored && !stopped) {
+          process.stderr.write(JSON.stringify({ kind: "relay_meter_unavailable", rendition, epoch: options.epoch }) + "\n");
+        }
       }
       return true;
     }
@@ -470,7 +493,8 @@ export function createPackager({
       // Published objects are immutable. Delete only older completed files from this attempt.
       for (const name of await readdir(directory)) {
         const match = new RegExp(`^${snapshot.rendition}-(\\d+)\\.ts$`).exec(name);
-        if (match && Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
+        if (!match || Number(match[1]) === meter?.retainedOpening(snapshot.rendition)) continue;
+        if (Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
       }
     }
     const scan = async () => {
@@ -481,13 +505,14 @@ export function createPackager({
         snapshots.push(snapshot);
       }
       if (!codecsChecked) {
-        if (!(await inspectCodecs(snapshots))) return;
+        if (!(await inspectFirstWindows(snapshots))) return;
         codecsChecked = true;
       }
       for (const snapshot of snapshots) {
         if (stopped) return;
         const last = snapshot.segments.at(-1);
         if (!last || last.sequence <= lastSequence[snapshot.rendition]) continue;
+        meter?.attach(snapshot);
         // External upload work may stall. Cancellation fences this attempt and
         // detaches its callback; the publisher must honour this signal and lease.
         let cancel: (() => void) | undefined;
@@ -511,6 +536,7 @@ export function createPackager({
         if (stopped) return;
         lastSequence[snapshot.rendition] = last.sequence;
         await removeSupersededSegments(snapshot);
+        if (!stopped) meter?.afterPublish(snapshot.rendition);
       }
     };
     const tick = () => {
@@ -552,8 +578,9 @@ export function createPackager({
         await stop();
         return { stop };
       }
-      const args = packagerArguments(url, directory, continuity);
-      child = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+      const args = packagerArguments(url, directory, continuity, audioLevels);
+      child = spawn(ffmpegPath, args, { stdio: ["ignore", meter ? "pipe" : "ignore", "pipe"] });
+      if (meter) child.stdout?.on("data", (chunk: Buffer) => meter.push(chunk.toString("utf8")));
       exited = new Promise((resolve) => {
         child?.once("close", () => resolve());
       });

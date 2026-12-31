@@ -1,7 +1,76 @@
 import { lineupEvidencePage, attachLineupEvidence } from "./helpers/lineup-browser-evidence";
+import { meteredLineup } from "./helpers/lineup-relay";
 import { chromium, firefox, expect, test, type Browser } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+
+for (const scenario of ["an audible overrun", "a missed set", "background timer throttling"]) {
+  test(`following lineup reaches the third stream after ${scenario} @fixture`, async ({ page }, info) => {
+    test.skip(process.env.EVENT_PLAYBACK_PROOF !== "true", "Opt-in local transport");
+    test.setTimeout(60_000);
+    const background = scenario === "background timer throttling";
+    const opened: string[] = [];
+    await page.route("http://127.0.0.1:6799/**", async route => {
+      opened.push(new URL(route.request().url()).searchParams.get("id")!);
+      await route.fulfill({
+        contentType: "video/mp2t",
+        path: path.resolve("e2e/fixtures/persistent-synthetic.mpegts"),
+        headers: { "access-control-allow-origin": "*" },
+      });
+    });
+    await page.goto("/playwright/event-lineup-live?composed&automatic&transport=http%3A%2F%2F127.0.0.1%3A6799");
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    const selection = page.getByRole("combobox", { name: "Performer" });
+    const active = page.locator("video:not([hidden])");
+    const prepared = page.locator("video[hidden]");
+    const advancing = (video: typeof active) =>
+      expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime), { timeout: 15_000 }).toBeGreaterThan(2.5);
+    await click("third");
+    // Playwright forces focus in its regular pages. Model a 1 Hz interval in
+    // this case only. Decoding, timeupdate events and Web Audio remain real.
+    if (background) await page.evaluate(() => {
+      window.setInterval = new Proxy(window.setInterval, {
+        apply(timer, receiver, args) {
+          if (args[1] === 100) args[1] = 1000;
+          return Reflect.apply(timer, receiver, args);
+        },
+      });
+    });
+    await click("Play Lineup live");
+    await expect(selection).toHaveValue("a");
+    if (background) await page.evaluate(() => {
+      Object.defineProperties(document, {
+        visibilityState: { value: "hidden", configurable: true },
+        hidden: { value: true, configurable: true },
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await click("Boundary");
+    await advancing(prepared);
+    await advancing(active);
+    await expect(selection).toHaveValue("a");
+    const original = await active.elementHandle();
+    if (scenario !== "a missed set") {
+      await click("Later eligible");
+      await expect(selection).toHaveValue("b", { timeout: 12000 });
+      await advancing(prepared);
+    }
+    // With the third row present, this clock is 100 seconds into its set.
+    await click("After end");
+    await expect(selection).toHaveValue("c", { timeout: 12000 });
+    await expect(selection.locator("option:checked")).toHaveText("Solstice");
+    await expect(page.getByText("Following lineup", { exact: true })).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(1);
+    expect(await original!.evaluate(node => node.isConnected)).toBe(false);
+    await advancing(active);
+    expect(opened).toEqual(["current", "next", "third"]);
+    if (background) expect(await page.evaluate(() => document.visibilityState)).toBe("hidden");
+    await page.screenshot({ path: info.outputPath("following-third.png") });
+    await click("Close event playback");
+    await expect(page.locator("video")).toHaveCount(0);
+  });
+}
+
 for (const engine of [chromium, firefox]) {
  test(`@fixture product lineup lifecycle ${engine.name()}`, async ({baseURL},info)=>{
   test.skip(process.env.EVENT_PLAYBACK_PROOF!=="true","Opt-in local transport");
@@ -236,6 +305,14 @@ for (const engine of [chromium, firefox]) {
    expect(await current()).toBe("a");
    await control("current","online");
    await expect.poll(()=>page.locator("video:not([hidden])").evaluate(v=>(v as HTMLVideoElement).currentTime),{timeout:25000}).toBeGreaterThan(1);
+   // A silent but decoding intro can take over a dead stream at the boundary.
+   // Keep Firefox on the original audible successor for the same recovery path.
+   if (engine === chromium) {
+     await page.route(url => url.origin === transport.url && url.searchParams.get("id") === "next", route => {
+       evidence.silentSuccessor = true;
+       return route.continue({ url: `${transport.url}/silent.live.ts?id=next` });
+     });
+   }
    await page.getByRole("button",{name:"Eligible",exact:true}).click();
    await expect.poll(()=>page.locator("video[hidden]").evaluate(v=>(v as HTMLVideoElement).currentTime),{timeout:15000}).toBeGreaterThan(1);
    if(engine.name()==="chromium") {
@@ -256,6 +333,7 @@ for (const engine of [chromium, firefox]) {
    expect(await current()).toBe("a");
    await page.getByRole("button",{name:"Boundary",exact:true}).click();
    await expect.poll(current,{timeout:20000}).toBe("b");
+   if (engine === chromium) expect(evidence.silentSuccessor).toBe(true);
    await page.getByRole("button",{name:"After end",exact:true}).click();
    await page.getByRole("button",{name:"Pause",exact:true}).click();
    await page.getByRole("button",{name:"Play",exact:true}).click();
@@ -378,6 +456,39 @@ for (const engine of [chromium, firefox]) {
  });
 }
 
+for (const mode of ["video", "audio"]) {
+ test(`@fixture native HLS follows measured ${mode} through a silent intro and a healthy overrun`, async ({ page }) => {
+  test.skip(process.env.NATIVE_HLS_PLAYBACK_PROOF !== "true", "Opt-in local HLS fixture");
+  test.setTimeout(60_000);
+  await meteredLineup(page);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "AudioContext", { value: class { constructor() { throw Error("Native lineup must not construct Web Audio"); } } });
+    document.addEventListener("ended", () => { throw Error("Handoff must precede end of media"); }, true);
+  });
+  await page.goto("/playwright/event-lineup-live?native=true");
+  const fixture = page.locator("[data-native-current]");
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Play Harbor Sessions");
+  if (mode === "audio") await click("Audio only");
+  const media = fixture.locator(mode);
+  const time = (index: number) => media.nth(index).evaluate(node => (node as HTMLMediaElement).currentTime);
+  await expect.poll(() => time(0), { timeout: 16000 }).toBeGreaterThan(4.2);
+  await click("Overrun");
+  await expect(fixture).toHaveAttribute("data-native-opened", "2");
+  await expect.poll(() => time(1), { timeout: 8000 }).toBeGreaterThan(3);
+  await expect(fixture).toHaveAttribute("data-native-current", "aurora");
+  expect(await time(0)).toBeGreaterThan(7);
+  await expect(fixture).toHaveAttribute("data-native-current", "lumen", { timeout: 6000 });
+  await expect(fixture).toHaveAttribute("data-native-released", "1");
+  expect(await time(0)).toBeGreaterThan(5.7);
+  await click("Close event playback");
+  await expect(fixture).toHaveAttribute("data-native-released", "2");
+  expect(errors).toEqual([]);
+ });
+}
+
 test("@fixture native HLS lineup uses element gain and authoritative current metadata", async ({ page }, info) => {
  test.skip(process.env.NATIVE_HLS_PLAYBACK_PROOF !== "true", "Opt-in local HLS fixture");
  test.setTimeout(90_000);
@@ -413,10 +524,13 @@ test("@fixture native HLS lineup uses element gain and authoritative current met
   await expect.poll(() => shell.locator("audio").nth(1).evaluate(node => (node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.3);
   await expect(fixture).toHaveAttribute("data-native-current", "aurora");
   await expect(shell.getByText("DJ Aurora", { exact: true }).first()).toBeVisible();
-  expect(await shell.locator("audio").evaluateAll(nodes => nodes.filter(node => !(node as HTMLAudioElement).muted && !(node as HTMLAudioElement).paused).length)).toBe(1);
+  const audible = () => shell.locator("audio").evaluateAll(nodes =>
+    (nodes as HTMLAudioElement[]).filter(node => !node.muted && node.volume > 0 && !node.paused).map(node => node.title));
+  expect(await audible()).toEqual(["DJ Aurora - VRDex"]);
   await shell.locator("audio").first().evaluate(node => Object.defineProperty(node, "readyState", { configurable: true, value: 0 }));
   await expect(fixture).toHaveAttribute("data-native-current", "lumen");
   await expect(fixture).toHaveAttribute("data-native-released", "1");
+  expect(await audible()).toEqual(["DJ Lumen - VRDex"]);
   await expect(shell.getByRole("button", { name: "Audio only", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(shell.getByText("DJ Lumen", { exact: true }).first()).toBeVisible();
   for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]] as const) {

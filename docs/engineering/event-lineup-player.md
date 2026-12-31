@@ -77,27 +77,55 @@ on mount, including server rendering and hydration, then refreshes on the
 queued initial subscription tick, every minute and on visibility changes. Reading the timestamp never samples a new clock value during rendering;
 timers and listeners are removed when the hook unmounts.
 
+Both viewer transports call the broadcast worker's pure `decideHandoff`
+function for preparation and switching. The decision runs in the viewer's tab
+without a broadcast session. It uses the public schedule, decoded media
+progress and audio levels at the current playback position.
+Private operator settings and commands do not control viewer playback.
+
+While **Following lineup** is active, a healthy DJ gets one minute past their
+scheduled end. A missing end uses the next start. A gap counts toward that
+minute, but the overrun rule never cuts to a DJ before their start. The
+incoming stream must have at least two continuous seconds at or above -60 dBFS.
+The two seconds can accrue during the grace period. If the next DJ starts late,
+the player waits for that audio while their slot is active. Video progress
+alone cannot interrupt a healthy stream. Choosing a performer manually keeps
+that selection until **Return to live**.
+
+The browser supplies the one-minute limit only once the incoming audio qualifies.
+Broadcast still has no default maximum overrun. A worker hold leaves the viewer
+on their current stream. Failure and silence can move playback sooner under
+the rules below.
+
 Wall time selects schedule candidates. Monotonic `performance.now()` timestamps
 measure audio progress and failure intervals. The two clock domains are never
-subtracted. Current playback retains its source across schedule boundaries.
-A healthy source is never cut off because its posted end has passed.
+subtracted. The incoming audio check runs before the muted preparation gain.
+Silence, stalled media, missing level data or a sampling gap over 500 ms
+resets the two-second interval. HLS levels come from
+[timed relay metadata](media-relay-admission.md#timed-audio-levels).
+An older playlist without levels can still replace a failed source at the boundary.
 
-Only the immediate next slot can be prepared. Missing, freeform and unplayable
-slots are barriers. Out-of-order or simultaneous starts adjacent to the current or
+The player prepares one successor at a time. Missing, freeform and unplayable
+slots are barriers. Current and target keys must each identify a single slot,
+including when catching up after a missed set. Out-of-order or simultaneous starts adjacent to the current or
 candidate slot block that transition, including a candidate with a same-time sibling.
 Ambiguity later in the lineup does not block an earlier unambiguous transition.
-Native relay preparation begins 120 seconds before the later of current end and
-next start. Local browser preparation begins five minutes before that boundary.
-Failure promotion waits for the later boundary; local silence promotion uses the
-window described below. Preparation alone never authorizes promotion. A current
-source that fails before the boundary is retried while the next source stays muted.
+Both transports can prepare five minutes before the later of current end and
+next start, once the current set has begun. A relay listener needs a valid
+current grant for continuation.
+Failure promotion waits for the later boundary. A current source that fails
+before the boundary is retried while the next source stays muted. If reopening
+the old connection fails, the browser can still use the ready successor at the
+boundary.
 Joining during simultaneous active intervals still refuses an ambiguous selection.
 If current end is absent, next start provides the handoff boundary only.
-An immediate next slot whose effective interval has ended is no longer a
-candidate for preparation or handoff. Its explicit end, or the following slot's
-start when its end is absent, closes that interval. A different-source slot remains a barrier, so
-following never skips ahead to a later performer. A prepared source is released
-if that interval ends while the healthy current source continues overtime.
+
+When a prepared DJ's slot expires, the player releases that source and
+invalidates any pending connection. If the browser missed an entire set, it
+can prepare the one DJ scheduled now, provided every intervening row has a
+stream and the order is unambiguous. It never plays an expired set to catch
+up or jumps to a future DJ in a gap. The relay checks the target's authorization
+even when the player catches up across missed sets.
 
 Consecutive slots with the same normalized stream ID advance logical identity at
 `max(current.endAt ?? next.startAt, next.startAt)`. They retain the current media
@@ -105,29 +133,32 @@ connection and never prepare a duplicate. After a delayed or hidden observation,
 following can catch up across consecutive expired same-source slots. Different,
 missing or unplayable sources and ambiguous ordering still block that traversal.
 
-Each decoded source routes through an analyser and source gain before the shared
-viewer gain. Prepared source gain is zero. Three consecutive progressing samples
-are required before it is ready to replace the current source. Viewer mute and
-volume affect output gain, not silence measurements.
+The local MPEG-TS player routes each decoded source through an analyser and
+source gain before the shared viewer gain. The relay player uses media element
+volume and mute. Both keep prepared playback silent and require three consecutive
+progressing samples before it is ready to replace the current source. Listener
+volume and mute leave both measurements unchanged.
 
 UI subscribers receive a new snapshot only when a snapshot field changes.
-Media observation continues every 100 ms regardless of UI notifications.
+The player requests samples every 100 ms independently of UI notifications.
 
-The November 6 local browser trial enables silence handoff after 15 continuous
-seconds below -60 dBFS, within five minutes before or after the inferred current
-set end. The window also cannot begin more than five minutes before the next
-set starts or before the current set starts. The next source must have decoded
-readiness, following must be active, and observation must remain fresh and in
-the foreground. Silence before the eligible window cannot shorten its required
-15 seconds. Pause, hidden documents, analysis suspension and audible input reset
-evidence. Viewer mute and volume do not affect it. These numerical defaults are
-a trial, not calibration against real DJ music.
+As in the default broadcast policy, SmartAdvance requires 15 continuous seconds
+below -90 dBFS on a progressing source. Both the broadcast input supervisor and
+the viewer reset the silence timer at exactly -90 dBFS. The early window opens five minutes
+before the later of the current end and next start, at the earliest when the
+current set begins. Silence before that window cannot shorten the 15 seconds.
+Late silence still qualifies while the successor is active. A silence switch
+requires a fresh, progressing successor with measured audio at or above the
+silence threshold. After confirmed failure or loss of the current source,
+the browser can switch at the boundary to a ready, decoding successor even
+during a silent intro. A quiet passage at -81 dBFS counts as neither outgoing
+silence nor a loud enough incoming stream to interrupt a healthy DJ.
 
-Native relay and broadcasting policies remain separate, with no silence trial
-added by this change. Established playback must stop progressing for at least
-1000ms before failure qualifies. Healthy decoded progress cancels failure
-evidence, including buffered playback after transport failure or clean EOF.
-EOF alone neither releases playback nor advances the lineup.
+Pause, analysis suspension and audible input reset silence
+evidence. Viewer mute and volume do not affect it. Established playback must
+stop progressing for at least 1000 ms before failure qualifies. Healthy decoded
+progress cancels failure evidence, including buffered playback after transport
+failure or clean EOF. EOF alone neither releases playback nor advances the lineup.
 
 A newly connected source has up to fifteen seconds to begin decoded playback
 before destructive reconnection. This prevents repeatedly restarting a source
@@ -158,7 +189,7 @@ current audio continues. Another gesture supersedes a pending retry on the same
 source. Only the latest attempt can change pending or blocked state, and handoff
 waits for that attempt to settle. Successful retry must still produce three progressing
 samples before normal handoff is allowed. Projection changes, manual selection,
-pause, candidate expiry, hidden-document release and disposal clear rejection
+pause, candidate expiry, loss of background audio processing and disposal clear rejection
 state and invalidate pending retry callbacks.
 
 ```mermaid
@@ -168,7 +199,7 @@ flowchart LR
   Current --> Rejected[Prepared playback rejected]
   Rejected --> Enable[Enable playback]
   Enable --> Ready[Prepared source decodes while muted]
-  Ready --> Handoff[Confirmed failure at or after boundary]
+  Ready --> Handoff[Confirmed failure, silence or audible overrun]
 ```
 
 Manual selection disables following. Return to live re-evaluates the scheduled
@@ -182,13 +213,49 @@ is no automatic wraparound.
 
 ## Browser visibility
 
-Hidden documents deliberately stop analysis, preparation and handoff decisions;
-current audio can continue. Visibility changes and audio-context state changes
-clear evidence. The first active sample after a reset does not inherit old timers.
-Sampling gaps over 500 ms also reset evidence. This is foreground automatic
-following, not a claim of background switching or OS-suspension support.
+After the listener presses Play, **Following lineup** uses the same handoff
+rules in visible and hidden tabs. Switching tabs keeps the current stream and
+any muted successor. A listener can leave before preparation begins and return
+several sets later. Pause and manual selection still stop automatic switches.
+
+Hidden tabs can receive the interval timer only once per second. The player
+also listens for `timeupdate` from either media element while hidden. It samples
+at most once per 100 ms so two updates at the same playback time cannot look
+like a stall. A visibility change, an audio-context state change or a sampling
+gap over 500 ms clears the accumulated evidence. The first fresh sample starts
+without old timers.
+
+If both decoders stall, neither may send progress events. The player still
+checks their media clocks on the slower timer. Repeated stalls can trigger a
+reconnect under the usual startup and retry limits. A gap over two seconds
+resets that retry check. It never counts toward silence or incoming audio.
+
+The local player requires a running audio context in the background. If the
+browser suspends it, the player stops preparing and waits for usable audio.
+Returning to the tab can resume the context and recheck the schedule. No
+switch can run while the browser or operating system freezes the whole page.
+[Native lineup output](media-relay-admission.md#lineup-continuation) keeps
+preparation silent across tab changes. On devices with hardware volume, the
+prepared element stays muted even while decoding. If it stalls while unpaused,
+normal retries still apply. If the browser pauses it in the background, the
+player retains its grant so playback can resume in place. Returning to the tab
+allows normal retries. A failed playlist, media error or ended stream still
+allows recovery in the background.
 
 ## Verification
+
+The handoff cases in `event-playback.test.ts` compare viewer decisions to the
+configured broadcast reducer and check the effective silence defaults. The
+`following lineup` cases in `event-lineup-live.spec.ts` require
+`EVENT_PLAYBACK_PROOF=true`. They play the
+checked-in synthetic MPEG-TS fixture through three slots. They check two
+consecutive handoffs and a missed set while the earlier source remains audible.
+The test advances the schedule clock. The background case also simulates a
+hidden document and a one-second timer because Playwright normally keeps the
+page visible. Media decoding, progress events and Web Audio run in the browser.
+
+The [HLS cases](event-playback-proof.md#relay-level-checks) exercise the same
+overrun policy using the relay's timed readings in video and audio-only mode.
 
 The guarded `/playwright/event-lineup-live` route uses the actual query hook,
 public playback normalization and standalone player for legacy lifecycle tests.
@@ -213,17 +280,18 @@ unique directory and removes that directory after stopping its media processes.
 Simultaneous invocations cannot truncate another server's transport inputs. Generated artifacts remain ignored under
 `apps/web/playwright-artifacts/`.
 
-Safari is unavailable on the Windows test host. A mobile viewport verifies layout,
-not Safari/iOS audio or hardware-volume behavior. Live-provider CORS/encoders and a
-human listening comparison require separate evidence. Native visibility results
-must be read from the recorded browser attachment, not inferred from headless
-foreground playback.
+The mobile viewport checks cover layout. Native cue delivery on iPhone Safari,
+hls.js playback on Android Chrome and hardware volume still need
+[physical-device checks](media-relay-verification.md#physical-device-run-sheet).
+Live-provider CORS, encoders and a human listening comparison require separate
+evidence. Use the recorded visibility state to verify that the tab was hidden.
 
 The September 15 product runs passed Chromium and Firefox lifecycle and recovery
 cases. Both peaked at two connections and ended with zero connections and FFmpeg
 children. Chromium minimization and Firefox foreground-tab attempts both left
-`document.visibilityState` as `visible` on this headless host. Real native hidden
-window behavior therefore remains unverified. The dev Issues indicator in the
+`document.visibilityState` as `visible` on this headless host. See the later
+[background checks](event-playback-proof.md#background-playback) for tests
+with a genuinely hidden tab. The dev Issues indicator in the
 controlled-failure screenshots corresponds to injected HTTP 503 and EarlyEOF
 transport errors; neither run recorded an uncaught page error.
 

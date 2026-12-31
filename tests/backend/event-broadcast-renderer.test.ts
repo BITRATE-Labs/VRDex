@@ -196,6 +196,10 @@ test("decoded readiness expires, failure persists, and recovery resets silence e
   now = 2750;
   decode(0.55);
   assert.equal(input.getObservation().silenceSince, 2750, "a source timestamp gap restarts the silence window");
+  now = 2783;
+  decode(28000 / 48000, "-50.0");
+  assert.equal(input.getObservation().audioLevelDb, -50);
+  assert.equal(input.getObservation().silenceSince, undefined, "exactly at the configured threshold resets silence");
   process.stdio[6].write("x".repeat(1025));
   assert.equal(input.getObservation().analysisActive, false, "overflow fails closed for silence only");
   assert.equal(input.getObservation().silenceSince, undefined);
@@ -517,22 +521,33 @@ test("renderer anchors only actual identity/hold/resume transitions, not repeate
   });
   t.after(() => renderer.stop());
   const source = { slotKey: "a", sourceId: "a", revision: 1, url: "fixture" };
+  // A backpressured encoder can spend the whole hold interval without submitting
+  // a frame. Observe two frame submissions for each state, including the slate.
+  const waitForFrames = async () => {
+    const target = renderer.getState().ticks + 2;
+    const deadline = performance.now() + 3000;
+    while (renderer.getState().ticks < target) {
+      const { error } = renderer.getState();
+      if (error) throw error;
+      assert.ok(performance.now() < deadline, "renderer stopped submitting frames");
+      await sleep(10);
+    }
+  };
   await renderer.reconcileSources([source]);
-  renderer.selectSource("a");
+  assert.equal(renderer.selectSource("a"), true);
   await renderer.start();
   assert.equal(anchors, 1);
-  renderer.selectSource("a");
-  await sleep(80);
+  assert.equal(renderer.selectSource("a"), true);
+  await waitForFrames();
   assert.equal(anchors, 1);
   renderer.hold();
-  await sleep(80);
-  renderer.selectSource("a");
-  await sleep(80);
+  await waitForFrames();
+  assert.equal(renderer.selectSource("a"), true);
+  await waitForFrames();
   assert.equal(anchors, 2);
   await renderer.reconcileSources([{ ...source, revision: 2 }]);
-  await sleep(10);
-  renderer.selectSource("a");
-  await sleep(80);
+  assert.equal(renderer.selectSource("a"), true);
+  await waitForFrames();
   assert.equal(anchors, 3);
 });
 test("consuming all queued PCM does not revoke fresh matched decoder evidence", async (t) => {

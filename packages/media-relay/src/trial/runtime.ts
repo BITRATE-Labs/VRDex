@@ -2,6 +2,7 @@ import type { OwnershipLease } from "../contracts";
 import { createDemand } from "../gateway/demand";
 import { createControlRpc, createConvexControl, gatewayAuthorization } from "../providers/convex-control";
 import { startRelayWorker } from "../worker/main";
+import { audioLevelsEnabled } from "../worker/deployment";
 import { createPackager } from "../worker/packager";
 import { createNativeTrialGateway } from "./gateway";
 import { readNativeTrialConfig } from "./policy";
@@ -58,7 +59,7 @@ export async function startNativeTrial(env: NodeJS.ProcessEnv = process.env) {
     });
   })();
   const source = createNativeTrialSource({ source: config.source, maxBytes: config.limits.upstreamBytes, onLimit: () => { void stop(); } });
-  const packager = createPackager({ createRelay: source.create });
+  const packager = createPackager({ createRelay: source.create, audioLevels: audioLevelsEnabled(env) });
   worker = startRelayWorker({ binding: config.worker, directory: scratch.directory, storage, demand,
     control, limits: { maxAttempts: 1 }, packager: options => {
       const attempt = packager(options); attempts.add(attempt); return attempt;

@@ -134,6 +134,8 @@ function setup() {
               playbackKey: "c",
               startAt: 1_500_000,
               endAt: 1_800_000,
+              displayLabel: "Solstice",
+              performer: { ...b.performer, slug: "solstice", displayName: "Solstice" },
               stream: source("third", "audible"),
             },
           ],

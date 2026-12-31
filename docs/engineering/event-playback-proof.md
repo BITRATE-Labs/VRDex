@@ -13,9 +13,9 @@ measurement is upstream of viewer mute and volume. The prepared source has zero
 source gain until switching.
 
 The September experiment selected **below -90 dBFS for at least 1000 ms** as an
-initial synthetic candidate for its later Task 4. The October approved event
-broadcast policy supersedes that enablement: automatic silence handoff is off
-in browser and worker until representative rights-cleared music is calibrated.
+initial synthetic candidate for its later Task 4. See the current
+[lineup player policy](event-lineup-player.md#following-policy) for the
+15-second silence rule shared with the broadcast switcher.
 The measurements below remain historical evidence. Sample every 100 ms, require decoded progress and a running audio context,
 and invalidate evidence when the interval exceeds 500 ms. Pause, context suspension,
 and observation resets must discard the accumulated interval. This threshold
@@ -78,9 +78,8 @@ synthetic quiet-music proxy, not a representative music corpus. A prior -80 dBFS
 candidate classified that quiet source as silence; -90 dBFS did not during the
 recorded full-second observation. The 600 ms break never qualified. The two-second
 break did qualify, as expected for a one-second rule. A genuine silent musical
-break would therefore satisfy that experimental silence rule. The current product
-does not enable automatic silence handoff. Do not claim zero false transitions
-from synthetic music proxies.
+break would therefore satisfy that experimental silence rule. Synthetic sources
+cannot establish the false-transition rate for DJ sets.
 
 Explicit AudioContext suspension and resumption passed in both engines. A real
 700 ms main-thread delay invalidated stale evidence. Opening and focusing another
@@ -199,10 +198,76 @@ Manual-engine evidence includes trusted activation, AudioContext resume/state
 changes, media capabilities, network requests and a context trace. Retry tracing
 borrows a chunk from the runner's session rather than starting a second session.
 
-Independent review corrections separate same-source identity decisions from
-Play/Pause and mode requests. Successful rebind authority can be retained while
-installed identity waits for a visible session commit; refresh cannot publish
-uninstalled metadata. Pause does not resume media, newer selection supersedes old
-identity, and hidden completion cannot switch current DJ. Selecting the existing
+Same-source identity decisions are independent of Play/Pause and mode requests.
+An active listener following the lineup can receive an authorized identity
+update in a hidden tab. A pending manual change waits for the tab to become
+visible. Refresh cannot publish uninstalled metadata. Pause does not resume
+media and newer selection supersedes old identity. Selecting the existing
 mode preserves legacy playback. PiP capability and action both use the retained
 owner's actual video element; adapters without that element expose no PiP utility.
+
+## Background playback
+
+For the December 2026 desktop check, the automatic lineup fixture played three
+local MPEG-TS streams with distinct 330, 660 and 990 Hz test tones. The second
+stream began with eight seconds of silence. An analyser on the viewer output
+measured which tone reached the listener. The test advanced the schedule and
+left media time and audio analysis on their real clocks.
+
+The player started in a visible tab. A second tab took focus before the next
+stream opened. Chromium connected through Playwright CDP with `noDefaults`,
+and stock Firefox used WebDriver BiDi. Both reported `document.hidden` during
+the two switches. Both kept the first tone through the silent intro, switched
+to the second after audio confirmation and then reached the third without a
+foreground gesture. Muted Chromium playback also advanced and stayed muted.
+
+In a separate Chromium check, the native lineup adapter played local HLS
+in audio-only mode. The test hid the tab both
+before and after preparing the successor. In both runs the successor's media
+clock advanced at zero volume. When the first playlist ended naturally, the
+successor took over at the viewer's volume. Each run opened two fixture grants,
+released the first on promotion and released the second on close.
+
+## Relay level checks
+
+With `NATIVE_HLS_PLAYBACK_PROOF=true`, the native HLS cases in
+`event-lineup-live.spec.ts` explicitly enable the packager's audio meter
+and run the packager and playlist renderer on generated
+H.264/AAC. The fixture captures segments before pruning and serves a finite
+playlist for each mode. Both performers play independently. The first is
+already past the four-second silent intro when the test moves the schedule
+past the grace period. The second starts from the beginning. The first must
+remain selected through the intro. The second must take over while the first
+is still playing. The test makes Web Audio construction throw.
+
+In December 2026, Chromium reported native HLS support but exposed no timed
+metadata for these playlists. The lineup player used hls.js to read the cues.
+The video and audio-only cases passed. In separate desktop Chromium runs a
+second tab took focus before the next grant opened. Both modes switched while
+hidden, preserved 35% volume and released the first grant. A muted audio-only
+run switched and stayed muted. These checks establish desktop hls.js behavior.
+
+`native-hls-adapter.test.ts` simulates an element that accepts native HLS
+alongside `MediaSource` without either cue API. It checks hls.js selection
+for both renditions, native fallback when the module cannot load or reports
+no support, and native preference on other relay surfaces. Physical Android
+Chrome playback on this path and iPhone Safari native cue delivery remain
+[open device checks](media-relay-verification.md#physical-device-run-sheet).
+
+The native adapter tests also check the difference between standby and
+listener mute. A visible current player keeps its chosen volume and exposes
+mute to native controls. Standby and hidden muted elements use zero volume
+when the browser supports it. An element with hardware-only volume stays muted.
+
+For the silence check, two independent synthetic HLS sources played in a
+hidden Chromium tab. The current source decoded digital silence. The prepared
+source measured about -25 dBFS at zero output volume. At handoff the current
+source had accumulated 15.11 seconds below the silence threshold. Neither
+playlist had ended. Confirm the duration from monotonic observations because
+a gap over 500 ms restarts the interval.
+
+For a repeat check, record visibility changes, the selected slot, both media
+clocks and the output levels before returning to the tab. A page that remains
+visible cannot demonstrate background playback. These tests cover desktop
+browser playback with synthetic streams. Physical phone lock screens, a frozen
+page and live provider behavior require separate checks.

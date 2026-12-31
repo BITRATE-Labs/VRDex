@@ -18,6 +18,8 @@ export async function fixture(
   captureChild = false,
   metadataComment?: string,
   audioCodec = "aac",
+  { audioSource = "sine=frequency=440:sample_rate=48000", audioLevels }:
+    { audioSource?: string; audioLevels?: boolean } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "vrdex-packager-"));
   const input = join(directory, "input.mp4");
@@ -32,7 +34,7 @@ export async function fixture(
       "-f",
       "lavfi",
       "-i",
-      "sine=frequency=440:sample_rate=48000",
+      audioSource,
       "-t",
       "22",
       "-c:v",
@@ -105,14 +107,17 @@ http://127.0.0.1:${address.port}/nested.ts
   const createRelay = () =>
     createSourceRelay({
       inputFormat: "vrcdn_fmp4",
-      resolveAddresses: async () => [{ address: "93.184.216.34", family: 4 }],
-      requestSource: (url: URL, _options: unknown, cb: (res: IncomingMessage) => void) => {
+      createResolver: () => ({ resolve4: async () => ["93.184.216.34"], cancel() {} }),
+      requestSource: (url: unknown, _options?: unknown, cb?: (res: IncomingMessage) => void) => {
+        assert(url instanceof URL);
         assert.equal(url.href, "https://stream.vrcdn.live/live/DJ_Case.live.mp4");
+        assert(cb);
         return request(`http://127.0.0.1:${address.port}`, cb);
       },
     });
   const start = createPackager({
     ...(captureChild ? { ffmpegPath: wrapper } : {}),
+    audioLevels,
     createRelay,
   });
   return {
