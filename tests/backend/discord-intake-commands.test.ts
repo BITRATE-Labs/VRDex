@@ -127,6 +127,7 @@ it("reconnecting updates the channel's connector in place, takes authority, and 
   const rows = await connectors(t);
   assert.equal(rows.length, 1);
   const { mode, state, direction, lastError, target, authorityUserId: authority, quietWindowSeconds } = rows[0];
+  assert.equal(rows[0].discordAutopublishFrom, rows[0].updatedAt);
   assert.deepEqual({ mode, state, direction, lastError, target, authority, quietWindowSeconds }, {
     mode: "autopublish", state: "active", direction: "import", lastError: undefined, authority: authorityUserId, quietWindowSeconds: 90,
     target: { guildId: GUILD, guildName: "New Name", channelId: CHANNEL, channelName: "renamed" },
@@ -165,6 +166,14 @@ it("disconnects and reports status with the spec replies", async () => {
   assert.equal((await connectors(t))[0].state, "removed");
   assert.deepEqual(await command(t, { command: "status", options }), { reply: "Not connected." });
   assert.deepEqual(await command(t, { command: "disconnect", options }), { reply: "Not connected." });
+});
+
+it("status does not promise automatic publication for a channel set to Off", async () => {
+  const { t, authorityUserId, connectorId } = await seedDiscordIntake({ mode: "autopublish" });
+  await linkDiscord(t, authorityUserId);
+  await t.run(ctx => ctx.db.patch(connectorId, { direction: "off" }));
+  const { reply } = await command(t, { command: "status", options: { channelName: "announcements" } });
+  assert.equal(reply, "#announcements · Night Club · Off");
 });
 
 it("status ignores a connector in another guild", async () => {
@@ -247,14 +256,20 @@ function stubDiscord(test: TestContext, routes: Record<string, () => Response>) 
   });
   return paths;
 }
-const textChannel = (over: Record<string, unknown> = {}) => () => Response.json({ id: CHANNEL, guild_id: GUILD, type: 0, name: "announcements", ...over });
+const textChannel = (over: Record<string, unknown> = {}) => () => Response.json([{ id: CHANNEL, guild_id: GUILD, type: 0, name: "announcements", ...over }]);
+const guildRoutes = (channels = textChannel()) => ({
+  "/users/@me": () => Response.json({ id: BOT }),
+  [`/guilds/${GUILD}/members/${BOT}`]: () => Response.json({ roles: [] }),
+  [`/guilds/${GUILD}/roles`]: () => Response.json([{ id: GUILD, permissions: "66560" }]),
+  [`/guilds/${GUILD}/channels`]: channels,
+});
 const siteArgs = (communityProfileId: Id<"profiles">) => ({ communityProfileId, guildId: GUILD, guildName: "Night Server", channelId: CHANNEL, channelName: "announcements", mode: "hold" as const });
 const siteUser = (t: T, clerkUserId: string) => t.withIdentity(clerkTestIdentity(clerkUserId));
 
 it("site connect requires a manager-level guild proof", async test => {
   const { t, clerkUserId, authorityUserId, communityProfileId } = await seedDiscordIntake();
   await clearConnectors(t);
-  const paths = stubDiscord(test, { [`/channels/${CHANNEL}`]: textChannel() });
+  const paths = stubDiscord(test, guildRoutes());
   const user = siteUser(t, clerkUserId);
   await assert.rejects(user.action(api.discordIntake.connectChannel, siteArgs(communityProfileId)), /CONTROL_NOT_VERIFIED/);
   assert.deepEqual(paths, []);
@@ -280,14 +295,20 @@ it("site connect refuses a channel Discord does not place in that guild, and wri
   await seedGuildProof(t, authorityUserId, GUILD, "manager");
   const user = siteUser(t, clerkUserId);
   const refused = async (response: () => Response) => {
-    stubDiscord(test, { [`/channels/${CHANNEL}`]: response });
+    stubDiscord(test, guildRoutes(response));
     await assert.rejects(user.action(api.discordIntake.connectChannel, siteArgs(communityProfileId)), /CONNECTOR_TARGET/);
     test.mock.restoreAll();
   };
   await refused(textChannel({ guild_id: FOREIGN_GUILD }));
   await refused(textChannel({ type: 2 }));
-  await refused(() => new Response(null, { status: 403 }));
-  await refused(() => new Response(null, { status: 404 }));
+  await refused(textChannel({ permission_overwrites: [{ id: BOT, type: 1, allow: "0", deny: "65536" }] }));
+  await refused(textChannel({ name: "renamed" }));
+  await refused(() => Response.json([]));
+  for (const status of [403, 404]) {
+    stubDiscord(test, guildRoutes(() => new Response(null, { status })));
+    await assert.rejects(user.action(api.discordIntake.connectChannel, siteArgs(communityProfileId)), new RegExp(`discord_${status}`));
+    test.mock.restoreAll();
+  }
   assert.equal((await connectors(t)).length, 0);
   assert.equal((await guildLinks(t)).length, 0);
 });
@@ -296,7 +317,7 @@ it("site connect refuses a malformed channel ID before any Discord request, and 
   const { t, clerkUserId, authorityUserId, communityProfileId } = await seedDiscordIntake();
   await clearConnectors(t);
   await seedGuildProof(t, authorityUserId, GUILD, "manager");
-  const paths = stubDiscord(test, { [`/channels/${CHANNEL}`]: textChannel() });
+  const paths = stubDiscord(test, guildRoutes());
   const user = siteUser(t, clerkUserId);
   await assert.rejects(user.action(api.discordIntake.connectChannel, { ...siteArgs(communityProfileId), channelId: "../users/@me" }), /CONNECTOR_TARGET/);
   assert.deepEqual(paths, []);

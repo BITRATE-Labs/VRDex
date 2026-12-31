@@ -6,7 +6,7 @@ import {
   type EventIntakeFields,
   type EventIntakePatch,
 } from "../packages/api-contracts/src/event-intake";
-import { findRunLink, sanitizeRunEvidence } from "./_discordIntake";
+import { findRunLink, importFrom, sanitizeRunEvidence } from "./_discordIntake";
 import { applyEventCandidate, evidenceKey } from "./_eventCandidateApply";
 import { pendingLinkDraft } from "./_eventConnectors";
 import { saveIntakeDraft } from "./_eventIntake";
@@ -15,25 +15,82 @@ import { discordIntakeAlertKey } from "./_eventSync";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import { resolveOps } from "./_opsAlerts";
-import { sourceRow, triggerRows, type AnnouncementRun } from "./discordIntake.admission";
-import type { AnnouncementConnector } from "./discordIntake.messages";
+import {
+  activeBinding,
+  authorityLost,
+  sourceRow,
+  triggerRevision,
+  triggerRows,
+  type AnnouncementRun,
+} from "./discordIntake.admission";
+import { restartQuietWindow, type AnnouncementConnector, type IntakeMessage } from "./discordIntake.messages";
 import { ConvexError, type ObjectType, v } from "convex/values";
 
 const EVIDENCE_LIMIT = 40;
 
-async function runningRun(db: DatabaseReader, runId: Id<"discordIntakeRuns">) {
-  const run = await db.get(runId);
-  const connector = run && (await db.get(run.connectorId));
-  if (run?.state !== "running" || !connector) throw new ConvexError({ code: "DISCORD_INTAKE_RUN_NOT_RUNNING" });
-  return { run, connector };
+// Reuse a pending edit's existing schedule and keep the rest of the batch with it.
+async function retainBatch(ctx: MutationCtx, connector: AnnouncementConnector, run: AnnouncementRun) {
+  const [first] = run.triggerMessageIds;
+  if (!first) return;
+  const pending = await ctx.db
+    .query("discordIntakeRuns")
+    .withIndex("by_connectorId_authorId_state", (q) =>
+      q.eq("connectorId", run.connectorId).eq("authorId", run.authorId).eq("state", "pending"),
+    )
+    .first();
+  const nextId = pending?._id ?? (await restartQuietWindow(ctx, connector, run.authorId, first));
+  const queued = pending?.triggerMessageIds ?? [first];
+  const ids = new Set([...run.triggerMessageIds, ...queued]);
+  if (ids.size > queued.length) await ctx.db.patch(nextId, { triggerMessageIds: [...ids] });
+}
+
+/** A claim can go stale across either action boundary. Close just that run before it can write a draft or event. */
+async function runningRun(ctx: MutationCtx, runId: Id<"discordIntakeRuns">) {
+  const run = await ctx.db.get(runId);
+  if (run?.state !== "running") throw new ConvexError({ code: "DISCORD_INTAKE_RUN_NOT_RUNNING" });
+  const now = Date.now();
+  const stop = async (outcome: "connector_inactive" | "authority_lost" | "superseded") => {
+    if (run.draftId && (await ctx.db.get(run.draftId))) await ctx.db.patch(run.draftId, { expiresAt: now });
+    await ctx.db.patch(runId, { state: "done", reason: outcome, finishedAt: now });
+    return { outcome };
+  };
+  const binding = await activeBinding(ctx, run);
+  if (!binding) return stop("connector_inactive");
+  const { connector } = binding;
+  const { claim } = run;
+  // A run already in flight at rollout has no revision snapshot. Re-read its posts under the same activation.
+  if (!claim) {
+    if (run.startedAt !== undefined && run.startedAt >= importFrom(connector)) await retainBatch(ctx, connector, run);
+    return stop("superseded");
+  }
+  if (
+    claim.authorityUserId !== connector.authorityUserId ||
+    claim.communityProfileId !== connector.communityProfileId ||
+    claim.importFrom !== importFrom(connector)
+  )
+    return stop("superseded");
+  if (await authorityLost(ctx, connector, now)) return stop("authority_lost");
+  const triggers = await triggerRows(ctx.db, connector._id, run.triggerMessageIds);
+  const context = await Promise.all(claim.context.map(({ id }) => ctx.db.get(id)));
+  if (
+    context.some((row, index) => !row || triggerRevision(row) !== claim.context[index].revision) ||
+    triggers.length !== claim.triggerRevisions.length ||
+    triggers.some((row, index) => triggerRevision(row) !== claim.triggerRevisions[index])
+  ) {
+    await retainBatch(ctx, connector, run);
+    return stop("superseded");
+  }
+  return { run, connector, triggers };
 }
 
 /** The run's working draft, owned by the connector's authority, created once. */
 export const saveRunDraft = internalMutation({
   args: { runId: v.id("discordIntakeRuns"), sourceText: v.string(), sourceUrl: v.string() },
-  returns: v.id("eventIntakeDrafts"),
+  returns: v.union(v.id("eventIntakeDrafts"), v.null()),
   handler: async (ctx, { runId, sourceText, sourceUrl }) => {
-    const { run, connector } = await runningRun(ctx.db, runId);
+    const current = await runningRun(ctx, runId);
+    if ("outcome" in current) return null;
+    const { run, connector } = current;
     if (run.draftId) return run.draftId;
     const { draftId } = await saveIntakeDraft(
       ctx.db,
@@ -160,7 +217,9 @@ const finishArgs = {
 
 type FinishArgs = ObjectType<typeof finishArgs>;
 
-function needsTimeReview(candidate: EventIntakeCandidate) {
+function needsStaffReview(candidate: EventIntakeCandidate, triggers: IntakeMessage[], connector: AnnouncementConnector) {
+  const automaticFrom = connector.discordAutopublishFrom ?? 0;
+  if (triggers.some(post => post.createdAt < automaticFrom)) return true;
   return candidate.questions.some(
     (question) =>
       /^(event\.|lineup(?:\.|\[))/.test(question.fieldPath) &&
@@ -175,6 +234,7 @@ async function reviewCandidate(
   args: FinishArgs,
   connector: AnnouncementConnector,
   run: AnnouncementRun,
+  triggers: IntakeMessage[],
   now: number,
 ) {
   const parsed = EventIntakeCandidateSchema.parse(args.candidate);
@@ -186,16 +246,12 @@ async function reviewCandidate(
   // Without get_event the model never saw the lineup, whichever way it reached the event.
   const guardLineup =
     args.expectedUpdatedAt === undefined && (parsed.decision.kind === "update" || link?.eventId !== undefined);
-  const sanitized = sanitizeRunEvidence(
-    parsed,
-    await triggerRows(ctx.db, connector._id, run.triggerMessageIds),
-    guardLineup,
-  );
+  const sanitized = sanitizeRunEvidence(parsed, triggers, guardLineup);
   // A draft slug goes no further as an update: as new, the named draft's link refreshes that draft, and nothing can read the slug as an event's.
   const candidate = draftSlug ? { ...sanitized, decision: { kind: "new" as const } } : sanitized;
   // Decision new can only be about a post other than the linked event, or follow an update slug that did not resolve; staff decide both.
   const forceHold =
-    needsTimeReview(candidate) ||
+    needsStaffReview(candidate, triggers, connector) ||
     (!named &&
       candidate.decision.kind === "new" &&
       (draftSlug !== null ||
@@ -244,6 +300,13 @@ async function restoreRunLinks(ctx: MutationCtx, connector: AnnouncementConnecto
   }
 }
 
+/** A publish retry can have a fresh working draft, but never one owned by a different actor. */
+async function requireRunDraft(db: DatabaseReader, draftId: Id<"eventIntakeDrafts">, connector: AnnouncementConnector) {
+  const draft = await db.get(draftId);
+  if (draft?.actorUserId !== connector.authorityUserId || (draft.connectorId && draft.connectorId !== connector._id))
+    throw new ConvexError({ code: "DISCORD_INTAKE_DRAFT_MISMATCH" });
+}
+
 /** Applies the agent's candidate through the connector foundation, records which posts fed the result, and closes the run. */
 export const finishRun = internalMutation({
   args: finishArgs,
@@ -254,8 +317,11 @@ export const finishRun = internalMutation({
   }),
   handler: async (ctx, args) => {
     const now = Date.now();
-    const { run, connector } = await runningRun(ctx.db, args.runId);
-    const { candidate, externalId, link, forceHold } = await reviewCandidate(ctx, args, connector, run, now);
+    const current = await runningRun(ctx, args.runId);
+    if ("outcome" in current) return current;
+    const { run, connector, triggers } = current;
+    await requireRunDraft(ctx.db, args.draftId, connector);
+    const { candidate, externalId, link, forceHold } = await reviewCandidate(ctx, args, connector, run, triggers, now);
     let result = await applyEventCandidate(ctx, {
       connector,
       candidate,

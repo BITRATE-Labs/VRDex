@@ -108,17 +108,23 @@ The Terraform configuration supports a single Fargate task (256 CPU, 512 MiB) in
 
 ## Announcement Intake
 
-- Posts are relayed only from channels with an active `discord_announcements` connector, looked up per channel and cached for 60 seconds. Creates, edits, deletes, and each message of a bulk delete all follow this path. Convex ignores a create or update whose content and attachments match the stored row, and a repeat delete, so link unfurls, pins, and redelivery start no run.
-- Bot posts, system messages, and posts with neither text nor an image are dropped. Image attachments are the only attachments relayed.
-- At startup the runtime replays up to 100 posts per connected channel made while it was down, starting from the newest stored post. Channels with no stored post are skipped. Replays are safe to repeat because Convex upserts by message ID.
-- A relay failure logs one JSON line with the message ID and is not retried. The post is recovered only if a later restart's replay still reaches it.
+- The gateway looks up active `discord_announcements` imports by channel. It shares concurrent lookups and caches the result for 60 seconds. A channel command clears that entry, including any lookup still in flight. Creates, edits, deletes and bulk deletes use the same binding. Convex ignores identical content and attachments, stale revisions and repeat deletes.
+- The gateway ignores bot and system posts. A new human post needs text or an image. An edit that removes both still reaches intake so it can clear the previous content. Only image attachments are relayed.
+- On ready, shard resume and every two minutes while connected, one sweep reads active imports directly from Convex. Each channel starts after its last completed history page, initially just before activation. The sweep clears cached lookups for those channels before fetching history. This covers the first post even when a website connection raced a cached miss. The sweep reads up to five 100-message pages per channel in ascending ID order. A later sweep continues the backlog. Recovered posts separated by more than the quiet window are processed in separate runs using their original Discord change times.
+- The gateway submits a page to `POST /discord-intake/checkpoint` only after every eligible relay succeeded. Convex requires the intake bearer, the active import and the exact previous cursor. A live delivery never advances history. Failures leave the page for a later sweep, and duplicates are safe. Message history cannot reconstruct a deleted post or guarantee recovery of an edit to a post behind the cursor. Gateway events still carry edits and deletes.
 - `GUILD_SCHEDULED_EVENT_CREATE`, `GUILD_SCHEDULED_EVENT_UPDATE`, and `GUILD_SCHEDULED_EVENT_DELETE` dispatches are relayed exactly as received for guilds with an active `import` or `bidirectional` `discord_scheduled_events` connector, looked up per guild and cached for 60 seconds. Creates authored by the bot are dropped, because the export writes that link itself. A relay failure logs one JSON line and is not retried. This path never writes to Discord.
 - `/vrdex connect`, `/vrdex disconnect`, and `/vrdex status` need Manage Server by default. `pnpm --filter @vrdex/discord-gateway register-commands` registers them globally through `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN`. Rerun it when the command tree changes.
 - The runtime posts a heartbeat to Convex every minute while its Discord session is ready, so a dropped session stops the beat. Heartbeat failures log one JSON line and never stop the process.
 - A failed interaction handler and a Discord client error each log one JSON line and never stop the process.
 - Each failure logs one JSON line. It may carry a message ID, a connector ID, an HTTP status, and a Discord numeric error code. Logs never carry the bot token, the intake secret, URLs, or message content.
 
-Deployment is under [Bootstrap](#bootstrap), and the heartbeat alert is under [Alarms](#alarms).
+### Verify announcement delivery
+
+1. Deploy the Convex schema, HTTP handler and intake functions before replacing the single gateway process. An older backend supplies only `lastMessageId`, so it cannot recover a missed first post. The gateway uses the existing bearer and Discord permissions. Keep the current hosting model and the [cutover hold](#status) in effect.
+2. In the club's Integrations page select the correct category and channel. The bot needs View Channel and Read Message History. Use Hold for review in an authorized test channel. Check the private `/vrdex status` reply for the expected community and mode.
+3. With the channel owner's permission, use one original human-authored event post and edit its time within the quiet window. After the last edit, allow the configured quiet window (two minutes by default), processing time and, on recovery, a sweep interval. Check for a single In review draft in the connector owner's account. No public event should exist yet.
+4. Test Publish automatically only in a channel approved for publishing. A complete new event should produce one Published link, and a repeated delivery must leave one listing. Check the public link and local times while signed out. Conflicts and incomplete details can still require review.
+5. Compare the latest import in Integrations with the heartbeat under [Alarms](#alarms). The heartbeat establishes a live Gateway session. It does not prove a particular channel delivered an announcement. The offline delivery tests substitute Discord history, the poster storage service and the extraction response. They exercise the gateway relay, Convex processing and public query.
 
 ## Shared Media Command Routing
 

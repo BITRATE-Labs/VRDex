@@ -37,6 +37,7 @@ export async function seedDiscordIntake(options: { mode?: "hold" | "autopublish"
   process.env.EVENT_DATE_ONLY_ENABLED = "true";
   process.env.CLERK_JWT_ISSUER_DOMAIN = "test";
   process.env.VRDEX_EVENT_CONNECTORS_ENABLED = "true";
+  process.env.VRDEX_DISCORD_INTAKE_ENABLED = "true";
   const t = convexTest({ schema, modules });
   const clerkUserId = newClerkUserId();
   const communitySlug = "night-club" as const;
@@ -44,10 +45,13 @@ export async function seedDiscordIntake(options: { mode?: "hold" | "autopublish"
   const { authorityUserId, connectorId } = await t.run(async ctx => {
     const authorityUserId = await ctx.db.insert("users", { clerkUserId });
     await grantCommunityRole(ctx.db, communityProfileId, clerkUserId, "integrations", ["manage_integrations"]);
+    // seedPost models a prior announcement from one hour ago on this same connection.
+    const createdAt = Date.now() - 2 * 3_600_000;
     const connectorId = await ctx.db.insert("eventConnectors", {
       communityProfileId, kind: "discord_announcements", direction: "import", mode: options.mode ?? "hold", authorityUserId,
       target: { guildId: GUILD, guildName: "Night Server", channelId: CHANNEL, channelName: "announcements" },
-      quietWindowSeconds: options.quietWindowSeconds, state: options.state ?? "active", createdAt: Date.now() - 60_000, updatedAt: Date.now(),
+      quietWindowSeconds: options.quietWindowSeconds, state: options.state ?? "active",
+      createdAt, updatedAt: Date.now(), discordImportFrom: createdAt,
     });
     return { authorityUserId, connectorId };
   });

@@ -195,6 +195,11 @@ export const eventIntakeTables = {
     credentialId: v.optional(v.id("connectorCredentials")),
     target: connectorTarget,
     quietWindowSeconds: v.optional(v.number()),
+    // Discord recovery follows acknowledged history pages, independently of newer live posts.
+    discordImportFrom: v.optional(v.number()),
+    discordReadThrough: v.optional(v.string()),
+    // Switching to automatic publishing must not release the review backlog.
+    discordAutopublishFrom: v.optional(v.number()),
     state: connectorState,
     lastSyncedAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
@@ -282,6 +287,14 @@ export const eventIntakeTables = {
     connectorId: v.id("eventConnectors"),
     authorId: v.string(),
     triggerMessageIds: v.array(v.string()),
+    // Captured at claim. Revisions follow triggerMessageIds, with null for a post already deleted.
+    claim: v.optional(v.object({
+      authorityUserId: v.id("users"),
+      communityProfileId: v.id("profiles"),
+      importFrom: v.number(),
+      triggerRevisions: v.array(v.union(v.number(), v.null())),
+      context: v.array(v.object({ id: v.id("discordIntakeMessages"), revision: v.number() })),
+    })),
     scheduledFunctionId: v.optional(v.id("_scheduled_functions")),
     state: v.union(v.literal("pending"), v.literal("running"), v.literal("done"), v.literal("failed")),
     decision: v.optional(
@@ -301,6 +314,7 @@ export const eventIntakeTables = {
     stalledRetry: v.optional(v.boolean()),
   })
     .index("by_connectorId_authorId_state", ["connectorId", "authorId", "state"])
+    .index("by_connectorId_createdAt", ["connectorId", "createdAt"])
     .index("by_connectorId_startedAt", ["connectorId", "startedAt"])
     .index("by_state_startedAt", ["state", "startedAt"]),
   discordIntakeSources: defineTable({

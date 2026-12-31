@@ -45,11 +45,20 @@ export const STATE_LABELS: Record<Exclude<Connector["state"], "removed">, string
   needs_reauth: "Needs reconnecting",
 };
 
+export function connectorStateLabel({ state, direction }: Pick<Connector, "state" | "direction">) {
+  if (state === "removed") return null;
+  if (state === "active" && direction === "off") return DIRECTION_LABELS.off;
+  return STATE_LABELS[state];
+}
+
 export function directionOptions(kind: ConnectorKind) {
   return allowedDirections(kind).map((value) => ({ value, label: DIRECTION_LABELS[value] }));
 }
 
-export function connectorTargetName({ target }: Connector) {
+export function connectorTargetName({ kind, target }: Connector) {
+  if (kind === "discord_announcements" && target.channelName)
+    return [target.guildName ?? target.guildId, target.categoryName, `#${target.channelName.replace(/^#+/, "")}`]
+      .filter(Boolean).join(" / ");
   return target.channelName ?? target.calendarName ?? target.groupName ?? target.guildName ?? null;
 }
 

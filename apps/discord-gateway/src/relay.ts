@@ -27,7 +27,7 @@ export function toMessagePayload(message: RelayableMessage): MessagePayload | nu
   if (message.author.bot || message.system) return null;
   const attachments = [...message.attachments.values()].flatMap(({ url, contentType, size }) =>
     contentType?.startsWith("image/") ? [{ url, contentType, byteLength: size }] : []);
-  if (message.content.trim() === "" && attachments.length === 0) return null;
+  if (message.content.trim() === "" && attachments.length === 0 && message.editedTimestamp === null) return null;
   return {
     messageId: message.id,
     authorId: message.author.id,
@@ -75,6 +75,12 @@ export async function relay(
   requireOk(await postIntake("/discord-intake/relay", { kind, action, guildId, channelId, payload }));
 }
 
+export async function checkpointHistory(connectorId: string, after: string, through: string): Promise<boolean> {
+  const response = await postIntake("/discord-intake/checkpoint", { connectorId, after, through });
+  requireOk(response);
+  return ((await response.json()) as { advanced: boolean }).advanced;
+}
+
 export async function fetchConnectors(query?: { guildId: string; channelId?: string }): Promise<ConnectorSummary[]> {
   const url = new URL(intakeUrl("/discord-intake/connectors"));
   if (query) url.searchParams.set("guildId", query.guildId);
@@ -108,7 +114,7 @@ export async function relayConnected(
   if (guildId === null) return;
   try {
     const connectors = await getConnectors({ guildId, channelId });
-    if (!connectors.some(row => row.kind === "discord_announcements" && row.state === "active")) return;
+    if (!connectors.some(row => row.kind === "discord_announcements" && row.state === "active" && row.direction === "import")) return;
     const payload = await buildPayload();
     if (payload !== null) await relay("message", action, guildId, channelId, payload);
   } catch (error) {

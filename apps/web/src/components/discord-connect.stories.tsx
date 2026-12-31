@@ -54,10 +54,12 @@ const WORKSPACE = {
 const ROWS: Connector[] = [
   {
     connectorId: "board" as Connector["connectorId"], kind: "discord_board", direction: "export", mode: "hold", state: "paused",
+    latestImport: undefined,
     target: { guildId: GUILDS[0].guildId, channelId: "523456789012345678", channelName: "upcoming-events" }, lastSyncedAt: undefined, lastError: undefined,
   },
   {
     connectorId: "calendar" as Connector["connectorId"], kind: "google_calendar", direction: "import", mode: "hold", state: "active",
+    latestImport: undefined,
     target: { calendarId: "afterhours@group.calendar.google.com", calendarName: "Afterhours events" }, lastSyncedAt: undefined, lastError: undefined,
   },
 ];

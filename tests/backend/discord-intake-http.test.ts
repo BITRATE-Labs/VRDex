@@ -13,6 +13,7 @@ const routes = [
   ["POST", "/discord-intake/relay", { kind: "message", action: "create", guildId: GUILD, channelId: CHANNEL, payload: message(M1) }],
   ["POST", "/discord-intake/command", { command: "status", guildId: GUILD, channelId: CHANNEL, invokerDiscordUserId: AUTHOR_A, invokerHasManageGuild: true, options: { channelName: "announcements" } }],
   ["POST", "/discord-intake/heartbeat", { instanceId: "gw-1", at: 1 }],
+  ["POST", "/discord-intake/checkpoint", { connectorId: "missing", after: M1, through: M2 }],
 ] as const satisfies readonly Route[];
 const call = (t: T, [method, path, body]: Route, headers = auth()) => t.fetch(path, { method, headers, body: body && JSON.stringify(body) });
 const enable = () => { process.env.DISCORD_INTAKE_SECRET = SECRET; process.env.VRDEX_DISCORD_INTAKE_ENABLED = "true"; };
@@ -54,7 +55,52 @@ it("lists every active connector with its newest message ID when called without 
   await record(t, "create", message(M1));
   await record(t, "create", message(M2));
   const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
-  assert.deepEqual(await response.json(), { connectors: [{ connectorId, kind: "discord_announcements", direction: "import", mode: "hold", state: "active", guildId: GUILD, channelId: CHANNEL, lastMessageId: M2 }] });
+  const createdAt = await t.run(async ctx => (await ctx.db.get(connectorId))!.createdAt);
+  const readAfter = (((BigInt(createdAt) - 1420070400000n) << 22n) - 1n).toString();
+  assert.deepEqual(await response.json(), { connectors: [{ connectorId, kind: "discord_announcements", direction: "import", mode: "hold", state: "active", guildId: GUILD, channelId: CHANNEL, lastMessageId: M2, readAfter }] });
+});
+
+it("starts legacy recovery at the last known activation, never before a possible pause", async () => {
+  const { t, connectorId } = await seedDiscordIntake();
+  enable();
+  const updatedAt = Date.now() - 10_000;
+  await t.run(ctx => ctx.db.patch(connectorId, { updatedAt, discordImportFrom: undefined }));
+  const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
+  const { connectors } = await response.json() as { connectors: Array<{ readAfter: string }> };
+  const after = connectors[0].readAfter;
+  const through = (BigInt(after) + 1n).toString();
+  assert.equal((BigInt(through) >> 22n) + 1420070400000n, BigInt(updatedAt));
+  await record(t, "create", message(M1, { createdAt: updatedAt - 1 }));
+  await record(t, "create", message(M2, { createdAt: updatedAt + 1 }));
+  const messages = await t.run(ctx => ctx.db.query("discordIntakeMessages").collect());
+  assert.deepEqual(messages.map(row => row.messageId), [M2]);
+  await call(t, ["POST", "/discord-intake/checkpoint", { connectorId, after, through }]);
+  assert.equal((await t.run(ctx => ctx.db.get(connectorId)))?.discordImportFrom, updatedAt);
+});
+
+it("only commits the acknowledged page of an active import, never a stale or future cursor", async () => {
+  const { t, connectorId } = await seedDiscordIntake();
+  enable();
+  const readAfter = async () => {
+    const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
+    const { connectors } = await response.json() as { connectors: Array<{ readAfter: string }> };
+    return connectors[0]?.readAfter;
+  };
+  const save = (after: string, through: string) => call(t, ["POST", "/discord-intake/checkpoint", { connectorId, after, through }]);
+  const start = await readAfter();
+  const first = (BigInt(start) + 1n).toString();
+  const second = (BigInt(start) + 2n).toString();
+  assert.equal((await save(start, "bad")).status, 400);
+  assert.deepEqual(await (await save(start, "9999999999999999999")).json(), { advanced: false });
+  assert.deepEqual(await (await save(start, first)).json(), { advanced: true });
+  assert.deepEqual(await (await save(start, second)).json(), { advanced: false });
+  assert.deepEqual(await (await save(first, start)).json(), { advanced: false });
+  assert.equal(await readAfter(), first);
+  await t.run(ctx => ctx.db.patch(connectorId, { state: "paused" }));
+  assert.deepEqual(await (await save(first, second)).json(), { advanced: false });
+  await t.run(ctx => ctx.db.patch(connectorId, { state: "active", direction: "off" }));
+  assert.equal(await readAfter(), undefined);
+  assert.deepEqual(await (await save(first, second)).json(), { advanced: false });
 });
 
 it("lists a guild's paused connectors but only active ones without a query, and never removed ones", async () => {

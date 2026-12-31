@@ -17,6 +17,16 @@ const POSTER_ROUTE = "/api/internal/discord-intake/poster";
 const REASON = /^[A-Za-z][A-Za-z0-9_]{2,63}$/;
 const POSTER_ALERT_KEY = "discord-intake-posters";
 
+async function reportPosterStorage(ctx: ActionCtx, attempted: number, stored: number, failure: string) {
+  if (stored) await resolveOps(ctx, POSTER_ALERT_KEY);
+  else if (attempted)
+    await notifyOps(ctx, {
+      key: POSTER_ALERT_KEY,
+      subject: "Discord intake posters failing",
+      body: `Poster storage failed: ${failure}.`,
+    });
+}
+
 /** The web poster bridge: only the web server holds the bucket role. */
 async function posterBridge<T>(body: Record<string, unknown>): Promise<T> {
   const token = process.env.VRDEX_DISCORD_POSTER_TOKEN,
@@ -81,6 +91,7 @@ export const runPending = internalAction({
         sourceText: claim.sourceText,
         sourceUrl: claim.sourceUrl,
       });
+      if (draftId === null) return null;
       const posterIds: string[] = [];
       let posterFailure = "";
       for (const poster of claim.posters) {
@@ -101,13 +112,7 @@ export const runPending = internalAction({
           console.warn("discord intake poster skipped", { runId, reason: posterFailure });
         }
       }
-      if (posterIds.length) await resolveOps(ctx, POSTER_ALERT_KEY);
-      else if (claim.posters.length)
-        await notifyOps(ctx, {
-          key: POSTER_ALERT_KEY,
-          subject: "Discord intake posters failing",
-          body: `Poster storage failed: ${posterFailure}.`,
-        });
+      await reportPosterStorage(ctx, claim.posters.length, posterIds.length, posterFailure);
       const updatedAt = new Map<string, number>();
       const lookup = async (query: string, limit: number, profileType: "person" | "community") =>
         (await ctx.runQuery(api.search.searchUniversal, { query, limit, entityType: "profile", profileType })).map(

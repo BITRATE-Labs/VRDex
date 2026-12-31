@@ -1,11 +1,14 @@
 import {
   DISCORD_SNOWFLAKE,
   discordMessagePayloadValidator,
+  discordIntakeEnabled,
+  importFrom,
   isDiscordCdnUrl,
   liveChannelConnectors,
   quietWindowMs,
   resolveDiscordUserId,
 } from "./_discordIntake";
+import { connectorsEnabled } from "./_eventConnectors";
 import { cancelPendingSchedule } from "./_eventSync";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -29,6 +32,9 @@ export type IntakeMessage = Doc<"discordIntakeMessages">;
 
 export type AnnouncementConnector = Doc<"eventConnectors">;
 
+// A trigger's updatedAt is its content revision. Two writes can land in one millisecond.
+const nextRevision = (row: IntakeMessage | null) => (row ? Math.max(Date.now(), row.updatedAt + 1) : Date.now());
+
 function requireMessageContent(payload: MessagePayload) {
   const { authorId: author, authorDisplayName, content, createdAt, attachments } = payload;
   if (
@@ -47,39 +53,92 @@ function requireMessageContent(payload: MessagePayload) {
   return { author, authorDisplayName, content, createdAt, attachments };
 }
 
+async function markDeleted(
+  ctx: MutationCtx,
+  connector: AnnouncementConnector,
+  existing: IntakeMessage | null,
+  guildId: string,
+  channelId: string,
+  messageId: string,
+) {
+  if (!existing) {
+    // A live delete can beat a replayed create. Discord's snowflake supplies the missing creation date.
+    const createdAt = Number((BigInt(messageId) >> 22n) + 1420070400000n);
+    if (createdAt >= importFrom(connector))
+      await ctx.db.insert("discordIntakeMessages", {
+        connectorId: connector._id,
+        messageId,
+        guildId,
+        channelId,
+        authorId: "",
+        authorDisplayName: "",
+        content: "",
+        attachments: [],
+        createdAt,
+        deletedAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    return null;
+  }
+  // Discord dropped the post, so VRDex keeps only the row its guards need.
+  await ctx.db.patch(existing._id, {
+    content: "",
+    attachments: [],
+    deletedAt: Date.now(),
+    updatedAt: nextRevision(existing),
+  });
+  return existing.authorId;
+}
+
+function isNewRevision(existing: IntakeMessage, payload: MessagePayload, action: "create" | "update", from: number) {
+  if (existing.authorId !== payload.authorId) return false;
+  // Only a fresh edit can put a known post from an earlier activation back in scope.
+  if (existing.createdAt < from && (payload.editedAt ?? 0) < from) return false;
+  // Startup history arrives as creates. It can only supersede an existing post with a strictly later edit.
+  if (action === "create" && payload.editedAt === undefined) return false;
+  if (
+    existing.editedAt !== undefined &&
+    Number.isFinite(new Date(existing.editedAt).getTime()) &&
+    (payload.editedAt === undefined || payload.editedAt <= existing.editedAt)
+  )
+    return false;
+  return true;
+}
+
 async function recordChannelMessage(
   ctx: MutationCtx,
   connector: AnnouncementConnector,
   guildId: string,
   channelId: string,
   payload: MessagePayload,
-  deleted: boolean,
+  action: "create" | "update" | "delete",
 ) {
   const existing = await ctx.db
     .query("discordIntakeMessages")
     .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", connector._id).eq("messageId", payload.messageId))
     .unique();
-  if (deleted) {
-    if (!existing || existing.deletedAt !== undefined) return null;
-    // Discord dropped the post, so VRDex keeps only the row its guards need.
-    await ctx.db.patch(existing._id, { content: "", attachments: [], deletedAt: Date.now(), updatedAt: Date.now() });
-    return existing.authorId;
-  }
-  const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
-  if (!existing && createdAt < connector.createdAt) return null;
   if (existing?.deletedAt !== undefined) return null;
+  if (action === "delete") return markDeleted(ctx, connector, existing, guildId, channelId, payload.messageId);
+  const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
+  const from = importFrom(connector);
+  if (!existing && createdAt < from) return null;
+  if (existing && !isNewRevision(existing, payload, action, from)) return null;
   const stored = {
     content: content.slice(0, MAX_CONTENT),
     attachments: attachments.filter((item) => isDiscordCdnUrl(item.url)),
   };
-  if (existing?.content === stored.content && sameAttachments(existing.attachments, stored.attachments)) return null;
+  if (existing?.content === stored.content && sameAttachments(existing.attachments, stored.attachments)) {
+    // An edit reverted to the same content still outranks intervening snapshots. Keep the quiet window intact.
+    if (payload.editedAt !== undefined) await ctx.db.patch(existing._id, { editedAt: payload.editedAt });
+    return null;
+  }
   const fields = {
     authorId: author,
     authorDisplayName,
     ...stored,
     editedAt: payload.editedAt,
     authorUserId: (await resolveDiscordUserId(ctx, author)) ?? undefined,
-    updatedAt: Date.now(),
+    updatedAt: nextRevision(existing),
   };
   if (existing) await ctx.db.patch(existing._id, fields);
   else
@@ -96,7 +155,7 @@ async function recordChannelMessage(
 
 /**
  * Records one relayed channel message on every live connector for the channel, then restarts that author's quiet window.
- * A create or update matching the stored row, and a repeat delete, change nothing: unfurls, pins, and redelivery must not start a run.
+ * An identical post or a repeat delete never starts a run. A newer edit timestamp alone only advances replay protection.
  */
 export const recordMessage = internalMutation({
   args: {
@@ -110,17 +169,16 @@ export const recordMessage = internalMutation({
     const ids = [guildId, channelId, payload.messageId, ...(action === "delete" ? [] : [payload.authorId])];
     if (!ids.every((id) => id !== undefined && DISCORD_SNOWFLAKE.test(id)))
       throw new ConvexError({ code: "DISCORD_INTAKE_INVALID" });
-    if (payload.isBot) return { recorded: 0 };
+    if (payload.isBot || !discordIntakeEnabled() || !connectorsEnabled()) return { recorded: 0 };
     const connectors = (await liveChannelConnectors(ctx.db, channelId)).filter(
-      (connector) => connector.target.guildId === guildId,
+      (connector) => connector.target.guildId === guildId && connector.direction === "import" && connector.state === "active",
     );
     let recorded = 0;
     for (const connector of connectors) {
-      const authorId = await recordChannelMessage(ctx, connector, guildId, channelId, payload, action === "delete");
+      const authorId = await recordChannelMessage(ctx, connector, guildId, channelId, payload, action);
       if (authorId === null) continue;
       recorded++;
-      if (connector.state === "active" && connector.direction !== "off")
-        await restartQuietWindow(ctx, connector, authorId, payload.messageId);
+      await restartQuietWindow(ctx, connector, authorId, payload.messageId);
     }
     return { recorded };
   },

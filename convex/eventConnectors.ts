@@ -22,10 +22,11 @@ import { MINIMUM_COMMUNITY_CONTROL_LEVEL, requireControlProof } from "./_externa
 import { googleCalendarEnabled, revokeCredentialIfUnused } from "./_googleCalendar";
 import { canManageCalendarEvents, vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
 import { vrchatCalendarEnabled } from "./eventSyncKinds/vrchatCalendar";
+import { announcementBoundaries, importStatus, latestAnnouncementImport } from "./_discordIntake";
 
 type ConnectorTarget = Infer<typeof connectorTarget>;
 const TARGET_IDS = ["guildId", "channelId", "calendarId", "groupId"] as const;
-const TARGET_NAMES = ["guildName", "channelName", "calendarName", "groupName"] as const;
+const TARGET_NAMES = ["guildName", "channelName", "categoryName", "calendarName", "groupName"] as const;
 const PUBLIC_TARGET_KEYS: ReadonlyArray<string> = [...TARGET_IDS, ...TARGET_NAMES];
 const publicTarget = (target: ConnectorTarget) =>
   Object.fromEntries(Object.entries(target).filter(([key]) => PUBLIC_TARGET_KEYS.includes(key))) as ConnectorTarget;
@@ -113,6 +114,7 @@ const connectorView = v.object({
   target: connectorTarget,
   lastSyncedAt: v.optional(v.number()),
   lastError: v.optional(v.string()),
+  latestImport: v.optional(importStatus),
 });
 
 export const listForCommunity = query({
@@ -128,9 +130,9 @@ export const listForCommunity = query({
       .collect();
     return {
       enabled: true,
-      connectors: rows
+      connectors: await Promise.all(rows
         .filter((row) => row.state !== "removed")
-        .map((row) => ({
+        .map(async (row) => ({
           connectorId: row._id,
           kind: row.kind,
           direction: row.direction,
@@ -139,7 +141,8 @@ export const listForCommunity = query({
           target: publicTarget(row.target),
           lastSyncedAt: row.lastSyncedAt,
           lastError: row.lastError,
-        })),
+          latestImport: await latestAnnouncementImport(ctx.db, row, userId),
+        }))),
     };
   },
 });
@@ -249,11 +252,16 @@ export const update = mutation({
     const { userId, connector } = await authorizedConnector(ctx, args.connectorId);
     await validateChange(ctx, connector, args);
     const quiet = args.quietWindowSeconds;
-    const patch: Partial<Doc<"eventConnectors">> = { updatedAt: Date.now() };
+    const now = Date.now();
+    const patch: Partial<Doc<"eventConnectors">> = { updatedAt: now };
     if (args.direction !== undefined) patch.direction = args.direction;
     if (args.mode !== undefined) patch.mode = args.mode;
     if (quiet !== undefined) patch.quietWindowSeconds = quiet;
     const resumed = args.state === "active";
+    if (connector.kind === "discord_announcements") {
+      const enabling = resumed || (connector.direction === "off" && args.direction === "import");
+      Object.assign(patch, announcementBoundaries(connector, enabling, args.mode, now));
+    }
     // The resumer becomes the authority, or the next claim would pause it again for the original staffer's lost role.
     if (resumed) Object.assign(patch, { state: "active", authorityUserId: userId, lastError: undefined });
     await ctx.db.patch(connector._id, patch);

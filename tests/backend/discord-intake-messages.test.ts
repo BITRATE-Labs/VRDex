@@ -102,11 +102,25 @@ it("drops bot messages and attachments off the Discord CDN", async () => {
   assert.deepEqual(rows[0].attachments.map(item => item.byteLength), [1_000]);
 });
 
-it("records messages but schedules nothing while the connector is paused", async () => {
+it("discards an in-flight relay while the connector is paused", async () => {
   const { t } = await seedDiscordIntake({ state: "paused" });
   await record(t, "create", message(M1));
-  assert.equal((await t.run(ctx => ctx.db.query("discordIntakeMessages").collect())).length, 1);
+  assert.equal((await t.run(ctx => ctx.db.query("discordIntakeMessages").collect())).length, 0);
   assert.equal((await runs(t)).length, 0);
+});
+
+it("drops a cached relay after either import flag is switched off", async () => {
+  for (const key of ["VRDEX_DISCORD_INTAKE_ENABLED", "VRDEX_EVENT_CONNECTORS_ENABLED"]) {
+    const { t } = await seedDiscordIntake();
+    process.env[key] = "false";
+    try {
+      await record(t, "create", message(M1, { attachments: [flyer()] }));
+      assert.equal(await t.run(ctx => ctx.db.query("discordIntakeMessages").first()), null);
+      assert.equal((await runs(t)).length, 0);
+    } finally {
+      process.env[key] = "true";
+    }
+  }
 });
 
 it("truncates stored content to 12,000 characters", async () => {

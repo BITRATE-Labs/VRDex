@@ -82,8 +82,12 @@ export const resumeConnector = internalMutation({
   returns: v.null(),
   handler: async (ctx, { connectorId }) => {
     const connector = await ctx.db.get(connectorId);
-    if (connector?.state === "paused" && connector.lastError === "binding_cap")
-      await ctx.db.patch(connectorId, { state: "active", lastError: undefined, updatedAt: Date.now() });
+    if (connector?.state === "paused" && connector.lastError === "binding_cap") {
+      const now = Date.now();
+      await ctx.db.patch(connectorId, {
+        state: "active", lastError: undefined, updatedAt: now, discordImportFrom: now, discordReadThrough: undefined,
+      });
+    }
     await resolveOps(ctx, capAlertKey(connectorId));
     return null;
   },

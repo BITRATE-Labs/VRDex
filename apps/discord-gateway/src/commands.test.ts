@@ -41,7 +41,8 @@ describe("/vrdex command", () => {
 describe("handleVrdexInteraction", () => {
   const context = {
     guildId: "100000000000000001", channelId: "100000000000000002", user: { id: "200000000000000001" },
-    guild: { name: "Night Server" }, channel: { name: "announcements" }, memberPermissions: { bitfield: 32n },
+    guild: { name: "Night Server" }, channel: { name: "announcements", type: 5 }, memberPermissions: { bitfield: 32n },
+    appPermissions: { has: () => true },
   };
   let bodies: Array<Record<string, unknown>>;
   let response: () => Response;
@@ -94,23 +95,37 @@ describe("handleVrdexInteraction", () => {
 
   it("falls back to the IDs when Discord gives no names", async () => {
     const { interaction } = chatInput();
-    Object.assign(interaction, { guild: null, channel: null, memberPermissions: null });
+    Object.assign(interaction, { guild: null, channel: { type: 0 }, memberPermissions: null });
     await handleVrdexInteraction(interaction);
     assert.equal(bodies[0].invokerHasManageGuild, false);
     assert.deepEqual(bodies[0].options, { channelName: context.channelId, guildName: context.guildId });
   });
 
-  it("deletes the deferred reply and logs one line when Convex fails", async (t) => {
+  it("requires readable guild text or announcement channels and forwards the actual category", async () => {
+    for (const overrides of [{ channel: null }, { channel: { type: 2 } }, { appPermissions: { has: () => false } }]) {
+      const { calls, interaction } = chatInput();
+      Object.assign(interaction, overrides);
+      await handleVrdexInteraction(interaction);
+      assert.deepEqual(calls.at(-1), ["editReply", { content: "Channel unavailable", allowedMentions: { parse: [] } }]);
+    }
+    assert.equal(bodies.length, 0);
+    const { interaction } = chatInput();
+    Object.assign(interaction, { channel: { ...context.channel, parent: { name: "Public" } } });
+    await handleVrdexInteraction(interaction);
+    assert.equal((bodies[0].options as Record<string, unknown>).categoryName, "Public");
+  });
+
+  it("shows a private retry response and logs one line when Convex fails", async (t) => {
     const lines: string[] = [];
     t.mock.method(console, "error", (line: string) => { lines.push(line); });
     response = () => new Response("{}", { status: 500 });
     const failed = chatInput();
     await handleVrdexInteraction(failed.interaction);
-    assert.deepEqual(failed.calls.at(-1), ["deleteReply"]);
+    assert.deepEqual(failed.calls.at(-1), ["editReply", { content: "Try again.", allowedMentions: { parse: [] } }]);
     globalThis.fetch = async () => { throw new Error("network down"); };
     const thrown = chatInput();
     await handleVrdexInteraction(thrown.interaction);
-    assert.deepEqual(thrown.calls.at(-1), ["deleteReply"]);
+    assert.deepEqual(thrown.calls.at(-1), failed.calls.at(-1));
     assert.deepEqual(lines.map(line => JSON.parse(line) as unknown), [{ event: "discord_gateway_command_failed", status: 500 }, { event: "discord_gateway_command_failed" }]);
   });
 

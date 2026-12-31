@@ -1,8 +1,10 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, MutationCtx, QueryCtx } from "./_generated/server";
 import { candidatePatch } from "../apps/web/src/lib/event-intake-source";
 import { evidenceKey } from "./_eventCandidateApply";
+import { publicInventoryRoute } from "./_eventInventory";
+import { eventPathForSlugs } from "./_eventPaths";
 import { connectorsEnabled, DISCORD_ID, requireConnectorAuthority } from "./_eventConnectors";
 import { DISCORD_BOT_PERMISSIONS } from "./_discordRest";
 import { getActiveProfileLinks, linkProfileToAsset } from "./_externalControl";
@@ -13,11 +15,30 @@ export { isDiscordCdnUrl } from "../packages/api-contracts/src/event-intake";
 
 export const DISCORD_SNOWFLAKE = DISCORD_ID;
 
+// Legacy rows may have been disabled and resumed. Never infer uninterrupted
+// consent from the original creation date when the last activation is unknown.
+export const importFrom = (connector: Doc<"eventConnectors">) =>
+  connector.discordImportFrom ?? Math.max(connector.createdAt, connector.updatedAt);
+
+/** Apply the same activation and review boundaries on the website and in Discord. */
+export function announcementBoundaries(
+  connector: Doc<"eventConnectors">,
+  resume: boolean,
+  mode: Doc<"eventConnectors">["mode"] | undefined,
+  now: number,
+) {
+  return {
+    discordImportFrom: resume ? now : importFrom(connector),
+    ...(resume ? { discordReadThrough: undefined } : {}),
+    ...(connector.mode === "hold" && mode === "autopublish" ? { discordAutopublishFrom: now } : {}),
+  };
+}
+
 export const messageUrl = (message: Doc<"discordIntakeMessages">) => `https://discord.com/channels/${message.guildId}/${message.channelId}/${message.messageId}`;
 export const messageRow = (db: DatabaseReader, connectorId: Id<"eventConnectors">, messageId: string) =>
   db.query("discordIntakeMessages").withIndex("by_connectorId_messageId", q => q.eq("connectorId", connectorId).eq("messageId", messageId)).unique();
 
-const TARGET_NAME_MAX = 100;
+export const TARGET_NAME_MAX = 100;
 
 /** Types a connector can read: text (0) and announcement (5). */
 export const isConnectableChannelType = (type: number) => type === 0 || type === 5;
@@ -64,32 +85,105 @@ export async function resolveDiscordUserId(ctx: QueryCtx | MutationCtx, discordU
   return (await getLinkedProviderAccount(ctx, users[0], "discord"))?.providerAccountId === discordUserId ? users[0] : null;
 }
 
+export const importStatus = v.object({
+  label: v.string(),
+  at: v.number(),
+  href: v.optional(v.string()),
+});
+
+async function reviewStatus(
+  db: DatabaseReader, connector: Doc<"eventConnectors">, viewer: Id<"users">,
+  draftId: Id<"eventIntakeDrafts">, at: number,
+) {
+  const draft = await db.get(draftId);
+  if (!draft || draft.connectorId !== connector._id || draft.expiresAt <= Date.now() ||
+      draft.publishedReceiptId || draft.resolvedAt || draft.dismissedAt) return { label: "Closed", at };
+  const href = draft.actorUserId === viewer && connector.authorityUserId === viewer
+    ? `/events/new?draft=${draft._id}` : undefined;
+  return { label: "In review", at, href };
+}
+
+async function publishedEventLink(db: DatabaseReader, connector: Doc<"eventConnectors">, eventId: Id<"events">) {
+  const event = await db.get(eventId);
+  const community = await db.get(connector.communityProfileId);
+  return community && event?.communityProfileId === connector.communityProfileId &&
+    publicInventoryRoute(event, community) ? eventPathForSlugs(community.slug, event.slug!) : undefined;
+}
+
+const runLabels = { pending: "Queued", running: "Reading", failed: "Failed" };
+
+/** Only staff may receive this projection. Keep raw reasons, author IDs and source text out of it. */
+export async function latestAnnouncementImport(
+  db: DatabaseReader,
+  connector: Doc<"eventConnectors">,
+  viewer: Id<"users">,
+): Promise<Infer<typeof importStatus> | undefined> {
+  if (connector.kind !== "discord_announcements") return;
+  const run = await db.query("discordIntakeRuns")
+    .withIndex("by_connectorId_createdAt", q => q.eq("connectorId", connector._id).gte("createdAt", importFrom(connector)))
+    .order("desc").first();
+  if (!run) return;
+  const at = run.finishedAt ?? run.startedAt ?? run.createdAt;
+  if (run.state !== "done") return { label: runLabels[run.state], at };
+  if (run.decision?.kind === "not_event") return { label: "No event", at };
+  if ((run.reason === "draft" || run.reason === "conflict") && run.draftId) {
+    return reviewStatus(db, connector, viewer, run.draftId, at);
+  }
+  if ((run.reason === "published" || run.reason === "updated") && run.eventId) {
+    const href = await publishedEventLink(db, connector, run.eventId);
+    return { label: run.reason === "published" ? "Published" : "Updated", at, href };
+  }
+  return { label: "Skipped", at };
+}
+
 /** Every announcements connector on a channel that is not removed. */
 export async function liveChannelConnectors(db: DatabaseReader, channelId: string) {
   const rows = await db.query("eventConnectors").withIndex("by_kind_target_channelId", q => q.eq("kind", "discord_announcements").eq("target.channelId", channelId)).collect();
   return rows.filter(row => row.state !== "removed");
 }
 
-/** Connects a channel for the slash command and the site flow, which each prove guild control first. A channel belongs to one community. */
-export async function connectDiscordAnnouncements(ctx: MutationCtx, args: {
+type AnnouncementConnection = {
   userId: Id<"users">; communityProfileId: Id<"profiles">; guildId: string; guildName: string; channelId: string; channelName: string;
-  mode: "hold" | "autopublish"; quietWindowSeconds?: number;
-}): Promise<Id<"eventConnectors">> {
-  const { userId, communityProfileId, guildId, guildName, channelId, channelName, mode, quietWindowSeconds } = args;
+  mode: "hold" | "autopublish"; quietWindowSeconds?: number; categoryName?: string;
+};
+
+async function availableAnnouncementChannel(ctx: MutationCtx, args: AnnouncementConnection) {
+  const { userId, communityProfileId, guildId, guildName, channelId, channelName } = args;
   if (!connectorsEnabled()) throw new ConvexError({ code: "CONNECTORS_DISABLED" });
-  if (!DISCORD_SNOWFLAKE.test(guildId) || !DISCORD_SNOWFLAKE.test(channelId) || guildName.length > TARGET_NAME_MAX || channelName.length > TARGET_NAME_MAX) throw new ConvexError({ code: "CONNECTOR_TARGET" });
+  if (!DISCORD_SNOWFLAKE.test(guildId) || !DISCORD_SNOWFLAKE.test(channelId) ||
+      guildName.length > TARGET_NAME_MAX || channelName.length > TARGET_NAME_MAX ||
+      (args.categoryName?.length ?? 0) > TARGET_NAME_MAX) throw new ConvexError({ code: "CONNECTOR_TARGET" });
   // An owner or super admin passes the authority check on any profile, so the type is checked separately.
   if ((await ctx.db.get(communityProfileId))?.profileType !== "community") throw new ConvexError({ code: "CONNECTOR_FORBIDDEN" });
   await requireConnectorAuthority(ctx, communityProfileId, userId);
   const existing = await liveChannelConnectors(ctx.db, channelId);
   if (existing.some(row => row.communityProfileId !== communityProfileId)) throw new ConvexError({ code: "CHANNEL_TAKEN" });
+  return existing[0];
+}
+
+/** Connects a channel for the slash command and the site flow, which each prove guild control first. A channel belongs to one community. */
+export async function connectDiscordAnnouncements(ctx: MutationCtx, args: AnnouncementConnection): Promise<Id<"eventConnectors">> {
+  const { userId, communityProfileId, guildId, guildName, channelId, channelName, mode, quietWindowSeconds } = args;
+  const prior = await availableAnnouncementChannel(ctx, args);
   const now = Date.now();
-  const target = { guildId, guildName, channelId, channelName };
+  const target = { guildId, guildName, channelId, channelName, categoryName: args.categoryName };
   const shared = { target, mode, direction: "import" as const, authorityUserId: userId, state: "active" as const, updatedAt: now };
   // Reconnecting resumes: the connector leaves any pause under the reconnecting user's authority.
-  let connectorId = existing[0]?._id;
-  if (connectorId) await ctx.db.patch(connectorId, { ...shared, lastError: undefined, ...(quietWindowSeconds === undefined ? {} : { quietWindowSeconds }) });
-  else connectorId = await ctx.db.insert("eventConnectors", { ...shared, communityProfileId, kind: "discord_announcements", quietWindowSeconds: quietWindowSeconds ?? 120, createdAt: now });
+  let connectorId: Id<"eventConnectors">;
+  if (prior) {
+    connectorId = prior._id;
+    const resume = prior.state !== "active" || prior.direction === "off" || prior.authorityUserId !== userId;
+    await ctx.db.patch(prior._id, {
+      ...shared, lastError: undefined,
+      ...announcementBoundaries(prior, resume, mode, now),
+      ...(quietWindowSeconds === undefined ? {} : { quietWindowSeconds }),
+    });
+  } else {
+    connectorId = await ctx.db.insert("eventConnectors", {
+      ...shared, communityProfileId, kind: "discord_announcements",
+      quietWindowSeconds: quietWindowSeconds ?? 120, discordImportFrom: now, createdAt: now,
+    });
+  }
   const links = await getActiveProfileLinks(ctx.db, communityProfileId, "discord_guild");
   if (!links.some(link => link.assetExternalId === guildId)) {
     // A directory reference: connecting a channel says nothing about who runs the server, so ownership claims must not read it as corroboration.
@@ -100,6 +194,8 @@ export async function connectDiscordAnnouncements(ctx: MutationCtx, args: {
 
 export type DiscordChannel = {
   id: string; name: string; type: number; position?: number;
+  parent_id?: string | null;
+  guild_id?: string;
   permission_overwrites?: Array<{ id: string; type: number; allow: string; deny: string }>;
 };
 
@@ -124,10 +220,15 @@ function botCanRead(channel: DiscordChannel, access: { guildId: string; botUserI
 }
 
 /** The text and announcement channels the bot can view and read history in, in Discord's order. */
-export function readableTextChannels(channels: DiscordChannel[], access: Parameters<typeof botCanRead>[1]): Array<{ channelId: string; name: string }> {
-  return channels.filter(channel => isConnectableChannelType(channel.type) && botCanRead(channel, access))
+export function readableTextChannels(channels: DiscordChannel[], access: Parameters<typeof botCanRead>[1]) {
+  const inGuild = channels.filter(row => row.guild_id === undefined || row.guild_id === access.guildId);
+  const categories = new Map(inGuild.filter(row => row.type === 4).map(row => [row.id, row.name]));
+  return inGuild.filter(channel => isConnectableChannelType(channel.type) && botCanRead(channel, access))
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-    .map(({ id, name }) => ({ channelId: id, name }));
+    .map(({ id, name, parent_id }) => {
+      const categoryName = parent_id && categories.get(parent_id);
+      return { channelId: id, name, ...(categoryName ? { categoryName } : {}) };
+    });
 }
 
 export function discordBotInviteUrl(applicationId: string, guildId: string): string {

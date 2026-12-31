@@ -139,6 +139,21 @@ http.route({
 });
 
 http.route({
+  path: "/discord-intake/checkpoint",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = discordIntakeGate(request);
+    if (denied) return denied;
+    const { connectorId, after, through } = (await readJson(request)) ?? {};
+    if (typeof connectorId !== "string" || !isSnowflake(after) || !isSnowflake(through))
+      return json({ error: "invalid_request" }, 400);
+    return json({ advanced: await ctx.runMutation(internal.discordIntake.checkpointHistory, {
+      connectorId, after, through,
+    }) });
+  }),
+});
+
+http.route({
   path: "/discord-intake/relay",
   method: "POST",
   handler: httpAction(async (ctx, request) => {

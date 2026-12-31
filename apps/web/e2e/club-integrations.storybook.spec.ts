@@ -4,17 +4,24 @@ const withoutCalendarRows = 4;
 
 test("integrations list connectors with direction, mode, and state controls @storybook-visual", async ({ page }) => {
   await page.goto("/iframe.html?id=clubs-integrations--connectors&viewMode=story");
-  await expect(page.getByRole("heading", { name: "Integrations", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Integrations", level: 1 })).toBeVisible({ timeout: 20_000 });
   for (const label of ["Google Calendar", "Event board", "Discord events", "Discord", "VRChat calendar"])
     await expect(page.getByRole("list").getByText(label, { exact: true })).toBeVisible();
   await expect(page.getByText("Notion", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Synced 5 minutes ago", { exact: true })).toBeVisible();
+  const latest = page.getByRole("link", { name: "In review" });
+  await expect(page.getByText("Afterhours / Public / #announcements", { exact: true })).toBeVisible();
+  await expect(latest).toHaveAttribute("href", "/events/new?draft=fixture-draft");
+  await expect(latest.locator("..").locator("time")).toHaveAttribute("datetime", "2026-10-29T11:59:30.000Z");
   await expect(page.getByText("Needs reconnecting", { exact: true })).toBeVisible();
   await expect(page.getByText("Missing Access", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(1);
   await expect(page.getByText("Reconnect", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Disconnect" })).toHaveCount(5);
   const directions = page.getByRole("combobox", { name: "Direction" });
+  const disabled = page.getByRole("listitem").filter({ hasText: "VRChat calendar" });
+  await expect(disabled.getByText("Active", { exact: true })).toHaveCount(0);
+  await expect(disabled.getByRole("paragraph").getByText("Off", { exact: true })).toBeVisible();
   await expect(directions.nth(1).locator("option")).toHaveText(["Export", "Off"]);
   await expect(page.getByRole("combobox", { name: "Mode" })).toHaveCount(3);
   if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") await page.screenshot({ path: `../../.cache/artifacts/club-integrations-${test.info().project.name}.png`, fullPage: true });

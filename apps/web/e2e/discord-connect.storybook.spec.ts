@@ -70,6 +70,31 @@ const INVITE = { state: "bot_missing", inviteUrl: "https://discord.com/oauth2/au
 const READY = { state: "ready", channels: [{ channelId: "323456789012345678", name: "announcements" }] };
 const GUILD_B = "223456789012345678";
 
+test("a moved channel needs a fresh choice and stale refreshes cannot restore it @storybook-visual", async ({ page }) => {
+  await open(page, "held-one-server");
+  await expect.poll(() => count(page, "lists")).toBe(1);
+  const original = { ...READY.channels[0], categoryName: "Public" };
+  const second = { ...original, channelId: "423456789012345678", categoryName: "Admin" };
+  const listing = { state: "ready", channels: [original, second] };
+  await settle(page, "lists", 0, listing);
+  const picker = page.getByRole("combobox", { name: "Channel" });
+  await picker.selectOption({ label: "Public / #announcements" });
+  await expect(picker).toHaveValue(original.channelId);
+  await expect(connect(page)).toBeEnabled();
+  await focus(page);
+  await focus(page);
+  await expect.poll(() => count(page, "lists")).toBe(3);
+  await settle(page, "lists", 2, { ...listing, channels: [{ ...original, categoryName: "Admin" }, second] });
+  await expect(picker).toHaveValue("");
+  await settle(page, "lists", 1, listing);
+  await expect(connect(page)).toBeDisabled();
+  await picker.selectOption({ label: `Admin / #announcements (${second.channelId})` });
+  await connect(page).click();
+  expect(await argsOf(page, "connects", 0)).toMatchObject({
+    channelId: second.channelId, channelName: "announcements", categoryName: "Admin", mode: "hold",
+  });
+});
+
 test("window focus reloads the listing, so a bot invited in another tab appears @storybook-visual", async ({ page }) => {
   await open(page, "held-one-server");
   await expect.poll(() => count(page, "lists")).toBe(1);

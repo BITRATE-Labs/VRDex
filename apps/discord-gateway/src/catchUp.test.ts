@@ -1,11 +1,49 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { catchUpMissedMessages } from "./catchUp";
+import { catchUpMissedMessages, createHistorySweep } from "./catchUp";
 import type { MessagePayload } from "./relay";
 import { message } from "./testMessages";
 
 const base = { kind: "discord_announcements", direction: "import", mode: "hold", state: "active", guildId: "100000000000000001" };
+const fresh = { ...base, connectorId: "c1", channelId: "100000000000000002", readAfter: "300000000000000000" };
+const snowflake = (offset: number) => (BigInt(fresh.readAfter) + BigInt(offset)).toString();
+
+it("recovers a new channel's first post even with a newer live delivery and paginates through ignored posts", async () => {
+  const offsets: string[] = [], checkpoints: string[][] = [], posts: string[] = [];
+  const count = await catchUpMissedMessages({
+    fetchConnectors: async () => [
+      { ...fresh, lastMessageId: snowflake(101) }, { ...fresh, state: "paused" }, { ...fresh, direction: "off" },
+    ],
+    fetchMessagesAfter: async (_, after) => {
+      offsets.push(after);
+      if (after === fresh.readAfter)
+        return Array.from({ length: 100 }, (_, index) => message({ id: snowflake(100 - index), system: index === 0 }));
+      return [message({ id: snowflake(101) })];
+    },
+    relay: async (...args) => { posts.push((args[4] as MessagePayload).messageId); },
+    checkpoint: async (...args) => { checkpoints.push(args); return true; },
+  });
+  assert.equal(count, 100);
+  assert.deepEqual(offsets, [fresh.readAfter, snowflake(100)]);
+  assert.deepEqual(posts, [...Array.from({ length: 99 }, (_, i) => snowflake(i + 1)), snowflake(101)]);
+  assert.deepEqual(checkpoints, [["c1", fresh.readAfter, snowflake(100)], ["c1", snowflake(100), snowflake(101)]]);
+});
+
+it("shares concurrent recoveries and retries a failed page before advancing", async t => {
+  t.mock.method(console, "error", () => {});
+  let calls = 0, commits = 0;
+  const sweep = createHistorySweep({
+    fetchConnectors: async () => [fresh],
+    fetchMessagesAfter: async () => [message()],
+    relay: async () => { if (++calls === 1) throw new Error("network"); },
+    checkpoint: async () => { commits++; return true; },
+  });
+  assert.deepEqual(await Promise.all([sweep(), sweep()]), [0, 0]);
+  assert.equal(commits, 0);
+  assert.equal(await sweep(), 1);
+  assert.equal(commits, 1);
+});
 
 describe("startup catch-up", () => {
   it("relays posts made while the gateway was down, oldest first, through the normal path", async () => {
