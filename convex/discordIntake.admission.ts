@@ -11,6 +11,7 @@ import {
   pausedByDailyCap,
   pickPosterAttachments,
   quietWindowMs,
+  retryAfterDailyCap,
 } from "./_discordIntake";
 import { connectorMode, connectorsEnabled, requireConnectorAuthority } from "./_eventConnectors";
 import { cancelPendingSchedule } from "./_eventSync";
@@ -66,10 +67,7 @@ async function reschedulePending(ctx: MutationCtx, run: AnnouncementRun, at: num
 // The gateway may have acknowledged this page already. Keep the original batch
 // pending so a duplicate delivery is never required to wake it up.
 async function deferUntilReset(ctx: MutationCtx, run: AnnouncementRun, connector: AnnouncementConnector) {
-  const now = Date.now();
-  const pausedAt = connector.state === "paused" ? connector.updatedAt : now;
-  const reset = new Date(pausedAt).setUTCHours(24, 0, 0, 0);
-  await reschedulePending(ctx, run, Math.max(now, reset) + quietWindowMs(connector));
+  await reschedulePending(ctx, run, retryAfterDailyCap(connector, Date.now()));
   return { kind: "skip", reason: "binding_cap" } as const;
 }
 

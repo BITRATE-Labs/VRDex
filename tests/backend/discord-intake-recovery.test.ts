@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { beforeEach, it } from "node:test";
+import { beforeEach, it, type TestContext } from "node:test";
+import { createConnectorCache } from "../../apps/discord-gateway/src/connectorCache";
+import { fetchConnectors, relayBulkDelete, relayConnected } from "../../apps/discord-gateway/src/relay";
 import { api, internal } from "../../convex/_generated/api";
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
 import { grantCommunityRole } from "./_eventConnectorFixture";
-import { AUTHOR_A, AUTHOR_B, message, record, seedDiscordIntake } from "./helpers/discord-intake";
+import { AUTHOR_A, AUTHOR_B, CHANNEL, GUILD, SECRET, message, record, seedDiscordIntake } from "./helpers/discord-intake";
 
 const start = Date.UTC(2026, 10, 2, 14);
 const midnight = Date.UTC(2026, 10, 3);
@@ -12,8 +14,8 @@ const id = (at: number, offset = 0) => String(((BigInt(at) - 1420070400000n) << 
 
 beforeEach(test => test.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start }));
 
-async function nearLimit(used = 20) {
-  const { t, connectorId, clerkUserId, communityProfileId, authorityUserId } = await seedDiscordIntake();
+async function nearLimit(used = 20, mode: "hold" | "autopublish" = "hold") {
+  const { t, connectorId, clerkUserId, communityProfileId, authorityUserId } = await seedDiscordIntake({ mode });
   await t.run(async ctx => {
     for (let i = 0; i < used; i++) {
       await ctx.db.insert("discordIntakeRuns", {
@@ -27,6 +29,117 @@ async function nearLimit(used = 20) {
   const cursor = async () => (await t.query(internal.discordIntake.listChannelConnectors, {}))[0]?.readAfter;
   return { t, connectorId, clerkUserId, communityProfileId, authorityUserId, queued, cursor };
 }
+
+function gateway(test: TestContext, t: Awaited<ReturnType<typeof nearLimit>>["t"]) {
+  const local = "https://gateway.invalid";
+  const prior = { CONVEX_SITE_URL: process.env.CONVEX_SITE_URL, DISCORD_INTAKE_SECRET: process.env.DISCORD_INTAKE_SECRET };
+  Object.assign(process.env, { CONVEX_SITE_URL: local, DISCORD_INTAKE_SECRET: SECRET });
+  test.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  test.mock.method(globalThis, "fetch", (url: string | URL, init?: RequestInit) => {
+    const destination = new URL(String(url));
+    assert.equal(destination.origin, local);
+    return t.fetch(destination.pathname + destination.search, init);
+  });
+  return createConnectorCache({ fetchConnectors });
+}
+
+for (const action of ["update", "delete"] as const) {
+  it(`honors a gateway ${action} behind the acknowledged cursor during a daily pause`, async test => {
+    const { t, connectorId, queued, cursor } = await nearLimit(20, "autopublish");
+    const cache = gateway(test, t);
+    const post = message(id(start), { content: "Friday at 9" });
+    const target = { id: post.messageId, guildId: GUILD, channelId: CHANNEL };
+    await record(t, "create", post);
+    assert.equal(await t.mutation(internal.discordIntake.checkpointHistory, {
+      connectorId, after: (await cursor())!, through: post.messageId,
+    }), true);
+    const runId = (await queued())[0]._id;
+    const claim = () => t.mutation(internal.discordIntake.claimRun, { runId });
+    assert.deepEqual(await claim(), { kind: "skip", reason: "binding_cap" });
+    const deferred = await queued();
+    test.mock.timers.setTime(start + hour);
+    assert.deepEqual(await fetchConnectors(), [], "the full history sweep stays paused");
+    assert.equal((await cache.get(target))[0]?.state, "paused");
+    const revision = { ...post, editedAt: Date.now(), content: "Saturday at 10" };
+    if (action === "delete") await relayBulkDelete(cache.get, [target]);
+    else await relayConnected(cache.get, action, target, () => revision);
+    assert.deepEqual(await queued(), deferred, "the accepted batch keeps its original reset job");
+    test.mock.timers.setTime(midnight);
+    await t.mutation(internal.discordIntake.resumeConnector, { connectorId });
+    assert.equal(await cursor(), post.messageId);
+    const result = await claim();
+    if (action === "delete") {
+      assert.deepEqual(result, { kind: "skip", reason: "trigger_deleted" });
+      assert.equal(await t.run(ctx => ctx.db.query("events").first()), null);
+      assert.equal(await t.run(ctx => ctx.db.query("eventIntakeDrafts").first()), null);
+    } else {
+      assert.equal(result.kind, "run");
+      assert.match(result.modelText, /Saturday at 10/);
+      assert.doesNotMatch(result.modelText, /Friday at 9/);
+    }
+  });
+}
+
+it("defers corrections to previously processed posts without taking new content during the pause", async test => {
+  const { t, connectorId, queued } = await nearLimit(19);
+  const first = message(id(start)), second = message(id(start, 1));
+  await record(t, "create", first);
+  await record(t, "create", second);
+  const completed = (await queued())[0]._id;
+  assert.equal((await t.mutation(internal.discordIntake.claimRun, { runId: completed })).kind, "run");
+  await t.run(ctx => ctx.db.patch(completed, { state: "done", finishedAt: start }));
+  await record(t, "create", message(id(start, 2), { authorId: AUTHOR_B }));
+  assert.deepEqual(await t.mutation(internal.discordIntake.claimRun, { runId: (await queued())[0]._id }),
+    { kind: "skip", reason: "binding_cap" });
+  test.mock.timers.setTime(start + hour);
+  const unseen = message(id(Date.now()), { editedAt: Date.now() });
+  for (const action of ["create", "update"] as const)
+    assert.deepEqual(await record(t, action, unseen), { recorded: 0 });
+  assert.equal((await t.run(ctx => ctx.db.query("discordIntakeMessages").collect())).length, 3);
+  const edit = { ...first, content: "New time", editedAt: Date.now() };
+  assert.deepEqual(await record(t, "update", edit), { recorded: 1 });
+  const authorRun = async () => (await queued()).find(run => run.authorId === AUTHOR_A)!;
+  const pending = await authorRun();
+  assert.equal(pending.startedAt, undefined);
+  const job = await t.run(ctx => ctx.db.system.get(pending.scheduledFunctionId!));
+  assert.equal(job?.scheduledTime, midnight + 120_000);
+  assert.deepEqual(await record(t, "update", { ...edit, content: "Stale", editedAt: Date.now() - 1 }), { recorded: 0 });
+  assert.deepEqual(await record(t, "delete", second), { recorded: 1 });
+  assert.deepEqual(await record(t, "delete", second), { recorded: 0 });
+  assert.deepEqual(await authorRun(), { ...pending, triggerMessageIds: [first.messageId, second.messageId] });
+  test.mock.timers.setTime(midnight);
+  await t.mutation(internal.discordIntake.resumeConnector, { connectorId });
+  const claim = await t.mutation(internal.discordIntake.claimRun, { runId: pending._id });
+  assert.equal(claim.kind, "run");
+  assert.match(claim.modelText, /New time/);
+  assert.doesNotMatch(claim.modelText, /Stale/);
+});
+
+it("rechecks a cached daily pause before storing a correction or deletion", async test => {
+  const { t, connectorId, queued } = await nearLimit();
+  const cache = gateway(test, t);
+  const post = message(id(start));
+  const target = { id: post.messageId, guildId: GUILD, channelId: CHANNEL };
+  await record(t, "create", post);
+  await t.mutation(internal.discordIntake.claimRun, { runId: (await queued())[0]._id });
+  assert.equal((await cache.get(target))[0]?.revisionsOnly, true);
+  const original = await t.run(ctx => ctx.db.query("discordIntakeMessages").unique());
+  for (const change of [
+    { state: "paused", direction: "import", lastError: "authority_lost" },
+    { state: "paused", direction: "off", lastError: "binding_cap" },
+    { state: "removed", direction: "import", lastError: "binding_cap" },
+  ] as const) {
+    await t.run(ctx => ctx.db.patch(connectorId, change));
+    await relayConnected(cache.get, "update", target, () => ({ ...post, content: "Stale edit", editedAt: Date.now() }));
+    await relayBulkDelete(cache.get, [target]);
+    assert.deepEqual(await t.run(ctx => ctx.db.query("discordIntakeMessages").unique()), original);
+  }
+});
 
 it("keeps acknowledged batches queued and recovers posts from the daily pause after midnight", async test => {
   const { t, connectorId, queued, cursor } = await nearLimit();

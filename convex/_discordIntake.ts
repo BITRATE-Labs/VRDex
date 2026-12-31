@@ -90,6 +90,12 @@ export function quietWindowMs(connector: Doc<"eventConnectors">): number {
   return clampQuietWindowSeconds(connector.quietWindowSeconds ?? 120) * 1000;
 }
 
+export function retryAfterDailyCap(connector: Doc<"eventConnectors">, now: number) {
+  const pausedAt = connector.state === "paused" ? connector.updatedAt : now;
+  const reset = new Date(pausedAt).setUTCHours(24, 0, 0, 0);
+  return Math.max(now, reset) + quietWindowMs(connector);
+}
+
 /** The VRDex user behind a Discord ID, only when exactly one user completed verification of it and it is still their current Discord identity. */
 export async function resolveDiscordUserId(ctx: QueryCtx | MutationCtx, discordUserId: string): Promise<Id<"users"> | null> {
   const watermarks = await ctx.db.query("discordVerificationWatermarks").withIndex("by_discordUserId", q => q.eq("discordUserId", discordUserId)).collect();

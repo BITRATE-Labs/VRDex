@@ -4,6 +4,7 @@ export type ConnectorSummary = {
   direction: string;
   mode: string;
   state: string;
+  revisionsOnly?: boolean;
   guildId: string;
   channelId?: string;
   lastMessageId?: string;

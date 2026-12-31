@@ -6,8 +6,10 @@ import {
   initializeAnnouncementHistory,
   isDiscordCdnUrl,
   liveChannelConnectors,
+  pausedByDailyCap,
   quietWindowMs,
   resolveDiscordUserId,
+  retryAfterDailyCap,
 } from "./_discordIntake";
 import { connectorsEnabled } from "./_eventConnectors";
 import { cancelPendingSchedule } from "./_eventSync";
@@ -132,7 +134,7 @@ async function recordChannelMessage(
   if (action === "delete") return markDeleted(ctx, connector, existing, guildId, channelId, payload.messageId);
   const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
   const from = importFrom(connector);
-  if (!existing && createdAt < from) return null;
+  if (!existing && (connector.state !== "active" || createdAt < from)) return null;
   if (existing && !isNewRevision(existing, payload, action, from)) return null;
   const stored = {
     content: content.slice(0, MAX_CONTENT),
@@ -164,8 +166,15 @@ async function recordChannelMessage(
   return author;
 }
 
+// The gateway may have cached an earlier state. A daily pause keeps its queue,
+// so edits and deletions must still reach those posts before the next claim.
+function acceptsRelay(connector: AnnouncementConnector, guildId: string, action: MessageAction) {
+  if (connector.target.guildId !== guildId || connector.direction !== "import") return false;
+  return connector.state === "active" || (action !== "create" && pausedByDailyCap(connector));
+}
+
 /**
- * Records one relayed channel message on every live connector for the channel, then restarts that author's quiet window.
+ * Records one relayed channel message and queues it for its author's next eligible run.
  * An identical post or a repeat delete never starts a run. A newer edit timestamp alone only advances replay protection.
  */
 export const recordMessage = internalMutation({
@@ -181,9 +190,8 @@ export const recordMessage = internalMutation({
     if (!ids.every((id) => id !== undefined && DISCORD_SNOWFLAKE.test(id)))
       throw new ConvexError({ code: "DISCORD_INTAKE_INVALID" });
     if (payload.isBot || !discordIntakeEnabled() || !connectorsEnabled()) return { recorded: 0 };
-    const connectors = (await liveChannelConnectors(ctx.db, channelId)).filter(
-      (connector) => connector.target.guildId === guildId && connector.direction === "import" && connector.state === "active",
-    );
+    const connectors = (await liveChannelConnectors(ctx.db, channelId))
+      .filter(connector => acceptsRelay(connector, guildId, action));
     let recorded = 0;
     for (const row of connectors) {
       const connector = await initializeAnnouncementHistory(ctx, row);
@@ -196,7 +204,7 @@ export const recordMessage = internalMutation({
   },
 });
 
-/** One pending run per connector and author; each new message joins it and pushes its start back by the quiet window. */
+/** Active imports debounce by author. During a daily pause, keep the original reset job. */
 export async function restartQuietWindow(
   ctx: MutationCtx,
   connector: Doc<"eventConnectors">,
@@ -218,16 +226,20 @@ export async function restartQuietWindow(
       state: "pending",
       createdAt: Date.now(),
     }));
-  const triggerMessageIds = run?.triggerMessageIds ?? [];
+  const previous = run?.triggerMessageIds ?? [];
+  const triggerMessageIds = previous.includes(messageId) ? previous : [...previous, messageId];
+  const capped = pausedByDailyCap(connector);
+  if (capped && run?.scheduledFunctionId) {
+    if (triggerMessageIds !== previous) await ctx.db.patch(runId, { triggerMessageIds });
+    return runId;
+  }
   await cancelPendingSchedule(ctx.db, ctx.scheduler, run?.scheduledFunctionId);
-  const scheduledFunctionId = await ctx.scheduler.runAfter(
-    quietWindowMs(connector),
+  const now = Date.now();
+  const scheduledFunctionId = await ctx.scheduler.runAt(
+    capped ? retryAfterDailyCap(connector, now) : now + quietWindowMs(connector),
     internal.discordIntakeRun.runPending,
     { runId },
   );
-  await ctx.db.patch(runId, {
-    scheduledFunctionId,
-    triggerMessageIds: triggerMessageIds.includes(messageId) ? triggerMessageIds : [...triggerMessageIds, messageId],
-  });
+  await ctx.db.patch(runId, { scheduledFunctionId, triggerMessageIds });
   return runId;
 }

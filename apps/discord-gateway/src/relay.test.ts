@@ -137,6 +137,24 @@ describe("Convex intake calls", () => {
       assert.deepEqual(relayedPayloads(), [{ messageId: post.id }]);
     });
 
+    it("relays corrections and deletions only for a daily pause and skips new posts", async () => {
+      const paused = connector({ state: "paused", revisionsOnly: true });
+      const binding = async () => [paused];
+      let built = 0;
+      const build = () => { built++; return { messageId: post.id }; };
+      await relayConnected(binding, "create", post, build);
+      for (const row of [connector({ state: "paused" }), { ...paused, direction: "off" },
+        { ...paused, kind: "discord_board" }, { ...paused, state: "removed" }]) {
+        await relayConnected(async () => [row], "update", post, build);
+        await relayBulkDelete(async () => [row], [post]);
+      }
+      assert.equal(built, 0);
+      assert.equal(calls.length, 0);
+      await relayConnected(binding, "update", post, build);
+      await relayBulkDelete(binding, [post]);
+      assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)).action), ["update", "delete"]);
+    });
+
     it("skips direct messages and posts with no payload", async () => {
       await relayConnected(async () => [connector()], "create", { ...post, guildId: null }, () => ({ messageId: post.id }));
       await relayConnected(async () => [connector()], "create", post, () => null);

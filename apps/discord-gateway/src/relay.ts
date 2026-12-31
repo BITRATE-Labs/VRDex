@@ -104,6 +104,11 @@ export async function sendHeartbeat(client: { isReady(): boolean }, instanceId: 
 export const logRejections = <Args extends unknown[]>(event: string, listener: (...args: Args) => Promise<void>) =>
   (...args: Args): void => void listener(...args).catch((error: unknown) => logFailure(event, error));
 
+function acceptsMessage(row: ConnectorSummary, action: "create" | "update" | "delete") {
+  if (row.kind !== "discord_announcements" || row.direction !== "import") return false;
+  return row.state === "active" || (row.state === "paused" && row.revisionsOnly === true && action !== "create");
+}
+
 /** Relays one gateway message event when its channel is connected. Failures log one line and never reach the event handler. */
 export async function relayConnected(
   getConnectors: (query: { guildId: string; channelId: string }) => Promise<ConnectorSummary[]>,
@@ -114,7 +119,7 @@ export async function relayConnected(
   if (guildId === null) return;
   try {
     const connectors = await getConnectors({ guildId, channelId });
-    if (!connectors.some(row => row.kind === "discord_announcements" && row.state === "active" && row.direction === "import")) return;
+    if (!connectors.some(row => acceptsMessage(row, action))) return;
     const payload = await buildPayload();
     if (payload !== null) await relay("message", action, guildId, channelId, payload);
   } catch (error) {
