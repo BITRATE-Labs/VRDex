@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { effectiveBroadcastPolicy } from "../../convex/_eventBroadcastInputs";
+import { decideHandoff } from "../../workers/restream/handoff-policy.mjs";
 
 import {
   FAILURE_CONFIRMATION_MS,
+  LINEUP_SILENCE,
   handoffEligibleAt,
   joinSlot,
   shouldHandoff,
@@ -16,11 +19,13 @@ function handoffInput(overrides: Partial<HandoffInput> = {}): HandoffInput {
   return {
     scheduleNow: 480_000,
     observationNow: 2_000,
-    eligibleAt: 480_000,
+    current: { key: "a", startAt: 0, endAt: 480_000, stream },
+    next: { key: "b", startAt: 480_000, stream: { ...stream, streamId: "other", questUrl: "other" } },
     following: true,
     paused: false,
     nextReady: true,
-    silenceDurationMs: 1_000,
+    incoming: { observedAt: 2_000, analysisActive: true, progressing: true, audioLevelDb: -20 },
+    silence: { ...LINEUP_SILENCE, durationMs: 1_000 },
     evidence: {
       failureSince: 1_000,
       observedAt: 2_000,
@@ -131,6 +136,28 @@ describe("handoff policy", () => {
     );
   });
 
+  it("allows overtime handoff only with sustained, fresh audio from the prepared DJ", () => {
+    const active = { observedAt: 10_000, progressing: true, analysisActive: true };
+    const incoming = { ...active, audibleSince: 8_000, audioLevelDb: -20 };
+    const overdue = handoffInput({ evidence: active, observationNow: 10_000, scheduleNow: 540_000, incoming });
+    assert.equal(shouldHandoff(overdue), true);
+    for (const patch of [
+      { scheduleNow: 539_999 },
+      { paused: true },
+      { following: false },
+      { nextReady: false },
+      { incoming: active },
+      { incoming: { ...incoming, audibleSince: -1 } },
+      { incoming: { ...incoming, analysisActive: false } },
+      { incoming: { ...incoming, progressing: false } },
+      { incoming: { ...incoming, observedAt: 9_000, audibleSince: 6_000 } },
+      { incoming: { ...incoming, observedAt: 10_001 } },
+      { incoming: { ...incoming, audibleSince: 8_001 } },
+    ]) {
+      assert.equal(shouldHandoff({ ...overdue, ...patch }), false);
+    }
+  });
+
   it("requires 1000ms of observed failure", () => {
     assert.equal(
       shouldHandoff(
@@ -145,12 +172,13 @@ describe("handoff policy", () => {
   it("requires progressing active analysis for connected silence", () => {
     const silence = {
       silenceSince: 1_000,
+      audioLevelDb: -120,
       observedAt: 2_000,
       progressing: true,
       analysisActive: true,
     };
     assert.equal(shouldHandoff(handoffInput({ evidence: silence })), true);
-    assert.equal(shouldHandoff(handoffInput({ evidence: silence, silenceDurationMs: undefined })), false, "silence is disabled unless explicitly calibrated");
+    assert.equal(shouldHandoff(handoffInput({ evidence: silence, silence: undefined })), false, "silence is disabled unless explicitly calibrated");
     assert.equal(
       shouldHandoff(handoffInput({ evidence: { ...silence, progressing: false } })),
       false,
@@ -171,7 +199,7 @@ describe("handoff policy", () => {
     const wallNow = 1_800_000_480_000;
     assert.equal(
       shouldHandoff(
-        handoffInput({ scheduleNow: wallNow, eligibleAt: wallNow, observationNow: 2_000 }),
+        handoffInput({ scheduleNow: wallNow, next: { ...handoffInput().next, startAt: wallNow }, observationNow: 2_000 }),
       ),
       true,
     );
@@ -179,13 +207,49 @@ describe("handoff policy", () => {
       shouldHandoff(
         handoffInput({
           scheduleNow: wallNow + 86_400_000,
-          eligibleAt: wallNow,
+          next: { ...handoffInput().next, startAt: wallNow },
           observationNow: 1_999,
         }),
       ),
       false,
     );
   });
+});
+
+describe("viewer and broadcast switching", () => {
+  const audio = { observedAt: 20_000, progressing: true, analysisActive: true, audioLevelDb: -20 };
+  const quiet = { ...audio, audioLevelDb: -120, silenceSince: 5_000 };
+  const incoming = { ...audio, audibleSince: 18_000 };
+  const lost = { ...audio, progressing: false, failureSince: 19_000 };
+  const defaults = effectiveBroadcastPolicy(undefined);
+  it("uses broadcast silence calibration and leaves broadcast overrun opt-in", () => {
+    assert.deepEqual(LINEUP_SILENCE, defaults.silence);
+    assert.equal(defaults.maxOverrunMs, undefined);
+  });
+  for (const [name, scheduleNow, evidence, expected] of [
+    ["before the silence window", 179_999, quiet, false],
+    ["early silence", 195_000, quiet, true],
+    ["quiet audio", 480_000, { ...quiet, audioLevelDb: -81 }, false],
+    ["early loss", 479_999, lost, false],
+    ["confirmed loss", 480_000, lost, true],
+    ["unavailable source", 480_000, undefined, true],
+    ["before the grace limit", 539_999, audio, false],
+    ["at the grace limit", 540_000, audio, true],
+  ] as const) {
+    it(`matches the configured broadcast decision for ${name}`, () => {
+      const viewer = handoffInput({ scheduleNow, observationNow: 20_000, evidence, incoming, silence: LINEUP_SILENCE });
+      const current = { slotKey: "a", sourceId: "live", startAt: 0, endAt: 480_000, available: !!evidence };
+      const next = { slotKey: "b", sourceId: "other", startAt: 480_000, available: true };
+      const decision = decideHandoff({
+        mode: "automatic", current, next, scheduleNow, observationNow: 20_000, sessionDeadline: 900_000,
+        policy: { ...defaults, maxOverrunMs: 60_000 },
+        evidence: evidence && { ...current, ...evidence },
+        nextReadiness: { ...next, ...incoming, ready: true },
+      });
+      assert.equal(decision.kind === "switch", expected);
+      assert.equal(shouldHandoff(viewer), expected);
+    });
+  }
 });
 
 

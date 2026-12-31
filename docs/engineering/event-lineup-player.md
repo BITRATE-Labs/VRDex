@@ -77,27 +77,51 @@ on mount, including server rendering and hydration, then refreshes on the
 queued initial subscription tick, every minute and on visibility changes. Reading the timestamp never samples a new clock value during rendering;
 timers and listeners are removed when the hook unmounts.
 
+The local browser player calls the broadcast worker's pure `decideHandoff`
+function for preparation and switching. It runs in the viewer's tab without a
+broadcast session. It uses the public schedule and locally decoded media.
+Private operator settings and commands do not control viewer playback.
+
+While **Following lineup** is active, a healthy DJ gets one minute past their
+scheduled end. A missing end uses the next start. A gap counts toward that
+minute, but the overrun rule never cuts to a DJ before their start. The
+incoming stream must have at least two continuous seconds at or above -60 dBFS.
+The two seconds can accrue during the grace period. If the next DJ starts late,
+the player waits for that audio while their slot is active. Video progress
+alone cannot interrupt a healthy stream. Choosing a performer manually keeps
+that selection until **Return to live**.
+
+The browser supplies the one-minute limit only once the incoming audio qualifies.
+Broadcast still has no default maximum overrun. A worker hold leaves the viewer
+on their current stream. Failure and silence can move playback sooner under
+the rules below.
+
 Wall time selects schedule candidates. Monotonic `performance.now()` timestamps
 measure audio progress and failure intervals. The two clock domains are never
-subtracted. Current playback retains its source across schedule boundaries.
-A healthy source is never cut off because its posted end has passed.
+subtracted. The incoming audio check runs before the muted preparation gain.
+Silence, stalled media, missing level data or a sampling gap over 500 ms
+resets the two-second interval. The native relay lacks a decoded audio meter
+and retains its failure-only rule.
 
-Only the immediate next slot can be prepared. Missing, freeform and unplayable
+The player prepares one successor at a time. Missing, freeform and unplayable
 slots are barriers. Out-of-order or simultaneous starts adjacent to the current or
 candidate slot block that transition, including a candidate with a same-time sibling.
 Ambiguity later in the lineup does not block an earlier unambiguous transition.
 Native relay preparation begins 120 seconds before the later of current end and
 next start. Local browser preparation begins five minutes before that boundary.
-Failure promotion waits for the later boundary; local silence promotion uses the
-window described below. Preparation alone never authorizes promotion. A current
-source that fails before the boundary is retried while the next source stays muted.
+Failure promotion waits for the later boundary. A current source that fails
+before the boundary is retried while the next source stays muted. If reopening
+the old connection fails, the browser can still use the ready successor at the
+boundary.
 Joining during simultaneous active intervals still refuses an ambiguous selection.
 If current end is absent, next start provides the handoff boundary only.
-An immediate next slot whose effective interval has ended is no longer a
-candidate for preparation or handoff. Its explicit end, or the following slot's
-start when its end is absent, closes that interval. A different-source slot remains a barrier, so
-following never skips ahead to a later performer. A prepared source is released
-if that interval ends while the healthy current source continues overtime.
+
+When a prepared DJ's slot expires, the player releases that source and
+invalidates any pending connection. If the browser missed an entire set, it
+can prepare the one DJ scheduled now, provided every intervening row has a
+stream and the order is unambiguous. It never plays an expired set to catch
+up or jumps to a future DJ in a gap. The native relay still considers only
+the immediate successor.
 
 Consecutive slots with the same normalized stream ID advance logical identity at
 `max(current.endAt ?? next.startAt, next.startAt)`. They retain the current media
@@ -113,21 +137,20 @@ volume affect output gain, not silence measurements.
 UI subscribers receive a new snapshot only when a snapshot field changes.
 Media observation continues every 100 ms regardless of UI notifications.
 
-The November 6 local browser trial enables silence handoff after 15 continuous
-seconds below -60 dBFS, within five minutes before or after the inferred current
-set end. The window also cannot begin more than five minutes before the next
-set starts or before the current set starts. The next source must have decoded
-readiness, following must be active, and observation must remain fresh and in
-the foreground. Silence before the eligible window cannot shorten its required
-15 seconds. Pause, hidden documents, analysis suspension and audible input reset
-evidence. Viewer mute and volume do not affect it. These numerical defaults are
-a trial, not calibration against real DJ music.
+As in the default broadcast policy, SmartAdvance requires 15 continuous seconds
+below -90 dBFS on a progressing source. The early window opens five minutes
+before the later of the current end and next start, at the earliest when the
+current set begins. Silence before that window cannot shorten the 15 seconds.
+Late silence still qualifies while the successor is active. The local browser
+requires a fresh, progressing successor with measured audio at or above the
+silence threshold. A quiet passage at -81 dBFS counts as neither outgoing
+silence nor a loud enough incoming stream to interrupt a healthy DJ.
 
-Native relay and broadcasting policies remain separate, with no silence trial
-added by this change. Established playback must stop progressing for at least
-1000ms before failure qualifies. Healthy decoded progress cancels failure
-evidence, including buffered playback after transport failure or clean EOF.
-EOF alone neither releases playback nor advances the lineup.
+Pause, hidden documents, analysis suspension and audible input reset silence
+evidence. Viewer mute and volume do not affect it. Established playback must
+stop progressing for at least 1000 ms before failure qualifies. Healthy decoded
+progress cancels failure evidence, including buffered playback after transport
+failure or clean EOF. EOF alone neither releases playback nor advances the lineup.
 
 A newly connected source has up to fifteen seconds to begin decoded playback
 before destructive reconnection. This prevents repeatedly restarting a source
@@ -168,7 +191,7 @@ flowchart LR
   Current --> Rejected[Prepared playback rejected]
   Rejected --> Enable[Enable playback]
   Enable --> Ready[Prepared source decodes while muted]
-  Ready --> Handoff[Confirmed failure at or after boundary]
+  Ready --> Handoff[Confirmed failure, silence or audible overrun]
 ```
 
 Manual selection disables following. Return to live re-evaluates the scheduled
@@ -182,13 +205,21 @@ is no automatic wraparound.
 
 ## Browser visibility
 
-Hidden documents deliberately stop analysis, preparation and handoff decisions;
-current audio can continue. Visibility changes and audio-context state changes
+Hidden documents stop analysis, preparation and handoff decisions while
+current audio can continue. On return, the browser checks the schedule again
+and gathers fresh evidence. Visibility changes and audio-context state changes
 clear evidence. The first active sample after a reset does not inherit old timers.
 Sampling gaps over 500 ms also reset evidence. This is foreground automatic
 following, not a claim of background switching or OS-suspension support.
 
 ## Verification
+
+The handoff cases in `event-playback.test.ts` compare viewer decisions to the
+configured broadcast reducer and check the effective silence defaults. The
+`following lineup` cases in `event-lineup-live.spec.ts` play the
+checked-in synthetic MPEG-TS fixture through three slots. They check two
+consecutive handoffs and a missed set while the earlier source remains audible.
+Only the schedule clock advances artificially. The browser decodes real media.
 
 The guarded `/playwright/event-lineup-live` route uses the actual query hook,
 public playback normalization and standalone player for legacy lifecycle tests.

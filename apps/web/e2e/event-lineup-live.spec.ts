@@ -2,6 +2,54 @@ import { lineupEvidencePage, attachLineupEvidence } from "./helpers/lineup-brows
 import { chromium, firefox, expect, test, type Browser } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+
+for (const scenario of ["an audible overrun", "a missed set"]) {
+  test(`following lineup reaches the third stream after ${scenario} @fixture`, async ({ page }, info) => {
+    test.setTimeout(60_000);
+    const opened: string[] = [];
+    await page.route("http://127.0.0.1:6799/**", async route => {
+      opened.push(new URL(route.request().url()).searchParams.get("id")!);
+      await route.fulfill({
+        contentType: "video/mp2t",
+        path: path.resolve("e2e/fixtures/persistent-synthetic.mpegts"),
+        headers: { "access-control-allow-origin": "*" },
+      });
+    });
+    await page.goto("/playwright/event-lineup-live?composed&automatic&transport=http%3A%2F%2F127.0.0.1%3A6799");
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    const selection = page.getByRole("combobox", { name: "Performer" });
+    const active = page.locator("video:not([hidden])");
+    const prepared = page.locator("video[hidden]");
+    const advancing = (video: typeof active) =>
+      expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime), { timeout: 15_000 }).toBeGreaterThan(2.5);
+    await click("third");
+    await click("Play Lineup live");
+    await expect(selection).toHaveValue("a");
+    await click("Boundary");
+    await advancing(prepared);
+    await advancing(active);
+    await expect(selection).toHaveValue("a");
+    const original = await active.elementHandle();
+    if (scenario === "an audible overrun") {
+      await click("Later eligible");
+      await expect(selection).toHaveValue("b", { timeout: 12000 });
+      await advancing(prepared);
+    }
+    // With the third row present, this clock is 100 seconds into its set.
+    await click("After end");
+    await expect(selection).toHaveValue("c", { timeout: 12000 });
+    await expect(selection.locator("option:checked")).toHaveText("Solstice");
+    await expect(page.getByText("Following lineup", { exact: true })).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(1);
+    expect(await original!.evaluate(node => node.isConnected)).toBe(false);
+    await advancing(active);
+    expect(opened).toEqual(["current", "next", "third"]);
+    await page.screenshot({ path: info.outputPath("following-third.png") });
+    await click("Close event playback");
+    await expect(page.locator("video")).toHaveCount(0);
+  });
+}
+
 for (const engine of [chromium, firefox]) {
  test(`@fixture product lineup lifecycle ${engine.name()}`, async ({baseURL},info)=>{
   test.skip(process.env.EVENT_PLAYBACK_PROOF!=="true","Opt-in local transport");

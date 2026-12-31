@@ -27,7 +27,7 @@ function sample(
 
 describe("audio observation", () => {
   it("uses the trial settings", () => {
-    assert.equal(AUDIO_SILENCE_THRESHOLD_DBFS, -60);
+    assert.equal(AUDIO_SILENCE_THRESHOLD_DBFS, -90);
     assert.equal(AUDIO_OBSERVATION_INTERVAL_MS, 100);
     assert.equal(AUDIO_OBSERVATION_FRESHNESS_MS, 500);
   });
@@ -59,6 +59,35 @@ describe("audio observation", () => {
     assert.equal(evidence.failureSince, undefined);
     evidence = observeAudio(evidence, sample(1_200, { dbfs: -59.9 }));
     assert.equal(evidence.silenceSince, undefined);
+  });
+
+  it("keeps an audible interval only across fresh, measured, advancing input", () => {
+    const loud = observeAudio(undefined, sample(100));
+    const sustained = observeAudio(loud, sample(400));
+    assert.equal(sustained.audibleSince, 100);
+    const noMeter = { ...sample(500), dbfs: undefined, audioLevel: { kind: "unavailable" as const } };
+    for (const interrupted of [
+      sample(500, { dbfs: -61 }),
+      sample(500, { dbfs: NaN }),
+      noMeter,
+      sample(500, { progressing: false }),
+      sample(500, { disconnected: true }),
+      sample(500, { paused: true }),
+      sample(500, { analysisActive: false }),
+      sample(901),
+    ]) {
+      assert.equal(observeAudio(sustained, interrupted).audibleSince, undefined);
+    }
+  });
+
+  it("distinguishes broadcast silence from quiet audio and a clearly audible successor", () => {
+    const zero = observeAudio(undefined, sample(100, { dbfs: -120 }));
+    const quiet = observeAudio(zero, sample(200, { dbfs: -81 }));
+    assert.equal(zero.silenceSince, 100);
+    assert.equal(quiet.audioLevelDb, -81);
+    assert.equal(quiet.silenceSince, undefined);
+    assert.equal(quiet.audibleSince, undefined);
+    assert.equal(observeAudio(quiet, sample(300, { dbfs: -60 })).audibleSince, 300);
   });
 
   it("treats no progress as failure rather than silence", () => {

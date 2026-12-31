@@ -1,4 +1,4 @@
-import { inferLineupEnds } from "@vrdex/api-contracts";
+import { inferLineupEnds, joinLineupSlot } from "@vrdex/api-contracts";
 import type { PlaybackSlot } from "./event-playback";
 export type LineupSlot = PlaybackSlot & { performerId?: string; label?: string };
 export function sameLineupSource(a: LineupSlot, b: LineupSlot): boolean {
@@ -27,4 +27,24 @@ export function nextSlot(current: LineupSlot, slots: readonly LineupSlot[], sche
   const index = slots.findIndex(slot => slot.key === current.key);
   const effectiveEnd = inferLineupEnds(slots)[index + 1]?.endAt ?? slots[index + 2]?.startAt;
   return effectiveEnd !== undefined && scheduleNow >= effectiveEnd ? undefined : candidate;
+}
+
+/** A missed set must not pin a browser listener to the old source for the rest of the night. */
+export function browserFollowSlot(current: LineupSlot, slots: readonly LineupSlot[], now: number) {
+  const next = nextSlot(current, slots, now);
+  if (next) return next;
+
+  const from = slots.findIndex(slot => slot.key === current.key);
+  if (from < 0 || !slots[from + 2] || now < slots[from + 2].startAt) return;
+  const live = joinLineupSlot(slots, now);
+  if (!live?.stream) return;
+  const to = slots.findIndex(slot => slot.key === live.key);
+  if (to <= from + 1) return;
+
+  // Rejoin only a unique, active DJ across ordered, linked rows. Never cue
+  // the next future set across a gap, an untimed row or an ambiguous start.
+  for (let i = from; i < to; i++) {
+    if (!slots[i + 1].stream || followingSlot(slots[i], slots) !== slots[i + 1]) return;
+  }
+  return slots[to];
 }

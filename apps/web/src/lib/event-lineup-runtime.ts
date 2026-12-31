@@ -3,8 +3,10 @@ import type { PlaybackMode, DjMetadata } from "@vrdex/media-relay";
 import type { AudioObservationSample } from "./event-audio-observation";
 import { createObservedVrcdnSource, type ObservedVrcdnSource } from "./vrcdn-observed-source";
 import { clearPlaybackEvidence, observeAudio } from "./event-audio-observation";
-import { joinSlot, handoffEligibleAt, handoffBoundaryAt, shouldHandoff } from "./event-playback";
-import { followingSlot, nextSlot, reconcileSlot, sameLineupSource, type LineupSlot } from "./event-lineup-session";
+import {
+  FAILURE_CONFIRMATION_MS, LINEUP_SILENCE, handoffEligibleAt, joinSlot, shouldHandoff, shouldPrepareLineup,
+} from "./event-playback";
+import { browserFollowSlot, followingSlot, nextSlot, reconcileSlot, sameLineupSource, type LineupSlot } from "./event-lineup-session";
 
 export type LineupEvent = { title: string; startAt: number; doorsOpenAt?: number; endAt?: number; slots: LineupSlot[] };
 export type LineupSnapshot = { started: boolean; following: boolean; paused: boolean; muted: boolean; volume: number; current?: string; connected: boolean; unavailable: boolean; initializing?: boolean; selectionRequired?: boolean; nextPlaybackBlocked?: boolean; playbackBlocked?: boolean };
@@ -32,10 +34,8 @@ type Connection = { slot: LineupSlot; source: LineupObservedSource; evidence: Re
 // Bound initialization separately; readiness and handoff still require decoded progress.
 const STARTUP_ALLOWANCE_MS = 5000;
 const STARTUP_RETRY_ALLOWANCE_MS = 15_000;
-const SILENCE_HANDOFF_MS = 15_000;
-const SILENCE_WINDOW_MS = 5 * 60_000;
 const failedConnection = (connection: Connection, at: number) =>
-  connection.evidence.failureSince !== undefined && at - connection.evidence.failureSince >= 1000 &&
+  connection.evidence.failureSince !== undefined && at - connection.evidence.failureSince >= FAILURE_CONFIRMATION_MS &&
   (connection.progressed || at >= connection.startupDeadline);
 const retryConnection = (connection: Connection, at: number) =>
   failedConnection(connection, at) && (connection.progressed || at >= connection.retryDeadline);
@@ -59,7 +59,7 @@ export class EventLineupSession {
   private currentGeneration = 0;
   private nextGeneration = 0;
   private currentPending = false;
-  private nextPending = false;
+  private nextPending?: LineupSlot;
   private nextPlayPending = false;
   private nextPlayAttempt = 0;
   private currentRetryAt = 0;
@@ -129,7 +129,7 @@ export class EventLineupSession {
     this.state.nextPlaybackBlocked = false; this.nextPlayPending = false;
     this.promoting = undefined;
     if (this.native) { this.next?.source.setMuted(true); this.current?.source.setMuted(this.state.muted); }
-    this.nextGeneration++; this.nextPending = false; this.next?.source.release(); this.next = undefined;
+    this.nextGeneration++; this.nextPending = undefined; this.next?.source.release(); this.next = undefined;
     this.nextAttempt = 0;
     this.nextRetryAt = released ? performance.now() + backoff[0] : 0;
   }
@@ -239,7 +239,7 @@ export class EventLineupSession {
     const connection = this.next;
     if (this.disposed || this.state.paused || !this.state.nextPlaybackBlocked || !connection) return;
     // Recheck expiry and projection ownership before accepting the viewer gesture.
-    const candidate = this.selected && nextSlot(this.selected, this.event.slots, Date.now());
+    const candidate = this.followTarget(Date.now());
     if (!this.state.following || candidate?.key !== connection.slot.key) { this.releaseNext(); this.emit(); return; }
     const generation = this.nextGeneration;
     const request = this.playRequest;
@@ -292,15 +292,15 @@ export class EventLineupSession {
     if (this.current) this.current.source.media.hidden = mode === "audio";
     return await this.current?.source.setMode?.(mode) ?? true;
   }
-  private canHandoff(active: Connection, next: Connection, scheduleNow = Date.now(), observationNow = performance.now()) {
-    const endAt = active.slot.endAt ?? next.slot.startAt;
-    return shouldHandoff({ scheduleNow, observationNow,
-      eligibleAt: handoffBoundaryAt(active.slot, next.slot), following: this.state.following,
-      paused: this.state.paused, nextReady: next.source.ready(), evidence: active.evidence,
-      ...(!this.native ? { silenceDurationMs: SILENCE_HANDOFF_MS, silenceWindow: {
-        startAt: Math.max(active.slot.startAt, endAt - SILENCE_WINDOW_MS, next.slot.startAt - SILENCE_WINDOW_MS),
-        endAt: endAt + SILENCE_WINDOW_MS,
-      } } : {}),
+  private canHandoff(active: Connection | undefined, next: Connection, scheduleNow = Date.now(), observationNow = performance.now()) {
+    const current = active?.slot ?? this.selected;
+    if (!current?.stream) return false;
+    if (!active && (this.native || !this.state.unavailable)) return false;
+    return shouldHandoff({
+      scheduleNow, observationNow, current, next: next.slot,
+      following: this.state.following, paused: this.state.paused, nextReady: next.source.ready(),
+      evidence: active?.evidence, incoming: next.evidence,
+      silence: this.native ? undefined : LINEUP_SILENCE,
     });
   }
   private installPendingIdentity() {
@@ -430,7 +430,7 @@ export class EventLineupSession {
     if (!prepared && token === this.currentGeneration && continuation === this.continuation) this.releaseContinuation();
     if (token === this.generation(prepared)) {
       const at = performance.now();
-      if (prepared) { this.nextPending = false; this.nextRetryAt = at + backoff[Math.min(this.nextAttempt++, 3)]; }
+      if (prepared) { this.nextPending = undefined; this.nextRetryAt = at + backoff[Math.min(this.nextAttempt++, 3)]; }
       else { this.currentPending = false; this.currentRetryAt = at + backoff[Math.min(this.currentAttempt++, 3)]; }
     }
   }
@@ -439,8 +439,8 @@ export class EventLineupSession {
     return (this.native || (this.context && this.viewer)) && !this.disposed;
   }
 
-  private beginConnection(prepared: boolean) {
-    if (prepared) this.nextPending = true; else this.currentPending = true;
+  private beginConnection(slot: LineupSlot, prepared: boolean) {
+    if (prepared) this.nextPending = slot; else this.currentPending = true;
     const token = prepared ? ++this.nextGeneration : ++this.currentGeneration;
     const context = this.context;
     const continuation = !prepared ? this.continuation : undefined;
@@ -449,7 +449,7 @@ export class EventLineupSession {
 
   private async connect(slot: LineupSlot, prepared: boolean) {
     if (!slot.stream || !this.canConnect()) return;
-    const { token, context, continuation, request } = this.beginConnection(prepared);
+    const { token, context, continuation, request } = this.beginConnection(slot, prepared);
     try {
       const isCurrent = () => !this.disposed && token === this.generation(prepared);
       let source: LineupObservedSource;
@@ -488,18 +488,24 @@ export class EventLineupSession {
     }
   }
 
-  private candidateDeadline(candidate: LineupSlot | undefined) {
-    if (!this.selected || !candidate) return Infinity;
+  private shouldPrepare(candidate: LineupSlot, scheduleNow: number, at: number) {
+    if (!this.selected || !candidate.stream || sameLineupSource(candidate, this.selected)) return false;
     return this.native
-      ? handoffEligibleAt(this.selected, candidate)
-      : Math.max(this.selected.startAt, handoffBoundaryAt(this.selected, candidate) - SILENCE_WINDOW_MS);
+      ? !!this.current && scheduleNow >= handoffEligibleAt(this.selected, candidate)
+      : shouldPrepareLineup(this.selected, candidate, scheduleNow, at);
   }
 
-  private handoffCandidate(visible: boolean, scheduleNow: number) {
-    const candidate = this.selected && this.state.following ? nextSlot(this.selected, this.event.slots, scheduleNow) : undefined;
-    const eligibleAt = this.candidateDeadline(candidate);
-    const eligible = visible && (!this.native || !!this.current) && scheduleNow >= eligibleAt && !!candidate?.stream && (!this.selected || !sameLineupSource(candidate, this.selected));
-    if (!eligible && (this.next || this.nextPending)) this.releaseNext();
+  private followTarget(scheduleNow: number) {
+    if (!this.selected || !this.state.following) return;
+    const resolve = this.native ? nextSlot : browserFollowSlot;
+    return resolve(this.selected, this.event.slots, scheduleNow);
+  }
+
+  private handoffCandidate(visible: boolean, scheduleNow: number, at: number) {
+    const candidate = visible ? this.followTarget(scheduleNow) : undefined;
+    const eligible = candidate && this.shouldPrepare(candidate, scheduleNow, at);
+    const prepared = this.next?.slot ?? this.nextPending;
+    if (prepared && (!eligible || prepared.key !== candidate.key)) this.releaseNext();
     return eligible ? candidate : undefined;
   }
 
@@ -516,12 +522,16 @@ export class EventLineupSession {
     }
   }
 
-  private transferIfReady(active: Connection, at: number, scheduleNow: number) {
-    if (!this.next || !(active.progressed || at >= active.startupDeadline) || this.state.nextPlaybackBlocked || this.nextPlayPending || !this.canHandoff(active, this.next, scheduleNow, at)) return false;
-    if (this.native) { void this.promoteNative(this.next); this.emit(); return true; }
-    active.source.setMuted(true); this.releaseCurrent();
-    this.current = this.next; this.next = undefined; this.nextGeneration++;
-    this.nextAttempt = 0; this.nextRetryAt = 0; this.nextPending = false;
+  private transferIfReady(active: Connection | undefined, at: number, scheduleNow: number) {
+    const next = this.next;
+    if (!next || this.state.nextPlaybackBlocked || this.nextPlayPending || this.audioResume) return false;
+    if (active && !active.progressed && at < active.startupDeadline) return false;
+    if (!this.canHandoff(active, next, scheduleNow, at)) return false;
+    if (this.native) { void this.promoteNative(next); this.emit(); return true; }
+    active?.source.setMuted(true); this.releaseCurrent();
+    this.current = next; this.next = undefined; this.nextGeneration++;
+    this.nextAttempt = 0; this.nextRetryAt = 0; this.nextPending = undefined;
+    this.state.connected = next.evidence.progressing; this.state.unavailable = false;
     this.selected = this.current.slot; this.state.current = this.selected.key;
     this.current.source.media.hidden = this.mode === "audio"; this.current.source.setMuted(false);
     this.resetEvidence(); this.emit(); return true;
@@ -567,9 +577,9 @@ export class EventLineupSession {
     const scheduleNow = Date.now();
     this.advanceIdentity(visible, scheduleNow);
     const active = this.current;
-    const candidate = this.handoffCandidate(visible, scheduleNow);
+    const candidate = this.handoffCandidate(visible, scheduleNow, at);
     this.sampleConnections(active, at);
-    if (active && this.transferIfReady(active, at, scheduleNow)) return;
+    if (this.transferIfReady(active, at, scheduleNow)) return;
     if (candidate) this.prepareNext(candidate, at);
     this.retryCurrent(active, visible, at);
     this.emit();

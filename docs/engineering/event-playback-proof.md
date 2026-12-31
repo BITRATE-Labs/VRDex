@@ -13,9 +13,9 @@ measurement is upstream of viewer mute and volume. The prepared source has zero
 source gain until switching.
 
 The September experiment selected **below -90 dBFS for at least 1000 ms** as an
-initial synthetic candidate for its later Task 4. The October approved event
-broadcast policy supersedes that enablement: automatic silence handoff is off
-in browser and worker until representative rights-cleared music is calibrated.
+initial synthetic candidate for its later Task 4. See the current
+[lineup player policy](event-lineup-player.md#following-policy) for the
+15-second silence rule shared with the broadcast switcher.
 The measurements below remain historical evidence. Sample every 100 ms, require decoded progress and a running audio context,
 and invalidate evidence when the interval exceeds 500 ms. Pause, context suspension,
 and observation resets must discard the accumulated interval. This threshold
@@ -78,9 +78,8 @@ synthetic quiet-music proxy, not a representative music corpus. A prior -80 dBFS
 candidate classified that quiet source as silence; -90 dBFS did not during the
 recorded full-second observation. The 600 ms break never qualified. The two-second
 break did qualify, as expected for a one-second rule. A genuine silent musical
-break would therefore satisfy that experimental silence rule. The current product
-does not enable automatic silence handoff. Do not claim zero false transitions
-from synthetic music proxies.
+break would therefore satisfy that experimental silence rule. Synthetic sources
+cannot establish the false-transition rate for DJ sets.
 
 Explicit AudioContext suspension and resumption passed in both engines. A real
 700 ms main-thread delay invalidated stale evidence. Opening and focusing another
