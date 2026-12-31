@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { Client, Events, GatewayIntentBits, Partials, type GatewayDispatchPayload, type Interaction } from "discord.js";
 
-import { createHistorySweep, HISTORY_PAGE_SIZE } from "./catchUp";
+import { createHistorySweep, HISTORY_PAGE_SIZE, RECOVERY_INTERVAL_MS } from "./catchUp";
 import { handleVrdexInteraction } from "./commands";
 import { handlePersonalIntake, personalEventCommand } from "./personalIntake";
 import { createConnectorCache } from "./connectorCache";
@@ -11,7 +11,6 @@ import { fetchConnectors, logFailure, logRejections, relay, relayBulkDelete, rel
 import { relayScheduledEventPacket } from "./scheduledEvents";
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
-const RECOVERY_INTERVAL_MS = 120_000;
 
 const token = process.env.DISCORD_BOT_TOKEN;
 
@@ -31,10 +30,16 @@ const client = new Client({
 });
 const connectors = createConnectorCache({ fetchConnectors });
 
-const sweep = createHistorySweep({ fetchConnectors, fetchMessagesAfter, relay, invalidate: connectors.invalidate });
-function recoverPosts() {
+const sweep = createHistorySweep({
+  fetchConnectors, fetchMessagesAfter, relay, invalidate: connectors.invalidate,
+  cachedLastMessageId(channelId) {
+    const channel = client.channels.cache.get(channelId);
+    return channel?.isTextBased() && !channel.partial ? channel.lastMessageId : undefined;
+  },
+});
+function recoverPosts(reason?: "reconnect") {
   if (!client.isReady()) return;
-  void sweep()
+  void sweep(reason)
     .then(relayed => {
       if (relayed) console.log(JSON.stringify({ event: "discord_gateway_catch_up_complete", relayed }));
     })
@@ -42,9 +47,9 @@ function recoverPosts() {
 }
 client.on(Events.ClientReady, (readyClient) => {
   console.log(JSON.stringify({ event: "discord_gateway_ready", userId: readyClient.user.id }));
-  recoverPosts();
+  recoverPosts("reconnect");
 });
-client.on(Events.ShardResume, recoverPosts);
+client.on(Events.ShardResume, () => recoverPosts("reconnect"));
 
 client.on(Events.MessageCreate, message => relayConnected(connectors.get, "create", message, () => toMessagePayload(message)));
 client.on(Events.MessageUpdate, (_previous, message) =>

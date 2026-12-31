@@ -60,6 +60,29 @@ it("lists every active connector with its newest message ID when called without 
   assert.deepEqual(await response.json(), { connectors: [{ connectorId, kind: "discord_announcements", direction: "import", mode: "hold", state: "active", guildId: GUILD, channelId: CHANNEL, lastMessageId: M2, readAfter }] });
 });
 
+it("serves cursor-based recovery and live lookups without the previous gateway's newest message ID", async () => {
+  const { t, communityProfileId, authorityUserId, connectorId } = await seedDiscordIntake();
+  enable();
+  await t.run(ctx => ctx.db.insert("eventConnectors", {
+    communityProfileId, authorityUserId, kind: "discord_scheduled_events", direction: "import",
+    state: "active", mode: "hold", target: { guildId: GUILD }, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+  await record(t, "create", message(M1));
+  const response = await call(t, ["GET", "/discord-intake/connectors?history=cursor", undefined]);
+  const { connectors } = await response.json() as { connectors: Array<{ connectorId: string; readAfter: string }> };
+  assert.equal(connectors.length, 1);
+  assert.equal(connectors[0].connectorId, connectorId);
+  assert.ok(connectors[0].readAfter);
+  assert.equal("lastMessageId" in connectors[0], false);
+  const live = await call(t, routes[0]);
+  assert.equal(live.status, 200);
+  assert.doesNotMatch(await live.text(), /lastMessageId|readAfter/);
+  const guild = await call(t, ["GET", `/discord-intake/connectors?guildId=${GUILD}`, undefined]);
+  const bindings = await guild.json() as { connectors: Array<{ kind: string }> };
+  assert.deepEqual(bindings.connectors.map(row => row.kind).sort(), ["discord_announcements", "discord_scheduled_events"]);
+  assert.ok(bindings.connectors.every(row => !("lastMessageId" in row) && !("readAfter" in row)));
+});
+
 it("starts legacy recovery at the last known activation, never before a possible pause", async () => {
   const { t, connectorId } = await seedDiscordIntake();
   enable();
@@ -124,7 +147,7 @@ it("prepares at most 50 old imports per sweep and withholds the rest until initi
     }
   });
   const sweep = async () => {
-    const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
+    const response = await call(t, ["GET", "/discord-intake/connectors?history=cursor", undefined]);
     const { connectors } = await response.json() as { connectors: Array<{ connectorId: string; readAfter: string }> };
     assert.ok(connectors.every(row => row.readAfter));
     assert.ok(connectors.some(row => row.connectorId === connectorId));

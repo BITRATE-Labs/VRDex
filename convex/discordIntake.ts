@@ -91,9 +91,9 @@ export const checkpointHistory = internalMutation({
   },
 });
 
-/** Discord connectors for the gateway: a channel's or a guild's live ones, or with no filter every active one. */
+/** Live bindings, announcement recovery cursors, or the legacy list used during gateway rollout. */
 export const listChannelConnectors = internalQuery({
-  args: { guildId: v.optional(v.string()), channelId: v.optional(v.string()) },
+  args: { guildId: v.optional(v.string()), channelId: v.optional(v.string()), historyOnly: v.optional(v.boolean()) },
   returns: v.array(
     v.object({
       connectorId: v.id("eventConnectors"),
@@ -108,10 +108,11 @@ export const listChannelConnectors = internalQuery({
       readAfter: v.optional(v.string()),
     }),
   ),
-  handler: async (ctx, { guildId, channelId }) => {
+  handler: async (ctx, { guildId, channelId, historyOnly }) => {
     // ponytail: guild and unfiltered lookups scan each Discord kind's index prefix; add a guildId index if connector counts grow.
     const connectors = [];
-    for (const kind of DISCORD_KINDS) {
+    const kinds = historyOnly ? ["discord_announcements"] as const : DISCORD_KINDS;
+    for (const kind of kinds) {
       const rows = await ctx.db
         .query("eventConnectors")
         .withIndex("by_kind_target_channelId", (q) =>
@@ -130,11 +131,14 @@ export const listChannelConnectors = internalQuery({
         .filter((row) => row.kind !== "discord_announcements" ||
           (discordIntakeEnabled() && connectorsEnabled() && row.direction === "import"))
         .map(async (row) => {
-          const last = await ctx.db
-            .query("discordIntakeMessages")
-            .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", row._id))
-            .order("desc")
-            .first();
+          // Only older gateways start recovery from a stored message instead of readAfter.
+          const last = !historyOnly && guildId === undefined && row.kind === "discord_announcements"
+            ? await ctx.db
+              .query("discordIntakeMessages")
+              .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", row._id))
+              .order("desc")
+              .first()
+            : null;
           return {
             connectorId: row._id,
             kind: row.kind,

@@ -132,7 +132,8 @@ http.route({
     ) {
       return json({ error: "invalid_request" }, 400);
     }
-    const list = () => ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId });
+    const historyOnly = guildId === undefined && params.get("history") === "cursor";
+    const list = () => ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId, historyOnly });
     const connectors = await list();
     if (guildId !== undefined) return json({ connectors });
     const legacy = (row: (typeof connectors)[number]) =>

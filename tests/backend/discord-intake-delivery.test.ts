@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
-import { catchUpMissedMessages } from "../../apps/discord-gateway/src/catchUp";
+import { createHistorySweep } from "../../apps/discord-gateway/src/catchUp";
 import { createConnectorCache } from "../../apps/discord-gateway/src/connectorCache";
 import { fetchConnectors, postIntake, relay, relayConnected, toMessagePayload } from "../../apps/discord-gateway/src/relay";
 import { flyer, message } from "../../apps/discord-gateway/src/testMessages";
@@ -67,15 +67,19 @@ async function fixture(test: TestContext, mode: "hold" | "autopublish", deleteAf
   // Site activation does not notify an already running gateway. Reproduce a stale negative cache entry.
   await relayConnected(cache.get, "create", { ...post, ...target }, () => toMessagePayload(post));
   assert.equal(await pendingRun(t), null);
-  const recover = () => catchUpMissedMessages({
+  let historyReads = 0;
+  const recover = createHistorySweep({
     fetchConnectors, relay, invalidate: cache.invalidate,
+    cachedLastMessageId: () => post.id,
     fetchMessagesAfter: async (id, after) => {
+      historyReads++;
       assert.equal(id, CHANNEL);
       return BigInt(after) < BigInt(post.id) ? [post] : [];
     },
   });
   assert.equal(await recover(), 1);
   assert.equal(await recover(), 0);
+  assert.equal(historyReads, 1);
   const run = await pendingRun(t);
   const list = async (subject = clerkUserId) => {
     const owner = t.withIdentity(clerkTestIdentity(subject));

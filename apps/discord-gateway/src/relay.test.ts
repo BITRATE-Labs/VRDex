@@ -87,7 +87,7 @@ describe("Convex intake calls", () => {
     assert.deepEqual(calls.map(call => call.url), [
       `https://example.convex.site/discord-intake/connectors?guildId=${guildId}&channelId=${channelId}`,
       `https://example.convex.site/discord-intake/connectors?guildId=${guildId}`,
-      "https://example.convex.site/discord-intake/connectors",
+      "https://example.convex.site/discord-intake/connectors?history=cursor",
     ]);
     assert.equal(new Headers(calls[0].init.headers).get("authorization"), "Bearer secret");
   });

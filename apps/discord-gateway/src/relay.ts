@@ -84,6 +84,7 @@ export async function checkpointHistory(connectorId: string, after: string, thro
 export async function fetchConnectors(query?: { guildId: string; channelId?: string }): Promise<ConnectorSummary[]> {
   const url = new URL(intakeUrl("/discord-intake/connectors"));
   if (query) url.searchParams.set("guildId", query.guildId);
+  else url.searchParams.set("history", "cursor");
   if (query?.channelId) url.searchParams.set("channelId", query.channelId);
   const response = await fetch(url, { headers: { authorization: intakeAuthorization() } });
   requireOk(response);
