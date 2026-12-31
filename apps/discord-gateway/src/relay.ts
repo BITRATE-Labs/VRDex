@@ -122,9 +122,20 @@ export async function relayConnected(
   }
 }
 
-export async function relayBulkDelete(
-  getConnectors: (query: { guildId: string; channelId: string }) => Promise<ConnectorSummary[]>,
-  messages: Iterable<{ id: string; guildId: string | null; channelId: string }>,
-): Promise<void> {
-  await Promise.all(Array.from(messages, message => relayConnected(getConnectors, "delete", message, () => ({ messageId: message.id }))));
+type DeletedMessage = {
+  id: string;
+  guildId: string | null;
+  channelId: string;
+  author?: { bot: boolean } | null;
+  system?: boolean | null;
+};
+
+// An uncached delete can have just an ID. It still needs to beat history replay.
+export async function relayDelete(getConnectors: Parameters<typeof relayConnected>[0], message: DeletedMessage) {
+  if (message.author?.bot || message.system) return;
+  await relayConnected(getConnectors, "delete", message, () => ({ messageId: message.id }));
+}
+
+export async function relayBulkDelete(getConnectors: Parameters<typeof relayConnected>[0], messages: Iterable<DeletedMessage>) {
+  await Promise.all(Array.from(messages, message => relayDelete(getConnectors, message)));
 }

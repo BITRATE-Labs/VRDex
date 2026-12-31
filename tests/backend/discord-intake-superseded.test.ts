@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { api, internal } from "../../convex/_generated/api";
-import { candidate, getDraft, getRun, pendingRun, startRun, type T } from "./_discordIntakeRunFixture";
+import { candidate, getDraft, getRun, pendingRun, seedPost, startRun, type T } from "./_discordIntakeRunFixture";
 import { M1, M2, message, record, revokeManageIntegrations, seedDiscordIntake } from "./helpers/discord-intake";
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
 
@@ -67,6 +67,29 @@ it("keeps the rest of a batch when one trigger is deleted during extraction", as
   }
   assert.equal((await finish(t, fresh)).outcome, "published");
 });
+
+for (const source of ["clipped", "flyer", "text"] as const) {
+  it(`invalidates a claim only for earlier posts it actually used (${source})`, async () => {
+    const { t, connectorId } = await seedDiscordIntake({ mode: "autopublish" });
+    const earlier = await seedPost(t, connectorId, M1, "Earlier announcement");
+    if (source === "flyer") {
+      await t.run(ctx => ctx.db.patch(earlier, { attachments: [
+        { url: "https://cdn.discordapp.com/attachments/1/2/flyer.png", contentType: "image/png", byteLength: 100 },
+      ] }));
+    }
+    await record(t, "create", message(M2, { content: source === "text" ? "New event" : "x".repeat(12_000) }));
+    const active = await startRun(t);
+    assert.equal(active.claim.kind, "run");
+    if (active.claim.kind !== "run") return;
+    assert.equal(active.claim.sourceText.includes("Earlier announcement"), source === "text");
+    assert.equal(active.claim.modelText.includes("Earlier announcement"), source === "text");
+    assert.equal(active.claim.posters.length, source === "flyer" ? 1 : 0);
+    await record(t, "update", message(M1, { content: "Edited", editedAt: Date.now() }));
+    const expected = source === "clipped" ? "published" : "superseded";
+    assert.equal((await finish(t, active)).outcome, expected);
+    assert.deepEqual((await pendingRun(t)).triggerMessageIds, source === "clipped" ? [M1] : [M2, M1]);
+  });
+}
 
 it("allows unrelated followups and identical redelivery while an older trigger is running", async () => {
   const { t } = await seedDiscordIntake({ mode: "autopublish" });

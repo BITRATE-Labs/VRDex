@@ -112,6 +112,18 @@ describe("Convex intake calls", () => {
     assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)) as unknown), posts.map(({ id }) => ({ kind: "message", action: "delete", guildId, channelId, payload: { messageId: id } })));
   });
 
+  it("ignores known bot and system deletes but still relays partial and human messages", async () => {
+    const base = { guildId, channelId };
+    const posts = [
+      { ...base, id: "300000000000000001", author: { bot: true } },
+      { ...base, id: "300000000000000002", system: true },
+      { ...base, id: "300000000000000003", author: null },
+      { ...base, id: "300000000000000004", author: { bot: false } },
+    ];
+    await relayBulkDelete(async () => [connector()], posts);
+    assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body)).payload), posts.slice(2).map(({ id }) => ({ messageId: id })));
+  });
+
   describe("relayConnected", () => {
     const post = { id: "300000000000000001", guildId, channelId };
     const relayedPayloads = () => calls.map(call => (JSON.parse(String(call.init.body)) as { payload: unknown }).payload);

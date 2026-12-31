@@ -66,17 +66,6 @@ export function quietWindowMs(connector: Doc<"eventConnectors">): number {
   return clampQuietWindowSeconds(connector.quietWindowSeconds ?? 120) * 1000;
 }
 
-/** The exact `/vrdex` command replies. */
-export const discordCommandReplies = {
-  connected: (channel: string, community: string, mode: "hold" | "autopublish") =>
-    `Connected #${channel} to ${community}. ${mode === "hold" ? "Hold for review" : "Publish automatically"}.`,
-  disconnected: (channel: string) => `Disconnected #${channel}.`,
-  notLinked: (siteUrl: string) => `Link your Discord account on VRDex first: ${new URL("/account/connections", siteUrl)}`,
-  noPermission: "You need to manage integrations for that community.",
-  pausedSuffix: " Paused.",
-  notConnected: "Not connected.",
-} as const;
-
 /** The VRDex user behind a Discord ID, only when exactly one user completed verification of it and it is still their current Discord identity. */
 export async function resolveDiscordUserId(ctx: QueryCtx | MutationCtx, discordUserId: string): Promise<Id<"users"> | null> {
   const watermarks = await ctx.db.query("discordVerificationWatermarks").withIndex("by_discordUserId", q => q.eq("discordUserId", discordUserId)).collect();
@@ -240,13 +229,6 @@ const SOURCE_TEXT_MAX = 12_000;
 const POSTER_TYPES: readonly string[] = EventPosterDeclarationSchema.shape.contentType.options;
 const live = (messages: Doc<"discordIntakeMessages">[]) => messages.filter(message => message.deletedAt === undefined);
 
-/** The draft's staff-visible source text: live messages oldest first; over the limit the oldest drop first, then the rest truncates. */
-export function buildDraftSourceText(messages: Doc<"discordIntakeMessages">[]): string {
-  const parts = live(messages).sort((a, b) => a.createdAt - b.createdAt).map(postLine);
-  while (parts.length > 1 && parts.join("\n\n").length > SOURCE_TEXT_MAX) parts.shift();
-  return parts.join("\n\n").slice(0, SOURCE_TEXT_MAX);
-}
-
 export function messageReferenceInstant(message: Pick<Doc<"discordIntakeMessages">, "createdAt" | "editedAt">) {
   return new Date(message.createdAt).toISOString();
 }
@@ -255,21 +237,26 @@ const postLine = (message: Doc<"discordIntakeMessages">) => {
   return `${message.authorDisplayName} (created ${messageReferenceInstant(message)}${Number.isFinite(edited.getTime()) ? `; edited ${edited.toISOString()} (change metadata only)` : ""}): ${message.content}`;
 };
 
-/**
- * The model's source text: two labelled sections of live messages, oldest first: the run's new or changed posts with their IDs, then earlier posts for
- * context only. Over the limit the context drops oldest first, then the oldest new posts, then the rest truncates.
- */
-export function buildSourceText(messages: Doc<"discordIntakeMessages">[], triggerMessageIds: string[]): string {
-  const rows = live(messages).sort((a, b) => a.createdAt - b.createdAt);
-  const triggers = rows.filter(row => triggerMessageIds.includes(row.messageId)).map(row => `[message ${row.messageId}] ${postLine(row)}`);
-  const context = rows.filter(row => !triggerMessageIds.includes(row.messageId)).map(postLine);
+/** The draft keeps the newest posts. The model drops earlier context before any triggers.
+ * Keep the IDs alongside the text so a post omitted from both can't invalidate the claim. */
+export function buildSourceText(messages: Doc<"discordIntakeMessages">[], triggerMessageIds: string[]) {
+  const draft = live(messages).sort((a, b) => a.createdAt - b.createdAt)
+    .map(row => ({ id: row.messageId, text: postLine(row) }));
+  const triggers = draft.filter(row => triggerMessageIds.includes(row.id)).map(row => `[message ${row.id}] ${row.text}`);
+  const context = draft.filter(row => !triggerMessageIds.includes(row.id));
+  const renderDraft = () => draft.map(row => row.text).join("\n\n");
+  while (draft.length > 1 && renderDraft().length > SOURCE_TEXT_MAX) draft.shift();
   const render = () => [
     ...(triggers.length ? [["New or changed posts:", ...triggers].join("\n")] : []),
-    ...(context.length ? [["Earlier posts, for context only:", ...context].join("\n")] : []),
+    ...(context.length ? [["Earlier posts, for context only:", ...context.map(row => row.text)].join("\n")] : []),
   ].join("\n\n");
   while (context.length && render().length > SOURCE_TEXT_MAX) context.shift();
   while (triggers.length > 1 && render().length > SOURCE_TEXT_MAX) triggers.shift();
-  return render().slice(0, SOURCE_TEXT_MAX);
+  return {
+    sourceText: renderDraft().slice(0, SOURCE_TEXT_MAX),
+    modelText: render().slice(0, SOURCE_TEXT_MAX),
+    sourceIds: new Set([...draft, ...context].map(row => row.id)),
+  };
 }
 
 /** At most three poster-eligible attachments of live messages: the run's own posts first, then context, each largest first. */

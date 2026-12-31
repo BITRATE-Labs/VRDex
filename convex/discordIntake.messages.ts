@@ -62,7 +62,7 @@ async function markDeleted(
   messageId: string,
 ) {
   if (!existing) {
-    // A live delete can beat a replayed create. Discord's snowflake supplies the missing creation date.
+    // A live delete can beat a replayed create. The snowflake supplies the missing creation date.
     const createdAt = Number((BigInt(messageId) >> 22n) + 1420070400000n);
     if (createdAt >= importFrom(connector))
       await ctx.db.insert("discordIntakeMessages", {
@@ -105,19 +105,29 @@ function isNewRevision(existing: IntakeMessage, payload: MessagePayload, action:
   return true;
 }
 
+type MessageAction = "create" | "update" | "delete";
+
+function staleDelivery(existing: IntakeMessage | null, action: MessageAction, id: string, through?: string) {
+  if (existing) return existing.deletedAt !== undefined;
+  // Ignore both halves of an unseen create/delete race behind the last complete
+  // page. A live edit can still add content to a previously empty post. Compare
+  // full snowflakes because a page can end halfway through a millisecond.
+  return action !== "update" && through !== undefined && BigInt(id) <= BigInt(through);
+}
+
 async function recordChannelMessage(
   ctx: MutationCtx,
   connector: AnnouncementConnector,
   guildId: string,
   channelId: string,
   payload: MessagePayload,
-  action: "create" | "update" | "delete",
+  action: MessageAction,
 ) {
   const existing = await ctx.db
     .query("discordIntakeMessages")
     .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", connector._id).eq("messageId", payload.messageId))
     .unique();
-  if (existing?.deletedAt !== undefined) return null;
+  if (staleDelivery(existing, action, payload.messageId, connector.discordReadThrough)) return null;
   if (action === "delete") return markDeleted(ctx, connector, existing, guildId, channelId, payload.messageId);
   const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
   const from = importFrom(connector);

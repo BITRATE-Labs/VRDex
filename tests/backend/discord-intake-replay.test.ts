@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
+import { internal } from "../../convex/_generated/api";
 import { M1, message, record, seedDiscordIntake } from "./helpers/discord-intake";
 
 beforeEach(test => test.mock.timers.enable({ apis: ["setTimeout"] }));
@@ -78,4 +79,49 @@ it("remembers an in-scope delete that beats the create and never schedules the d
   assert.equal(row.content, "");
   assert.deepEqual(row.attachments, []);
   assert.deepEqual(await t.run(ctx => ctx.db.query("discordIntakeRuns").collect()), []);
+});
+
+it("only keeps unseen deletes ahead of the history cursor, including within the same millisecond", async () => {
+  const { t, connectorId } = await seedDiscordIntake();
+  const createdAt = Date.now() - 1_000;
+  const id = (offset: bigint) => String(((BigInt(createdAt) - 1420070400000n) << 22n) + offset);
+  await record(t, "create", message(id(0n), { createdAt }));
+  await t.run(ctx => ctx.db.patch(connectorId, { discordReadThrough: id(2n) }));
+  for (const offset of [0n, 1n, 2n, 3n]) await record(t, "delete", { messageId: id(offset) });
+  assert.deepEqual(await record(t, "create", message(id(1n), { createdAt })), { recorded: 0 });
+  assert.deepEqual(await record(t, "create", message(id(3n), { createdAt })), { recorded: 0 });
+  const rows = await t.run(ctx => ctx.db.query("discordIntakeMessages").collect());
+  assert.deepEqual(rows.map(row => row.messageId).sort(), [id(0n), id(3n)]);
+  assert.ok(rows.every(row => row.deletedAt !== undefined && !row.content && !row.attachments.length));
+  const run = await t.run(ctx => ctx.db.query("discordIntakeRuns").unique());
+  assert.deepEqual(run?.triggerMessageIds, [id(0n)]);
+});
+
+it("accepts a live edit that adds text to a skipped post on a completed page", async () => {
+  const { t, connectorId } = await seedDiscordIntake();
+  const createdAt = Date.now() - 1_000;
+  const id = String((BigInt(createdAt) - 1420070400000n) << 22n);
+  await t.run(ctx => ctx.db.patch(connectorId, { discordReadThrough: id }));
+  const edit = message(id, { createdAt, content: "Doors at 22:00", editedAt: Date.now() });
+  assert.deepEqual(await record(t, "update", edit), { recorded: 1 });
+  assert.deepEqual(await record(t, "create", edit), { recorded: 0 });
+  assert.equal((await t.run(ctx => ctx.db.query("discordIntakeMessages").unique()))?.content, edit.content);
+});
+
+it("clears a blanked post without consuming an extraction and accepts a later image-only edit", async () => {
+  const { t } = await seedDiscordIntake();
+  const now = Date.now();
+  const post = message(M1, { createdAt: now - 3_000 });
+  await record(t, "create", post);
+  await record(t, "update", { ...post, content: "  ", editedAt: now - 2_000 });
+  const runId = (await t.run(ctx => ctx.db.query("discordIntakeRuns").unique()))!._id;
+  assert.deepEqual(await t.mutation(internal.discordIntake.claimRun, { runId }), { kind: "skip", reason: "trigger_empty" });
+  assert.equal((await t.run(ctx => ctx.db.get(runId)))?.startedAt, undefined);
+  assert.deepEqual(await record(t, "create", post), { recorded: 0 });
+  const image = { url: "https://cdn.discordapp.com/attachments/1/2/flyer.png", contentType: "image/png", byteLength: 123 };
+  await record(t, "update", { ...post, content: "", editedAt: now, attachments: [image] });
+  const next = await t.run(ctx => ctx.db.query("discordIntakeRuns").filter(q => q.eq(q.field("state"), "pending")).unique());
+  const claim = await t.mutation(internal.discordIntake.claimRun, { runId: next!._id });
+  assert.equal(claim.kind, "run");
+  if (claim.kind === "run") assert.deepEqual(claim.posters, [image]);
 });

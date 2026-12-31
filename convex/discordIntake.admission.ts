@@ -1,5 +1,4 @@
 import {
-  buildDraftSourceText,
   buildSourceText,
   discordAttachmentValidator,
   discordIntakeEnabled,
@@ -26,7 +25,7 @@ const CONTEXT_MS = 6 * 3_600_000;
 
 const DAILY_RUN_CAP = 20;
 
-type SkipReason = "connector_inactive" | "authority_lost" | "binding_cap" | "source_deleted" | "trigger_deleted" | "superseded";
+type SkipReason = "connector_inactive" | "authority_lost" | "binding_cap" | "source_deleted" | "trigger_deleted" | "trigger_empty" | "superseded";
 
 const skipReason = v.union(
   v.literal("connector_inactive"),
@@ -34,6 +33,7 @@ const skipReason = v.union(
   v.literal("binding_cap"),
   v.literal("source_deleted"),
   v.literal("trigger_deleted"),
+  v.literal("trigger_empty"),
   v.literal("superseded"),
   v.literal("deferred"),
 );
@@ -142,6 +142,9 @@ async function flagDeletedSources(
 
 const changedAt = (post: IntakeMessage) => post.deletedAt ?? post.editedAt ?? post.createdAt;
 
+const hasAnnouncementContent = (post: IntakeMessage) =>
+  post.deletedAt === undefined && (post.content.trim().length > 0 || post.attachments.length > 0);
+
 // A reconnect can deliver hours of an author's history in one second. Only
 // posts inside the same original quiet window should share an event link.
 async function takeFirstBatch(
@@ -197,7 +200,17 @@ async function claimMessages(
       context.map(async (row) => ((await sourceRow(ctx.db, connector._id, row.messageId)) ? null : row)),
     )
   ).filter((row) => row !== null);
-  return { messages, newest, unusedContext };
+  const { sourceText, modelText, sourceIds } = buildSourceText(messages, run.triggerMessageIds);
+  const posters = pickPosterAttachments(triggers, unusedContext);
+  const posterUrls = new Set(posters.map(item => item.url));
+  for (const row of unusedContext) {
+    if (row.attachments.some(item => posterUrls.has(item.url))) sourceIds.add(row.messageId);
+  }
+  sourceIds.add(newest.messageId);
+  const revisions = messages
+    .filter(row => sourceIds.has(row.messageId) && !run.triggerMessageIds.includes(row.messageId))
+    .map(row => ({ id: row._id, revision: row.updatedAt }));
+  return { sourceText, modelText, sourceUrl: messageUrl(newest), posters, revisions };
 }
 
 export async function activeBinding(ctx: MutationCtx, run: AnnouncementRun) {
@@ -271,8 +284,10 @@ export const claimRun = internalMutation({
       : false;
     if (triggers.every((row) => row.deletedAt !== undefined))
       return skip(flagged ? "source_deleted" : "trigger_deleted");
+    // Earlier context alone must never start extraction after a blanking edit.
+    if (!triggers.some(hasAnnouncementContent)) return skip("trigger_empty");
 
-    const { messages, newest, unusedContext } = await claimMessages(
+    const { revisions, ...sources } = await claimMessages(
       ctx,
       { ...run, triggerMessageIds },
       connector,
@@ -288,19 +303,14 @@ export const claimRun = internalMutation({
         communityProfileId: connector.communityProfileId,
         importFrom: from,
         triggerRevisions: triggers.map(triggerRevision),
-        context: messages
-          .filter(row => row.deletedAt === undefined && !triggerMessageIds.includes(row.messageId))
-          .map(row => ({ id: row._id, revision: row.updatedAt })),
+        context: revisions,
       },
     });
     return {
       kind: "run" as const,
       authorityUserId: connector.authorityUserId,
       mode: connector.mode,
-      sourceText: buildDraftSourceText(messages),
-      modelText: buildSourceText(messages, triggerMessageIds),
-      sourceUrl: messageUrl(newest),
-      posters: pickPosterAttachments(triggers, unusedContext),
+      ...sources,
       timeSources: triggers
         .filter((row) => row.deletedAt === undefined)
         .map((row) => ({ id: row.messageId, text: row.content, referenceInstant: messageReferenceInstant(row) })),

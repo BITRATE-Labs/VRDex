@@ -9,6 +9,7 @@ import {
   type ChatInputCommandInteraction,
 } from "discord.js";
 
+import { discordCommandReplies } from "./commandReplies";
 import { logFailure, postIntake, requireOk } from "./relay";
 
 const AUTOCOMPLETE_CHOICE_LIMIT = 25;
@@ -91,7 +92,7 @@ export async function handleVrdexInteraction(interaction: ChatInputCommandIntera
         const type = interaction.channel?.type;
         if ((type !== ChannelType.GuildText && type !== ChannelType.GuildAnnouncement) ||
             !interaction.appPermissions.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) {
-          await interaction.editReply({ content: "Channel unavailable", allowedMentions: { parse: [] } });
+          await interaction.editReply({ content: discordCommandReplies.channelUnavailable, allowedMentions: { parse: [] } });
           return;
         }
       }
@@ -100,7 +101,7 @@ export async function handleVrdexInteraction(interaction: ChatInputCommandIntera
       const { reply } = await postCommand<{ reply: string }>(interaction, command, given);
       await interaction.editReply({ content: reply, allowedMentions: { parse: [] } });
     } catch (error) {
-      await interaction.editReply({ content: "Try again.", allowedMentions: { parse: [] } });
+      await interaction.editReply({ content: discordCommandReplies.tryAgain, allowedMentions: { parse: [] } });
       throw error;
     }
   } catch (error) {

@@ -1,3 +1,4 @@
+import { discordCommandReplies } from "../apps/discord-gateway/src/commandReplies";
 import { getAccountFeatureAccess } from "./_accountFeatures";
 import { requireActiveBrowserSessionSubject } from "./_browserSessionAuthority";
 import {
@@ -5,7 +6,6 @@ import {
   clampQuietWindowSeconds,
   connectDiscordAnnouncements,
   discordBotInviteUrl,
-  discordCommandReplies,
   discordIntakeEnabled,
   importFrom,
   TARGET_NAME_MAX,
@@ -276,11 +276,11 @@ async function connectCommand(
 }
 
 async function channelStatus(ctx: QueryCtx, connector: Doc<"eventConnectors">, channel: string, userId: Id<"users">) {
-  const { connected, notConnected, pausedSuffix } = discordCommandReplies;
+  const { connected, notConnected, off, pausedSuffix } = discordCommandReplies;
   const community = await ctx.db.get(connector.communityProfileId);
   if (!community) return { reply: notConnected };
   if (connector.direction === "off" || !connectorsEnabled()) {
-    return { reply: `#${channel} · ${community.displayName} · Off` };
+    return { reply: off(channel, community.displayName) };
   }
   const latest = await userHasCommunityPermission(ctx.db, connector.communityProfileId, userId, ["manage_integrations"])
     ? await latestAnnouncementImport(ctx.db, connector, userId) : undefined;
