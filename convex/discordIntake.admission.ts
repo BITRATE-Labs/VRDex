@@ -55,8 +55,28 @@ export type AnnouncementRun = Doc<"discordIntakeRuns">;
 
 export const triggerRevision = (row: IntakeMessage) => (row.deletedAt === undefined ? row.updatedAt : null);
 
+export function pausedByDailyCap(connector: AnnouncementConnector) {
+  return connector.kind === "discord_announcements" && connector.direction === "import" &&
+    connector.state === "paused" && connector.lastError === "binding_cap";
+}
+
+async function reschedulePending(ctx: MutationCtx, run: AnnouncementRun, at: number) {
+  await cancelPendingSchedule(ctx.db, ctx.scheduler, run.scheduledFunctionId);
+  const scheduledFunctionId = await ctx.scheduler.runAt(at, internal.discordIntakeRun.runPending, { runId: run._id });
+  await ctx.db.patch(run._id, { scheduledFunctionId });
+}
+
+// The gateway may have acknowledged this page already. Keep the original batch
+// pending so a duplicate delivery is never required to wake it up.
+async function deferUntilReset(ctx: MutationCtx, run: AnnouncementRun, connector: AnnouncementConnector) {
+  const now = Date.now();
+  const pausedAt = connector.state === "paused" ? connector.updatedAt : now;
+  const reset = new Date(pausedAt).setUTCHours(24, 0, 0, 0);
+  await reschedulePending(ctx, run, Math.max(now, reset) + quietWindowMs(connector));
+  return { kind: "skip", reason: "binding_cap" } as const;
+}
+
 async function deferWhileRunning(ctx: MutationCtx, connector: AnnouncementConnector, run: AnnouncementRun) {
-  const runId = run._id;
   // One run per author at a time: two concurrent runs over the same post would each insert its link.
   // A running row past its lease defers this run too: sweepStalledRuns closes it, alerts, and joins its posts to this run.
   const running = await ctx.db
@@ -65,17 +85,9 @@ async function deferWhileRunning(ctx: MutationCtx, connector: AnnouncementConnec
       q.eq("connectorId", connector._id).eq("authorId", run.authorId).eq("state", "running"),
     )
     .first();
-  if (running) {
-    await cancelPendingSchedule(ctx.db, ctx.scheduler, run.scheduledFunctionId);
-    const scheduledFunctionId = await ctx.scheduler.runAfter(
-      quietWindowMs(connector),
-      internal.discordIntakeRun.runPending,
-      { runId },
-    );
-    await ctx.db.patch(runId, { scheduledFunctionId });
-    return true;
-  }
-  return false;
+  if (!running) return false;
+  await reschedulePending(ctx, run, Date.now() + quietWindowMs(connector));
+  return true;
 }
 
 export async function authorityLost(ctx: MutationCtx, connector: AnnouncementConnector, now: number) {
@@ -98,7 +110,10 @@ async function admissionFailure(ctx: MutationCtx, connector: AnnouncementConnect
     .withIndex("by_connectorId_startedAt", (q) => q.eq("connectorId", connector._id).gte("startedAt", dayStart))
     .take(DAILY_RUN_CAP);
   if (today.length >= DAILY_RUN_CAP) {
-    await ctx.db.patch(connector._id, { state: "paused", lastError: "binding_cap", updatedAt: now });
+    // Pin the legacy activation before updatedAt moves to the start of this pause.
+    await ctx.db.patch(connector._id, {
+      state: "paused", lastError: "binding_cap", updatedAt: now, discordImportFrom: importFrom(connector),
+    });
     await notifyOps(ctx, {
       key: capAlertKey(connector._id),
       subject: "Discord intake daily cap reached",
@@ -213,7 +228,7 @@ async function claimMessages(
   return { sourceText, modelText, sourceUrl: messageUrl(newest), posters, revisions };
 }
 
-export async function activeBinding(ctx: MutationCtx, run: AnnouncementRun) {
+export async function runBinding(ctx: MutationCtx, run: AnnouncementRun) {
   const connector = await ctx.db.get(run.connectorId);
   const community = connector && (await ctx.db.get(connector.communityProfileId));
   if (
@@ -221,12 +236,12 @@ export async function activeBinding(ctx: MutationCtx, run: AnnouncementRun) {
     !connectorsEnabled() ||
     !connector ||
     connector.kind !== "discord_announcements" ||
-    connector.state !== "active" ||
     connector.direction !== "import" ||
     !community?.slug
   )
     return null;
-  return { connector, community };
+  if (pausedByDailyCap(connector)) return { capped: connector };
+  return connector.state === "active" ? { connector, community } : null;
 }
 /** Starts a debounced run, or closes it with a skip reason when the connector, its authority, its daily cap, or the posts no longer allow one. */
 export const claimRun = internalMutation({
@@ -261,12 +276,14 @@ export const claimRun = internalMutation({
       await ctx.db.patch(runId, { state: "done", reason, finishedAt: now });
       return { kind: "skip" as const, reason };
     };
-    const binding = await activeBinding(ctx, run);
+    const binding = await runBinding(ctx, run);
     if (!binding) return skip("connector_inactive");
+    if (binding.capped) return deferUntilReset(ctx, run, binding.capped);
     const { connector, community } = binding;
 
     if (await deferWhileRunning(ctx, connector, run)) return { kind: "skip" as const, reason: "deferred" as const };
     const failure = await admissionFailure(ctx, connector, now);
+    if (failure === "binding_cap") return deferUntilReset(ctx, run, connector);
     if (failure) return skip(failure);
 
     // A pending batch may span a pause. Only posts changed in this activation may reach extraction.

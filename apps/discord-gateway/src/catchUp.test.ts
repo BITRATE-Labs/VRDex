@@ -45,6 +45,43 @@ it("shares concurrent recoveries and retries a failed page before advancing", as
   assert.equal(commits, 1);
 });
 
+it("refetches a suspended page before it can replay a deleted post or advance the cursor", async t => {
+  let now = Date.now(), reads = 0;
+  t.mock.method(Date, "now", () => now);
+  const posts: string[] = [], checkpoints: string[] = [];
+  const sweep = createHistorySweep({
+    fetchConnectors: async () => [fresh],
+    fetchMessagesAfter: async (_, after) => {
+      assert.equal(after, fresh.readAfter);
+      const offsets = ++reads === 1 ? [1, 2] : [1, 3];
+      return offsets.map(id => message({ id: snowflake(id) }));
+    },
+    relay: async (...args) => {
+      posts.push((args[4] as MessagePayload).messageId);
+      if (reads === 1) now += 6 * 3_600_000;
+    },
+    checkpoint: async (_, __, through) => { checkpoints.push(through); return true; },
+  });
+  assert.equal(await sweep(), 1);
+  assert.deepEqual(checkpoints, []);
+  assert.equal(await sweep(), 2);
+  assert.deepEqual(posts, [snowflake(1), snowflake(1), snowflake(3)]);
+  assert.deepEqual(checkpoints, [snowflake(3)]);
+});
+
+it("withholds the checkpoint when the last delivery completes on an expired page", async t => {
+  let now = Date.now(), checkpoints = 0;
+  t.mock.method(Date, "now", () => now);
+  const count = await catchUpMissedMessages({
+    fetchConnectors: async () => [fresh],
+    fetchMessagesAfter: async () => [message({ id: snowflake(1) })],
+    relay: async () => { now += 3_600_000; },
+    checkpoint: async () => { checkpoints++; return true; },
+  });
+  assert.equal(count, 1);
+  assert.equal(checkpoints, 0);
+});
+
 describe("startup catch-up", () => {
   it("relays posts made while the gateway was down, oldest first, through the normal path", async () => {
     const connectors = [

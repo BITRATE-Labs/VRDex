@@ -16,8 +16,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import { resolveOps } from "./_opsAlerts";
 import {
-  activeBinding,
   authorityLost,
+  runBinding,
   sourceRow,
   triggerRevision,
   triggerRows,
@@ -54,8 +54,14 @@ async function runningRun(ctx: MutationCtx, runId: Id<"discordIntakeRuns">) {
     await ctx.db.patch(runId, { state: "done", reason: outcome, finishedAt: now });
     return { outcome };
   };
-  const binding = await activeBinding(ctx, run);
+  const binding = await runBinding(ctx, run);
   if (!binding) return stop("connector_inactive");
+  if (binding.capped) {
+    // Another author reached the cap during extraction. Keep the posts queued
+    // for a fresh claim without writing a draft or publishing while paused.
+    await retainBatch(ctx, binding.capped, run);
+    return stop("connector_inactive");
+  }
   const { connector } = binding;
   const { claim } = run;
   // A run already in flight at rollout has no revision snapshot. Re-read its posts under the same activation.

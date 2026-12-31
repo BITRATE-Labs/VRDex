@@ -1,9 +1,11 @@
 import type { ConnectorSummary } from "./connectorCache";
-import { checkpointHistory, logFailure, toMessagePayload, type RelayableMessage } from "./relay";
+import { checkpointHistory, logFailure, toMessagePayload, type MessagePayload, type RelayableMessage } from "./relay";
 
 export const HISTORY_PAGE_SIZE = 100;
 // Bound each sweep so one busy channel cannot starve the rest.
 const PAGES_PER_CHANNEL = 5;
+// Discard a suspended fetch well before the six-hour delete markers can expire.
+const MAX_PAGE_AGE_MS = 60 * 60_000;
 
 type Recovery = {
   fetchConnectors: () => Promise<ConnectorSummary[]>;
@@ -13,12 +15,23 @@ type Recovery = {
   checkpoint?: typeof checkpointHistory;
 };
 
-function* pendingPosts(messages: RelayableMessage[], after: string) {
+/** Only a complete, fresh page supplies a cursor, even when it contains no human posts. */
+async function relayPage(
+  messages: RelayableMessage[],
+  after: string,
+  expiresAt: number,
+  send: (payload: MessagePayload) => Promise<void>,
+) {
+  messages.sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+  const through = messages.at(-1)?.id;
+  if (!through || BigInt(through) <= BigInt(after)) return;
   for (const message of messages) {
+    if (Date.now() >= expiresAt) return;
     if (BigInt(message.id) <= BigInt(after)) continue;
     const payload = toMessagePayload(message);
-    if (payload) yield payload;
+    if (payload) await send(payload);
   }
+  if (Date.now() < expiresAt) return through;
 }
 
 /** Advance only when every human post on a page was accepted, including duplicates. */
@@ -33,17 +46,16 @@ async function catchUpChannel(row: ConnectorSummary, options: Recovery) {
   if (!after) return 0;
   const checkpoint = options.checkpoint ?? checkpointHistory;
   let relayed = 0;
+  const send = async (payload: MessagePayload) => {
+    await options.relay("message", "create", guildId, channelId, payload);
+    relayed++;
+  };
   try {
     for (let page = 0; page < PAGES_PER_CHANNEL; page++) {
+      const expiresAt = Date.now() + MAX_PAGE_AGE_MS;
       const messages = await options.fetchMessagesAfter(channelId, after);
-      if (!messages.length) break;
-      messages.sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
-      const through = messages[messages.length - 1].id;
-      if (BigInt(through) <= BigInt(after)) break;
-      for (const payload of pendingPosts(messages, after)) {
-        await options.relay("message", "create", guildId, channelId, payload);
-        relayed++;
-      }
+      const through = await relayPage(messages, after, expiresAt, send);
+      if (!through) break;
       if (readAfter && !(await checkpoint(connectorId, after, through))) break;
       if (messages.length < HISTORY_PAGE_SIZE) break;
       after = through;

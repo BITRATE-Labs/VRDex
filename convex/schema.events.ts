@@ -282,7 +282,8 @@ export const eventIntakeTables = {
     updatedAt: v.number(),
   })
     .index("by_connectorId_messageId", ["connectorId", "messageId"])
-    .index("by_connectorId_authorId_createdAt", ["connectorId", "authorId", "createdAt"]),
+    .index("by_connectorId_authorId_createdAt", ["connectorId", "authorId", "createdAt"])
+    .index("by_authorId_deletedAt", ["authorId", "deletedAt"]),
   discordIntakeRuns: defineTable({
     connectorId: v.id("eventConnectors"),
     authorId: v.string(),
