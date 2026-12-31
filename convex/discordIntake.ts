@@ -7,7 +7,7 @@ import {
   connectDiscordAnnouncements,
   discordBotInviteUrl,
   discordIntakeEnabled,
-  importFrom,
+  initializeAnnouncementHistory,
   TARGET_NAME_MAX,
   liveChannelConnectors,
   latestAnnouncementImport,
@@ -54,9 +54,25 @@ const DISCORD_KINDS = ["discord_announcements", "discord_board", "discord_schedu
 
 // Discord's "after" is exclusive. Include every post in the activation millisecond.
 function historyCursor(row: Doc<"eventConnectors">) {
-  const from = importFrom(row);
+  const from = row.discordImportFrom;
+  if (from === undefined) return undefined;
   return row.discordReadThrough ?? (((BigInt(from) - 1420070400000n) << 22n) - 1n).toString();
 }
+
+/** Only the authenticated full sweep bootstraps old imports. Recheck each binding after the lookup. */
+export const initializeHistory = internalMutation({
+  args: { connectorIds: v.array(v.id("eventConnectors")) },
+  returns: v.null(),
+  handler: async (ctx, { connectorIds }) => {
+    if (!discordIntakeEnabled() || !connectorsEnabled()) return null;
+    for (const id of connectorIds.slice(0, 50)) {
+      const row = await ctx.db.get(id);
+      if (row?.kind === "discord_announcements" && row.direction === "import" && row.state === "active")
+        await initializeAnnouncementHistory(ctx, row);
+    }
+    return null;
+  },
+});
 
 /** Advance only from the exact page we issued. Live deliveries never advance this cursor. */
 export const checkpointHistory = internalMutation({
@@ -69,7 +85,7 @@ export const checkpointHistory = internalMutation({
       row.direction !== "import" || !discordIntakeEnabled() || !connectorsEnabled() ||
       historyCursor(row) !== after || BigInt(through) <= BigInt(after) ||
       (BigInt(through) >> 22n) + 1420070400000n > BigInt(Date.now() + 60_000)) return false;
-    await ctx.db.patch(row._id, { discordImportFrom: importFrom(row), discordReadThrough: through });
+    await ctx.db.patch(row._id, { discordReadThrough: through });
     return true;
   },
 });

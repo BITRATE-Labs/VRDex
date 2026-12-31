@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
-import { internal } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
+import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
+import { grantCommunityRole } from "./_eventConnectorFixture";
 import { AUTHOR_A, AUTHOR_B, message, record, seedDiscordIntake } from "./helpers/discord-intake";
 
 const start = Date.UTC(2026, 10, 2, 14);
@@ -11,7 +13,7 @@ const id = (at: number, offset = 0) => String(((BigInt(at) - 1420070400000n) << 
 beforeEach(test => test.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start }));
 
 async function nearLimit(used = 20) {
-  const { t, connectorId } = await seedDiscordIntake();
+  const { t, connectorId, clerkUserId, communityProfileId, authorityUserId } = await seedDiscordIntake();
   await t.run(async ctx => {
     for (let i = 0; i < used; i++) {
       await ctx.db.insert("discordIntakeRuns", {
@@ -23,7 +25,7 @@ async function nearLimit(used = 20) {
   const queued = () => t.run(async ctx => (await ctx.db.query("discordIntakeRuns").collect())
     .filter(row => row.state === "pending"));
   const cursor = async () => (await t.query(internal.discordIntake.listChannelConnectors, {}))[0]?.readAfter;
-  return { t, connectorId, queued, cursor };
+  return { t, connectorId, clerkUserId, communityProfileId, authorityUserId, queued, cursor };
 }
 
 it("keeps acknowledged batches queued and recovers posts from the daily pause after midnight", async test => {
@@ -65,12 +67,58 @@ it("keeps acknowledged batches queued and recovers posts from the daily pause af
   assert.deepEqual((await queued()).find(run => run.authorId === AUTHOR_A)?.triggerMessageIds, [missed.messageId]);
 });
 
+it("a staff Resume during the daily pause keeps the acknowledged queue and cannot bypass the cap", async test => {
+  const { t, connectorId, communityProfileId, authorityUserId, queued, cursor } = await nearLimit();
+  const other = newClerkUserId();
+  await t.run(async ctx => {
+    await ctx.db.insert("users", { clerkUserId: other });
+    await grantCommunityRole(ctx.db, communityProfileId, other, "second-manager", ["manage_integrations"]);
+  });
+  const manager = t.withIdentity(clerkTestIdentity(other));
+  const through = id(start);
+  await record(t, "create", message(through, { content: "Friday" }));
+  assert.equal(await t.mutation(internal.discordIntake.checkpointHistory, {
+    connectorId, after: (await cursor())!, through,
+  }), true);
+  const runId = (await queued())[0]._id;
+  const claim = () => t.mutation(internal.discordIntake.claimRun, { runId });
+  const capped = { kind: "skip", reason: "binding_cap" };
+  assert.deepEqual(await claim(), capped);
+  for (const offset of [1, 2]) {
+    test.mock.timers.setTime(start + offset * hour);
+    await manager.mutation(api.eventConnectors.update, { connectorId, state: "active" });
+    assert.equal(await cursor(), through);
+    assert.equal((await t.run(ctx => ctx.db.get(connectorId)))?.authorityUserId, authorityUserId);
+    assert.deepEqual(await claim(), capped);
+  }
+  test.mock.timers.setTime(midnight);
+  await t.mutation(internal.discordIntake.resumeConnector, { connectorId });
+  const next = await claim();
+  assert.equal(next.kind, "run");
+  assert.match(next.modelText, /Friday/);
+});
+
+it("a real Off interval resets history even when staff switch off during a cap pause", async test => {
+  const { t, connectorId, clerkUserId, queued, cursor } = await nearLimit();
+  const manager = t.withIdentity(clerkTestIdentity(clerkUserId));
+  await record(t, "create", message(id(start)));
+  const runId = (await queued())[0]._id;
+  await t.mutation(internal.discordIntake.claimRun, { runId });
+  await manager.mutation(api.eventConnectors.update, { connectorId, direction: "off" });
+  test.mock.timers.setTime(midnight);
+  await manager.mutation(api.eventConnectors.update, { connectorId, direction: "import", state: "active" });
+  assert.equal(await cursor(), id(midnight, -1));
+  assert.deepEqual(await t.mutation(internal.discordIntake.claimRun, { runId }),
+    { kind: "skip", reason: "superseded" });
+});
+
 it("pins the original legacy activation across a daily pause before the first checkpoint", async test => {
   const { t, connectorId, queued, cursor } = await nearLimit();
   await t.run(ctx => ctx.db.patch(connectorId, { discordImportFrom: undefined, updatedAt: start - hour }));
-  const activation = await cursor();
-  assert.ok(activation);
+  assert.equal(await cursor(), undefined);
   await record(t, "create", message(id(start)));
+  const activation = await cursor();
+  assert.equal(activation, id(start - hour, -1));
   await t.mutation(internal.discordIntake.claimRun, { runId: (await queued())[0]._id });
   test.mock.timers.setTime(midnight);
   await t.mutation(internal.discordIntake.resumeConnector, { connectorId });

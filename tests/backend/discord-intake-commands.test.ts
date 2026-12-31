@@ -6,7 +6,7 @@ import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { clerkTestIdentity, newClerkUserId } from "./_clerkTestIdentity";
 import { connectorFixture } from "./_eventConnectorFixture";
-import { AUTHOR_A, CHANNEL, GUILD, revokeManageIntegrations, seedCommunity, seedDiscordIntake, seedGuildProof } from "./helpers/discord-intake";
+import { AUTHOR_A, CHANNEL, GUILD, M1, revokeManageIntegrations, seedCommunity, seedDiscordIntake, seedGuildProof } from "./helpers/discord-intake";
 
 type T = Awaited<ReturnType<typeof seedDiscordIntake>>["t"];
 
@@ -116,6 +116,27 @@ it("refuses a channel another community holds and leaves it alone", async () => 
   const connector = await t.run(ctx => ctx.db.get(connectorId));
   assert.equal(connector?.communityProfileId, communityProfileId);
   assert.equal(connector?.mode, "hold");
+});
+
+it("reconnecting the same Discord import during the daily pause keeps its history unless authority changes", async () => {
+  const { t, connectorId, authorityUserId } = await seedDiscordIntake();
+  await linkDiscord(t, authorityUserId);
+  const from = Date.now() - 60_000;
+  const pause = { state: "paused" as const, lastError: "binding_cap", discordImportFrom: from, discordReadThrough: M1 };
+  await t.run(ctx => ctx.db.patch(connectorId, pause));
+  await command(t);
+  const [same] = await connectors(t);
+  assert.equal(same.state, "active");
+  assert.equal(same.discordImportFrom, from);
+  assert.equal(same.discordReadThrough, M1);
+  await t.run(async ctx => ctx.db.patch(connectorId, {
+    ...pause, authorityUserId: await ctx.db.insert("users", { clerkUserId: newClerkUserId() }),
+  }));
+  await command(t);
+  const [replacement] = await connectors(t);
+  assert.equal(replacement.authorityUserId, authorityUserId);
+  assert.equal(replacement.discordImportFrom, replacement.updatedAt);
+  assert.equal(replacement.discordReadThrough, undefined);
 });
 
 it("reconnecting updates the channel's connector in place, takes authority, and lifts a pause", async () => {

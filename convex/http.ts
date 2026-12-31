@@ -132,9 +132,16 @@ http.route({
     ) {
       return json({ error: "invalid_request" }, 400);
     }
-    return json({
-      connectors: await ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId }),
-    });
+    const list = () => ctx.runQuery(internal.discordIntake.listChannelConnectors, { guildId, channelId });
+    const connectors = await list();
+    if (guildId !== undefined) return json({ connectors });
+    const legacy = (row: (typeof connectors)[number]) =>
+      row.kind === "discord_announcements" && row.readAfter === undefined;
+    const connectorIds = connectors.filter(legacy).map(row => row.connectorId);
+    if (!connectorIds.length) return json({ connectors });
+    await ctx.runMutation(internal.discordIntake.initializeHistory, { connectorIds });
+    // Never let the old gateway fallback use lastMessageId until the boundaries are durable.
+    return json({ connectors: (await list()).filter(row => !legacy(row)) });
   }),
 });
 

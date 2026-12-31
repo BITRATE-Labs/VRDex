@@ -224,7 +224,7 @@ const finishArgs = {
 type FinishArgs = ObjectType<typeof finishArgs>;
 
 function needsStaffReview(candidate: EventIntakeCandidate, triggers: IntakeMessage[], connector: AnnouncementConnector) {
-  const automaticFrom = connector.discordAutopublishFrom ?? 0;
+  const automaticFrom = connector.discordAutopublishFrom ?? connector.discordImportFrom ?? Infinity;
   if (triggers.some(post => post.createdAt < automaticFrom)) return true;
   return candidate.questions.some(
     (question) =>

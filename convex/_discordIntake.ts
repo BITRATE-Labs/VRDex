@@ -15,23 +15,47 @@ export { isDiscordCdnUrl } from "../packages/api-contracts/src/event-intake";
 
 export const DISCORD_SNOWFLAKE = DISCORD_ID;
 
-// Legacy rows may have been disabled and resumed. Never infer uninterrupted
-// consent from the original creation date when the last activation is unknown.
-export const importFrom = (connector: Doc<"eventConnectors">) =>
-  connector.discordImportFrom ?? Math.max(connector.createdAt, connector.updatedAt);
+export function pausedByDailyCap(connector: Doc<"eventConnectors">) {
+  return connector.kind === "discord_announcements" && connector.direction === "import" &&
+    connector.state === "paused" && connector.lastError === "binding_cap";
+}
+
+// An old connection may have been disabled and resumed. Limit its first recovery
+// to one day and never reach behind a possible change in consent.
+const INITIAL_HISTORY_MS = 24 * 60 * 60_000;
+export const importFrom = (connector: Doc<"eventConnectors">, now = Date.now()) =>
+  connector.discordImportFrom ?? Math.max(connector.createdAt, connector.updatedAt, now - INITIAL_HISTORY_MS);
+
+type AnnouncementChange = Partial<Pick<Doc<"eventConnectors">, "direction" | "state" | "authorityUserId" | "mode">>;
+
+function restartsImport(connector: Doc<"eventConnectors">, change: AnnouncementChange) {
+  if (connector.direction === "off" && change.direction === "import") return true;
+  if (change.authorityUserId !== undefined && change.authorityUserId !== connector.authorityUserId) return true;
+  return change.state === "active" && connector.state !== "active" && !pausedByDailyCap(connector);
+}
 
 /** Apply the same activation and review boundaries on the website and in Discord. */
 export function announcementBoundaries(
   connector: Doc<"eventConnectors">,
-  resume: boolean,
-  mode: Doc<"eventConnectors">["mode"] | undefined,
+  change: AnnouncementChange,
   now: number,
 ) {
+  const restart = restartsImport(connector, change);
+  const automatic = (change.mode ?? connector.mode) === "autopublish";
+  const newWindow = restart || connector.discordImportFrom === undefined || connector.mode === "hold";
   return {
-    discordImportFrom: resume ? now : importFrom(connector),
-    ...(resume ? { discordReadThrough: undefined } : {}),
-    ...(connector.mode === "hold" && mode === "autopublish" ? { discordAutopublishFrom: now } : {}),
+    discordImportFrom: restart ? now : importFrom(connector, now),
+    ...(restart ? { discordReadThrough: undefined } : {}),
+    ...(automatic && newWindow ? { discordAutopublishFrom: now } : {}),
   };
+}
+
+/** Freeze both boundaries before a history page, live relay or pending claim can use them. */
+export async function initializeAnnouncementHistory(ctx: MutationCtx, connector: Doc<"eventConnectors">) {
+  if (connector.discordImportFrom !== undefined) return connector;
+  const boundaries = announcementBoundaries(connector, {}, Date.now());
+  await ctx.db.patch(connector._id, boundaries);
+  return { ...connector, ...boundaries };
 }
 
 export const messageUrl = (message: Doc<"discordIntakeMessages">) => `https://discord.com/channels/${message.guildId}/${message.channelId}/${message.messageId}`;
@@ -161,16 +185,16 @@ export async function connectDiscordAnnouncements(ctx: MutationCtx, args: Announ
   let connectorId: Id<"eventConnectors">;
   if (prior) {
     connectorId = prior._id;
-    const resume = prior.state !== "active" || prior.direction === "off" || prior.authorityUserId !== userId;
     await ctx.db.patch(prior._id, {
       ...shared, lastError: undefined,
-      ...announcementBoundaries(prior, resume, mode, now),
+      ...announcementBoundaries(prior, shared, now),
       ...(quietWindowSeconds === undefined ? {} : { quietWindowSeconds }),
     });
   } else {
     connectorId = await ctx.db.insert("eventConnectors", {
       ...shared, communityProfileId, kind: "discord_announcements",
       quietWindowSeconds: quietWindowSeconds ?? 120, discordImportFrom: now, createdAt: now,
+      discordAutopublishFrom: mode === "autopublish" ? now : undefined,
     });
   }
   const links = await getActiveProfileLinks(ctx.db, communityProfileId, "discord_guild");

@@ -4,9 +4,11 @@ import {
   discordIntakeEnabled,
   findRunLink,
   importFrom,
+  initializeAnnouncementHistory,
   messageReferenceInstant,
   messageRow,
   messageUrl,
+  pausedByDailyCap,
   pickPosterAttachments,
   quietWindowMs,
 } from "./_discordIntake";
@@ -54,11 +56,6 @@ export const sourceRow = (db: DatabaseReader, connectorId: Id<"eventConnectors">
 export type AnnouncementRun = Doc<"discordIntakeRuns">;
 
 export const triggerRevision = (row: IntakeMessage) => (row.deletedAt === undefined ? row.updatedAt : null);
-
-export function pausedByDailyCap(connector: AnnouncementConnector) {
-  return connector.kind === "discord_announcements" && connector.direction === "import" &&
-    connector.state === "paused" && connector.lastError === "binding_cap";
-}
 
 async function reschedulePending(ctx: MutationCtx, run: AnnouncementRun, at: number) {
   await cancelPendingSchedule(ctx.db, ctx.scheduler, run.scheduledFunctionId);
@@ -110,9 +107,8 @@ async function admissionFailure(ctx: MutationCtx, connector: AnnouncementConnect
     .withIndex("by_connectorId_startedAt", (q) => q.eq("connectorId", connector._id).gte("startedAt", dayStart))
     .take(DAILY_RUN_CAP);
   if (today.length >= DAILY_RUN_CAP) {
-    // Pin the legacy activation before updatedAt moves to the start of this pause.
     await ctx.db.patch(connector._id, {
-      state: "paused", lastError: "binding_cap", updatedAt: now, discordImportFrom: importFrom(connector),
+      state: "paused", lastError: "binding_cap", updatedAt: now,
     });
     await notifyOps(ctx, {
       key: capAlertKey(connector._id),
@@ -241,7 +237,8 @@ export async function runBinding(ctx: MutationCtx, run: AnnouncementRun) {
   )
     return null;
   if (pausedByDailyCap(connector)) return { capped: connector };
-  return connector.state === "active" ? { connector, community } : null;
+  if (connector.state !== "active") return null;
+  return { connector: await initializeAnnouncementHistory(ctx, connector), community };
 }
 /** Starts a debounced run, or closes it with a skip reason when the connector, its authority, its daily cap, or the posts no longer allow one. */
 export const claimRun = internalMutation({

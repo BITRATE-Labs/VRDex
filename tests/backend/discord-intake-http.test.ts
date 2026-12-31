@@ -78,6 +78,63 @@ it("starts legacy recovery at the last known activation, never before a possible
   assert.equal((await t.run(ctx => ctx.db.get(connectorId)))?.discordImportFrom, updatedAt);
 });
 
+it("pins a single day of legacy history before the first sweep and never moves it on retries", async test => {
+  const { t, connectorId } = await seedDiscordIntake({ mode: "autopublish" });
+  enable();
+  const now = Date.now(), day = 86_400_000, connected = now - 120 * day;
+  let clock = now;
+  test.mock.method(Date, "now", () => clock);
+  await t.run(ctx => ctx.db.patch(connectorId, {
+    createdAt: connected, updatedAt: connected, discordImportFrom: undefined, discordAutopublishFrom: undefined,
+  }));
+  const after = async () => {
+    const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
+    return ((await response.json()) as { connectors: Array<{ readAfter: string }> }).connectors[0].readAfter;
+  };
+  await call(t, ["GET", `/discord-intake/connectors?guildId=${GUILD}`, undefined]);
+  assert.equal((await t.run(ctx => ctx.db.get(connectorId)))?.discordImportFrom, undefined);
+  const initial = await after();
+  const through = (BigInt(initial) + 1n).toString();
+  assert.equal((BigInt(through) >> 22n) + 1420070400000n, BigInt(now - day));
+  const pinned = await t.run(ctx => ctx.db.get(connectorId));
+  assert.equal(pinned?.discordImportFrom, now - day);
+  assert.equal(pinned?.discordAutopublishFrom, now);
+  assert.equal(pinned?.updatedAt, connected);
+  clock += 2 * day;
+  assert.equal(await after(), initial);
+  assert.deepEqual(await record(t, "create", message(M1, { createdAt: now - day - 1 })), { recorded: 0 });
+  assert.deepEqual(await record(t, "create", message(through, { createdAt: now - day })), { recorded: 1 });
+  const saved = await call(t, ["POST", "/discord-intake/checkpoint", { connectorId, after: initial, through }]);
+  assert.deepEqual(await saved.json(), { advanced: true });
+  assert.equal(await after(), through);
+  assert.equal((await t.run(ctx => ctx.db.get(connectorId)))?.discordAutopublishFrom, now);
+});
+
+it("prepares at most 50 old imports per sweep and withholds the rest until initialized", async () => {
+  const { t, communityProfileId, authorityUserId, connectorId } = await seedDiscordIntake();
+  enable();
+  const createdAt = Date.now() - 90 * 86_400_000;
+  await t.run(async ctx => {
+    for (let i = 0; i < 51; i++) {
+      await ctx.db.insert("eventConnectors", {
+        communityProfileId, authorityUserId, kind: "discord_announcements", direction: "import",
+        state: "active", mode: "autopublish", createdAt, updatedAt: createdAt,
+        target: { guildId: GUILD, channelId: String(BigInt(CHANNEL) + BigInt(i + 1)) },
+      });
+    }
+  });
+  const sweep = async () => {
+    const response = await call(t, ["GET", "/discord-intake/connectors", undefined]);
+    const { connectors } = await response.json() as { connectors: Array<{ connectorId: string; readAfter: string }> };
+    assert.ok(connectors.every(row => row.readAfter));
+    assert.ok(connectors.some(row => row.connectorId === connectorId));
+    return connectors.length;
+  };
+  assert.equal(await sweep(), 51);
+  assert.equal(await sweep(), 52);
+  assert.equal(await sweep(), 52);
+});
+
 it("only commits the acknowledged page of an active import, never a stale or future cursor", async () => {
   const { t, connectorId } = await seedDiscordIntake();
   enable();

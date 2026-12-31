@@ -3,6 +3,7 @@ import {
   discordMessagePayloadValidator,
   discordIntakeEnabled,
   importFrom,
+  initializeAnnouncementHistory,
   isDiscordCdnUrl,
   liveChannelConnectors,
   quietWindowMs,
@@ -184,7 +185,8 @@ export const recordMessage = internalMutation({
       (connector) => connector.target.guildId === guildId && connector.direction === "import" && connector.state === "active",
     );
     let recorded = 0;
-    for (const connector of connectors) {
+    for (const row of connectors) {
+      const connector = await initializeAnnouncementHistory(ctx, row);
       const authorId = await recordChannelMessage(ctx, connector, guildId, channelId, payload, action);
       if (authorId === null) continue;
       recorded++;

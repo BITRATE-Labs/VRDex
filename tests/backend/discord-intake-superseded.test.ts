@@ -163,6 +163,39 @@ it("does not save an old claim's source under a replacement owner", async () => 
   assert.equal(await t.run(ctx => ctx.db.query("eventIntakeDrafts").first()), null);
 });
 
+it("a delivery before the first sweep cannot auto-publish a recovered legacy announcement", async test => {
+  const { t, connectorId } = await seedDiscordIntake({ mode: "autopublish" });
+  const now = Date.now(), connected = now - 120 * 86_400_000;
+  test.mock.method(Date, "now", () => now);
+  await t.run(ctx => ctx.db.patch(connectorId, {
+    createdAt: connected, updatedAt: connected, discordImportFrom: undefined, discordAutopublishFrom: undefined,
+  }));
+  await record(t, "create", message(M1, { createdAt: now - 60_000 }));
+  assert.equal((await finish(t, await startRun(t))).outcome, "draft");
+  assert.equal(await t.run(ctx => ctx.db.query("events").first()), null);
+  assert.deepEqual(await record(t, "create", message("300000000000000003", { createdAt: connected + 1 })), { recorded: 0 });
+  await record(t, "create", message(M2, { createdAt: now }));
+  assert.equal((await finish(t, await startRun(t))).outcome, "published");
+});
+
+it("an already queued legacy claim pins its review boundary before extraction", async test => {
+  const { t, connectorId } = await seedDiscordIntake({ mode: "autopublish" });
+  const now = Date.now(), day = 86_400_000, connected = now - 120 * day;
+  let clock = now;
+  test.mock.method(Date, "now", () => clock);
+  await record(t, "create", message(M1, { createdAt: now - 30_000 }));
+  await t.run(ctx => ctx.db.patch(connectorId, {
+    createdAt: connected, updatedAt: connected, discordImportFrom: undefined, discordAutopublishFrom: undefined,
+  }));
+  const first = await startRun(t);
+  const connector = await t.run(ctx => ctx.db.get(connectorId));
+  assert.equal(connector?.discordImportFrom, now - day);
+  assert.equal(connector?.discordAutopublishFrom, now);
+  clock += 10_000;
+  assert.equal((await finish(t, first)).outcome, "draft");
+  assert.equal(await t.run(ctx => ctx.db.query("events").first()), null);
+});
+
 it("keeps an in-flight review post private when automatic publishing is enabled", async () => {
   const { t, connectorId, clerkUserId } = await seedDiscordIntake();
   await record(t, "create", message(M1, { createdAt: Date.now() - 20_000 }));

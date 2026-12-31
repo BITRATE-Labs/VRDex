@@ -22,7 +22,7 @@ import { MINIMUM_COMMUNITY_CONTROL_LEVEL, requireControlProof } from "./_externa
 import { googleCalendarEnabled, revokeCredentialIfUnused } from "./_googleCalendar";
 import { canManageCalendarEvents, vrchatCalendarReadiness } from "./_vrchatCalendarConnector";
 import { vrchatCalendarEnabled } from "./eventSyncKinds/vrchatCalendar";
-import { announcementBoundaries, importStatus, latestAnnouncementImport } from "./_discordIntake";
+import { announcementBoundaries, importStatus, latestAnnouncementImport, pausedByDailyCap } from "./_discordIntake";
 
 type ConnectorTarget = Infer<typeof connectorTarget>;
 const TARGET_IDS = ["guildId", "channelId", "calendarId", "groupId"] as const;
@@ -258,12 +258,12 @@ export const update = mutation({
     if (args.mode !== undefined) patch.mode = args.mode;
     if (quiet !== undefined) patch.quietWindowSeconds = quiet;
     const resumed = args.state === "active";
-    if (connector.kind === "discord_announcements") {
-      const enabling = resumed || (connector.direction === "off" && args.direction === "import");
-      Object.assign(patch, announcementBoundaries(connector, enabling, args.mode, now));
-    }
-    // The resumer becomes the authority, or the next claim would pause it again for the original staffer's lost role.
-    if (resumed) Object.assign(patch, { state: "active", authorityUserId: userId, lastError: undefined });
+    // A budget pause continues the original import. Do not hand its queued posts to a different staffer.
+    if (resumed) Object.assign(patch, {
+      state: "active", authorityUserId: pausedByDailyCap(connector) ? connector.authorityUserId : userId, lastError: undefined,
+    });
+    if (connector.kind === "discord_announcements")
+      Object.assign(patch, announcementBoundaries(connector, patch, now));
     await ctx.db.patch(connector._id, patch);
     // Any change to a live direction reconciles: the new direction may export what the old one never did.
     const redirected =

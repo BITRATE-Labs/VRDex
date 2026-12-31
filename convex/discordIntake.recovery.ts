@@ -1,9 +1,9 @@
-import { importFrom } from "./_discordIntake";
+import { announcementBoundaries, pausedByDailyCap } from "./_discordIntake";
 import { discordIntakeAlertKey } from "./_eventSync";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { notifyOps, resolveOps } from "./_opsAlerts";
-import { capAlertKey, pausedByDailyCap } from "./discordIntake.admission";
+import { capAlertKey } from "./discordIntake.admission";
 import { restartQuietWindow } from "./discordIntake.messages";
 import { v } from "convex/values";
 
@@ -100,8 +100,10 @@ export const resumeConnector = internalMutation({
     const connector = await ctx.db.get(connectorId);
     if (connector && pausedByDailyCap(connector)) {
       // A budget reset continues the same import, including its acknowledged page.
+      const now = Date.now();
       await ctx.db.patch(connectorId, {
-        state: "active", lastError: undefined, updatedAt: Date.now(), discordImportFrom: importFrom(connector),
+        state: "active", lastError: undefined, updatedAt: now,
+        ...announcementBoundaries(connector, { state: "active" }, now),
       });
     }
     await resolveOps(ctx, capAlertKey(connectorId));
