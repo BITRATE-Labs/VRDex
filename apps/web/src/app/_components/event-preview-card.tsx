@@ -71,6 +71,7 @@ function previewPresentation(
     scheduledNow,
     titleId,
     dateId,
+    appearanceId: event.appearanceConfirmed === false ? titleId + "-appearance" : undefined,
     sourceUrl,
     thumbnailStyle,
     details,
@@ -148,6 +149,7 @@ function previewLink({
   hasDatedTitle,
   titleId,
   dateId,
+  appearanceId,
 }: Preview) {
   return eventPath ? (
     <Link
@@ -162,6 +164,7 @@ function previewLink({
       data-profile-event={variant === "community" || undefined}
       id={hasDatedTitle ? titleId : undefined}
       aria-labelledby={hasDatedTitle ? titleId + " " + dateId : undefined}
+      aria-describedby={appearanceId}
     >
       {event.title}
     </Link>
@@ -193,6 +196,7 @@ function previewDetails({
   details,
   summary,
   sourceUrl,
+  appearanceId,
   isSeries,
   compactWithoutArtwork,
 }: Preview) {
@@ -210,6 +214,9 @@ function previewDetails({
           variant === "community" && "max-sm:items-center",
         )}
       >
+        {appearanceId ? (
+          <span id={appearanceId} className="wrap-anywhere font-medium text-foreground">Unconfirmed appearance</span>
+        ) : null}
         {details.map((detail) => (
           <span key={detail}>{detail}</span>
         ))}

@@ -375,7 +375,9 @@ can still appear without a separate lineup row. A name alone, a disputed link or
 an unconfirmed association without a public lineup match does not qualify.
 
 On a person's upcoming event cards, `appearanceConfirmed` reports whether the
-club confirmed that person's credit. `participantCount` counts distinct public
+club confirmed that person's credit. When it is false, the card shows
+**Unconfirmed appearance** alongside the event source, even if the club now
+manages the listing. `participantCount` counts distinct public
 people across the lineup and confirmed participants. It excludes the host
 community, private profiles and name-only credits. Shared slots use the same
 public labels as the event lineup. The event's participant list still contains
@@ -396,7 +398,9 @@ Reporting does not hide the appearance. Club staff can correct the lineup.
 The original contributor can also correct it until staff take over the event.
 Performers cannot mark a link as disputed themselves. If a participant record already has the
 `disputed` state, contributor edits cannot clear it, even by removing and
-restoring the same person.
+restoring the same person. A dispute kept after removal uses no space in the
+80-performer limit for shared lineups. Linking that person again counts toward
+the limit and preserves the dispute.
 
 Self-service disputes, approval, notifications, RSVP/interested state and
 friend-aware discovery remain future work.

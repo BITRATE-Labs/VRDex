@@ -8,6 +8,7 @@ import schemaModule from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
 import { getPublicCommunityHostedEvents, getPublicPersonUpcomingEvents } from "../../convex/_eventPublic";
 import { getPublicWorldEventContext } from "../../convex/_worldEvents";
+import type { EventIntakePatch } from "../../packages/api-contracts/src/event-intake";
 
 const schema = (schemaModule as unknown as { default?: typeof schemaModule }).default ?? schemaModule;
 const command = (name: string) => makeFunctionReference<"mutation">(`eventCorrections:${name}`);
@@ -326,24 +327,27 @@ it("allows only original contributor scoped edits without manage_events and reco
   assert.deepEqual(audit.at(-1)?.changedFields, ["title", "summary"]);
   await assert.rejects(contributor.mutation(command("updateOwnContributedEvent"), args), /VERSION_CONFLICT/);
 });
-it("removing and relinking a disputed performer cannot restore their profile appearance", async () => {
+async function disputedGuest() {
   const { t, contributor, event } = await fixture();
   const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   const link = { clientKey: "dj", position: 0, performerLabel: "Guest", personSlug: "guest" };
-  const schedule = { timeTba: null, timezone: "UTC", start: { time: "19:00" }, end: { time: "21:00" } };
-  async function correct(lineup: Array<typeof link>, timing?: typeof schedule) {
+  async function correct(patch: EventIntakePatch) {
     const current = (await t.run(({ db }) => db.get(event._id)))!;
     await contributor.mutation(command("updateOwnContributedEvent"), {
-      eventId: event._id, expectedUpdatedAt: current.updatedAt,
-      patch: { lineup, ...timing },
+      eventId: event._id, expectedUpdatedAt: current.updatedAt, patch,
     });
   }
-  await correct([link]);
+  await correct({ lineup: [link] });
   const credit = await t.run(({ db }) => db.query("eventParticipants")
     .withIndex("by_eventId", q => q.eq("eventId", event._id)).unique());
   assert.ok(credit);
   await t.run(({ db }) => db.patch(credit._id, { confirmationState: "disputed" }));
-  await correct([], schedule);
+  return { t, event, personId, link, credit, correct };
+}
+
+it("removing and relinking a disputed performer cannot restore their profile appearance", async () => {
+  const { t, personId, link, credit, correct } = await disputedGuest();
+  await correct({ lineup: [], timeTba: null, timezone: "UTC", start: { time: "19:00" }, end: { time: "21:00" } });
   const retained = await t.run(({ db }) => db.get(credit._id));
   const start = Date.parse(complete.eventDate + "T19:00:00Z");
   const end = Date.parse(complete.eventDate + "T21:00:00Z");
@@ -353,9 +357,33 @@ it("removing and relinking a disputed performer cannot restore their profile app
   assert.equal(retained.eventSortAt, start);
   assert.equal(retained.eventEndAt, end);
   assert.equal(retained.eventSortEndAt, end);
-  await correct([{ ...link, clientKey: "return" }]);
+  await correct({ lineup: [{ ...link, clientKey: "return" }] });
   assert.equal((await t.run(({ db }) => db.get(credit._id)))?.confirmationState, "disputed");
   assert.deepEqual(await t.run(({ db }) => getPublicPersonUpcomingEvents(db, personId, Date.now())), []);
+});
+
+it("a past dispute leaves room for all 80 current performers but still counts if relinked", async () => {
+  const { t, event, link, credit, correct } = await disputedGuest();
+  const artists = Array.from({ length: 80 }, (_, i) => ({ personSlug: "dj-" + i, label: "DJ " + i }));
+  await t.run(async ({ db }) => {
+    for (const { personSlug, label } of artists) {
+      await db.insert("profiles", { ...guestPerformer(), slug: personSlug, displayName: label, sortName: personSlug });
+    }
+  });
+  const lineup = Array.from({ length: artists.length / 2 }, (_, position) => ({
+    clientKey: "pair-" + position, position, performerLabel: "Duo " + position,
+    performers: artists.slice(position * 2, position * 2 + 2),
+  }));
+  await correct({ lineup, sharedLineup: true });
+  await correct({ title: "Festival", sharedLineup: true });
+  const rows = await t.run(({ db }) => db.query("eventParticipants")
+    .withIndex("by_eventId", q => q.eq("eventId", event._id)).collect());
+  assert.equal(rows.filter(row => row.confirmationState === "unconfirmed").length, artists.length);
+  assert.equal(rows.find(row => row._id === credit._id)?.confirmationState, "disputed");
+  await assert.rejects(
+    correct({ lineup: [...lineup, { ...link, position: lineup.length }], sharedLineup: true }),
+    /at most 80 linked performers/,
+  );
 });
 
 it("unrelated corrections retain a performer match that became private", async () => {

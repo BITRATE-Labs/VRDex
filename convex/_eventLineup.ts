@@ -376,26 +376,27 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
   const { participants, slots, options, previousRows } = snapshot;
   const previousRoster = new Set(previousRows.flatMap(eventLineupPersonIds));
   const { hasSharedRows, sharedPeople, personConfirmations } = confirmations(snapshot, resolved);
-  const keptParticipants = new Set(
-    participants.filter((row) =>
-      // A contributor removing and later restoring a row cannot clear a dispute.
-      (options.confirmPersonLinks === false && row.confirmationState === "disputed") ||
-      options.retainedAssociations?.participantIds.includes(row._id),
-    ).map((row) => row._id),
-  );
+  const keptParticipants = new Set<Id<"eventParticipants">>();
+  const linked = new Set(personConfirmations.keys());
+  for (const row of participants) {
+    // Keep the dispute across contributor edits. A resubmitted credit already counts in linked.
+    if (options.confirmPersonLinks === false && row.confirmationState === "disputed") {
+      keptParticipants.add(row._id);
+      continue;
+    }
+    const retain = options.retainedAssociations
+      ? options.retainedAssociations.participantIds.includes(row._id)
+      : hasSharedRows && !previousRoster.has(row.personProfileId);
+    if (!retain) continue;
+    keptParticipants.add(row._id);
+    linked.add(row.personProfileId);
+  }
+  if (hasSharedRows && linked.size > EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Lineup can include at most 80 linked performers.");
+  }
   const keptSlots = new Set(
     slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id)).map((row) => row._id),
   );
-  if (hasSharedRows) {
-    if (options.retainedAssociations === undefined) {
-      for (const row of participants) if (!previousRoster.has(row.personProfileId)) keptParticipants.add(row._id);
-    }
-    const linked = new Set([
-      ...personConfirmations.keys(),
-      ...participants.filter((row) => keptParticipants.has(row._id)).map((row) => row.personProfileId),
-    ]);
-    if (linked.size > EVENT_PARTICIPANT_MAX_COUNT) throw new Error("Lineup can include at most 80 linked performers.");
-  }
   return { keptParticipants, keptSlots, sharedPeople, personConfirmations };
 }
 type Retained = ReturnType<typeof retainedRows>;
