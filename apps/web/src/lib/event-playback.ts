@@ -120,8 +120,9 @@ export function shouldHandoff(input: HandoffInput): boolean {
   if (!input.following || input.paused || !input.nextReady) return false;
   if (evidence && !fresh(evidence, observationNow)) return false;
   if (!incoming.analysisActive || !incoming.progressing || !fresh(incoming, observationNow)) return false;
-  if (silence && (incoming.audioLevelDb === undefined || incoming.audioLevelDb < silence.thresholdDb)) return false;
-
+  // A ready stream can replace a failed source even during a silent intro.
+  // Replacing a working source also requires measured incoming audio.
+  const hasAudio = silence && incoming.audioLevelDb !== undefined && incoming.audioLevelDb >= silence.thresholdDb;
   const pair = scheduledPair(current, next, !!evidence);
   const decision = decideHandoff({
     ...pair,
@@ -130,9 +131,9 @@ export function shouldHandoff(input: HandoffInput): boolean {
     evidence: evidence && { ...pair.current, ...evidence },
     nextReadiness: { ...pair.next, ...incoming, ready: true },
     policy: {
-      silence,
+      silence: hasAudio ? silence : undefined,
       // A healthy DJ can run long until the next DJ actually has audio.
-      maxOverrunMs: audibleForOverrun(incoming) ? OVERRUN_GRACE_MS : undefined,
+      maxOverrunMs: hasAudio && audibleForOverrun(incoming) ? OVERRUN_GRACE_MS : undefined,
     },
   });
   return decision.kind === "switch";

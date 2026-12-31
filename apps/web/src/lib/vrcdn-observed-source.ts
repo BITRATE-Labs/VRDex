@@ -36,7 +36,7 @@ export async function createObservedVrcdnSource(context: AudioContext, destinati
       analyser.getFloatTimeDomainData(values);
       const rms = Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
       return { observedAt, dbfs: 20 * Math.log10(Math.max(rms, 1e-12)), progressing,
-        analysisActive: document.visibilityState === "visible" && context.state === "running",
+        analysisActive: !released && context.state === "running",
         paused, disconnected: !progressing && (failed || video.ended) };
     },
     ready() { return progressCount >= 3 && !video.paused && video.readyState >= 2; },

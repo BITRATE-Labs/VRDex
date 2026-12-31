@@ -198,10 +198,38 @@ Manual-engine evidence includes trusted activation, AudioContext resume/state
 changes, media capabilities, network requests and a context trace. Retry tracing
 borrows a chunk from the runner's session rather than starting a second session.
 
-Independent review corrections separate same-source identity decisions from
-Play/Pause and mode requests. Successful rebind authority can be retained while
-installed identity waits for a visible session commit; refresh cannot publish
-uninstalled metadata. Pause does not resume media, newer selection supersedes old
-identity, and hidden completion cannot switch current DJ. Selecting the existing
+Same-source identity decisions are independent of Play/Pause and mode requests.
+An active listener following the lineup can receive an authorized identity
+update in a hidden tab. A pending manual change waits for the tab to become
+visible. Refresh cannot publish uninstalled metadata. Pause does not resume
+media and newer selection supersedes old identity. Selecting the existing
 mode preserves legacy playback. PiP capability and action both use the retained
 owner's actual video element; adapters without that element expose no PiP utility.
+
+## Background playback
+
+For the December 2026 desktop check, the automatic lineup fixture played three
+local MPEG-TS streams with distinct 330, 660 and 990 Hz test tones. The second
+stream began with eight seconds of silence. An analyser on the viewer output
+measured which tone reached the listener. The test advanced the schedule and
+left media time and audio analysis on their real clocks.
+
+The player started in a visible tab. A second tab took focus before the next
+stream opened. Chromium connected through Playwright CDP with `noDefaults`,
+and stock Firefox used WebDriver BiDi. Both reported `document.hidden` during
+the two switches. Both kept the first tone through the silent intro, switched
+to the second after audio confirmation and then reached the third without a
+foreground gesture. Muted Chromium playback also advanced and stayed muted.
+
+In a separate Chromium check, the native lineup adapter played local HLS
+through its hls.js fallback in audio-only mode. The test hid the tab both
+before and after preparing the successor. In both runs the successor's media
+clock advanced at zero volume. When the first playlist ended naturally, the
+successor took over at the viewer's volume. Each run opened two fixture grants,
+released the first on promotion and released the second on close.
+
+For a repeat check, record visibility changes, the selected slot, both media
+clocks and the output levels before returning to the tab. A page that remains
+visible cannot demonstrate background playback. These tests cover desktop
+browser playback with synthetic streams. Physical phone lock screens, a frozen
+page and live provider behavior require separate checks.

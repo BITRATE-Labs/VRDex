@@ -185,10 +185,10 @@ export function createNativeHlsAdapter({
       return resume ? play() : true;
     },
     setVolume(value: number) {
-      if (volumeSettable) {
-        video.volume = value;
-        audio.volume = value;
-      }
+      if (!volumeSettable) return false;
+      video.volume = value;
+      audio.volume = value;
+      return video.volume === value && audio.volume === value;
     },
     setMuted(value: boolean) {
       video.muted = value;

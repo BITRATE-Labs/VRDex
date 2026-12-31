@@ -226,6 +226,14 @@ describe("viewer and broadcast switching", () => {
     assert.deepEqual(LINEUP_SILENCE, defaults.silence);
     assert.equal(defaults.maxOverrunMs, undefined);
   });
+  it("distinguishes a dead source from a silent one when the next DJ is decoding silence", () => {
+    const input = handoffInput({ observationNow: 20_000, incoming: quiet, silence: LINEUP_SILENCE });
+    assert.equal(shouldHandoff({ ...input, evidence: lost }), true);
+    assert.equal(shouldHandoff({ ...input, evidence: undefined }), true);
+    assert.equal(shouldHandoff({ ...input, evidence: quiet }), false);
+    assert.equal(shouldHandoff({ ...input, evidence: audio, scheduleNow: 540_000 }), false);
+    assert.equal(shouldHandoff({ ...input, evidence: lost, incoming: { ...quiet, progressing: false } }), false);
+  });
   for (const [name, scheduleNow, evidence, expected] of [
     ["before the silence window", 179_999, quiet, false],
     ["early silence", 195_000, quiet, true],

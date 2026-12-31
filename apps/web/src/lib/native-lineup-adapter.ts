@@ -5,7 +5,7 @@ import type { AdapterNotify, PlaybackAdapter, PlaybackRequest } from "./event-pl
 import type { RelayPlaybackClient } from "./relay-playback-adapter";
 import type { LineupSlot } from "./event-lineup-session";
 
-/** Uses the established foreground lineup coordinator, with element-owned gain and scoped grants. */
+/** Uses the shared lineup coordinator, with element-owned gain and scoped grants. */
 export function createNativeLineupAdapter({ request, mount, notify, mode: initialMode, client }: {
   request: Extract<PlaybackRequest, { kind: "performer_sequence" }>;
   mount: HTMLElement; notify: AdapterNotify; mode: PlaybackMode; client: RelayPlaybackClient;
@@ -167,7 +167,7 @@ export function createNativeLineupAdapter({ request, mount, notify, mode: initia
             if (disposed || released || generation !== identityGeneration || id !== grantId) return;
             if (result.kind === "ready") {
               admission = result;
-              // A successful authority rebind can await a visible session commit.
+              // A manual rebind can still be pending while hidden.
               // Refresh must not install that identity through a different path.
               if (result.grant.context.kind !== "event" || installedAdmission.grant.context.kind !== "event" || result.grant.context.selectedSourceId !== installedAdmission.grant.context.selectedSourceId) return;
               installedAdmission = result; observed.updateGrant(result);

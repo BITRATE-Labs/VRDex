@@ -19,6 +19,16 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
     if (patch.status === "unavailable") failed = true;
   } });
   let adapter = make();
+  function applyOutput() {
+    // Chromium can pause muted media before visibilitychange. Keep decoding at
+    // zero volume only when both elements confirm it. Otherwise use mute.
+    if (muted && adapter.setVolume(0)) {
+      adapter.setMuted(false);
+      return;
+    }
+    adapter.setMuted(muted);
+    adapter.setVolume(volume);
+  }
   return {
     get media() { return adapter.media; },
     grantId: grant.grant.id,
@@ -27,7 +37,7 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
     async recoverMedia(next: ReadyPlayback) {
       if (released) return false;
       adapter.dispose(); currentGrant = next; failed = false; progressCount = 0; previousTime = 0;
-      adapter = make(); adapter.setMuted(muted); adapter.setVolume(volume);
+      adapter = make(); applyOutput();
       return adapter.play();
     },
     async play() {
@@ -36,8 +46,8 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
     },
     pause() { progressCount = 0; adapter.pause(); },
     release() { if (!released) { released = true; adapter.dispose(); } },
-    setMuted(value: boolean) { muted = value; adapter.setMuted(value); },
-    setVolume(value: number) { volume = value; adapter.setVolume(value); },
+    setMuted(value: boolean) { muted = value; applyOutput(); },
+    setVolume(value: number) { volume = value; applyOutput(); },
     async setMode(next: PlaybackMode) { selectedMode = next; previousTime = 0; progressCount = 0; return adapter.setMode(next); },
     ready() { return !released && progressCount >= 3 && !adapter.media.paused && adapter.media.readyState >= 2; },
     sample(observedAt: number, paused: boolean): AudioObservationSample & { audioLevel: { kind: "unavailable" } } {
@@ -46,7 +56,7 @@ export async function createNativeObservedSource({ grant, mode, isCurrent, mount
       progressCount = progressing ? progressCount + 1 : 0;
       previousTime = media.currentTime;
       return { observedAt, progressing, audioLevel: { kind: "unavailable" },
-        analysisActive: document.visibilityState === "visible", paused,
+        analysisActive: !released, paused,
         disconnected: !progressing && (failed || !!media.error || media.ended) };
     },
   };

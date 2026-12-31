@@ -60,7 +60,7 @@ async function fixture(run: (f: { session: EventLineupSession; sources: Array<Li
         if (prepared) assert.equal(proof, "grant-a");
         const source = { media: new Media() as unknown as HTMLMediaElement, grantId: `grant-${slot.key}`, muted: prepared, released: false, progressing: true, reject: false, plays: 0,
           async play() { source.plays++; return !source.reject && !source.released; }, pause() {}, release() { source.released = true; source.muted = true; }, setMuted(value: boolean) { source.muted = value; assert.ok(sources.filter(s => !s.released && !s.muted).length <= 1, "at most one audible source"); }, setVolume() {},
-          sample(observedAt: number) { return { observedAt, progressing: source.progressing, analysisActive: document.visibilityState === "visible", paused: false, disconnected: !source.progressing, audioLevel: { kind: "unavailable" as const } }; }, ready() { return source.progressing; },
+          sample(observedAt: number) { return { observedAt, progressing: source.progressing, analysisActive: !source.released, paused: false, disconnected: !source.progressing, audioLevel: { kind: "unavailable" as const } }; }, ready() { return source.progressing; },
           async rebind() { return true; }, async recover() { return true; },
         };
         sources.push(source); return source;
@@ -75,10 +75,20 @@ test("native foreground failure hands off at boundary, prepared metadata never c
   sources[0].progressing = false; await step(50_000, 800); assert.equal(session.state.current, "a");
   await step(60_000, 600); assert.equal(session.state.current, "b"); assert.equal(sources[0].released, true); assert.equal(sources[1].muted, false); assert.deepEqual(currentMetadata, ["a", "b"]);
 }));
-test("native healthy overrun survives end and hidden documents never prepare or hand off", () => fixture(async ({ session, sources, visibility, step }) => {
-  visibility("hidden"); await step(60_000, 2500); assert.equal(sources.length, 1); assert.equal(session.state.current, "a"); assert.equal(sources[0].released, false);
-  visibility("visible"); await step(95_000, 2000); assert.equal(sources.length, 2); assert.equal(session.state.current, "a"); assert.equal(sources[0].released, false);
-  visibility("hidden"); sources[0].progressing = false; await step(95_000, 2500); assert.equal(session.state.current, "a"); assert.equal(sources[1].released, true);
+test("native background following keeps healthy audio and switches on confirmed failure", () => fixture(async ({ session, sources, visibility, step, currentMetadata }) => {
+  visibility("hidden");
+  await step(60_000, 2500);
+  assert.equal(sources.length, 2);
+  assert.equal(sources[1].muted, true);
+  await step(95_000, 2000);
+  assert.equal(session.state.current, "a");
+  assert.equal(sources[0].released, false);
+  sources[0].progressing = false;
+  await step(95_000, 1400);
+  assert.equal(session.state.current, "b");
+  assert.equal(sources[0].released, true);
+  assert.equal(sources[1].muted, false);
+  assert.deepEqual(currentMetadata, ["a", "b"]);
 }));
 test("blocked native promotion retains old owner and requires explicit enable gesture", () => fixture(async ({ session, sources, step }) => {
   await step(50_000, 400); sources[1].reject = true; sources[0].progressing = false;
@@ -103,7 +113,7 @@ async function adapterFixture(run: (f: { adapter: ReturnType<typeof createNative
   const nodes: Media[] = [], opened: Array<{ key: string; proof?: string }> = [], released: string[] = [];
   let getWait: Promise<void> | undefined;
   const admissions = new Map<string, ReadyPlayback>();
-  const doc = { visibilityState: "visible", addEventListener() {}, removeEventListener() {}, createElement() { const n = new Media(); nodes.push(n); return n; } };
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible", createElement() { const n = new Media(); nodes.push(n); return n; } });
   const request: Extract<PlaybackRequest, { kind: "performer_sequence" }> = { kind: "performer_sequence", eventId: "event", eventSlug: "event", title: "Event", href: "/events/event", startAt: 0, endAt: 90_000, event: { title: "Event", startAt: 0, endAt: 90_000, slots } };
   const client: RelayPlaybackClient = {
     async open(context, streamId, _mode, proof) { assert.equal(context.kind, "event"); if (context.kind !== "event") throw Error("event only"); opened.push({ key: context.selectedSourceId, proof }); const value: ReadyPlayback = { ...grant, grant: { ...grant.grant, id: `grant-${context.selectedSourceId}`, context, streamKey: `vrcdn/${streamId}/1` }, metadata: { ...grant.metadata, displayName: context.selectedSourceId } }; admissions.set(value.grant.id, value); return value; },
@@ -116,12 +126,13 @@ async function adapterFixture(run: (f: { adapter: ReturnType<typeof createNative
     adapter = createNativeLineupAdapter({ request, mount: { append() {} } as unknown as HTMLElement, notify() {}, mode: "audio", client });
     assert.equal(opened.length, 0, "mount never opens a grant");
     await adapter.play(); await flush();
-    await run({ adapter, nodes, opened, released, visibility(value) { doc.visibilityState = value; }, async step(at, duration = 100) { wall = at; for (let t = 0; t < duration; t += 100) { clock += 100; nodes.forEach(n => { if (!n.paused) n.currentTime += 0.1; }); tick(); await flush(); } }, deferGet() { let finish!: () => void; getWait = new Promise(resolve => { finish = resolve; }); return finish; } });
+    await run({ adapter, nodes, opened, released, visibility(value) { doc.visibilityState = value; doc.dispatchEvent(new Event("visibilitychange")); }, async step(at, duration = 100) { wall = at; for (let t = 0; t < duration; t += 100) { clock += 100; nodes.forEach(n => { if (!n.paused) n.currentTime += 0.1; }); tick(); await flush(); } }, deferGet() { let finish!: () => void; getWait = new Promise(resolve => { finish = resolve; }); return finish; } });
   } finally { adapter?.dispose(); mock.restoreAll(); Object.defineProperty(globalThis, "document", { configurable: true, value: before }); }
 }
 test("real native lineup adapter keeps prepared muted and respects native pause", () => adapterFixture(async ({ adapter, nodes, opened, released, step }) => {
   await step(50_000, 500); assert.deepEqual(opened, [{ key: "a", proof: undefined }, { key: "b", proof: "grant-a" }]);
-  assert.equal(nodes[1].muted, false); assert.equal(nodes[3].muted, true);
+  assert.equal(nodes[1].muted, false); assert.equal(nodes[1].volume, 1);
+  assert.equal(nodes[3].volume, 0);
   nodes[1].pause(); // OS/native pause must stop the coordinator instead of reconnecting.
   await step(60_000, 1400); assert.equal(opened.length, 2); assert.ok(released.includes("grant-b"));
   await adapter.play(); await step(60_000, 1400);
@@ -134,11 +145,50 @@ test("pause fences an in-flight automatic native media recovery", () => adapterF
   assert.equal(nodes.length, 4, "recovery must not construct replacement media after pause");
   assert.equal(nodes.every(n => n.paused), true);
 }));
-test("real native failure promotes decoded audio and releases the old context grant", () => adapterFixture(async ({ adapter, nodes, released, step }) => {
-  await step(50_000, 500); nodes[1].readyState = 0;
+test("real native failure promotes decoded audio and releases the old context grant", () => adapterFixture(async ({ adapter, nodes, released, step, visibility }) => {
+  visibility("hidden");
+  await step(50_000, 500);
+  assert.equal(nodes[3].volume, 0);
+  assert.equal(nodes[3].muted, false);
+  adapter.setVolume(0.35);
+  assert.equal(nodes[1].volume, 0.35);
+  assert.equal(nodes[3].volume, 0);
+  nodes[1].readyState = 0;
   await step(60_000, 1400);
   assert.equal(adapter.media, nodes[3]); assert.ok(released.includes("grant-a"));
   assert.equal(nodes[1].paused, true); assert.equal(nodes[3].muted, false);
+  assert.equal(nodes[3].volume, 0.35);
+}));
+test("a prepared HLS element stays silent across tab changes and a muted promotion", () => adapterFixture(async ({ adapter, nodes, opened, step, visibility }) => {
+  await step(50_000, 500);
+  const next = nodes[3];
+  assert.equal(next.volume, 0);
+  assert.equal(next.muted, false, "Chromium can pause a muted element before visibilitychange");
+  visibility("hidden");
+  assert.equal(next.volume, 0);
+  assert.equal(next.muted, false);
+  adapter.setMuted(true);
+  adapter.setVolume(0.4);
+  assert.equal(nodes[1].volume, 0);
+  assert.equal(next.volume, 0);
+  nodes[1].readyState = 0;
+  await step(60_000, 1400);
+  assert.equal(adapter.media, next);
+  assert.equal(next.volume, 0);
+  visibility("visible");
+  assert.equal(next.volume, 0);
+  adapter.setMuted(false);
+  assert.equal(next.muted, false);
+  assert.equal(next.volume, 0.4);
+  assert.equal(opened.length, 2);
+}));
+test("background HLS never unmutes an element that ignored the zero volume setting", () => adapterFixture(async ({ adapter, nodes, step, visibility }) => {
+  await step(50_000, 500);
+  Object.defineProperty(nodes[3], "volume", { get: () => 1, set() {} });
+  visibility("hidden");
+  adapter.setVolume(0.5);
+  assert.equal(nodes[3].muted, true);
+  assert.equal(nodes[3].volume, 1);
 }));
 test("native audio mode remains selected through a DJ handoff", () => adapterFixture(async ({ adapter, nodes, step }) => {
   await step(50_000, 500); nodes[1].readyState = 0; await step(60_000, 1400);
@@ -167,13 +217,14 @@ test("a queued manual same-source choice supersedes an unresolved scheduled rebi
   await step(60_000); session.manual("a"); finish(true); await flush(); await flush();
   assert.deepEqual(rebound, ["b", "a"]); assert.equal(session.state.current, "a"); assert.equal(session.state.following, false); assert.deepEqual(currentMetadata, ["a", "a"]);
 }, true));
-test("hidden rebind completion cannot advance current metadata", () => fixture(async ({ session, sources, step, currentMetadata, visibility }) => {
+test("background following installs authorized same-stream metadata when the rebind finishes", () => fixture(async ({ session, sources, step, currentMetadata, visibility }) => {
   let finish!: (value: boolean) => void;
   const pending = new Promise<boolean>(resolve => { finish = resolve; });
   mock.method(sources[0], "rebind", () => pending);
   await step(60_000); visibility("hidden"); finish(true); await flush();
-  assert.equal(session.state.current, "a"); assert.deepEqual(currentMetadata, ["a"]);
+  assert.equal(session.state.current, "b"); assert.deepEqual(currentMetadata, ["a", "b"]);
   visibility("visible"); await step(60_000); assert.equal(session.state.current, "b");
+  assert.deepEqual(currentMetadata, ["a", "b"]);
 }, true));
 test("denied same-source rebind pauses without claiming the target identity", () => fixture(async ({ session, sources, step, currentMetadata }) => {
   mock.method(sources[0], "rebind", async () => false); await step(60_000);

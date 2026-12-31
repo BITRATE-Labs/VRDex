@@ -48,7 +48,7 @@ restore. The revision is not a permanent revocation tombstone. Live
 metadata reads public selected artwork IDs/revisions without changing original
 assets. Missing asset-backed artwork is represented by null handles.
 
-## Foreground lineup continuation
+## Lineup continuation
 
 A started performer sequence may pass its current `continuationGrantId` when
 admitting another slot after the event window. The server resolves the original
@@ -93,15 +93,22 @@ any late capability they return. Target installation publishes only its own
 admitted metadata and releases the old proof. The backend still reauthorizes the
 unreleased proof and target independently; retirement never extends authority.
 
-The native lineup uses the existing foreground coordinator and boundary/failure
-policy. Prepared playback is element-muted and owns no public current metadata.
-Promotion mutes the old current before unmuting and playing the prepared source.
+The native lineup uses the existing lineup coordinator and boundary/failure
+policy. Prepared playback is silent and owns no public current metadata.
+Chromium can pause a muted element before the page receives a visibility change.
+The lineup adapter therefore sets both audio and video volume to zero during
+preparation and viewer mute. It clears the element mute flag only if both
+elements confirm zero volume. Devices with hardware-only volume keep using
+element mute. Promotion silences the old source before applying the listener's
+current mute and volume settings to its successor.
 A blocked promotion retains the old identity and existing Enable playback gesture.
 Decoded progress and media readiness are observed directly. Native audio level is
 `unavailable`; native media never connects to Web Audio. Silence handoff remains
-disabled. Hidden documents do not prepare, change lineup identity or hand off.
-The admitted current may keep playing while hidden, and a healthy overrun is not
-cut merely because its authored interval or the event calendar ends.
+disabled. An active listener following the lineup can prepare the next grant,
+advance an authorized same-stream identity and switch after a confirmed failure
+while the tab is hidden. A hidden tab still needs an authorized successor with
+decoded progress. The grant lifetime and foreground renewal rules are unchanged.
+A healthy source can play beyond its authored interval or the event calendar.
 
 The retained owner publishes `PlaybackSnapshot.metadata` only from an installed
 current admission, successful same-stream identity rebind or current metadata

@@ -2,7 +2,7 @@ import { inferLineupEnds } from "@vrdex/api-contracts";
 import type { PlaybackMode, DjMetadata } from "@vrdex/media-relay";
 import type { AudioObservationSample } from "./event-audio-observation";
 import { createObservedVrcdnSource, type ObservedVrcdnSource } from "./vrcdn-observed-source";
-import { clearPlaybackEvidence, observeAudio } from "./event-audio-observation";
+import { AUDIO_OBSERVATION_INTERVAL_MS, clearPlaybackEvidence, observeAudio } from "./event-audio-observation";
 import {
   FAILURE_CONFIRMATION_MS, LINEUP_SILENCE, handoffEligibleAt, joinSlot, shouldHandoff, shouldPrepareLineup,
 } from "./event-playback";
@@ -29,14 +29,34 @@ export type NativeLineupOptions = {
   onCurrent(source: LineupObservedSource, slot: LineupSlot): void;
   onCurrentReleased?(): void;
 };
-type Connection = { slot: LineupSlot; source: LineupObservedSource; evidence: ReturnType<typeof clearPlaybackEvidence>; startupDeadline: number; retryDeadline: number; progressed: boolean };
+type Connection = {
+  slot: LineupSlot;
+  source: LineupObservedSource;
+  evidence: ReturnType<typeof clearPlaybackEvidence>;
+  startupDeadline: number;
+  retryDeadline: number;
+  progressed: boolean;
+  hiddenStallSince?: number;
+};
 // Cold MSE/audio initialization can exceed the established-source failure window.
 // Bound initialization separately; readiness and handoff still require decoded progress.
 const STARTUP_ALLOWANCE_MS = 5000;
 const STARTUP_RETRY_ALLOWANCE_MS = 15_000;
-const failedConnection = (connection: Connection, at: number) =>
-  connection.evidence.failureSince !== undefined && at - connection.evidence.failureSince >= FAILURE_CONFIRMATION_MS &&
-  (connection.progressed || at >= connection.startupDeadline);
+// Both decoders can stall together, leaving only a throttled timer. Two
+// consecutive checks of an unchanged media clock can drive transport retries.
+// This never supplies audio or failure evidence to the handoff policy.
+const BACKGROUND_RETRY_MAX_GAP_MS = 2_000;
+function hiddenStallSince(connection: Connection, sample: AudioObservationSample) {
+  if (document.visibilityState !== "hidden" || sample.progressing || !sample.analysisActive || sample.paused) return;
+  const gap = sample.observedAt - connection.evidence.observedAt;
+  if (!connection.evidence.analysisActive || gap < 0 || gap > BACKGROUND_RETRY_MAX_GAP_MS) return sample.observedAt;
+  return connection.hiddenStallSince ?? sample.observedAt;
+}
+function failedConnection(connection: Connection, at: number) {
+  const since = connection.evidence.failureSince ?? connection.hiddenStallSince;
+  return since !== undefined && at - since >= FAILURE_CONFIRMATION_MS &&
+    (connection.progressed || at >= connection.startupDeadline);
+}
 const retryConnection = (connection: Connection, at: number) =>
   failedConnection(connection, at) && (connection.progressed || at >= connection.retryDeadline);
 const backoff = [1000, 2000, 4000, 10000];
@@ -73,12 +93,28 @@ export class EventLineupSession {
   private audioResume?: Promise<void>;
   private visibilityGeneration = 0;
   private lastSnapshot?: LineupSnapshot;
+  private lastSampleAt = -Infinity;
   private timer: ReturnType<typeof setInterval>;
   constructor(private event: LineupEvent, private mount: HTMLElement, private notify: (state: LineupSnapshot) => void,
     private createSource = createObservedVrcdnSource, private native?: NativeLineupOptions) {
     this.event = { ...event, slots: inferLineupEnds(event.slots, event.endAt) };
-    this.timer = setInterval(() => this.tick(), 100);
+    this.timer = setInterval(() => this.tick(), AUDIO_OBSERVATION_INTERVAL_MS);
+    // Hidden tabs can throttle timers to 1 Hz. Capture non-bubbling progress
+    // from either media element, including when the current DJ has stalled.
+    this.mount.addEventListener?.("timeupdate", this.mediaProgress, true);
     document.addEventListener("visibilitychange", this.visibilityChanged);
+  }
+  private mediaProgress = () => {
+    if (document.visibilityState === "hidden") this.tick();
+  };
+  private canRun() {
+    if (document.visibilityState === "visible") return true;
+    return this.state.following && !this.state.paused && !this.audioResume &&
+      (!!this.native || this.context?.state === "running");
+  }
+  private suspendObservations() {
+    this.resetEvidence();
+    if (this.next || this.nextPending) { this.releaseNext(); this.emit(); }
   }
   private emit() {
     if (this.disposed) return;
@@ -95,6 +131,7 @@ export class EventLineupSession {
   };
   private visibilityChanged = () => {
     const visibility = ++this.visibilityGeneration;
+    // Keep both connections but measure again at the new sampling cadence.
     this.resetEvidence();
     const context = this.context;
     if (this.disposed || this.state.paused || document.visibilityState !== "visible" || !context || context.state === "closed" || (context.state === "running" && !this.current?.source.media.paused) || this.audioResume) return;
@@ -305,7 +342,7 @@ export class EventLineupSession {
   }
   private installPendingIdentity() {
     const pending = this.pendingIdentity;
-    if (!pending || this.disposed || document.visibilityState !== "visible") return;
+    if (!pending || this.disposed || !this.canRun()) return;
     this.pendingIdentity = undefined;
     if (pending.active !== this.current || pending.request !== this.identityRequest) return;
     const { active, target } = pending;
@@ -338,7 +375,7 @@ export class EventLineupSession {
   }
 
   private canPromote(connection: Connection, gesture: boolean) {
-    if (this.disposed || this.state.paused || document.visibilityState !== "visible" || !this.state.following || this.next !== connection || (this.nextPlayPending && !gesture)) return false;
+    if (this.disposed || this.state.paused || !this.state.following || this.next !== connection || (this.nextPlayPending && !gesture)) return false;
     const candidate = this.selected && nextSlot(this.selected, this.event.slots, Date.now());
     return candidate?.key === connection.slot.key;
   }
@@ -390,7 +427,7 @@ export class EventLineupSession {
     connection.source.setMuted(this.state.muted);
     const accepted = await connection.source.play().catch(() => false);
     if (attempt !== this.nextPlayAttempt) return;
-    if (!this.isNextRequest(connection, generation, request) || document.visibilityState !== "visible") {
+    if (!this.isNextRequest(connection, generation, request)) {
       if (connection !== this.current) connection.source.setMuted(true); if (active === this.current) active?.source.setMuted(this.state.muted);
       this.promoting = undefined; return;
     }
@@ -404,7 +441,8 @@ export class EventLineupSession {
   private acceptedSlot(slot: LineupSlot, prepared: boolean, token: number, request: number) {
     if (this.disposed || token !== this.generation(prepared)) return;
     if (prepared) {
-      if (document.visibilityState !== "visible" || this.state.paused || request !== this.playRequest) return;
+      if (this.state.paused || request !== this.playRequest || !this.canRun()) return;
+      if (this.followTarget(Date.now())?.key !== slot.key) return;
       return slot;
     }
     const match = reconcileSlot(slot, this.event.slots);
@@ -471,8 +509,8 @@ export class EventLineupSession {
     }
   }
 
-  private advanceIdentity(visible: boolean, scheduleNow: number) {
-    if (visible && this.state.following && this.current) {
+  private advanceIdentity(scheduleNow: number) {
+    if (this.state.following && this.current) {
       // Identity can advance without stopping or duplicating an unchanged stream.
       // Inspect expired rows too, but never traverse a different or missing source.
       let successor = this.selected && followingSlot(this.selected, this.event.slots);
@@ -501,8 +539,8 @@ export class EventLineupSession {
     return resolve(this.selected, this.event.slots, scheduleNow);
   }
 
-  private handoffCandidate(visible: boolean, scheduleNow: number, at: number) {
-    const candidate = visible ? this.followTarget(scheduleNow) : undefined;
+  private handoffCandidate(scheduleNow: number, at: number) {
+    const candidate = this.followTarget(scheduleNow);
     const eligible = candidate && this.shouldPrepare(candidate, scheduleNow, at);
     const prepared = this.next?.slot ?? this.nextPending;
     if (prepared && (!eligible || prepared.key !== candidate.key)) this.releaseNext();
@@ -512,7 +550,9 @@ export class EventLineupSession {
   private sampleConnections(active: Connection | undefined, at: number) {
     for (const connection of [active, this.next]) {
       if (!connection) continue;
-      connection.evidence = observeAudio(connection.evidence, connection.source.sample(at, this.state.paused));
+      const sample = connection.source.sample(at, this.state.paused);
+      connection.hiddenStallSince = hiddenStallSince(connection, sample);
+      connection.evidence = observeAudio(connection.evidence, sample);
       connection.progressed ||= connection.evidence.progressing;
     }
     if (active) {
@@ -554,8 +594,8 @@ export class EventLineupSession {
     }).catch(() => { if (!this.disposed && active === this.current && request === this.playRequest) this.state.unavailable = true; }).finally(() => { if (generation === this.currentGeneration && active === this.current) { this.currentPending = false; this.currentRetryAt = performance.now() + backoff[0]; } });
   }
 
-  private retryCurrent(active: Connection | undefined, visible: boolean, at: number) {
-    if (!visible || !this.selected?.stream || this.currentPending || !(at >= this.currentRetryAt)) return;
+  private retryCurrent(active: Connection | undefined, at: number) {
+    if (!this.selected?.stream || this.currentPending || !(at >= this.currentRetryAt)) return;
     // Recovery never discards progressing buffered media merely because transport ended.
     if (this.native && active?.source.recover) {
       if (failedConnection(active, at)) this.recoverCurrent(active);
@@ -570,23 +610,28 @@ export class EventLineupSession {
   private tick() {
     this.installPendingIdentity();
     if (this.disposed || !this.state.started || this.state.paused) return;
+    if (!this.canRun()) return this.suspendObservations();
     const at = performance.now();
-    const visible = document.visibilityState === "visible";
+    // The timer and both decoders can wake together. Sampling twice at the
+    // same media time would register a stall and erase good audio evidence.
+    if (document.visibilityState === "hidden" && at - this.lastSampleAt < AUDIO_OBSERVATION_INTERVAL_MS) return;
+    this.lastSampleAt = at;
     if (this.audioResume) this.resetEvidence();
     if (!this.selected && this.state.following) this.select(this.scheduleSlot());
     const scheduleNow = Date.now();
-    this.advanceIdentity(visible, scheduleNow);
+    this.advanceIdentity(scheduleNow);
     const active = this.current;
-    const candidate = this.handoffCandidate(visible, scheduleNow, at);
+    const candidate = this.handoffCandidate(scheduleNow, at);
     this.sampleConnections(active, at);
     if (this.transferIfReady(active, at, scheduleNow)) return;
     if (candidate) this.prepareNext(candidate, at);
-    this.retryCurrent(active, visible, at);
+    this.retryCurrent(active, at);
     this.emit();
   }
 
   dispose() {
     this.disposed = true; clearInterval(this.timer); document.removeEventListener("visibilitychange", this.visibilityChanged);
+    this.mount.removeEventListener?.("timeupdate", this.mediaProgress, true);
     this.releaseNext(); this.releaseCurrent(); this.releaseContinuation(); this.context?.removeEventListener("statechange", this.resetEvidence);
     void this.context?.close().catch(() => {});
   }

@@ -135,18 +135,20 @@ are required before it is ready to replace the current source. Viewer mute and
 volume affect output gain, not silence measurements.
 
 UI subscribers receive a new snapshot only when a snapshot field changes.
-Media observation continues every 100 ms regardless of UI notifications.
+The player requests samples every 100 ms independently of UI notifications.
 
 As in the default broadcast policy, SmartAdvance requires 15 continuous seconds
 below -90 dBFS on a progressing source. The early window opens five minutes
 before the later of the current end and next start, at the earliest when the
 current set begins. Silence before that window cannot shorten the 15 seconds.
-Late silence still qualifies while the successor is active. The local browser
+Late silence still qualifies while the successor is active. A silence switch
 requires a fresh, progressing successor with measured audio at or above the
-silence threshold. A quiet passage at -81 dBFS counts as neither outgoing
+silence threshold. After confirmed failure or loss of the current source,
+the browser can switch at the boundary to a ready, decoding successor even
+during a silent intro. A quiet passage at -81 dBFS counts as neither outgoing
 silence nor a loud enough incoming stream to interrupt a healthy DJ.
 
-Pause, hidden documents, analysis suspension and audible input reset silence
+Pause, analysis suspension and audible input reset silence
 evidence. Viewer mute and volume do not affect it. Established playback must
 stop progressing for at least 1000 ms before failure qualifies. Healthy decoded
 progress cancels failure evidence, including buffered playback after transport
@@ -181,7 +183,7 @@ current audio continues. Another gesture supersedes a pending retry on the same
 source. Only the latest attempt can change pending or blocked state, and handoff
 waits for that attempt to settle. Successful retry must still produce three progressing
 samples before normal handoff is allowed. Projection changes, manual selection,
-pause, candidate expiry, hidden-document release and disposal clear rejection
+pause, candidate expiry, loss of background audio processing and disposal clear rejection
 state and invalidate pending retry callbacks.
 
 ```mermaid
@@ -205,12 +207,32 @@ is no automatic wraparound.
 
 ## Browser visibility
 
-Hidden documents stop analysis, preparation and handoff decisions while
-current audio can continue. On return, the browser checks the schedule again
-and gathers fresh evidence. Visibility changes and audio-context state changes
-clear evidence. The first active sample after a reset does not inherit old timers.
-Sampling gaps over 500 ms also reset evidence. This is foreground automatic
-following, not a claim of background switching or OS-suspension support.
+After the listener presses Play, **Following lineup** uses the same handoff
+rules in visible and hidden tabs. Switching tabs keeps the current stream and
+any muted successor. A listener can leave before preparation begins and return
+several sets later. Pause and manual selection still stop automatic switches.
+
+Hidden tabs can receive the interval timer only once per second. The player
+also listens for `timeupdate` from either media element while hidden. It samples
+at most once per 100 ms so two updates at the same playback time cannot look
+like a stall. A visibility change, an audio-context state change or a sampling
+gap over 500 ms clears the accumulated evidence. The first fresh sample starts
+without old timers.
+
+If both decoders stall, neither may send progress events. The player still
+checks their media clocks on the slower timer. Repeated stalls can trigger a
+reconnect under the usual startup and retry limits. A gap over two seconds
+resets that retry check. It never counts toward silence or incoming audio.
+
+The local player requires a running audio context in the background. If the
+browser suspends it, the player stops preparing and waits for usable audio.
+Returning to the tab can resume the context and recheck the schedule. No
+switch can run while the browser or operating system freezes the whole page.
+Native playback can advance an authorized shared stream or replace a failed
+source while hidden. Its lack of an audio meter still rules out silence and
+audible-overrun switches. [Native lineup output](media-relay-admission.md#lineup-continuation)
+keeps preparation silent across tab changes, including when the listener
+adjusts volume or mutes the player.
 
 ## Verification
 
@@ -219,7 +241,9 @@ configured broadcast reducer and check the effective silence defaults. The
 `following lineup` cases in `event-lineup-live.spec.ts` play the
 checked-in synthetic MPEG-TS fixture through three slots. They check two
 consecutive handoffs and a missed set while the earlier source remains audible.
-Only the schedule clock advances artificially. The browser decodes real media.
+The test advances the schedule clock. The background case also simulates a
+hidden document and a one-second timer because Playwright normally keeps the
+page visible. Media decoding, progress events and Web Audio run in the browser.
 
 The guarded `/playwright/event-lineup-live` route uses the actual query hook,
 public playback normalization and standalone player for legacy lifecycle tests.
@@ -253,8 +277,9 @@ foreground playback.
 The September 15 product runs passed Chromium and Firefox lifecycle and recovery
 cases. Both peaked at two connections and ended with zero connections and FFmpeg
 children. Chromium minimization and Firefox foreground-tab attempts both left
-`document.visibilityState` as `visible` on this headless host. Real native hidden
-window behavior therefore remains unverified. The dev Issues indicator in the
+`document.visibilityState` as `visible` on this headless host. See the later
+[background checks](event-playback-proof.md#background-playback) for tests
+with a genuinely hidden tab. The dev Issues indicator in the
 controlled-failure screenshots corresponds to injected HTTP 503 and EarlyEOF
 transport errors; neither run recorded an uncaught page error.
 

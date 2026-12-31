@@ -3,9 +3,10 @@ import { chromium, firefox, expect, test, type Browser } from "@playwright/test"
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 
-for (const scenario of ["an audible overrun", "a missed set"]) {
+for (const scenario of ["an audible overrun", "a missed set", "background timer throttling"]) {
   test(`following lineup reaches the third stream after ${scenario} @fixture`, async ({ page }, info) => {
     test.setTimeout(60_000);
+    const background = scenario === "background timer throttling";
     const opened: string[] = [];
     await page.route("http://127.0.0.1:6799/**", async route => {
       opened.push(new URL(route.request().url()).searchParams.get("id")!);
@@ -23,14 +24,31 @@ for (const scenario of ["an audible overrun", "a missed set"]) {
     const advancing = (video: typeof active) =>
       expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime), { timeout: 15_000 }).toBeGreaterThan(2.5);
     await click("third");
+    // Playwright forces focus in its regular pages. Model a 1 Hz interval in
+    // this case only. Decoding, timeupdate events and Web Audio remain real.
+    if (background) await page.evaluate(() => {
+      window.setInterval = new Proxy(window.setInterval, {
+        apply(timer, receiver, args) {
+          if (args[1] === 100) args[1] = 1000;
+          return Reflect.apply(timer, receiver, args);
+        },
+      });
+    });
     await click("Play Lineup live");
     await expect(selection).toHaveValue("a");
+    if (background) await page.evaluate(() => {
+      Object.defineProperties(document, {
+        visibilityState: { value: "hidden", configurable: true },
+        hidden: { value: true, configurable: true },
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
     await click("Boundary");
     await advancing(prepared);
     await advancing(active);
     await expect(selection).toHaveValue("a");
     const original = await active.elementHandle();
-    if (scenario === "an audible overrun") {
+    if (scenario !== "a missed set") {
       await click("Later eligible");
       await expect(selection).toHaveValue("b", { timeout: 12000 });
       await advancing(prepared);
@@ -44,6 +62,7 @@ for (const scenario of ["an audible overrun", "a missed set"]) {
     expect(await original!.evaluate(node => node.isConnected)).toBe(false);
     await advancing(active);
     expect(opened).toEqual(["current", "next", "third"]);
+    if (background) expect(await page.evaluate(() => document.visibilityState)).toBe("hidden");
     await page.screenshot({ path: info.outputPath("following-third.png") });
     await click("Close event playback");
     await expect(page.locator("video")).toHaveCount(0);
@@ -284,6 +303,14 @@ for (const engine of [chromium, firefox]) {
    expect(await current()).toBe("a");
    await control("current","online");
    await expect.poll(()=>page.locator("video:not([hidden])").evaluate(v=>(v as HTMLVideoElement).currentTime),{timeout:25000}).toBeGreaterThan(1);
+   // A silent but decoding intro can take over a dead stream at the boundary.
+   // Keep Firefox on the original audible successor for the same recovery path.
+   if (engine === chromium) {
+     await page.route(url => url.origin === transport.url && url.searchParams.get("id") === "next", route => {
+       evidence.silentSuccessor = true;
+       return route.continue({ url: `${transport.url}/silent.live.ts?id=next` });
+     });
+   }
    await page.getByRole("button",{name:"Eligible",exact:true}).click();
    await expect.poll(()=>page.locator("video[hidden]").evaluate(v=>(v as HTMLVideoElement).currentTime),{timeout:15000}).toBeGreaterThan(1);
    if(engine.name()==="chromium") {
@@ -304,6 +331,7 @@ for (const engine of [chromium, firefox]) {
    expect(await current()).toBe("a");
    await page.getByRole("button",{name:"Boundary",exact:true}).click();
    await expect.poll(current,{timeout:20000}).toBe("b");
+   if (engine === chromium) expect(evidence.silentSuccessor).toBe(true);
    await page.getByRole("button",{name:"After end",exact:true}).click();
    await page.getByRole("button",{name:"Pause",exact:true}).click();
    await page.getByRole("button",{name:"Play",exact:true}).click();
@@ -461,10 +489,13 @@ test("@fixture native HLS lineup uses element gain and authoritative current met
   await expect.poll(() => shell.locator("audio").nth(1).evaluate(node => (node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.3);
   await expect(fixture).toHaveAttribute("data-native-current", "aurora");
   await expect(shell.getByText("DJ Aurora", { exact: true }).first()).toBeVisible();
-  expect(await shell.locator("audio").evaluateAll(nodes => nodes.filter(node => !(node as HTMLAudioElement).muted && !(node as HTMLAudioElement).paused).length)).toBe(1);
+  const audible = () => shell.locator("audio").evaluateAll(nodes =>
+    (nodes as HTMLAudioElement[]).filter(node => !node.muted && node.volume > 0 && !node.paused).map(node => node.title));
+  expect(await audible()).toEqual(["DJ Aurora - VRDex"]);
   await shell.locator("audio").first().evaluate(node => Object.defineProperty(node, "readyState", { configurable: true, value: 0 }));
   await expect(fixture).toHaveAttribute("data-native-current", "lumen");
   await expect(fixture).toHaveAttribute("data-native-released", "1");
+  expect(await audible()).toEqual(["DJ Lumen - VRDex"]);
   await expect(shell.getByRole("button", { name: "Audio only", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(shell.getByText("DJ Lumen", { exact: true }).first()).toBeVisible();
   for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]] as const) {

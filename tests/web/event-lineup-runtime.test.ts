@@ -85,6 +85,8 @@ async function runtimeFixture(slots: ConstructorParameters<typeof EventLineupSes
   deferConnection: (id: string) => () => void;
   progress: (value: boolean, id?: string) => void;
   visibility: (value: string) => void;
+  audioState: (value: AudioContextState) => void;
+  background: (wall: number, duration: number, events?: boolean) => Promise<void>;
 }) => Promise<void>) {
   const previousDocument = globalThis.document;
   const previousAudioContext = globalThis.AudioContext;
@@ -93,9 +95,12 @@ async function runtimeFixture(slots: ConstructorParameters<typeof EventLineupSes
   const failedConnections = new Set<string>();
   const opening = new Map<string, Promise<void>>();
   let nextResult: Promise<boolean> | undefined;
-  const document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
+  const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const mount = Object.assign(new EventTarget(), { append() {} });
+  let audioState: AudioContextState = "running";
   const gain = () => ({ gain: { value: 0 }, connect() {} });
   class Context {
+    get state() { return audioState; }
     destination = {};
     createGain() { return gain(); }
     addEventListener() {}
@@ -114,11 +119,11 @@ async function runtimeFixture(slots: ConstructorParameters<typeof EventLineupSes
     mock.method(globalThis, "clearInterval", () => {});
     mock.method(Date, "now", () => wall);
     mock.method(performance, "now", () => clock);
-    session = new EventLineupSession({ title: "Event", startAt: at(20), slots }, { append() {} } as unknown as HTMLElement, () => {}, async (_context, _destination, id) => {
+    session = new EventLineupSession({ title: "Event", startAt: at(20), slots }, mount as unknown as HTMLElement, () => {}, async (_context, _destination, id) => {
       if (failedConnections.has(id)) throw Error("Transport failed to open");
       if (opening.has(id)) await opening.get(id);
       const source = { id, released: false, plays: 0, gain: gain(), video: { hidden: false },
-        sample(observedAt: number) { return { observedAt, dbfs: quiet.has(id) ? -120 : 0, progressing: progress.get(id) !== false && source.plays > 0 && !(rejected && id !== "shared"), analysisActive: document.visibilityState === "visible", paused: rejected && id !== "shared", disconnected: false }; },
+        sample(observedAt: number) { return { observedAt, dbfs: quiet.has(id) ? -120 : 0, progressing: progress.get(id) !== false && source.plays > 0 && !(rejected && id !== "shared"), analysisActive: audioState === "running", paused: rejected && id !== "shared", disconnected: false }; },
         ready() { return progress.get(id) !== false && source.plays > 0 && !(rejected && id !== "shared"); },
         async play() { source.plays++; if (nextResult && id !== "shared") return nextResult; if (rejected && id !== "shared") return false; return true; },
         pause() {}, release() { source.released = true; },
@@ -140,7 +145,18 @@ async function runtimeFixture(slots: ConstructorParameters<typeof EventLineupSes
         return finish;
       },
       silence(value = true, id = "shared") { if (value) quiet.add(id); else quiet.delete(id); },
-      visibility(value) { document.visibilityState = value; },
+      visibility(value) { document.visibilityState = value; document.dispatchEvent(new Event("visibilitychange")); },
+      audioState(value) { audioState = value; },
+      async background(time, duration, events = true) {
+        wall = time;
+        // A hidden tab can receive media progress four times per second but only one timer.
+        for (let elapsed = 250; elapsed <= duration; elapsed += 250) {
+          clock += 250;
+          if (events) mount.dispatchEvent(new Event("timeupdate"));
+          if (elapsed % 1000 === 0) tick();
+          await settle();
+        }
+      },
     });
   } finally {
     session?.dispose(); mock.restoreAll();
@@ -226,19 +242,148 @@ test("manual listening and pause both prevent an overdue lineup switch", async (
 });
 
 test("a viewer returning after a missed set can leave a failed source for the current DJ", async () => {
-  await runtimeFixture(distinct, async ({ session, sources, step, progress, visibility }) => {
+  await runtimeFixture(distinct, async ({ session, sources, step, progress, visibility, audioState }) => {
     await step(at(20, 58), 500);
     visibility("hidden");
+    audioState("suspended");
     await step(at(21, 10), 1000);
     assert.equal(sources[1].released, true);
     progress(false);
     await step(at(22, 10), 2000);
     assert.equal(session.state.current, "a");
+    audioState("running");
     visibility("visible");
     await step(at(22, 10), 8000);
     assert.equal(session.state.current, "c");
     assert.equal(session.state.following, true);
     assert.deepEqual(sources.filter(source => !source.released).map(source => source.id), ["third"]);
+  });
+});
+
+test("a hidden tab starts muted preparation and follows two DJs despite one-second timers", async () => {
+  await runtimeFixture(distinct, async ({ session, sources, visibility, background, silence }) => {
+    visibility("hidden");
+    silence(true, "second");
+    await background(at(21, 1), 4000);
+    assert.deepEqual(sources.map(source => source.id), ["shared", "second"]);
+    assert.equal(sources[1].gain.gain.value, 0);
+    assert.equal(session.state.current, "a");
+    silence(false, "second");
+    await background(at(21, 1), 2000);
+    assert.equal(session.state.current, "a");
+    await background(at(21, 1), 250);
+    assert.equal(session.state.current, "b");
+    assert.equal(sources[0].released, true);
+    assert.equal(sources[1].gain.gain.value, 1);
+    await background(at(22, 1), 3500);
+    assert.equal(session.state.current, "c");
+    assert.equal(sources[1].released, true);
+    assert.equal(session.state.following, true);
+    visibility("visible");
+    assert.equal(sources.length, 3);
+  });
+});
+
+test("switching tabs retains a prepared DJ and honors the original overrun boundary", async () => {
+  await runtimeFixture(distinct, async ({ session, step, sources, visibility, background }) => {
+    await step(at(20, 59), 3500);
+    visibility("hidden");
+    await background(at(21, 1) - 1, 4000);
+    assert.equal(session.state.current, "a");
+    assert.equal(sources[1].released, false);
+    await background(at(21, 1), 250);
+    assert.equal(session.state.current, "b");
+    assert.equal(sources.length, 2);
+  });
+});
+
+test("a visibility change keeps the prepared source but starts a new silence interval", async () => {
+  await runtimeFixture(distinct, async ({ session, step, silence, sources, visibility, background }) => {
+    silence();
+    await step(at(20, 59), 14_500);
+    visibility("hidden");
+    await background(at(21), 2000);
+    assert.equal(session.state.current, "a");
+    assert.equal(sources[1].released, false);
+    await background(at(21), 14_000);
+    assert.equal(session.state.current, "b");
+    assert.equal(sources.length, 2);
+  });
+});
+
+test("a hidden tab accepts an in-flight connection, but never counts a suspended clock as audio", async () => {
+  await runtimeFixture(distinct, async ({ session, sources, step, deferConnection, visibility, background }) => {
+    const finish = deferConnection("second");
+    await step(at(20, 59));
+    visibility("hidden");
+    finish();
+    await settle();
+    assert.equal(sources[1].released, false);
+    await background(at(21), 1500);
+    await background(at(21, 3), 8000, false);
+    await background(at(21, 3), 1500);
+    assert.equal(session.state.current, "a");
+    await background(at(21, 3), 1000);
+    assert.equal(session.state.current, "b");
+  });
+});
+
+test("a hidden tab can reopen a late DJ when neither stream emits media events", async () => {
+  await runtimeFixture(distinct, async ({ session, sources, step, visibility, background, progress }) => {
+    await step(at(20, 30), 500);
+    visibility("hidden");
+    progress(false);
+    progress(false, "second");
+    await background(at(21), 14000, false);
+    const next = () => sources.filter(s => s.id === "second");
+    assert.equal(next().length, 1, "keep the cold-start allowance");
+    await background(at(21), 3000, false);
+    assert.equal(next()[0].released, true);
+    assert.equal(next().length, 2);
+    assert.equal(session.state.current, "a");
+    progress(true, "second");
+    await background(at(21), 6500);
+    assert.equal(session.state.current, "b");
+    assert.equal(next()[1].gain.gain.value, 1);
+  });
+});
+
+test("a confirmed failure can hand off to a decoding but silent successor at its start", async () => {
+  await runtimeFixture(distinct, async ({ session, sources, step, silence, progress, visibility, background }) => {
+    silence(true, "second");
+    await step(at(20, 59), 3500);
+    visibility("hidden");
+    progress(false);
+    await background(at(21) - 1, 1000);
+    assert.equal(session.state.current, "a");
+    await background(at(21), 500);
+    assert.equal(session.state.current, "b");
+    assert.equal(sources[0].released, true);
+    assert.equal(sources[1].gain.gain.value, 1);
+  });
+});
+
+test("background following waits during audio suspension and respects pause and manual choice", async () => {
+  await runtimeFixture(distinct, async ({ session, sources, visibility, background, audioState }) => {
+    visibility("hidden");
+    audioState("suspended");
+    await background(at(21, 3), 5000);
+    assert.equal(sources.length, 1);
+    audioState("running");
+    await background(at(21, 3), 1000);
+    assert.equal(sources.length, 2);
+    session.pause();
+    await background(at(21, 3), 5000);
+    assert.equal(session.state.current, "a");
+    assert.equal(sources[1].released, true);
+    visibility("visible");
+    session.manual("a");
+    await session.play();
+    visibility("hidden");
+    await background(at(21, 4), 5000);
+    assert.equal(session.state.current, "a");
+    assert.equal(session.state.following, false);
+    assert.equal(sources.length, 2);
   });
 });
 
@@ -321,11 +466,22 @@ test("consecutive same-source slots advance identity without a duplicate and the
   });
 });
 test("foreground catchup traverses expired consecutive same-source slots", async () => {
-  await runtimeFixture(repeated, async ({ session, sources, step, visibility }) => {
+  await runtimeFixture(repeated, async ({ session, sources, step, visibility, audioState }) => {
+    audioState("suspended");
     visibility("hidden"); await step(at(22, 30)); assert.equal(session.state.current, "a");
+    audioState("running");
     visibility("visible"); await step(at(22, 30));
     assert.equal(session.state.current, "c"); assert.equal(sources.length, 1);
     await step(at(22, 58)); assert.equal(sources.length, 2);
+  });
+});
+test("background following advances a shared source without opening another connection", async () => {
+  await runtimeFixture(repeated, async ({ session, sources, visibility, background }) => {
+    visibility("hidden");
+    await background(at(22, 30), 2000);
+    assert.equal(session.state.current, "c");
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].released, false);
   });
 });
 for (const [name, replacement] of [
