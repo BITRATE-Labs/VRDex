@@ -106,7 +106,8 @@ resets the two-second interval. HLS levels come from
 An older playlist without levels can still replace a failed source at the boundary.
 
 The player prepares one successor at a time. Missing, freeform and unplayable
-slots are barriers. Out-of-order or simultaneous starts adjacent to the current or
+slots are barriers. Current and target keys must each identify a single slot,
+including when catching up after a missed set. Out-of-order or simultaneous starts adjacent to the current or
 candidate slot block that transition, including a candidate with a same-time sibling.
 Ambiguity later in the lineup does not block an earlier unambiguous transition.
 Both transports can prepare five minutes before the later of current end and
@@ -142,7 +143,8 @@ UI subscribers receive a new snapshot only when a snapshot field changes.
 The player requests samples every 100 ms independently of UI notifications.
 
 As in the default broadcast policy, SmartAdvance requires 15 continuous seconds
-below -90 dBFS on a progressing source. The early window opens five minutes
+below -90 dBFS on a progressing source. Both the broadcast input supervisor and
+the viewer reset the silence timer at exactly -90 dBFS. The early window opens five minutes
 before the later of the current end and next start, at the earliest when the
 current set begins. Silence before that window cannot shorten the 15 seconds.
 Late silence still qualifies while the successor is active. A silence switch
@@ -242,7 +244,8 @@ of a stream still allows recovery in the background.
 
 The handoff cases in `event-playback.test.ts` compare viewer decisions to the
 configured broadcast reducer and check the effective silence defaults. The
-`following lineup` cases in `event-lineup-live.spec.ts` play the
+`following lineup` cases in `event-lineup-live.spec.ts` require
+`EVENT_PLAYBACK_PROOF=true`. They play the
 checked-in synthetic MPEG-TS fixture through three slots. They check two
 consecutive handoffs and a missed set while the earlier source remains audible.
 The test advances the schedule clock. The background case also simulates a

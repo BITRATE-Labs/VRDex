@@ -7,8 +7,10 @@ import { fixture, source, until } from "../../../../packages/media-relay/tests/p
 
 /** Capture real relay output before the rolling packager prunes its early segments. */
 export async function meteredLineup(page: Page) {
-  const input = await fixture("libx264", null, false, undefined, "aac",
-    "sine=frequency=440:sample_rate=48000,volume=0:enable='lt(t,4)'");
+  const input = await fixture("libx264", null, false, undefined, "aac", {
+    audioLevels: true,
+    audioSource: "sine=frequency=440:sample_rate=48000,volume=0:enable='lt(t,4)'",
+  });
   const media = new Map<string, Buffer>();
   const segments = { audio: new Map<number, Segment>(), video: new Map<number, Segment>() };
   const latest = new Map<string, RenditionSnapshot>();

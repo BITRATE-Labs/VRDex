@@ -129,7 +129,8 @@ lock-screen, background or hardware-volume behavior.
 ## Timed audio levels
 
 The packager copies the original H.264 and AAC packets to both HLS outputs.
-One extra FFmpeg output decodes audio from the same input, measures stereo
+With `MEDIA_RELAY_AUDIO_LEVELS=true` on the worker, one extra FFmpeg output
+decodes audio from the same input, measures stereo
 RMS over 100 ms windows and discards the samples. No second acquisition or
 viewer polling endpoint is needed. The meter keeps up to two minutes of
 readings per active source. It aligns source timestamps to each rendition's
@@ -163,9 +164,11 @@ selection. No relay media connects to Web Audio. Missing or malformed samples,
 seeks and epoch changes break continuous level evidence. Streams without cues
 still play and can hand off on confirmed failure.
 
-Roll out snapshot readers in Convex and the gateway before metering workers.
-Older strict readers reject the new field. When rolling back, stop emitting
-the field and drain metered snapshots before reverting readers. Recheck the
+Workers default to copy-only output without `audioLevels`. This lets the worker
+build roll out while older strict readers are still serving traffic. Enable
+the [worker setting](../deployment/media-relay.md#versioned-environment-contract)
+only after the Convex and gateway readers accept the optional field. For a
+rollback, disable it and drain metered snapshots before reverting readers. Recheck the
 [worker capacity proof](media-relay-verification.md) with the extra audio
 decode before sizing a live deployment.
 

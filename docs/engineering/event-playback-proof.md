@@ -231,7 +231,8 @@ released the first on promotion and released the second on close.
 ## Relay level checks
 
 With `NATIVE_HLS_PLAYBACK_PROOF=true`, the native HLS cases in
-`event-lineup-live.spec.ts` run the packager and playlist renderer on generated
+`event-lineup-live.spec.ts` explicitly enable the packager's audio meter
+and run the packager and playlist renderer on generated
 H.264/AAC. The fixture captures segments before pruning and serves a finite
 playlist for each mode. Both performers play independently. The first is
 already past the four-second silent intro when the test moves the schedule

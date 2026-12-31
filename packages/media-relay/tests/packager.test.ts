@@ -200,6 +200,8 @@ test(
       assert.deepEqual(failures, []);
       assert.equal(f.counts().acquisitions, 1);
       await delay(150);
+      assert(snapshots.every(window => window.segments.every(segment => !("audioLevels" in segment))),
+        "default worker output must remain readable by strict pre-meter readers");
       const latestAudio = snapshots.filter((s) => s.rendition === "audio").at(-1);
       assert(latestAudio?.segments[0]);
       const attemptName = latestAudio.segments[0].objectKey.split("/")[0];
@@ -273,7 +275,7 @@ function checkMeteredWindows(windows: RenditionSnapshot[]) {
 
 test("the same acquisition meters a silent intro and a tone on both HLS timelines", { timeout: 25000 }, async () => {
   const audio = "sine=frequency=440:sample_rate=44100,volume=0:enable='lt(t,7)'";
-  const f = await fixture("libx264", null, false, undefined, "aac", audio);
+  const f = await fixture("libx264", null, false, undefined, "aac", { audioSource: audio, audioLevels: true });
   await withPackager(f, async ({ snapshots, failures }) => {
     await until(() =>
       snapshots.some(s => s.rendition === "video" && s.segments.length >= 3) &&

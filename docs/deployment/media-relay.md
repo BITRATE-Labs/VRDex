@@ -58,6 +58,16 @@ then restart the corresponding processes. Rotate CloudFront public key/key group
 and signing-secret version together; allow the old five-minute URL window when
 planning a compatible rotation. Lambda caches secrets for its process lifetime.
 
+The deployment owner controls `MEDIA_RELAY_AUDIO_LEVELS` on workers only.
+The default leaves the extra audio decoder off and omits `audioLevels` from
+both renditions. Once Convex and the gateway can read metered snapshots,
+set Terraform `release.audio_levels_enabled = true` and roll the worker tasks.
+The finite trial worker accepts the same environment variable. Only the exact
+value `true` enables metering. To roll back, remove the setting, replace the
+workers and drain metered snapshots before restoring earlier strict readers.
+This non-secret setting has no rotation requirement. Keep the admission and
+capacity checks in place for either mode.
+
 The Terraform `control_release` output names the exact separately applied Convex
 variables: `MEDIA_RELAY_ENABLED`, `MEDIA_RELAY_MAX_SOURCES`,
 `MEDIA_RELAY_MAX_GRANTS`, `MEDIA_RELAY_ADMISSIONS_PER_MINUTE`,

@@ -36,6 +36,7 @@ function continuousAudioEvidence(
 ): PlaybackEvidence {
   const failure = sample.disconnected || !sample.progressing;
   const level = !failure && Number.isFinite(sample.dbfs) ? sample.dbfs : undefined;
+  // Match the broadcast input supervisor: equality resets the silence timer.
   const silence = level !== undefined && level < AUDIO_SILENCE_THRESHOLD_DBFS;
   const audible = level !== undefined && level >= AUDIBLE_SUCCESSOR_DBFS;
 

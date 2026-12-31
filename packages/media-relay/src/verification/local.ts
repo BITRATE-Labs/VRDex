@@ -464,6 +464,7 @@ export async function runLocalProof(options: ProofOptions) {
         throw Error("Local listener unavailable");
       audienceOrigin = `http://127.0.0.1:${address.port}`;
       const packager = createPackager({
+        audioLevels: true,
         ffmpegPath,
         ffprobePath,
         createRelay: () =>

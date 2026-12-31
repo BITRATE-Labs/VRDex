@@ -6,6 +6,7 @@ import path from "node:path";
 
 for (const scenario of ["an audible overrun", "a missed set", "background timer throttling"]) {
   test(`following lineup reaches the third stream after ${scenario} @fixture`, async ({ page }, info) => {
+    test.skip(process.env.EVENT_PLAYBACK_PROOF !== "true", "Opt-in local transport");
     test.setTimeout(60_000);
     const background = scenario === "background timer throttling";
     const opened: string[] = [];

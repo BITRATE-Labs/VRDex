@@ -232,12 +232,11 @@ function packagerInputs(options: PackagerOptions) {
   if (options.signal.aborted) throw options.signal.reason ?? Error("Aborted");
   return { source, continuity, scratchLimitBytes };
 }
-function packagerArguments(url: string, directory: string, continuity: PackagerContinuity) {
+function packagerArguments(url: string, directory: string, continuity: PackagerContinuity, audioLevels: boolean) {
   const args = [
     "-hide_banner",
     "-nostdin",
-    "-filter_threads",
-    "1",
+    ...(audioLevels ? ["-filter_threads", "1"] : []),
     "-copyts",
     "-start_at_zero",
     "-analyzeduration",
@@ -278,7 +277,7 @@ function packagerArguments(url: string, directory: string, continuity: PackagerC
       join(directory, `${rendition}.m3u8`),
     );
   }
-  args.push("-map", "0:a:0", "-vn", "-af", METER_FILTER, "-f", "null", "-");
+  if (audioLevels) args.push("-map", "0:a:0", "-vn", "-af", METER_FILTER, "-f", "null", "-");
   return args;
 }
 function inspectSegment(
@@ -317,12 +316,14 @@ function inspectSegment(
   });
 }
 
-/** One guarded FFmpeg input feeds both copy outputs and the meter. Recovery belongs to the registry. */
+/** One guarded FFmpeg input feeds both copy outputs and, when enabled, the meter. */
 export function createPackager({
+  audioLevels = false,
   createRelay = () => createSourceRelay({ inputFormat: "vrcdn_fmp4" }),
   ffmpegPath = "ffmpeg",
   ffprobePath = "ffprobe",
 }: {
+  audioLevels?: boolean;
   createRelay?: () => Promise<SourceRelay>;
   ffmpegPath?: string;
   ffprobePath?: string;
@@ -341,7 +342,7 @@ export function createPackager({
       throw error;
     }
     const prefix = basename(directory);
-    const meter = new RelayAudioMeter();
+    const meter = audioLevels ? new RelayAudioMeter() : undefined;
     const abort = new AbortController();
     let relay: SourceRelay | undefined,
       input: RelayInput | undefined,
@@ -368,7 +369,7 @@ export function createPackager({
         await input?.dispose();
         relay?.stop();
         await scanTask;
-        await meter.drain();
+        await meter?.drain();
         await rm(directory, { recursive: true, force: true });
       });
       abort.abort();
@@ -469,6 +470,7 @@ export function createPackager({
             : video.length !== 0)
         )
           throw failWith("unsupported", "Source requires H.264 video and AAC audio");
+        if (!meter) continue;
         const { rendition } = snapshot;
         const openingSequence = continuity[rendition].nextSequence;
         const anchored = await meter.anchor(snapshot, {
@@ -491,7 +493,7 @@ export function createPackager({
       // Published objects are immutable. Delete only older completed files from this attempt.
       for (const name of await readdir(directory)) {
         const match = new RegExp(`^${snapshot.rendition}-(\\d+)\\.ts$`).exec(name);
-        if (!match || Number(match[1]) === meter.retainedOpening(snapshot.rendition)) continue;
+        if (!match || Number(match[1]) === meter?.retainedOpening(snapshot.rendition)) continue;
         if (Number(match[1]) < snapshot.sequence) await rm(join(directory, name));
       }
     }
@@ -510,7 +512,7 @@ export function createPackager({
         if (stopped) return;
         const last = snapshot.segments.at(-1);
         if (!last || last.sequence <= lastSequence[snapshot.rendition]) continue;
-        meter.attach(snapshot);
+        meter?.attach(snapshot);
         // External upload work may stall. Cancellation fences this attempt and
         // detaches its callback; the publisher must honour this signal and lease.
         let cancel: (() => void) | undefined;
@@ -534,7 +536,7 @@ export function createPackager({
         if (stopped) return;
         lastSequence[snapshot.rendition] = last.sequence;
         await removeSupersededSegments(snapshot);
-        if (!stopped) meter.afterPublish(snapshot.rendition);
+        if (!stopped) meter?.afterPublish(snapshot.rendition);
       }
     };
     const tick = () => {
@@ -576,9 +578,9 @@ export function createPackager({
         await stop();
         return { stop };
       }
-      const args = packagerArguments(url, directory, continuity);
-      child = spawn(ffmpegPath, args, { stdio: ["ignore", "pipe", "pipe"] });
-      child.stdout?.on("data", (chunk: Buffer) => meter.push(chunk.toString("utf8")));
+      const args = packagerArguments(url, directory, continuity, audioLevels);
+      child = spawn(ffmpegPath, args, { stdio: ["ignore", meter ? "pipe" : "ignore", "pipe"] });
+      if (meter) child.stdout?.on("data", (chunk: Buffer) => meter.push(chunk.toString("utf8")));
       exited = new Promise((resolve) => {
         child?.once("close", () => resolve());
       });

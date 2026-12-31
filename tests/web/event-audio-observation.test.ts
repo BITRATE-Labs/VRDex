@@ -32,6 +32,14 @@ describe("audio observation", () => {
     assert.equal(AUDIO_OBSERVATION_FRESHNESS_MS, 500);
   });
 
+  it("resets silence at exactly -90 dBFS, matching the broadcast input supervisor", () => {
+    const first = observeAudio(undefined, sample(100, { dbfs: -91 }));
+    assert.equal(first.silenceSince, 100);
+    const second = observeAudio(first, sample(200, { dbfs: -90 }));
+    assert.equal(second.silenceSince, undefined);
+    assert.equal(observeAudio(second, sample(300, { dbfs: -91 })).silenceSince, 300);
+  });
+
   it("accumulates continuous failure at monotonic sample timestamps", () => {
     let evidence = clearPlaybackEvidence(0);
     for (let observedAt = 100; observedAt <= 1_000; observedAt += 100) {

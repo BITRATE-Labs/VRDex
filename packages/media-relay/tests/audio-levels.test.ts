@@ -4,6 +4,7 @@ import { encodeAudioLevel, readAudioLevel, validAudioLevels } from "../src/audio
 import { SegmentSchema, type RenditionSnapshot } from "../src/contracts";
 import { renderPlaylist } from "../src/gateway/playlist";
 import { RelayAudioMeter } from "../src/worker/audio-meter";
+import { audioLevelsEnabled } from "../src/worker/deployment";
 
 function windowAt(sequence = 10): RenditionSnapshot {
   return {
@@ -18,6 +19,13 @@ function windowAt(sequence = 10): RenditionSnapshot {
 function frame(index: number, level: string) {
   return `frame:${index}    pts:${48_000 + index * 4800}    pts_time:1\r\nlavfi.astats.Overall.RMS_level=${level}\n`;
 }
+
+test("metered worker snapshots require an explicit reader rollout opt-in", () => {
+  for (const value of [undefined, "", "false", "1", "TRUE", "true "]) {
+    assert.equal(audioLevelsEnabled({ MEDIA_RELAY_AUDIO_LEVELS: value }), false);
+  }
+  assert.equal(audioLevelsEnabled({ MEDIA_RELAY_AUDIO_LEVELS: "true" }), true);
+});
 
 test("the relay meter preserves silence, thresholds and unknowns on the playback timeline", () => {
   for (const [input, expected] of [[-Infinity, -120], [-90.1, -91], [-90, -90], [-60.1, -61], [-60, -60], [3, 0]]) {

@@ -118,6 +118,10 @@ run "enabled_private_scoped" {
     error_message = "Two fixed shared workers and private signed media required."
   }
   assert {
+    condition     = length(local.worker_meter_env) == 0
+    error_message = "Existing releases must keep the original snapshot format."
+  }
+  assert {
     condition     = alltrue([for s in aws_ecs_service.worker : s.desired_count == 1 && s.deployment_maximum_percent == 100 && s.deployment_minimum_healthy_percent == 0])
     error_message = "Worker identity cannot overlap replicas."
   }
@@ -132,6 +136,17 @@ run "enabled_private_scoped" {
   assert {
     condition     = length(aws_apigatewayv2_stage.gateway[0].access_log_settings) == 0 && length(aws_cloudfront_distribution.media[0].logging_config) == 0
     error_message = "Bearer paths and signatures cannot enter access logs."
+  }
+}
+run "worker_meter_opt_in" {
+  command = plan
+  variables {
+    enabled = true
+    release = merge(var.release, { audio_levels_enabled = true })
+  }
+  assert {
+    condition     = local.worker_meter_env == tolist([{ name = "MEDIA_RELAY_AUDIO_LEVELS", value = "true" }])
+    error_message = "The worker must explicitly opt in to emitting audio levels."
   }
 }
 run "unequal_warm_bounds" {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { shouldPrepareLineup } from "../../apps/web/src/lib/event-playback";
-import { reconcileSlot, nextSlot } from "../../apps/web/src/lib/event-lineup-session";
+import { followSlot, reconcileSlot, nextSlot } from "../../apps/web/src/lib/event-lineup-session";
 const stream = { streamId: "one", pcUrl: "https://example.com/one", questUrl: "https://example.com/one" };
 const a = { key: "a", performerId: "person", startAt: 0, endAt: 1000, stream };
 test("replacement requires unique performer, authored start and source", () => {
@@ -69,6 +69,15 @@ test("later ambiguity does not block an earlier unambiguous transition", () => {
   assert.equal(nextSlot(d, [...slots,{ key: "e", startAt: 3000, stream }], 900), undefined);
   assert.equal(nextSlot(a, [a,b,c,{ ...d,startAt: 1900 }], 900)?.key, "b");
   assert.equal(nextSlot(b, [a,b,c,{ ...d,startAt: 1900 }], 900), undefined);
+});
+
+test("catch-up never selects the expired occurrence of a duplicate live key", () => {
+  const skipped = { ...a, key: "b", startAt: 1000, endAt: 2000 };
+  const expired = { ...a, key: "c", startAt: 2000, endAt: 3000 };
+  const live = { ...a, key: "d", startAt: 3000, endAt: 4000, stream: { ...stream, streamId: "live" } };
+  assert.equal(followSlot(a, [a, skipped, expired, live], 3500), live);
+  assert.equal(followSlot(a, [a, skipped, { ...expired, key: live.key }, live], 3500), undefined);
+  assert.equal(followSlot(a, [a, skipped, expired, { ...live, key: skipped.key }], 900), undefined);
 });
 
 test("same stream ID with replaced playback URL is revoked", () => {

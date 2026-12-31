@@ -4,6 +4,7 @@ locals {
   workers               = var.enabled && var.release != null ? { for index, w in var.release.workers : tostring(index) => w } : {}
   release               = var.release
   worker_configurations = { for slot, binding in local.workers : slot => merge(local.common, { credentialRef = var.release.worker_secret_arn, binding = binding }) }
+  worker_meter_env      = var.enabled && try(var.release.audio_levels_enabled, false) ? [{ name = "MEDIA_RELAY_AUDIO_LEVELS", value = "true" }] : []
   gateway_configuration = var.enabled ? merge(local.common, { credentialRef = var.release.gateway_secret_arn }) : null
   common = var.enabled ? {
     version            = 1, enabled = true, region = var.region, controlUrl = var.release.control_url,
@@ -190,7 +191,7 @@ resource "aws_ecs_task_definition" "worker" {
   container_definitions = jsonencode([{ name = "relay", image = var.release.image, essential = true, readonlyRootFilesystem = true, stopTimeout = 30,
     linuxParameters  = { initProcessEnabled = true },
     mountPoints      = [local.worker_scratch_mount],
-    environment      = [{ name = "MEDIA_RELAY_CONFIG", value = jsonencode(local.worker_configurations[each.key]) }],
+    environment      = concat([{ name = "MEDIA_RELAY_CONFIG", value = jsonencode(local.worker_configurations[each.key]) }], local.worker_meter_env),
     logConfiguration = { logDriver = "awslogs", options = { "awslogs-group" = aws_cloudwatch_log_group.worker[0].name, "awslogs-region" = var.region, "awslogs-stream-prefix" = "slot-${each.key}" } }
   }])
   volume { name = "scratch" }

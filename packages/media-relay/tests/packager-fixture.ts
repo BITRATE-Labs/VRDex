@@ -18,7 +18,8 @@ export async function fixture(
   captureChild = false,
   metadataComment?: string,
   audioCodec = "aac",
-  audioSource = "sine=frequency=440:sample_rate=48000",
+  { audioSource = "sine=frequency=440:sample_rate=48000", audioLevels }:
+    { audioSource?: string; audioLevels?: boolean } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "vrdex-packager-"));
   const input = join(directory, "input.mp4");
@@ -116,6 +117,7 @@ http://127.0.0.1:${address.port}/nested.ts
     });
   const start = createPackager({
     ...(captureChild ? { ffmpegPath: wrapper } : {}),
+    audioLevels,
     createRelay,
   });
   return {

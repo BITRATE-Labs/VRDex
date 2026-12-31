@@ -13,14 +13,19 @@ export function reconcileSlot(previous: LineupSlot, slots: readonly LineupSlot[]
   const matches = slots.filter(slot => slot.performerId === previous.performerId && slot.startAt === previous.startAt && sameSource(slot));
   return matches.length === 1 ? matches[0] : undefined;
 }
+function uniqueSlotIndex(slots: readonly LineupSlot[], key: string) {
+  const first = slots.findIndex(slot => slot.key === key);
+  return first >= 0 && !slots.some((slot, i) => i > first && slot.key === key) ? first : -1;
+}
 export function followingSlot(current: LineupSlot, slots: readonly LineupSlot[]): LineupSlot | undefined {
   if (current.followingBlocked) return undefined;
-  const index = slots.findIndex(slot => slot.key === current.key);
-  if (index < 0 || slots.filter(slot => slot.key === current.key).length !== 1) return undefined;
+  const index = uniqueSlotIndex(slots, current.key);
+  if (index < 0) return undefined;
   // Only the current transition matters, including same-start siblings on either side.
   const neighbors = slots.slice(Math.max(0, index - 1), index + 3);
   if (neighbors.some((slot, i) => i > 0 && slot.startAt <= neighbors[i-1].startAt)) return undefined;
-  return slots[index + 1];
+  const next = slots[index + 1];
+  return next && uniqueSlotIndex(slots, next.key) === index + 1 ? next : undefined;
 }
 export function nextSlot(current: LineupSlot, slots: readonly LineupSlot[], scheduleNow: number): LineupSlot | undefined {
   const candidate = followingSlot(current, slots);
@@ -38,7 +43,7 @@ export function followSlot(current: LineupSlot, slots: readonly LineupSlot[], no
   if (from < 0 || !slots[from + 2] || now < slots[from + 2].startAt) return;
   const live = joinLineupSlot(slots, now);
   if (!live?.stream) return;
-  const to = slots.findIndex(slot => slot.key === live.key);
+  const to = uniqueSlotIndex(slots, live.key);
   if (to <= from + 1) return;
 
   // Rejoin only a unique, active DJ across ordered, linked rows. Never cue

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { effectiveBroadcastPolicy } from "../../convex/_eventBroadcastInputs";
 import { decideHandoff } from "../../workers/restream/handoff-policy.mjs";
+import { observeAudio } from "../../apps/web/src/lib/event-audio-observation";
 
 import {
   FAILURE_CONFIRMATION_MS,
@@ -200,6 +201,9 @@ describe("handoff policy", () => {
 describe("viewer and broadcast switching", () => {
   const audio = { observedAt: 20_000, progressing: true, analysisActive: true, audioLevelDb: -20 };
   const quiet = { ...audio, audioLevelDb: -120, silenceSince: 5_000 };
+  const atLevel = (dbfs: number) => observeAudio({ ...quiet, observedAt: 19_900 }, {
+    observedAt: 20_000, progressing: true, analysisActive: true, paused: false, disconnected: false, dbfs,
+  });
   const incoming = { ...audio, audibleSince: 18_000 };
   const lost = { ...audio, progressing: false, failureSince: 19_000 };
   const defaults = effectiveBroadcastPolicy(undefined);
@@ -218,6 +222,9 @@ describe("viewer and broadcast switching", () => {
   for (const [name, scheduleNow, evidence, expected] of [
     ["before the silence window", 179_999, quiet, false],
     ["early silence", 195_000, quiet, true],
+    ["one bucket below silence", 195_000, atLevel(-91), true],
+    ["exactly at the silence threshold", 195_000, atLevel(-90), false],
+    ["one bucket above silence", 195_000, atLevel(-89), false],
     ["quiet audio", 480_000, { ...quiet, audioLevelDb: -81 }, false],
     ["early loss", 479_999, lost, false],
     ["confirmed loss", 480_000, lost, true],

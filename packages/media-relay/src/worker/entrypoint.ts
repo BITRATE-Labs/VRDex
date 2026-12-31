@@ -11,6 +11,8 @@ import { createAwsStorage } from "../providers/aws-storage";
 import { createAwsDemand } from "../providers/aws-demand";
 import { createDemand } from "../gateway/demand";
 import { startRelayWorker } from "./main";
+import { audioLevelsEnabled } from "./deployment";
+import { createPackager } from "./packager";
 export const WORKER_SCRATCH_DIRECTORY = "/var/lib/media-relay";
 export async function bootWorker(env: NodeJS.ProcessEnv = process.env) {
   const config = parseDeployment(env);
@@ -21,6 +23,7 @@ export async function bootWorker(env: NodeJS.ProcessEnv = process.env) {
   const dynamo = new DynamoDBClient({ region: config.region, maxAttempts: 1 });
   const worker = startRelayWorker({
     binding: config.binding,
+    packager: createPackager({ audioLevels: audioLevelsEnabled(env) }),
     directory: WORKER_SCRATCH_DIRECTORY,
     control: createConvexControl(
       createControlRpc({ url: config.controlUrl, credential }),
@@ -60,5 +63,5 @@ if (
 }
 // Expose the same composition boundaries for local packaged-artifact verification.
 export { startRelayWorker } from "./main";
-export { createPackager } from "./packager";
+export { createPackager };
 export { createSourceRelay } from "../../../../workers/restream/source-relay.mjs";
