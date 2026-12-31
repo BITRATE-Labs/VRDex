@@ -267,6 +267,43 @@ it("leaves an import switched off by staff closed at the daily reset", async tes
   assert.deepEqual(await queued(), []);
 });
 
+it("a live clear that beats history prevents an older snapshot from publishing", async test => {
+  const { t } = await seedDiscordIntake({ mode: "autopublish" });
+  const post = message(id(start - hour), { createdAt: start - hour, content: "Cancelled Friday announcement" });
+  const clear = { ...post, editedAt: start, content: "" };
+  assert.deepEqual(await record(t, "update", clear), { recorded: 0 });
+  assert.deepEqual(await record(t, "create", post), { recorded: 0 });
+  assert.deepEqual(await record(t, "update", { ...post, editedAt: start - 1 }), { recorded: 0 });
+  assert.equal(await t.run(ctx => ctx.db.query("discordIntakeRuns").first()), null);
+  test.mock.timers.setTime(start + 1);
+  const latest = { ...post, editedAt: start + 1, content: "Saturday instead" };
+  assert.deepEqual(await record(t, "update", latest), { recorded: 1 });
+  const run = await t.run(ctx => ctx.db.query("discordIntakeRuns").unique());
+  const claim = await t.mutation(internal.discordIntake.claimRun, { runId: run!._id });
+  assert.equal(claim.kind, "run");
+  if (claim.kind === "run") assert.deepEqual(claim.timeSources.map(source => source.text), [latest.content]);
+});
+
+it("expires anonymous clears from the latest receipt and never queues a subsequent delete", async test => {
+  const { t } = await seedDiscordIntake();
+  const posts = [0, 1, 2].map(offset => message(id(start, offset), { createdAt: start, content: "", editedAt: start }));
+  for (const post of posts) await record(t, "update", post);
+  const markers = () => t.run(ctx => ctx.db.query("discordIntakeMessages").collect());
+  assert.equal((await markers()).length, 3);
+  assert.ok((await markers()).every(row => !row.authorId && !row.authorDisplayName && !row.content && !row.attachments.length));
+  test.mock.timers.setTime(start + hour);
+  await record(t, "update", { ...posts[1], editedAt: start + 1, content: "  " });
+  await record(t, "delete", { messageId: posts[2].messageId });
+  await record(t, "update", { ...posts[2], content: "withdrawn", editedAt: start + hour });
+  test.mock.timers.setTime(start + 6 * hour);
+  await t.mutation(internal.discordIntake.sweepStalledRuns, {});
+  assert.deepEqual((await markers()).map(row => row.messageId).sort(), [posts[1].messageId, posts[2].messageId]);
+  test.mock.timers.setTime(start + 7 * hour);
+  await t.mutation(internal.discordIntake.sweepStalledRuns, {});
+  assert.deepEqual(await markers(), []);
+  assert.equal(await t.run(ctx => ctx.db.query("discordIntakeRuns").first()), null);
+});
+
 it("ages unseen deletes from receipt and leaves source records and fresh markers alone", async test => {
   const { t, connectorId } = await seedDiscordIntake();
   const known = id(start - hour), unseen = id(start - hour, 1), fresh = id(start + hour);

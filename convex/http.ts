@@ -140,7 +140,7 @@ http.route({
     const connectorIds = connectors.filter(legacy).map(row => row.connectorId);
     if (!connectorIds.length) return json({ connectors });
     await ctx.runMutation(internal.discordIntake.initializeHistory, { connectorIds });
-    // Never let the old gateway fallback use lastMessageId until the boundaries are durable.
+    // Older gateways may still use lastMessageId. Only expose initialized imports to a sweep.
     return json({ connectors: (await list()).filter(row => !legacy(row)) });
   }),
 });

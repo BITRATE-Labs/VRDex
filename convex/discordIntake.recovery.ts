@@ -41,14 +41,14 @@ async function closeFailedRun(ctx: MutationCtx, run: Doc<"discordIntakeRuns">, r
   }
 }
 
-// An uncached delete only guards against an in-flight page or live delivery.
-// Age from receipt, even if the post was old or the channel never advances again.
-const DELETE_MARKER_MS = 6 * 3_600_000;
-async function expireDeleteMarkers(ctx: MutationCtx, now: number) {
+// Unseen deletes and clears only guard in-flight deliveries. Age from receipt
+// even if the post was old or the channel never advances again.
+const MARKER_MS = 6 * 3_600_000;
+async function expireReplayMarkers(ctx: MutationCtx, now: number) {
   const markers = await ctx.db
     .query("discordIntakeMessages")
-    .withIndex("by_authorId_deletedAt", (q) =>
-      q.eq("authorId", "").gte("deletedAt", 0).lte("deletedAt", now - DELETE_MARKER_MS),
+    .withIndex("by_authorId_updatedAt", (q) =>
+      q.eq("authorId", "").lte("updatedAt", now - MARKER_MS),
     )
     .take(100);
   for (const marker of markers) await ctx.db.delete(marker._id);
@@ -60,7 +60,7 @@ export const sweepStalledRuns = internalMutation({
   returns: v.object({ closed: v.number(), retried: v.number() }),
   handler: async (ctx) => {
     const now = Date.now();
-    await expireDeleteMarkers(ctx, now);
+    await expireReplayMarkers(ctx, now);
     const stalled = await ctx.db
       .query("discordIntakeRuns")
       .withIndex("by_state_startedAt", (q) => q.eq("state", "running").lte("startedAt", now - RUNNING_LEASE_MS))

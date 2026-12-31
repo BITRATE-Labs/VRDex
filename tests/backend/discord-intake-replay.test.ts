@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
 import { internal } from "../../convex/_generated/api";
-import { M1, message, record, seedDiscordIntake } from "./helpers/discord-intake";
+import { M1, M2, message, record, seedDiscordIntake } from "./helpers/discord-intake";
 
 beforeEach(test => test.mock.timers.enable({ apis: ["setTimeout"] }));
 
@@ -106,6 +106,45 @@ it("accepts a live edit that adds text to a skipped post on a completed page", a
   assert.deepEqual(await record(t, "update", edit), { recorded: 1 });
   assert.deepEqual(await record(t, "create", edit), { recorded: 0 });
   assert.equal((await t.run(ctx => ctx.db.query("discordIntakeMessages").unique()))?.content, edit.content);
+});
+
+it("ignores unseen empty revisions without delaying an author's pending announcement", async () => {
+  const { t, connectorId } = await seedDiscordIntake();
+  const now = Date.now();
+  await record(t, "create", message(M1, { createdAt: now - 3_000 }));
+  const snapshot = () => t.run(async ({ db }) => ({
+    messages: await db.query("discordIntakeMessages").collect(),
+    run: await db.query("discordIntakeRuns").unique(),
+    jobs: await db.system.query("_scheduled_functions").collect(),
+  }));
+  const pending = await snapshot();
+  assert.deepEqual(pending.run?.triggerMessageIds, [M1]);
+  const empty = message(M2, { createdAt: now - 2_000, editedAt: now - 1_000, content: "  " });
+  const rejected = { url: "https://example.org/flyer.png", contentType: "image/png", byteLength: 123 };
+  assert.deepEqual(await record(t, "create", empty), { recorded: 0 });
+  assert.deepEqual(await record(t, "create", { ...empty, attachments: [rejected] }), { recorded: 0 });
+  await t.run(ctx => ctx.db.patch(connectorId, { discordReadThrough: M2 }));
+  assert.deepEqual(await record(t, "update", empty), { recorded: 0 });
+  assert.deepEqual(await snapshot(), pending);
+  assert.deepEqual(await record(t, "update", { ...empty, editedAt: now, content: "New flyer" }), { recorded: 1 });
+  assert.deepEqual((await snapshot()).run?.triggerMessageIds, [M1, M2]);
+});
+
+it("excludes a known post cleared by history from the next announcement's evidence", async () => {
+  const { t } = await seedDiscordIntake();
+  const now = Date.now();
+  const post = message(M2, { createdAt: now - 2_000 });
+  await record(t, "create", message(M1, { createdAt: now - 3_000 }));
+  await record(t, "create", post);
+  assert.deepEqual(await record(t, "create", { ...post, content: "", editedAt: now }), { recorded: 1 });
+  const run = await t.run(ctx => ctx.db.query("discordIntakeRuns").unique());
+  const claim = await t.mutation(internal.discordIntake.claimRun, { runId: run!._id });
+  assert.equal(claim.kind, "run");
+  if (claim.kind === "run") {
+    assert.ok(claim.sourceUrl.endsWith("/" + M1));
+    assert.equal(claim.modelText.includes(M2), false);
+    assert.deepEqual(claim.timeSources.map(source => source.id), [M1]);
+  }
 });
 
 it("clears a blanked post without consuming an extraction and accepts a later image-only edit", async () => {

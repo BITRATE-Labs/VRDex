@@ -41,9 +41,9 @@ async function catchUpChannel(row: ConnectorSummary, options: Recovery) {
   // A website connection can race a cached miss. Enable live edits and deletes
   // before reading a page that might contain the original message.
   options.invalidate?.({ guildId, channelId });
-  // During a rolling deployment an older backend only supplies the last live message.
-  let after = readAfter ?? row.lastMessageId;
-  if (!after) return 0;
+  // A last live message cannot checkpoint pages of ignored or duplicate posts.
+  if (!readAfter) return 0;
+  let after = readAfter;
   const checkpoint = options.checkpoint ?? checkpointHistory;
   let relayed = 0;
   const send = async (payload: MessagePayload) => {
@@ -56,7 +56,7 @@ async function catchUpChannel(row: ConnectorSummary, options: Recovery) {
       const messages = await options.fetchMessagesAfter(channelId, after);
       const through = await relayPage(messages, after, expiresAt, send);
       if (!through) break;
-      if (readAfter && !(await checkpoint(connectorId, after, through))) break;
+      if (!(await checkpoint(connectorId, after, through))) break;
       if (messages.length < HISTORY_PAGE_SIZE) break;
       after = through;
     }

@@ -3,6 +3,7 @@ import {
   discordAttachmentValidator,
   discordIntakeEnabled,
   findRunLink,
+  hasAnnouncementContent,
   importFrom,
   initializeAnnouncementHistory,
   messageReferenceInstant,
@@ -151,9 +152,6 @@ async function flagDeletedSources(
 
 const changedAt = (post: IntakeMessage) => post.deletedAt ?? post.editedAt ?? post.createdAt;
 
-const hasAnnouncementContent = (post: IntakeMessage) =>
-  post.deletedAt === undefined && (post.content.trim().length > 0 || post.attachments.length > 0);
-
 // A reconnect can deliver hours of an author's history in one second. Only
 // posts inside the same original quiet window should share an event link.
 async function takeFirstBatch(
@@ -198,8 +196,9 @@ async function claimMessages(
     .order("desc")
     .take(100);
   const earlier = recent.filter(row => changedAt(row) <= lastChange);
-  const messages = [...new Map([...earlier, ...triggers].map((row) => [row.messageId, row])).values()];
-  const newest = messages.filter((row) => row.deletedAt === undefined).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const messages = [...new Map([...earlier, ...triggers].map((row) => [row.messageId, row])).values()]
+    .filter(hasAnnouncementContent);
+  const newest = messages.reduce((latest, row) => row.createdAt > latest.createdAt ? row : latest);
   // A context post another run already used is that run's flyer, not this one's.
   const context = messages.filter(
     (row) => row.attachments.length > 0 && !run.triggerMessageIds.includes(row.messageId),
@@ -324,7 +323,7 @@ export const claimRun = internalMutation({
       mode: connector.mode,
       ...sources,
       timeSources: triggers
-        .filter((row) => row.deletedAt === undefined)
+        .filter(hasAnnouncementContent)
         .map((row) => ({ id: row.messageId, text: row.content, referenceInstant: messageReferenceInstant(row) })),
       context: {
         trigger: "discord" as const,

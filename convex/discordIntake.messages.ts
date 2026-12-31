@@ -2,6 +2,7 @@ import {
   DISCORD_SNOWFLAKE,
   discordMessagePayloadValidator,
   discordIntakeEnabled,
+  hasAnnouncementContent,
   importFrom,
   initializeAnnouncementHistory,
   isDiscordCdnUrl,
@@ -56,32 +57,33 @@ function requireMessageContent(payload: MessagePayload) {
   return { author, authorDisplayName, content, createdAt, attachments };
 }
 
+type MessageKey = Pick<IntakeMessage, "connectorId" | "guildId" | "channelId" | "messageId">;
+
+// Live changes can beat the history page containing the original. An anonymous
+// marker guards that revision without entering an author's context or queue.
+async function rememberUnseen(
+  ctx: MutationCtx,
+  key: MessageKey,
+  createdAt: number,
+  change: { deletedAt: number } | { editedAt: number },
+) {
+  await ctx.db.insert("discordIntakeMessages", {
+    ...key, createdAt, ...change, updatedAt: Date.now(),
+    authorId: "", authorDisplayName: "", content: "", attachments: [],
+  });
+  return null;
+}
+
 async function markDeleted(
   ctx: MutationCtx,
   connector: AnnouncementConnector,
   existing: IntakeMessage | null,
-  guildId: string,
-  channelId: string,
-  messageId: string,
+  key: MessageKey,
 ) {
   if (!existing) {
-    // A live delete can beat a replayed create. The snowflake supplies the missing creation date.
-    const createdAt = Number((BigInt(messageId) >> 22n) + 1420070400000n);
-    if (createdAt >= importFrom(connector))
-      await ctx.db.insert("discordIntakeMessages", {
-        connectorId: connector._id,
-        messageId,
-        guildId,
-        channelId,
-        authorId: "",
-        authorDisplayName: "",
-        content: "",
-        attachments: [],
-        createdAt,
-        deletedAt: Date.now(),
-        updatedAt: Date.now(),
-      });
-    return null;
+    const createdAt = Number((BigInt(key.messageId) >> 22n) + 1420070400000n);
+    if (createdAt < importFrom(connector)) return null;
+    return rememberUnseen(ctx, key, createdAt, { deletedAt: Date.now() });
   }
   // Discord dropped the post, so VRDex keeps only the row its guards need.
   await ctx.db.patch(existing._id, {
@@ -90,11 +92,11 @@ async function markDeleted(
     deletedAt: Date.now(),
     updatedAt: nextRevision(existing),
   });
-  return existing.authorId;
+  return existing.authorId || null;
 }
 
 function isNewRevision(existing: IntakeMessage, payload: MessagePayload, action: "create" | "update", from: number) {
-  if (existing.authorId !== payload.authorId) return false;
+  if (existing.authorId && existing.authorId !== payload.authorId) return false;
   // Only a fresh edit can put a known post from an earlier activation back in scope.
   if (existing.createdAt < from && (payload.editedAt ?? 0) < from) return false;
   // Startup history arrives as creates. It can only supersede an existing post with a strictly later edit.
@@ -110,12 +112,52 @@ function isNewRevision(existing: IntakeMessage, payload: MessagePayload, action:
 
 type MessageAction = "create" | "update" | "delete";
 
+const alreadyRead = (id: string, through?: string) => through !== undefined && BigInt(id) <= BigInt(through);
+
 function staleDelivery(existing: IntakeMessage | null, action: MessageAction, id: string, through?: string) {
   if (existing) return existing.deletedAt !== undefined;
   // Ignore both halves of an unseen create/delete race behind the last complete
   // page. A live edit can still add content to a previously empty post. Compare
   // full snowflakes because a page can end halfway through a millisecond.
-  return action !== "update" && through !== undefined && BigInt(id) <= BigInt(through);
+  return action !== "update" && alreadyRead(id, through);
+}
+
+function incomingPost(
+  connector: AnnouncementConnector,
+  existing: IntakeMessage | null,
+  payload: MessagePayload,
+  action: "create" | "update",
+) {
+  const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
+  const from = importFrom(connector);
+  // An anonymous marker does not turn an unseen post into a known announcement.
+  if (!existing?.authorId && (connector.state !== "active" || createdAt < from)) return null;
+  if (existing && !isNewRevision(existing, payload, action, from)) return null;
+  return {
+    authorId: author,
+    authorDisplayName,
+    createdAt,
+    editedAt: payload.editedAt,
+    content: content.slice(0, MAX_CONTENT),
+    attachments: attachments.filter((item) => isDiscordCdnUrl(item.url)),
+  };
+}
+
+async function guardLiveClear(
+  ctx: MutationCtx,
+  key: MessageKey,
+  existing: IntakeMessage | null,
+  { createdAt, editedAt }: Pick<IntakeMessage, "createdAt" | "editedAt">,
+  action: "create" | "update",
+  through?: string,
+) {
+  if (editedAt === undefined) return null;
+  if (existing) {
+    await ctx.db.patch(existing._id, { editedAt, updatedAt: Date.now() });
+    return null;
+  }
+  if (action !== "update" || alreadyRead(key.messageId, through)) return null;
+  return rememberUnseen(ctx, key, createdAt, { editedAt });
 }
 
 async function recordChannelMessage(
@@ -131,39 +173,26 @@ async function recordChannelMessage(
     .withIndex("by_connectorId_messageId", (q) => q.eq("connectorId", connector._id).eq("messageId", payload.messageId))
     .unique();
   if (staleDelivery(existing, action, payload.messageId, connector.discordReadThrough)) return null;
-  if (action === "delete") return markDeleted(ctx, connector, existing, guildId, channelId, payload.messageId);
-  const { author, authorDisplayName, content, createdAt, attachments } = requireMessageContent(payload);
-  const from = importFrom(connector);
-  if (!existing && (connector.state !== "active" || createdAt < from)) return null;
-  if (existing && !isNewRevision(existing, payload, action, from)) return null;
-  const stored = {
-    content: content.slice(0, MAX_CONTENT),
-    attachments: attachments.filter((item) => isDiscordCdnUrl(item.url)),
-  };
-  if (existing?.content === stored.content && sameAttachments(existing.attachments, stored.attachments)) {
+  const key = { connectorId: connector._id, guildId, channelId, messageId: payload.messageId };
+  if (action === "delete") return markDeleted(ctx, connector, existing, key);
+  const post = incomingPost(connector, existing, payload, action);
+  if (!post) return null;
+  if (!existing?.authorId && !hasAnnouncementContent(post))
+    return guardLiveClear(ctx, key, existing, post, action, connector.discordReadThrough);
+  if (existing?.content === post.content && sameAttachments(existing.attachments, post.attachments)) {
     // An edit reverted to the same content still outranks intervening snapshots. Keep the quiet window intact.
-    if (payload.editedAt !== undefined) await ctx.db.patch(existing._id, { editedAt: payload.editedAt });
+    if (post.editedAt !== undefined) await ctx.db.patch(existing._id, { editedAt: post.editedAt });
     return null;
   }
+  const { createdAt, ...revision } = post;
   const fields = {
-    authorId: author,
-    authorDisplayName,
-    ...stored,
-    editedAt: payload.editedAt,
-    authorUserId: (await resolveDiscordUserId(ctx, author)) ?? undefined,
+    ...revision,
+    authorUserId: (await resolveDiscordUserId(ctx, post.authorId)) ?? undefined,
     updatedAt: nextRevision(existing),
   };
   if (existing) await ctx.db.patch(existing._id, fields);
-  else
-    await ctx.db.insert("discordIntakeMessages", {
-      connectorId: connector._id,
-      messageId: payload.messageId,
-      guildId,
-      channelId,
-      createdAt,
-      ...fields,
-    });
-  return author;
+  else await ctx.db.insert("discordIntakeMessages", { ...key, createdAt, ...fields });
+  return post.authorId;
 }
 
 // The gateway may have cached an earlier state. A daily pause keeps its queue,

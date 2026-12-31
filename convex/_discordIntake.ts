@@ -257,6 +257,9 @@ export function discordBotInviteUrl(applicationId: string, guildId: string): str
 
 const SOURCE_TEXT_MAX = 12_000;
 const POSTER_TYPES: readonly string[] = EventPosterDeclarationSchema.shape.contentType.options;
+export const hasAnnouncementContent = (
+  post: Pick<Doc<"discordIntakeMessages">, "content" | "attachments" | "deletedAt">,
+) => post.deletedAt === undefined && (post.content.trim().length > 0 || post.attachments.length > 0);
 const live = (messages: Doc<"discordIntakeMessages">[]) => messages.filter(message => message.deletedAt === undefined);
 
 export function messageReferenceInstant(message: Pick<Doc<"discordIntakeMessages">, "createdAt" | "editedAt">) {
