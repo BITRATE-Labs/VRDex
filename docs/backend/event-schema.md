@@ -374,9 +374,10 @@ confirmation remains separate. Showing an appearance never changes the
 participant record, approves its reuse or grants permission to edit the event.
 Only completed public timed sets qualify for [recent sets](#set-recordings).
 
-The six-card profile preview checks up to 12 eligible events in order. If stale
-links leave space, it checks up to six later confirmed credits. This bounds
-roster reads even when many old links no longer match the lineup.
+The six-card profile preview reads at most 18 unconfirmed links to started
+events and 18 to upcoming events before fetching event details. It keeps the
+separate scan for confirmed credits. It checks the first 12 eligible rosters
+in order. If stale links leave space, it checks up to six later confirmed credits.
 
 Use **Report event** on the event page to [flag an incorrect link](./event-intake.md#reports-and-removal).
 Reporting does not hide the appearance. Club staff can correct the lineup.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../../convex/_generated/api";
 import { replaceEventLineup } from "../../convex/_eventLineup";
-import { getPublicPersonUpcomingEvents } from "../../convex/_eventPublic";
+import { getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "../../convex/_eventPublic";
 import { fixture, slug } from "./helpers/event-sets-fixture";
 
 async function contributedLineup() {
@@ -127,14 +127,15 @@ test("an undisputed, visible lineup match is required for an unconfirmed appeara
   assert.equal(await f.profile("ellis"), null);
 });
 
-async function withStaleCredits(count: number) {
+async function withStaleCredits(count: number, upcoming = 0) {
   const f = await contributedLineup();
   const link = (await f.credit(f.ellis.id))!;
-  await f.t.run(async ({ db }) => {
+  const staleIds = await f.t.run(async ({ db }) => {
     const { _id, _creationTime, ...credit } = link;
-    const startAt = f.now - 5_000;
-    const endAt = f.now + 5_000;
-    for (let i = 0; i < count; i++) {
+    const ids = [];
+    for (let i = 0; i < count + upcoming; i++) {
+      const startAt = i < count ? f.now - 5_000 : f.now + (i + 1) * 60_000;
+      const endAt = startAt + 10_000;
       const eventId = await db.insert("events", {
         slug: "stale-" + i, title: "Stale", sortTitle: "stale", communityProfileId: f.club.id,
         startAt, endAt, eventStatus: "scheduled", publicationState: "published",
@@ -143,9 +144,11 @@ async function withStaleCredits(count: number) {
       await db.insert("eventParticipants", {
         ...credit, eventId, eventStartAt: startAt, eventEndAt: endAt, eventSortAt: startAt, eventSortEndAt: endAt,
       });
+      ids.push(eventId);
     }
+    return ids;
   });
-  return { ...f, link };
+  return { ...f, link, staleIds };
 }
 
 test("stale credits can be skipped across batches to find the next public appearance", async () => {
@@ -156,16 +159,27 @@ test("stale credits can be skipped across batches to find the next public appear
   }
 });
 
-test("many stale links cannot trigger unlimited roster reads or bury a confirmed appearance", async context => {
-  const f = await withStaleCredits(32);
+test("many stale links cannot trigger unlimited event or roster reads or bury a confirmed appearance", async context => {
+  const f = await withStaleCredits(32, 32);
   await f.patch(f.link._id, { confirmationState: "confirmed", confirmedAt: f.now });
   const limit = 2;
-  const { events, tables } = await f.t.run(async ({ db }) => {
+  const { events, started, tables, reads } = await f.t.run(async ({ db }) => {
+    const get = context.mock.method(db, "get");
     const query = context.mock.method(db, "query");
-    const events = await getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, limit);
-    return { events, tables: query.mock.calls.map(c => c.arguments[0]) };
+    const { upcomingEvents, startedCandidates } = await getPublicPersonEventContext(db, f.ellis.id, f.now, limit);
+    return {
+      events: upcomingEvents, started: startedCandidates.filter(row => row.confirmationState === "unconfirmed"),
+      tables: query.mock.calls.map(c => c.arguments[0]), reads: get.mock.calls.map(c => c.arguments[0]),
+    };
   });
   assert.deepEqual(events.map(row => row.slug), [slug]);
+  const current = new Set<string>(f.staleIds.slice(0, 32));
+  const future = new Set<string>(f.staleIds.slice(32));
+  assert.ok(started.length <= 3 * limit);
+  assert.ok(reads.filter(id => current.has(id)).length <= 3 * limit);
+  assert.ok(reads.filter(id => future.has(id)).length <= 3 * limit);
+  assert.ok(reads.includes(f.staleIds[32]));
+  assert.ok(!reads.includes(f.staleIds.at(-1)!));
   for (const table of ["eventSlots", "eventLineupEntries", "eventMediaPrograms"]) {
     assert.ok(tables.filter(name => name === table).length <= 3 * limit, table);
   }

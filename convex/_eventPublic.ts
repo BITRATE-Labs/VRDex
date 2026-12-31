@@ -342,6 +342,10 @@ type PreviewOptions = {
   person?: { id: Id<"profiles">; confirmedEventIds: ReadonlySet<Id<"events">> };
 };
 
+function previewLimit(limit = EVENT_PREVIEW_DEFAULT_LIMIT) {
+  return Math.max(1, Math.min(Math.floor(limit) || 1, EVENT_PREVIEW_MAX_LIMIT));
+}
+
 function previewCandidates(events: Doc<"events">[], limit: number, person: PreviewOptions["person"]) {
   if (!person) return events.slice(0, limit);
   // Allow one extra page for stale links, then check at most one page of
@@ -377,7 +381,7 @@ export async function getPublicEventPreviews(
   options: PreviewOptions = {},
 ): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
   const now = options.now;
-  const limit = Math.max(1, Math.min(Math.floor(options.limit ?? EVENT_PREVIEW_DEFAULT_LIMIT), EVENT_PREVIEW_MAX_LIMIT));
+  const limit = previewLimit(options.limit);
   const eligibleEvents = events.filter(
     (event) =>
       event.publicationState === "published" &&
@@ -496,6 +500,9 @@ export async function getPublicPersonEventContext(
   // can hide a valid multi-day event, replace this with indexed active state.
   const useSortAt = dateOnlyEventsEnabled();
   const index = useSortAt ? "eventSortAt" : "eventStartAt";
+  // Bound contributed links before fetching their events. The default 18
+  // started links also cover the 16 candidates needed by Recent sets.
+  const linkedScanLimit = 3 * previewLimit(limit);
   function participants(state: "confirmed" | "unconfirmed", started: boolean) {
     return db
       .query("eventParticipants")
@@ -513,7 +520,7 @@ export async function getPublicPersonEventContext(
         },
       )
       .order(started ? "desc" : "asc")
-      .take(EVENT_ASSOCIATION_SCAN_LIMIT);
+      .take(state === "confirmed" ? EVENT_ASSOCIATION_SCAN_LIMIT : linkedScanLimit);
   }
   // These links find candidates only. Neither profile visibility nor a shared
   // stream selection changes the club's confirmation decision.
