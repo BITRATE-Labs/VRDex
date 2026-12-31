@@ -122,9 +122,9 @@ Shared controls offer Video, Audio only and supported picture-in-picture actions
 Mode preference persists in browser storage with a same-session memory override
 when writes fail. Restoring a preference does not start playback. Audio mode uses
 currently authorized profile artwork, with an icon when no asset is selected,
-and remains selected across performer changes. Phone-sized browser screenshots
-and synthetic desktop HLS playback do not establish physical iPhone/Safari,
-lock-screen, background or hardware-volume behavior.
+and remains selected across performer changes. Physical iPhone Safari and
+Android Chrome playback, screen lock and hardware volume still need
+[device checks](media-relay-verification.md#physical-device-run-sheet).
 
 ## Timed audio levels
 
@@ -157,12 +157,14 @@ the browser's buffer. The player retains up to 32 ranges per metadata track
 across overlapping windows. It only reuses readings for their original time
 range and drops the history on a seek or timeline jump.
 
-Native HLS stays in use on browsers that expose
-DataCue. Lineups use hls.js where Media Source Extensions can expose the cues
-and native playback lacks DataCue. Other relay surfaces keep native-first
-selection. No relay media connects to Web Audio. Missing or malformed samples,
-seeks and epoch changes break continuous level evidence. Streams without cues
-still play and can hand off on confirmed failure.
+When an element supports native HLS, lineups keep it if the browser exposes
+`DataCue` or `WebKitDataCue`, or lacks `MediaSource`. With `MediaSource` and
+neither cue API, the lineup tries hls.js even if native playback is available.
+It uses native HLS if the module fails to load or `Hls.isSupported()` returns
+false. A fatal error after attachment still reports playback unavailable.
+Other relay surfaces prefer native HLS. No relay media connects to Web Audio.
+Missing or malformed samples, seeks and epoch changes break continuous level
+evidence. Streams without cues still play and can hand off on confirmed failure.
 
 Workers default to copy-only output without `audioLevels`. This lets the worker
 build roll out while older strict readers are still serving traffic. Enable

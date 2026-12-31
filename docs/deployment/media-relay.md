@@ -199,20 +199,30 @@ only the generated `/tmp/vrdex-relay-package` directory if no longer needed.
 `true` build selects relay admission; deploy the backend functions and gateway
 before enabling it. No relay RPC runs on page mount. A viewer's Play opens a
 profile or event capability, polling the returned grant only during startup.
-Both renditions use that same grant. All eligible VRCDN sources use this transport
-when released; there is no owner opt-in. Native performer-sequence integration
-retains the existing foreground following policy and current metadata authority.
-Physical-device, hosted containment, capacity and traffic-budget acceptance remain
-independent release gates.
+Both renditions use that same grant. When released, all eligible VRCDN sources
+use this transport without owner opt-in.
+
+[Following lineup](../engineering/event-lineup-player.md#following-policy) can
+prepare and switch streams in a hidden tab while the browser keeps playing.
+For different streams, budget for two simultaneous grants per listener.
+Preparation can start five minutes before the later of the current set's
+scheduled end and the next set's start. Check that Now Playing stays on the
+current DJ until the switch succeeds, including while hidden. A frozen tab
+can catch up when it resumes. Grant renewal still requires a visible page.
+Physical-device, hosted containment, capacity and traffic-budget acceptance
+remain independent release gates.
 
 The single root `EventPlaybackOwner` retains profile/event playback across routes.
 The default mode is video. Audio preference uses `vrdex.playback-mode` in local
 storage, with a memory fallback when storage is denied. Restoring preference never
-autoplays. Native HLS is preferred; browsers without native HLS use the directly
-declared, lazily imported `hls.js` MSE adapter. Neither native current rendition
-connects to Web Audio. Switching unloads the inactive playlist, preserves the
-media nodes and grant, and closes PiP when selecting audio. Returning to video
-does not request PiP. Physical-phone behavior remains a release gate.
+autoplays. Playback prefers native HLS when available. For lineups, a browser
+with Media Source Extensions and neither `DataCue` nor `WebKitDataCue` tries
+`hls.js` first to read [timed levels](../engineering/media-relay-admission.md#timed-audio-levels).
+Verify this path on Android Chrome and native cue delivery on iPhone Safari
+using the [physical-device run sheet](../engineering/media-relay-verification.md#physical-device-run-sheet).
+Neither rendition connects to Web Audio. Switching unloads the inactive playlist,
+preserves the media nodes and grant, and closes PiP when selecting audio.
+Returning to video does not request PiP.
 
 Rollback to the disabled client retains the saved preference. Audio only controls
 are omitted for adapters without an audio rendition. Restored audio selection is

@@ -344,8 +344,10 @@ independent steps in order; each has a reviewable target and evidence record:
    reviewed grants. Archive observed results before deciding on small-cap rollout.
 4. Review enable evidence and rollback together. Keep independent persisted and
    environment kill switches, worker drain, stop-before-start image rollback and
-   bounded CDN capability expiry. Eventual eligibility covers all VRCDN streams;
-   it does not add owner opt-in or background lineup following.
+   bounded CDN capability expiry. Eventual eligibility covers all VRCDN streams
+   without owner opt-in. Include the second grant for
+   [background lineup preparation](event-lineup-player.md#following-policy)
+   in the capacity check.
 
 ### Physical-device run sheet
 
@@ -359,8 +361,21 @@ cleanup. Capture audible observations separately from screenshots and counters.
 - [ ] Wi-Fi/cellular changes, source reconnect and worker takeover; metadata
       follows the current DJ and original profile images remain unchanged.
 - [ ] Grant expiry, copied grants, event-only revocation and closed client cleanup.
-- [ ] Healthy overtime, late next source, pause/mute, manual selection and blocked
-      promotion preserve the existing foreground following and gesture policy.
+- [ ] On Android Chrome, record native HLS support, `MediaSource`, `DataCue`,
+      `WebKitDataCue` and the actual playback path. When native HLS and
+      hls.js are both supported and neither cue API exists, compare native
+      profile playback with hls.js lineup playback on the same stream. Check
+      startup and decoding in Video and Audio only. Confirm that the lineup
+      receives timed levels in both modes.
+- [ ] On iPhone Safari, verify that native HLS delivers the playlist's timed
+      levels to both current and prepared elements in each mode.
+- [ ] With relay metering enabled, hide the tab before preparation. Verify
+      that the listener hears only the current DJ while the next stream
+      builds up two seconds of audible samples. Now Playing should change
+      only on a successful switch. Record both grant lifetimes from
+      the five-minute preparation window through release. Check a late DJ,
+      healthy overrun, mute, pause, manual selection and blocked playback
+      against the [following policy](event-lineup-player.md#following-policy).
 - [ ] Final source/worker stop and resource inventory agree with the cleanup plan.
 
 These boxes remain unchecked. Chromium viewport screenshots, MSE playback and

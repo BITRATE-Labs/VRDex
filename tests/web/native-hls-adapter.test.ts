@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { PlaybackMedia, readyGrant } from "./_playbackFixture";
 import { createNativeHlsAdapter } from "../../apps/web/src/lib/native-hls-adapter";
 const grant = readyGrant();
@@ -181,23 +181,35 @@ test("native controls pause stays paused when selecting a new mode", () =>
     adapter.dispose();
   }),
 );
-test("lineup keeps native HLS with DataCue and falls back to native if MSE cannot load", async () => {
+function exposeMseWithoutCues(t: TestContext) {
+  for (const key of ["MediaSource", "DataCue", "WebKitDataCue"]) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, key, before);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+    Reflect.deleteProperty(globalThis, key);
+  }
+  Object.defineProperty(globalThis, "MediaSource", { configurable: true, value: class {} });
+}
+
+test("lineup keeps native HLS with DataCue and falls back to native if MSE cannot load", async t => {
+  exposeMseWithoutCues(t);
   const f = dom();
-  const prior = Object.getOwnPropertyDescriptor(globalThis, "MediaSource");
-  const priorCue = Object.getOwnPropertyDescriptor(globalThis, "DataCue");
   let loads = 0;
   const make = (lineup: boolean) => createNativeHlsAdapter({
     grant, mode: "audio", mount: f.mount, notify() {}, lineup,
     loadHls: async () => { loads++; throw Error("MSE module unavailable"); },
   });
   try {
-    Object.defineProperty(globalThis, "MediaSource", { configurable: true, value: class {} });
-    Object.defineProperty(globalThis, "DataCue", { configurable: true, value: class {} });
-    const native = make(true);
-    assert.equal(await native.play(), true);
-    assert.equal(native.media.src, grant.audioPlaylist);
-    native.dispose();
-    Reflect.deleteProperty(globalThis, "DataCue");
+    for (const cue of ["DataCue", "WebKitDataCue"]) {
+      Object.defineProperty(globalThis, cue, { configurable: true, value: class {} });
+      const native = make(true);
+      assert.equal(await native.play(), true);
+      assert.equal(native.media.src, grant.audioPlaylist);
+      native.dispose();
+      Reflect.deleteProperty(globalThis, cue);
+    }
     const direct = make(false);
     assert.equal(await direct.play(), true);
     assert.equal(loads, 0, "other relay playback keeps native-first selection");
@@ -208,14 +220,28 @@ test("lineup keeps native HLS with DataCue and falls back to native if MSE canno
     assert.equal(fallback.media.src, grant.audioPlaylist);
     fallback.dispose();
   } finally {
-    if (prior) Object.defineProperty(globalThis, "MediaSource", prior);
-    else Reflect.deleteProperty(globalThis, "MediaSource");
-    if (priorCue) Object.defineProperty(globalThis, "DataCue", priorCue);
-    else Reflect.deleteProperty(globalThis, "DataCue");
     f.restore();
   }
 });
-test("desktop MSE attaches HLS only when native capability is absent and destroys inactive rendition", async () => {
+
+test("lineup retains native HLS for both renditions when hls.js rejects MSE support", async t => {
+  exposeMseWithoutCues(t);
+  const f = dom();
+  t.after(() => f.restore());
+  const isSupported = t.mock.fn(() => false);
+  const adapter = createNativeHlsAdapter({
+    grant, mode: "video", mount: f.mount, notify() {}, lineup: true,
+    loadHls: async () => ({ default: { isSupported } }) as unknown as typeof import("hls.js"),
+  });
+  t.after(() => adapter.dispose());
+  assert.equal(await adapter.play(), true);
+  assert.equal(adapter.media.src, grant.videoPlaylist);
+  assert.equal(await adapter.setMode("audio"), true);
+  assert.equal(adapter.media.src, grant.audioPlaylist);
+  assert.equal(isSupported.mock.callCount(), 2);
+});
+
+async function checkMseRenditions(options: { lineup: boolean; nativeHls: boolean }) {
   const f = dom();
   const sources: string[] = [];
   let destroyed = 0,
@@ -247,12 +273,13 @@ test("desktop MSE attaches HLS only when native capability is absent and destroy
       mode: "video",
       mount: f.mount,
       notify() {},
+      lineup: options.lineup,
       loadHls: async () =>
         ({ default: Hls }) as unknown as typeof import("hls.js"),
     });
-    for (const node of f.nodes) node.canPlayType = () => "";
-    await adapter.play();
-    await adapter.setMode!("audio");
+    for (const node of f.nodes) node.canPlayType = () => options.nativeHls ? "probably" : "";
+    assert.equal(await adapter.play(), true);
+    assert.equal(await adapter.setMode("audio"), true);
     assert.deepEqual(sources, [grant.videoPlaylist, grant.audioPlaylist]);
     assert.equal(starts, 2);
     const retry = configs[0].playlistLoadPolicy.default.errorRetry;
@@ -263,6 +290,15 @@ test("desktop MSE attaches HLS only when native capability is absent and destroy
   } finally {
     f.restore();
   }
+}
+
+test("desktop MSE attaches HLS only when native capability is absent and destroys inactive rendition", () =>
+  checkMseRenditions({ lineup: false, nativeHls: false }),
+);
+
+test("lineup uses supported hls.js for video and audio when native HLS lacks timed cue APIs", async t => {
+  exposeMseWithoutCues(t);
+  await checkMseRenditions({ lineup: true, nativeHls: true });
 });
 test("rapid toggle rejects a late old-mode play event while the new mode remains audible", () =>
   withVideoAdapter(async (f, adapter) => {

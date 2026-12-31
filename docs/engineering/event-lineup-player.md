@@ -278,11 +278,11 @@ unique directory and removes that directory after stopping its media processes.
 Simultaneous invocations cannot truncate another server's transport inputs. Generated artifacts remain ignored under
 `apps/web/playwright-artifacts/`.
 
-Safari is unavailable on the Windows test host. A mobile viewport verifies layout,
-not Safari/iOS audio or hardware-volume behavior. Live-provider CORS/encoders and a
-human listening comparison require separate evidence. Native visibility results
-must be read from the recorded browser attachment, not inferred from headless
-foreground playback.
+The mobile viewport checks cover layout. Native cue delivery on iPhone Safari,
+hls.js playback on Android Chrome and hardware volume still need
+[physical-device checks](media-relay-verification.md#physical-device-run-sheet).
+Live-provider CORS, encoders and a human listening comparison require separate
+evidence. Use the recorded visibility state to verify that the tab was hidden.
 
 The September 15 product runs passed Chromium and Firefox lifecycle and recovery
 cases. Both peaked at two connections and ended with zero connections and FFmpeg

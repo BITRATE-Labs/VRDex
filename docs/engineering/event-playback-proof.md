@@ -245,8 +245,14 @@ metadata for these playlists. The lineup player used hls.js to read the cues.
 The video and audio-only cases passed. In separate desktop Chromium runs a
 second tab took focus before the next grant opened. Both modes switched while
 hidden, preserved 35% volume and released the first grant. A muted audio-only
-run switched and stayed muted. These checks establish hls.js behavior. A
-physical Safari test still needs to verify native DataCue delivery.
+run switched and stayed muted. These checks establish desktop hls.js behavior.
+
+`native-hls-adapter.test.ts` simulates an element that accepts native HLS
+alongside `MediaSource` without either cue API. It checks hls.js selection
+for both renditions, native fallback when the module cannot load or reports
+no support, and native preference on other relay surfaces. Physical Android
+Chrome playback on this path and iPhone Safari native cue delivery remain
+[open device checks](media-relay-verification.md#physical-device-run-sheet).
 
 The native adapter tests also check the difference between standby and
 listener mute. A visible current player keeps its chosen volume and exposes
