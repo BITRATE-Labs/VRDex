@@ -370,9 +370,11 @@ async function readPreview(db: DatabaseReader, event: Doc<"events">, options: Pr
   if (person) {
     const artists = previewProfileIds(record, false);
     if (!artists.has(person.id)) return null;
-    return toPublicEventPreviewFromRecord(record, {
-      now, appearance: { confirmed, participantCount: artists.size },
-    });
+    return {
+      ...toPublicEventPreviewFromRecord(record, { now }),
+      appearanceConfirmed: confirmed,
+      performerCount: artists.size,
+    };
   }
   const preview = toPublicEventPreviewFromRecord(record, { now, includeClubCredits });
   return includeDiscoveryCredits ? { ...preview, discoveryProfileIds: [...previewProfileIds(record, true)] } : preview;
@@ -536,11 +538,12 @@ export async function getPublicPersonEventContext(
   }
   // These links find candidates only. Neither profile visibility nor a shared
   // stream selection changes the club's confirmation decision.
+  const includeLinked = process.env.EVENT_LINKED_APPEARANCES_ENABLED !== "false";
   const [started, linkedStarted, upcoming, linkedUpcoming] = await Promise.all([
     participants("confirmed", true),
-    participants("unconfirmed", true),
+    includeLinked ? participants("unconfirmed", true) : [],
     participants("confirmed", false),
-    participants("unconfirmed", false),
+    includeLinked ? participants("unconfirmed", false) : [],
   ]);
   const startedCandidates = [...started, ...linkedStarted].sort(
     (a, b) => (b[index] ?? 0) - (a[index] ?? 0) || b._creationTime - a._creationTime,

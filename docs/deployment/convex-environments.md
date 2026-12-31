@@ -119,6 +119,23 @@ shutdown. None of these deployment steps was executed by the local checkpoint.
 See [source controls](../backend/event-intake-sources.md) and
 [verification evidence](../testing/event-intake-checkpoint.md).
 
+## Linked appearances on person profiles
+
+The Convex deployment operator can set `EVENT_LINKED_APPEARANCES_ENABLED=false`
+before rollout to inspect existing links or later to pause them. The default
+is on. This non-secret setting belongs in each Convex deployment that needs
+the override. No web setting or data migration is required.
+
+With the switch off, profile queries skip both unconfirmed scans. Only
+confirmed credits can supply current events, future events and recent sets.
+Event lineups and stored confirmation states stay intact. Check a shared set
+with one confirmed and one unconfirmed artist. The confirmed artist should
+keep the appearance and both names should remain on the event.
+
+To restore automatic appearances, remove the override or set it to `true`.
+Verify both profiles again. Existing links qualify under the same
+[visibility rules](../backend/event-schema.md) as new ones.
+
 ## Selecta set rooms
 
 `VRDEX_SELECTA_ROOMS_ENABLED=true` on the Convex deployment enables optional

@@ -135,9 +135,13 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 Person profiles and `GET /api/v0/people/:slug/events` return `appearanceConfirmed`
 on each event preview. A value of `false` means the public lineup links to the
 person without club confirmation. A missing field on older responses means
-the confirmation state is unknown. On these previews, `participantCount` counts
-distinct public people in the lineup or confirmed participant list. A shared
-set can count multiple people, and repeat sets count each person once.
+the confirmation state is unknown. Cache the confirmation by person and event.
+
+On every preview, `participantCount` counts confirmed public participants.
+Person previews also return `performerCount`, the number of distinct public
+artists in the lineup or confirmed participant list. A shared set can count
+multiple people, and repeat sets count each person once. A club can have two
+artists on a lineup and one confirmed participant.
 
 All public read routes reject bearer tokens in URL query parameters. Send API
 tokens and future OAuth access tokens through the `Authorization` header only.

@@ -197,11 +197,7 @@ export function createPublicEventMediaLinks(
 
 export function toPublicEventPreviewFromRecord(
   record: PublicEventRecord,
-  options: {
-    now?: number;
-    includeClubCredits?: boolean;
-    appearance?: { confirmed: boolean; participantCount: number };
-  } = {},
+  options: { now?: number; includeClubCredits?: boolean } = {},
 ): PublicEventPreview {
   const { community, event, participants, slots, worlds } = record;
   const { sourceUrl, posterImageUrl, bannerImageUrl, thumbnailImageUrl } = publicEventUrls(event);
@@ -223,8 +219,7 @@ export function toPublicEventPreviewFromRecord(
       slug: world.slug,
       displayName: world.displayName,
     })),
-    ...optionalField("appearanceConfirmed", options.appearance?.confirmed),
-    participantCount: options.appearance?.participantCount ?? participants.length,
+    participantCount: participants.length,
     slotCount: slots.length,
     nextSlots: effectivePublicSlots(record)
       .filter(({ slot }) => options.now === undefined || (slot.endAt ?? slot.startAt) >= options.now)
@@ -233,7 +228,7 @@ export function toPublicEventPreviewFromRecord(
       .map(({ profile, slot }) => ({
         startAt: slot.startAt,
         ...optionalField("endAt", slot.endAt),
-        displayLabel: options.appearance ? publicSlotLabel({ profile, slot }) : slot.displayLabel,
+        displayLabel: publicSlotLabel({ profile, slot }),
         roleLabel: slot.roleLabel,
         ...(options.includeClubCredits && slot.performers
           ? {

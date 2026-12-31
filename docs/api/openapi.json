@@ -18313,6 +18313,12 @@
               "appearanceConfirmed": {
                 "type": "boolean",
                 "description": "On person profiles, true if the club has confirmed this appearance."
+              },
+              "performerCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "On person profiles, the number of distinct public artists in the lineup or confirmed participant list."
               }
             },
             "required": [
@@ -18537,6 +18543,12 @@
               "appearanceConfirmed": {
                 "type": "boolean",
                 "description": "On person profiles, true if the club has confirmed this appearance."
+              },
+              "performerCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "On person profiles, the number of distinct public artists in the lineup or confirmed participant list."
               }
             },
             "required": [

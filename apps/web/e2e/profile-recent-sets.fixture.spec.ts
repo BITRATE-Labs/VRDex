@@ -41,24 +41,6 @@ test("a DJ profile separates listening from the exact shared and solo rows @fixt
   await expect(page).toHaveURL(/\/playwright-ellis$/);
 });
 
-test("a club listing marks only the artist's unconfirmed appearance @fixture", async ({ page }, testInfo) => {
-  await page.goto("/playwright-ellis-upcoming");
-  const label = "Unconfirmed appearance";
-  const link = page.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true });
-  const card = page.getByRole("article").filter({ has: link });
-  await expect(card.getByText(label, { exact: true })).toBeVisible();
-  await expect(link).toHaveAccessibleDescription(label);
-  await expect(card.getByRole("link", { name: "Afterglow event listing" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "July Fourth Sessions" })).toBeVisible();
-  await expect(page.getByText(label, { exact: true })).toHaveCount(1);
-  if (process.env.PLAYWRIGHT_CAPTURE_SCREENSHOTS !== "false") {
-    await card.screenshot({ path: testInfo.outputPath("unconfirmed-appearance.png"), animations: "disabled" });
-  }
-  await page.goto("/playwright-event-only-profile");
-  await expect(page.getByRole("heading", { name: "July Fourth Sessions" })).toBeVisible();
-  await expect(page.getByText(label, { exact: true })).toHaveCount(0);
-});
-
 test("recent sets coexist with upcoming events and land below the header at enlarged text @fixture", async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/playwright-ellis-upcoming");

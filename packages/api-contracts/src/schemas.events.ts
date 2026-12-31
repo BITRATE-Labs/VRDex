@@ -96,6 +96,9 @@ export const PublicEventPreviewSchema = publicScheduleSchema(
     appearanceConfirmed: z.boolean().meta({
       description: "On person profiles, true if the club has confirmed this appearance.",
     }).optional(),
+    performerCount: z.number().int().nonnegative().meta({
+      description: "On person profiles, the number of distinct public artists in the lineup or confirmed participant list.",
+    }).optional(),
   }),
 ).meta({ id: "PublicEventPreview", description: "Compact public event card with a timed or date-only schedule." });
 

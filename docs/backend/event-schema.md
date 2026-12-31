@@ -377,13 +377,19 @@ an unconfirmed association without a public lineup match does not qualify.
 On a person's upcoming event cards, `appearanceConfirmed` reports whether the
 club confirmed that person's credit. When it is false, the card shows
 **Unconfirmed appearance** alongside the event source, even if the club now
-manages the listing. `participantCount` counts distinct public
-people across the lineup and confirmed participants. It excludes the host
-community, private profiles and name-only credits. Shared slots use the same
-public labels as the event lineup. The event's participant list still contains
-only confirmed credits. Showing an appearance never changes a participant
-record, approves its reuse or grants permission to edit the event.
+manages the listing. On person profiles, `performerCount` counts distinct
+public artists across the lineup and confirmed participants. It excludes the
+host community, private profiles and name-only credits.
+
+Every preview uses `participantCount` for confirmed public participants and
+the same public labels for generic sessions in `nextSlots`. Showing an
+appearance never changes a participant record, approves its reuse or grants
+permission to edit the event.
 Only completed public timed sets qualify for [recent sets](#set-recordings).
+
+Automatic appearances are on by default. The [Convex deployment setting](../deployment/convex-environments.md#linked-appearances-on-person-profiles)
+can pause unconfirmed links for both events and recent sets without editing
+the lineup.
 
 The six-card profile preview reads at most 18 unconfirmed links to started
 events and 18 to upcoming events before fetching event details. It keeps the

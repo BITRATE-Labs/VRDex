@@ -84,6 +84,7 @@ export type PublicEventPreview = {
     displayName: string;
   }>;
   appearanceConfirmed?: boolean;
+  performerCount?: number;
   participantCount: number;
   slotCount: number;
   nextSlots: Array<{

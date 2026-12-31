@@ -11,9 +11,10 @@ docs update and a changelog entry so early consumers and agents can adapt.
 
 - Person profiles and `GET /api/v0/people/:slug/events` now include public
   lineup links. `appearanceConfirmed` distinguishes club-confirmed credits.
-  On these previews, `participantCount` includes each public lineup artist once
-  alongside confirmed participants. Generic session labels in `nextSlots`
-  match the event lineup. Event details keep their confirmed participant list.
+  On person previews, `performerCount` counts distinct public artists in the
+  lineup or confirmed participant list. `participantCount` continues to count
+  confirmed public participants on every preview. Generic session labels in
+  `nextSlots` now match the public lineup across all previews.
 
 - added `pages/featured-NN.png` and `pages/gallery-NN.png` to the [world display export](./world-displays.md#mirror). A club can share its posters and its lineup independently. The Pages source uses a strong ETag for each exported image and accepts the optional `X-VRDex-Release` directory digest on PNG requests.
 

@@ -40,7 +40,8 @@ test("both shared artists get the public event and their completed set without a
     assert.deepEqual(page.recentSets?.map(row => row.setId), [f.duoId]);
     assert.equal("discoveryProfileIds" in page.upcomingEvents[0], false);
     assert.equal(page.upcomingEvents[0].appearanceConfirmed, false);
-    assert.equal(page.upcomingEvents[0].participantCount, 2);
+    assert.equal(page.upcomingEvents[0].participantCount, 0);
+    assert.equal(page.upcomingEvents[0].performerCount, 2);
     const link = await f.credit(f[name].id);
     assert.equal(link?.confirmationState, "unconfirmed");
     assert.equal(link?.confirmedAt, undefined);
@@ -51,7 +52,37 @@ test("both shared artists get the public event and their completed set without a
   assert.deepEqual(await f.appearances("solo"), []);
 });
 
-test("person previews distinguish club confirmation from the event source and count visible people once", async () => {
+test("pausing linked appearances preserves confirmed events, set history and the source lineup", async context => {
+  const previous = process.env.EVENT_LINKED_APPEARANCES_ENABLED;
+  context.after(() => {
+    if (previous === undefined) delete process.env.EVENT_LINKED_APPEARANCES_ENABLED;
+    else process.env.EVENT_LINKED_APPEARANCES_ENABLED = previous;
+  });
+  const f = await contributedLineup();
+  await f.patch((await f.credit(f.noa.id))!._id, { confirmationState: "confirmed", confirmedAt: f.now });
+  async function checkProfile(name: string, visible: boolean) {
+    const future = await f.profile(name, f.shared.startAt - 1);
+    const active = await f.profile(name);
+    assert.ok(active && "recentSets" in active);
+    const expected = visible ? [slug] : [];
+    assert.deepEqual(future?.upcomingEvents.map(event => event.slug), expected);
+    assert.deepEqual(active.upcomingEvents.map(event => event.slug), expected);
+    assert.deepEqual(active.recentSets?.map(set => set.setId), visible ? [f.duoId] : []);
+  }
+
+  delete process.env.EVENT_LINKED_APPEARANCES_ENABLED;
+  await checkProfile("ellis", true);
+  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "false";
+  await checkProfile("ellis", false);
+  await checkProfile("noa", true);
+  const detail = await f.t.query(api.events.getPublicBySlug, { slug });
+  assert.deepEqual(detail?.lineup[0].performers, f.shared.performers);
+  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "true";
+  await checkProfile("ellis", true);
+  assert.equal((await f.credit(f.ellis.id))?.confirmationState, "unconfirmed");
+});
+
+test("person, club and detail previews agree on confirmed counts and public slot labels", async () => {
   const f = await contributedLineup();
   await f.save([
     { ...f.shared, performerLabel: "Session 1", startAt: f.now, endAt: f.now + 60_000 },
@@ -64,22 +95,28 @@ test("person previews distinguish club confirmation from the event source and co
     const { events } = PublicEventsResponseSchema.parse({ events: page?.upcomingEvents });
     return events[0];
   };
-  const ellis = await card("ellis");
-  assert.equal(ellis.source.sourceType, "community");
-  assert.equal(ellis.appearanceConfirmed, false);
+  async function checkPreviews(confirmed: string[], label: string, performers: number) {
+    const ellis = await card("ellis");
+    assert.equal(ellis.source.sourceType, "community");
+    assert.equal(ellis.appearanceConfirmed, false);
+    assert.equal(ellis.performerCount, performers);
+    const detail = await f.t.query(api.events.getPublicBySlug, { slug });
+    const hosted = (await f.profile("concert"))!.hostedEvents[0];
+    assert.ok(detail && hosted);
+    assert.deepEqual(detail.participants.map(p => p.slug), confirmed);
+    for (const preview of [ellis, hosted, detail]) {
+      assert.equal(preview.participantCount, confirmed.length);
+      assert.equal(preview.nextSlots?.[0].displayLabel, label);
+    }
+    for (const preview of [hosted, detail]) {
+      assert.equal("appearanceConfirmed" in preview, false);
+      assert.equal("performerCount" in preview, false);
+    }
+  }
   assert.equal((await card("noa")).appearanceConfirmed, true);
-  assert.equal(ellis.participantCount, 2);
-  assert.equal(ellis.nextSlots?.[0].displayLabel, "Noa");
-  const detail = await f.t.query(api.events.getPublicBySlug, { slug });
-  assert.deepEqual(detail?.participants.map(p => p.slug), ["noa"]);
-  assert.equal(detail?.participantCount, 1);
-  assert.equal("appearanceConfirmed" in detail!, false);
-  assert.equal("appearanceConfirmed" in (await f.profile("concert"))!.hostedEvents[0], false);
-
+  await checkPreviews(["noa"], "Noa", 2);
   await f.patch(f.noa.id, { publicSurfacingState: "opted_out" });
-  const visible = await card("ellis");
-  assert.equal(visible.participantCount, 1);
-  assert.equal(visible.nextSlots?.[0].displayLabel, "Slot 1");
+  await checkPreviews([], "Slot 1", 1);
 });
 
 test("corrections move an appearance by profile ID and remove it when only the name remains", async () => {
@@ -312,6 +349,7 @@ test("a profile with full festival lineups fits a single 6,000-document read bud
   for (const event of page.upcomingEvents) {
     assert.equal(event.appearanceConfirmed, true);
     assert.equal(event.participantCount, f.people.length);
+    assert.equal(event.performerCount, f.people.length);
     assert.equal(event.worlds.length, f.worlds.length);
   }
   assert.deepEqual(page.recentSets?.map(set => set.slug), ["past-1", "past-1", "past-2", "past-2"]);
