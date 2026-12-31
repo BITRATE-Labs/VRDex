@@ -4,9 +4,52 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import sharp from "sharp";
 
-import { sanitizeProfileLinkDestinationArtwork } from "../../apps/web/src/lib/server/profile-link-destination-artwork";
-import { fetchProfileAssetSourceUrl } from "../../apps/web/src/lib/server/profile-asset-source-import";
-import { allowedDestinationArtworkUrl } from "../../workers/group-telemetry/profile-link-destination.mjs";
+import { prepareProfileLinkDestinationArtwork, sanitizeProfileLinkDestinationArtwork } from "../../apps/web/src/lib/server/profile-link-destination-artwork";
+import { fetchProfileAssetSourceUrl, ProfileAssetSourceMimeTypeError } from "../../apps/web/src/lib/server/profile-asset-source-import";
+import { allowedDestinationArtworkUrl, groupIconThumbnailUrl } from "../../workers/group-telemetry/profile-link-destination.mjs";
+
+const file = "file_904c068b-dccb-40e3-a52b-ebe59c79e1f4";
+const groupIcon = `https://api.vrchat.cloud/api/1/file/${file}/7/file`;
+const groupThumbnail = `https://api.vrchat.cloud/api/1/image/${file}/7/512`;
+
+test("a binary group icon is discarded and only the matching VRChat thumbnail is decoded", async () => {
+  const requests: string[] = [];
+  const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: "blue" } }).png().toBuffer();
+  const fetchSource: typeof fetchProfileAssetSourceUrl = (source, options) => fetchProfileAssetSourceUrl(source, {
+    ...options,
+    resolveHostname: async () => [{ address: "93.184.216.34" }],
+    requestPinnedSource: async url => {
+      requests.push(url.href);
+      const thumbnail = url.href === groupThumbnail;
+      const response = Readable.from([thumbnail ? png : Buffer.from("discard me")]) as IncomingMessage;
+      response.statusCode = 200;
+      response.headers = { "content-type": thumbnail ? "image/png" : "application/octet-stream" };
+      return response;
+    },
+  });
+  const image = await prepareProfileLinkDestinationArtwork(groupIcon, "vrchat_group", 128, fetchSource);
+  assert.deepEqual(requests, [groupIcon, groupThumbnail]);
+  assert.equal((await sharp(image).metadata()).format, "webp");
+});
+
+test("group thumbnail fallback keeps the same provider checks and cannot recurse", async () => {
+  let calls = 0;
+  const rejected: typeof fetchProfileAssetSourceUrl = async (source, options) => {
+    calls++;
+    if (source === groupThumbnail) {
+      assert.throws(() => options?.assertSourceUrl?.(new URL("https://invalid.example/icon.png")), /Unsupported/);
+    }
+    throw new ProfileAssetSourceMimeTypeError("application/octet-stream");
+  };
+  await assert.rejects(prepareProfileLinkDestinationArtwork(groupIcon, "vrchat_group", 512, rejected), ProfileAssetSourceMimeTypeError);
+  assert.equal(calls, 2);
+  await assert.rejects(prepareProfileLinkDestinationArtwork(groupIcon, "vrchat_group", "banner", rejected), ProfileAssetSourceMimeTypeError);
+  await assert.rejects(prepareProfileLinkDestinationArtwork(groupIcon, "vrchat_user", 128, rejected), ProfileAssetSourceMimeTypeError);
+  assert.equal(calls, 4);
+  for (const source of [groupThumbnail, groupIcon + "?version=4", groupIcon.replace("api.", "files."), groupIcon.replace("/7/", "/0/")]) {
+    assert.equal(groupIconThumbnailUrl(source), undefined);
+  }
+});
 
 test("observed portrait redirect passes the source policy and sanitizes to a static thumbnail", async () => {
   const source = "https://api.vrchat.cloud/api/1/image/file_904c068b-dccb-40e3-a52b-ebe59c79e1f4/1/512";

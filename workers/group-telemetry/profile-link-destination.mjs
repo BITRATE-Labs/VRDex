@@ -51,6 +51,16 @@ function iconFileReference(value) {
   return { endpoint: match[1], id: match[2].toLowerCase(), version: Number(match[3]) };
 }
 
+/** VRChat can serve a group icon as a binary download. Its thumbnail has the same file ID and version. */
+export function groupIconThumbnailUrl(source) {
+  const reference = iconFileReference(source);
+  if (reference?.endpoint !== "file") return undefined;
+  const url = new URL(source);
+  if (url.search || (url.hostname !== "api.vrchat.cloud" && url.hostname !== "api.vrchat.com")) return undefined;
+  url.pathname = `/api/1/image/${reference.id}/${reference.version}/512`;
+  return url.href;
+}
+
 function verifiedIcon(file, reference, entity, source) {
   if (
     file.id !== reference.id ||
