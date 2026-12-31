@@ -235,10 +235,12 @@ browser suspends it, the player stops preparing and waits for usable audio.
 Returning to the tab can resume the context and recheck the schedule. No
 switch can run while the browser or operating system freezes the whole page.
 [Native lineup output](media-relay-admission.md#lineup-continuation) keeps
-preparation silent across tab changes. If the device suspends a muted or paused
-successor in the background, the player retains its grant. Progress can resume
-in place. Returning to the tab allows normal retries. A media error or the end
-of a stream still allows recovery in the background.
+preparation silent across tab changes. On devices with hardware volume, the
+prepared element stays muted even while decoding. If it stalls while unpaused,
+normal retries still apply. If the browser pauses it in the background, the
+player retains its grant so playback can resume in place. Returning to the tab
+allows normal retries. A failed playlist, media error or ended stream still
+allows recovery in the background.
 
 ## Verification
 

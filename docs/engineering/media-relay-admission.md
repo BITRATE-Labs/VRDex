@@ -105,11 +105,12 @@ A blocked promotion retains the old identity and existing Enable playback gestur
 The adapter checks progress and readiness on the playing media element.
 Following lineup can prepare the next grant, advance an authorized same-stream
 identity and switch on failure, silence or audible overrun in a hidden tab.
-The successor must still be authorized and decoding. A suspended muted element
-retains its grant in the background so a browser pause cannot repeatedly spend
-admission quota. A failed playlist still triggers the usual retry even when
-the browser leaves the element paused with no media error. Grant lifetime
-and foreground renewal rules are unchanged.
+The successor must still be authorized and decoding. When the browser pauses
+the prepared element in the background, the player retains its grant to avoid
+repeated admissions. An unpaused element that stops progressing can retry
+even when hardware volume requires muting it. A failed playlist still triggers
+the usual retry even when the browser leaves the element paused with no media
+error. Grant lifetime and foreground renewal rules are unchanged.
 
 The retained owner publishes `PlaybackSnapshot.metadata` only from an installed
 current admission, successful same-stream identity rebind or current metadata

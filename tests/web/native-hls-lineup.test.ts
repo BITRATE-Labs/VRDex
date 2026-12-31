@@ -189,28 +189,79 @@ test("HLS uses the broadcast preparation window and requires 15 seconds of measu
   assert.equal(adapter.media, nodes[3]);
 }, [{ ...slots[0], endAt: 600_000 }, { ...slots[1], startAt: 600_000, endAt: 900_000 }]));
 
-test("a suspended, hardware-muted HLS element cannot churn grants in the background", async () => {
+async function hardwareVolumeFixture(run: Parameters<typeof adapterFixture>[0], eventSlots = slots) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "iPhone" } });
   try {
-    await adapterFixture(async ({ nodes, opened, released, step, visibility }) => {
-      visibility("hidden");
-      await step(50_000, 500);
-      assert.equal(nodes[3].muted, true);
-      nodes[3].pause();
-      await step(60_000, 35_000);
-      assert.equal(opened.length, 2);
-      assert.deepEqual(released, []);
-      visibility("visible");
-      await step(60_000, 1500);
-      assert.equal(opened.length, 3);
-      assert.deepEqual(released, ["grant-b"]);
-    });
+    await adapterFixture(run, eventSlots);
   } finally {
     if (previous) Object.defineProperty(globalThis, "navigator", previous);
     else Reflect.deleteProperty(globalThis, "navigator");
   }
-});
+}
+
+test("a suspended, hardware-muted HLS element cannot churn grants in the background", () =>
+  hardwareVolumeFixture(async ({ nodes, opened, released, step, visibility }) => {
+    visibility("hidden");
+    await step(50_000, 500);
+    assert.equal(nodes[3].muted, true);
+    nodes[3].pause();
+    await step(60_000, 35_000);
+    assert.equal(opened.length, 2);
+    assert.deepEqual(released, []);
+    visibility("visible");
+    await step(60_000, 1500);
+    assert.equal(opened.length, 3);
+    assert.deepEqual(released, ["grant-b"]);
+  }));
+
+test("hidden HLS retries a hardware-muted standby stalled at startup and switches only after audio", () =>
+  hardwareVolumeFixture(async ({ adapter, nodes, opened, released, step, visibility }) => {
+    visibility("hidden");
+    await step(50_000);
+    const current = nodes[1], stalled = nodes[3];
+    current.meter("64");
+    Object.defineProperty(stalled, "currentTime", { get: () => 0, set() {} });
+    await step(60_000, 14_900);
+    assert.equal(stalled.muted, true);
+    assert.equal(stalled.paused, false);
+    assert.equal(stalled.error, null);
+    assert.equal(opened.length, 2, "a slow startup still gets the full retry allowance");
+    await step(60_000, 100);
+    assert.deepEqual(opened.map(row => row.key), ["a", "b", "b"]);
+    assert.equal(opened[2].proof, "grant-a");
+    assert.deepEqual(released, ["grant-b"]);
+    const replacement = nodes[5];
+    assert.equal(replacement.muted, true);
+    await step(120_000, 2500);
+    assert.equal(adapter.media, current, "decoding alone cannot interrupt a healthy DJ");
+    replacement.meter("64");
+    await step(120_000, 2300);
+    assert.equal(adapter.media, replacement);
+    assert.equal(replacement.muted, false);
+    assert.deepEqual(released, ["grant-b", "grant-a"]);
+  }, extendedSlots));
+
+test("hidden HLS retries an established hardware-muted standby only after a continuous stall", () =>
+  hardwareVolumeFixture(async ({ adapter, nodes, opened, released, step, visibility }) => {
+    visibility("hidden");
+    await step(50_000, 500);
+    const standby = nodes[3];
+    assert.equal(standby.muted, true);
+    assert.equal(standby.paused, false);
+    standby.readyState = 1;
+    await step(50_000, 900);
+    standby.readyState = 3;
+    await step(50_000, 300);
+    standby.readyState = 1;
+    await step(50_000, 1000);
+    assert.equal(opened.length, 2, "progress between stalls resets the failure timer");
+    await step(50_000, 100);
+    assert.deepEqual(opened.map(row => row.key), ["a", "b", "b"]);
+    assert.deepEqual(released, ["grant-b"]);
+    assert.equal(adapter.media, nodes[1]);
+    assert.equal(nodes[5].muted, true);
+  }));
 
 test("hidden HLS reopens a failed successor even when its paused element has no MediaError", () =>
   adapterFixture(async ({ adapter, nodes, opened, released, step, visibility }) => {

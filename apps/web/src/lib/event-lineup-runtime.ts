@@ -61,10 +61,9 @@ function failedConnection(connection: Connection, at: number) {
 const retryConnection = (connection: Connection, at: number) =>
   failedConnection(connection, at) && (connection.progressed || at >= connection.retryDeadline);
 function suspendedPreparation({ source: { media }, disconnected }: Connection) {
-  // Some platforms suspend muted background media. Reopening the same grant
-  // cannot wake it. The adapter can also signal a fatal playlist error
-  // without the browser setting media.error.
-  return document.visibilityState === "hidden" && (media.muted || media.paused) &&
+  // Hardware-volume devices mute every standby, including during normal playback.
+  // Retain a browser-paused element unless the adapter or media reports failure.
+  return document.visibilityState === "hidden" && media.paused &&
     !disconnected && !media.error && !media.ended;
 }
 const backoff = [1000, 2000, 4000, 10000];

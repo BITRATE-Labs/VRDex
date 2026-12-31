@@ -369,6 +369,11 @@ cleanup. Capture audible observations separately from screenshots and counters.
       receives timed levels in both modes.
 - [ ] On iPhone Safari, verify that native HLS delivers the playlist's timed
       levels to both current and prepared elements in each mode.
+- [ ] On a hardware-volume device, stall the prepared stream while the tab
+      is hidden. Record whether the browser paused the element. An unpaused
+      stall should retry under the usual limits. A browser pause without a
+      stream failure should retain the grant. Confirm the replacement stays
+      silent until handoff.
 - [ ] With relay metering enabled, hide the tab before preparation. Verify
       that the listener hears only the current DJ while the next stream
       builds up two seconds of audible samples. Now Playing should change
