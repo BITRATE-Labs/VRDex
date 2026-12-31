@@ -235,7 +235,8 @@ it("shows a contributed untimed appearance on the profile without confirming the
   assert.equal((await t.run(ctx => ctx.db.query("eventParticipants").first()))?.confirmationState, "unconfirmed");
   const appearances = await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()));
   assert.deepEqual(appearances.map(row => row.slug), [event!.slug]);
-  assert.equal(appearances[0].participantCount, 0);
+  assert.equal(appearances[0].participantCount, 1);
+  assert.equal(appearances[0].appearanceConfirmed, false);
   assert.deepEqual(appearances[0].nextSlots, []);
 });
 it("shows a contributed timed appearance on both pages without confirming the participant", async () => {
@@ -251,7 +252,8 @@ it("shows a contributed timed appearance on both pages without confirming the pa
   const appearances = await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()));
   assert.deepEqual(appearances.map(row => row.slug), [event.slug]);
   assert.equal(appearances[0].nextSlots[0]?.performer?.slug, "timed-dj");
-  assert.equal(appearances[0].participantCount, 0);
+  assert.equal(appearances[0].participantCount, 1);
+  assert.equal(appearances[0].appearanceConfirmed, false);
 });
 it("keeps a selected public world and contributor attribution in the atomic publication", async () => {
   const { t, actor } = await fixture();

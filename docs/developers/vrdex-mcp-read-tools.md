@@ -144,8 +144,10 @@ Output:
 - no private or suppressed fields
 
 For a person, `upcomingEvents` includes public lineup links as well as confirmed
-participant credits. An appearance alone does not establish club confirmation.
-A shared set appears on each linked artist's profile.
+participant credits. Check `appearanceConfirmed` on each event for the club's
+confirmation of this person. If the field is absent, the state is unknown.
+A shared set appears on each linked artist's profile. `participantCount`
+counts distinct public people across the lineup and confirmed participants.
 
 `verifiedConnections` contains dated VRChat user and group connections. New
 backend responses always include an array, possibly empty. Older responses may

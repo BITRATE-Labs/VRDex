@@ -374,15 +374,22 @@ artist in a shared set, regardless of whose stream plays. A confirmed participan
 can still appear without a separate lineup row. A name alone, a disputed link or
 an unconfirmed association without a public lineup match does not qualify.
 
-The profile reads the current public lineup for existing and new events. Club
-confirmation remains separate. Showing an appearance never changes the
-participant record, approves its reuse or grants permission to edit the event.
+On a person's upcoming event cards, `appearanceConfirmed` reports whether the
+club confirmed that person's credit. `participantCount` counts distinct public
+people across the lineup and confirmed participants. It excludes the host
+community, private profiles and name-only credits. Shared slots use the same
+public labels as the event lineup. The event's participant list still contains
+only confirmed credits. Showing an appearance never changes a participant
+record, approves its reuse or grants permission to edit the event.
 Only completed public timed sets qualify for [recent sets](#set-recordings).
 
 The six-card profile preview reads at most 18 unconfirmed links to started
 events and 18 to upcoming events before fetching event details. It keeps the
 separate scan for confirmed credits. It checks the first 12 eligible rosters
 in order. If stale links leave space, it checks up to six later confirmed credits.
+For an unconfirmed link it checks the timed and untimed rows before loading
+profiles, worlds or media for the event. A match still requires a public
+performer. The same rows supply the preview.
 
 Use **Report event** on the event page to [flag an incorrect link](./event-intake.md#reports-and-removal).
 Reporting does not hide the appearance. Club staff can correct the lineup.

@@ -18309,6 +18309,10 @@
                   "additionalProperties": {},
                   "description": "Public event world summary."
                 }
+              },
+              "appearanceConfirmed": {
+                "type": "boolean",
+                "description": "On person profiles, true if the club has confirmed this appearance."
               }
             },
             "required": [
@@ -18529,6 +18533,10 @@
                   "additionalProperties": {},
                   "description": "Public event world summary."
                 }
+              },
+              "appearanceConfirmed": {
+                "type": "boolean",
+                "description": "On person profiles, true if the club has confirmed this appearance."
               }
             },
             "required": [

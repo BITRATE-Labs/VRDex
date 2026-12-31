@@ -45,6 +45,11 @@ function effectivePublicSlots(record: PublicEventRecord, inferEnds = true): Publ
   }));
 }
 
+function publicSlotLabel({ slot, profile }: PublicEventSlotRecord) {
+  if (!sessionLabel.test(slot.displayLabel)) return slot.displayLabel;
+  return profile?.displayName ?? `Slot ${slot.position + 1}`;
+}
+
 export function publicLineup(record: PublicEventRecord, inferEnds = true): PublicEventLineupEntry[] {
   const represented = new Set<Id<"profiles">>();
   function performer(row: {
@@ -85,9 +90,7 @@ export function publicLineup(record: PublicEventRecord, inferEnds = true): Publi
     ...effectivePublicSlots(record, inferEnds).map((row) => ({
       key: row.slot._id,
       position: row.slot.position,
-      displayLabel: sessionLabel.test(row.slot.displayLabel)
-        ? (row.profile?.displayName ?? `Slot ${row.slot.position + 1}`)
-        : row.slot.displayLabel,
+      displayLabel: publicSlotLabel(row),
       ...optionalField("roleLabel", row.slot.roleLabel || undefined),
       startAt: row.slot.startAt,
       ...optionalField("endAt", row.slot.endAt),
@@ -194,7 +197,11 @@ export function createPublicEventMediaLinks(
 
 export function toPublicEventPreviewFromRecord(
   record: PublicEventRecord,
-  options: { now?: number; includeClubCredits?: boolean } = {},
+  options: {
+    now?: number;
+    includeClubCredits?: boolean;
+    appearance?: { confirmed: boolean; participantCount: number };
+  } = {},
 ): PublicEventPreview {
   const { community, event, participants, slots, worlds } = record;
   const { sourceUrl, posterImageUrl, bannerImageUrl, thumbnailImageUrl } = publicEventUrls(event);
@@ -216,7 +223,8 @@ export function toPublicEventPreviewFromRecord(
       slug: world.slug,
       displayName: world.displayName,
     })),
-    participantCount: participants.length,
+    ...optionalField("appearanceConfirmed", options.appearance?.confirmed),
+    participantCount: options.appearance?.participantCount ?? participants.length,
     slotCount: slots.length,
     nextSlots: effectivePublicSlots(record)
       .filter(({ slot }) => options.now === undefined || (slot.endAt ?? slot.startAt) >= options.now)
@@ -225,7 +233,7 @@ export function toPublicEventPreviewFromRecord(
       .map(({ profile, slot }) => ({
         startAt: slot.startAt,
         ...optionalField("endAt", slot.endAt),
-        displayLabel: slot.displayLabel,
+        displayLabel: options.appearance ? publicSlotLabel({ profile, slot }) : slot.displayLabel,
         roleLabel: slot.roleLabel,
         ...(options.includeClubCredits && slot.performers
           ? {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../../convex/_generated/api";
+import { EVENT_PARTICIPANT_MAX_COUNT } from "../../convex/_eventInputs";
+import { setBilling } from "../../convex/_eventSetBilling";
+import { PublicEventsResponseSchema } from "../../packages/api-contracts/src/schemas.events";
+import { publishedWorld } from "./_eventOwnershipFixture";
 import { replaceEventLineup } from "../../convex/_eventLineup";
 import { getPublicPersonEventContext, getPublicPersonUpcomingEvents } from "../../convex/_eventPublic";
 import { fixture, slug } from "./helpers/event-sets-fixture";
@@ -35,6 +39,8 @@ test("both shared artists get the public event and their completed set without a
     assert.ok(page && "recentSets" in page);
     assert.deepEqual(page.recentSets?.map(row => row.setId), [f.duoId]);
     assert.equal("discoveryProfileIds" in page.upcomingEvents[0], false);
+    assert.equal(page.upcomingEvents[0].appearanceConfirmed, false);
+    assert.equal(page.upcomingEvents[0].participantCount, 2);
     const link = await f.credit(f[name].id);
     assert.equal(link?.confirmationState, "unconfirmed");
     assert.equal(link?.confirmedAt, undefined);
@@ -43,6 +49,37 @@ test("both shared artists get the public event and their completed set without a
   assert.deepEqual(event?.participants, []);
   assert.deepEqual(event?.lineup[0].performers, f.shared.performers);
   assert.deepEqual(await f.appearances("solo"), []);
+});
+
+test("person previews distinguish club confirmation from the event source and count visible people once", async () => {
+  const f = await contributedLineup();
+  await f.save([
+    { ...f.shared, performerLabel: "Session 1", startAt: f.now, endAt: f.now + 60_000 },
+    { clientKey: "more", position: 1, performerLabel: "Encore", personSlug: "ellis" },
+  ]);
+  await f.patch(f.eventId, { sourceType: "community", sourceLabel: "Concert" });
+  await f.patch((await f.credit(f.noa.id))!._id, { confirmationState: "confirmed", confirmedAt: f.now });
+  const card = async (name: string) => {
+    const page = await f.profile(name);
+    const { events } = PublicEventsResponseSchema.parse({ events: page?.upcomingEvents });
+    return events[0];
+  };
+  const ellis = await card("ellis");
+  assert.equal(ellis.source.sourceType, "community");
+  assert.equal(ellis.appearanceConfirmed, false);
+  assert.equal((await card("noa")).appearanceConfirmed, true);
+  assert.equal(ellis.participantCount, 2);
+  assert.equal(ellis.nextSlots?.[0].displayLabel, "Noa");
+  const detail = await f.t.query(api.events.getPublicBySlug, { slug });
+  assert.deepEqual(detail?.participants.map(p => p.slug), ["noa"]);
+  assert.equal(detail?.participantCount, 1);
+  assert.equal("appearanceConfirmed" in detail!, false);
+  assert.equal("appearanceConfirmed" in (await f.profile("concert"))!.hostedEvents[0], false);
+
+  await f.patch(f.noa.id, { publicSurfacingState: "opted_out" });
+  const visible = await card("ellis");
+  assert.equal(visible.participantCount, 1);
+  assert.equal(visible.nextSlots?.[0].displayLabel, "Slot 1");
 });
 
 test("corrections move an appearance by profile ID and remove it when only the name remains", async () => {
@@ -180,7 +217,91 @@ test("many stale links cannot trigger unlimited event or roster reads or bury a 
   assert.ok(reads.filter(id => future.has(id)).length <= 3 * limit);
   assert.ok(reads.includes(f.staleIds[32]));
   assert.ok(!reads.includes(f.staleIds.at(-1)!));
-  for (const table of ["eventSlots", "eventLineupEntries", "eventMediaPrograms"]) {
+  for (const table of ["eventSlots", "eventLineupEntries"]) {
     assert.ok(tables.filter(name => name === table).length <= 3 * limit, table);
   }
+  for (const table of ["eventWorlds", "eventMediaPrograms"]) {
+    assert.ok(tables.filter(name => name === table).length <= 1, table);
+  }
+});
+
+async function festivalFixture() {
+  const f = await fixture({ bindOutput: false, documentsRead: 6_000 });
+  const { people, worlds } = await f.t.run(async ({ db }) => {
+    const { _id, _creationTime, ...person } = (await db.get(f.ellis.id))!;
+    const people = [f.ellis.id];
+    const worlds = [];
+    for (let i = 0; i < EVENT_PARTICIPANT_MAX_COUNT; i++) {
+      if (i > 0) people.push(await db.insert("profiles", { ...person, slug: "dj-" + i, displayName: "DJ " + i }));
+      worlds.push(await db.insert("worlds", publishedWorld("stage-" + i, "Stage " + i)));
+    }
+    return { people, worlds };
+  });
+  return { ...f, people, worlds };
+}
+
+async function addFestival(f: Awaited<ReturnType<typeof festivalFixture>>, day: number) {
+  const startAt = f.now + day * 86_400_000;
+  const endAt = startAt + f.people.length * 60_000;
+  const stale = day > 0 && day <= 12;
+  const linked = stale || (day < 0 && day >= -8);
+  const slug = day < 0 ? "past-" + Math.abs(day) : "upcoming-" + day;
+  const source = { sourceType: "community", sourceLabel: "Concert", updatedAt: f.now } as const;
+  await f.t.run(async ({ db }) => {
+    const eventId = await db.insert("events", {
+      ...source, slug, title: "Festival", sortTitle: "festival",
+      communityProfileId: f.club.id, startAt, endAt, eventStatus: "scheduled", publicationState: "published",
+    });
+    const association = {
+      eventId, eventStartAt: startAt, eventEndAt: endAt, eventSortAt: startAt, eventSortEndAt: endAt,
+      eventPublicationState: "published", eventStatus: "scheduled",
+    } as const;
+    for (const [position, personProfileId] of f.people.entries()) {
+      await db.insert("eventParticipants", {
+        ...association, ...source, roleLabel: "DJ", personProfileId,
+        confirmationState: position === 0 && linked ? "unconfirmed" : "confirmed",
+      });
+      if (day > 0) await db.insert("eventWorlds", {
+        ...association, worldId: f.worlds[position], sourceType: "community", updatedAt: f.now,
+        confidence: 1, confirmationState: "confirmed",
+      });
+      if (position === f.people.length - 1) {
+        await db.insert("eventLineupEntries", {
+          eventId, position, clientKey: "guest", performerLabel: "Guest", personProfileId, updatedAt: f.now,
+        });
+        continue;
+      }
+      const slot = {
+        eventId, position, displayLabel: "Session " + (position + 1), roleLabel: "DJ",
+        startAt: startAt + position * 60_000, endAt: startAt + (position + 1) * 60_000,
+        personProfileId: stale && position === 0 ? f.people[1] : personProfileId,
+        ...(!stale && position === 1 ? { performers: [
+          { label: "DJ 1", personProfileId }, { label: "Ellis", personProfileId: f.ellis.id },
+        ] } : {}),
+      };
+      const slotId = await db.insert("eventSlots", { ...slot, ...source, reviewState: "confirmed", confidence: 1 });
+      if (day < 0 && position < 2) await db.insert("eventSetRecordings", {
+        eventId, slotId, artistId: f.ellis.id, ownershipId: f.ellis.ownershipId, billing: setBilling(slot),
+        url: "https://soundcloud.com/ellis/night-shift", version: 1, entryCount: 0,
+      });
+    }
+  });
+}
+
+test("a profile with full festival lineups fits a single 6,000-document read budget", async () => {
+  const f = await festivalFixture();
+  // Eight confirmed and eight linked histories, then twelve stale previews ahead of six confirmed ones.
+  for (let day = -16; day <= 18; day++) {
+    if (day !== 0) await addFestival(f, day);
+  }
+  const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now, includeRecentSets: true });
+  assert.ok(page && "recentSets" in page);
+  assert.deepEqual(page.upcomingEvents.map(event => event.slug), [13, 14, 15, 16, 17, 18].map(i => "upcoming-" + i));
+  for (const event of page.upcomingEvents) {
+    assert.equal(event.appearanceConfirmed, true);
+    assert.equal(event.participantCount, f.people.length);
+    assert.equal(event.worlds.length, f.worlds.length);
+  }
+  assert.deepEqual(page.recentSets?.map(set => set.slug), ["past-1", "past-1", "past-2", "past-2"]);
+  assert.ok(page.recentSets?.every(set => set.recordingUrl));
 });

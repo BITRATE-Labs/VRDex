@@ -158,14 +158,26 @@ async function getPublicEventParticipantRecords(
   return records.filter((record): record is PublicEventParticipantRecord => record !== null);
 }
 
-async function getPublicEventSlotRecords(db: DatabaseReader, event: Doc<"events">, options: RosterLoadOptions = {}) {
-  const slots = await db
-    .query("eventSlots")
-    .withIndex("by_eventId_reviewState_startAt", (query) =>
-      query.eq("eventId", event._id).eq("reviewState", "confirmed"),
-    )
-    .take(EVENT_ASSOCIATION_LIMIT);
+async function readLineupRows(db: DatabaseReader, event: Doc<"events">) {
+  const [slots, entries] = await Promise.all([
+    db.query("eventSlots")
+      .withIndex("by_eventId_reviewState_startAt", q => q.eq("eventId", event._id).eq("reviewState", "confirmed"))
+      .take(EVENT_ASSOCIATION_LIMIT),
+    db.query("eventLineupEntries")
+      .withIndex("by_eventId_position", q => q.eq("eventId", event._id))
+      .take(EVENT_ASSOCIATION_LIMIT),
+  ]);
+  return { slots, entries };
+}
 
+function hasLineupCredit(
+  event: Doc<"events">, rows: Awaited<ReturnType<typeof readLineupRows>>, personId: Id<"profiles">,
+) {
+  const matches = (row: Doc<"eventSlots"> | Doc<"eventLineupEntries">) => eventLineupPersonIds(row).includes(personId);
+  return rows.entries.some(matches) || (event.scheduleKind !== "date_only" && rows.slots.some(matches));
+}
+
+async function getPublicEventSlotRecords(db: DatabaseReader, slots: Doc<"eventSlots">[], options: RosterLoadOptions) {
   const records: Array<PublicEventSlotRecord | null> = await Promise.all(
     slots.map(async (slot) => {
       if (slot.personProfileId === undefined) {
@@ -187,13 +199,9 @@ async function getPublicEventSlotRecords(db: DatabaseReader, event: Doc<"events"
 
 async function getPublicEventLineupRecords(
   db: DatabaseReader,
-  event: Doc<"events">,
+  entries: Doc<"eventLineupEntries">[],
   options: RosterLoadOptions,
 ): Promise<PublicEventLineupRecord[]> {
-  const entries = await db
-    .query("eventLineupEntries")
-    .withIndex("by_eventId_position", (q) => q.eq("eventId", event._id))
-    .take(EVENT_ASSOCIATION_LIMIT);
   return Promise.all(
     entries.map(async (entry) => {
       if (entry.personProfileId === undefined) return { entry };
@@ -266,6 +274,27 @@ export async function getPublicEventMediaRecord(db: DatabaseReader, event: Doc<"
   };
 }
 
+async function getVisibleLineupPeople(
+  db: DatabaseReader, slots: PublicEventSlotRecord[], lineupEntries: PublicEventLineupRecord[],
+  rosterOptions: RosterLoadOptions, includeLineupPeople?: boolean,
+) {
+  const visibleLineupPeople = new Map<Id<"profiles">, Doc<"profiles">>();
+  if (includeLineupPeople) {
+    const lineupPersonIds = new Set(
+      [...slots.map((row) => row.slot), ...lineupEntries.map((row) => row.entry)].flatMap((row) =>
+        row.performers === undefined ? [] : eventLineupPersonIds(row),
+      ),
+    );
+    await Promise.all(
+      [...lineupPersonIds].map(async (id) => {
+        const person = await loadRosterProfile(db, id, rosterOptions);
+        if (isPublicEventPerformer(person)) visibleLineupPeople.set(id, person);
+      }),
+    );
+  }
+  return visibleLineupPeople;
+}
+
 export async function getPublicEventRecord(
   db: DatabaseReader,
   event: Doc<"events">,
@@ -273,6 +302,7 @@ export async function getPublicEventRecord(
     includeAssociationMediaKits?: boolean;
     includeUnpublished?: boolean;
     includeLineupPeople?: boolean;
+    requireLineupPersonId?: Id<"profiles">;
     onlyArtistId?: Id<"profiles">;
     lineupOnly?: boolean;
     playbackOnly?: boolean;
@@ -281,6 +311,11 @@ export async function getPublicEventRecord(
   if (event.publicationState !== "published" && options.includeUnpublished !== true) {
     return null;
   }
+
+  // A stale contributor link needs only the raw lineup. Reuse those rows
+  // on a match and let the public projection check performer visibility.
+  const rows = readLineupRows(db, event);
+  if (options.requireLineupPersonId && !hasLineupCredit(event, await rows, options.requireLineupPersonId)) return null;
 
   const rosterOptions: RosterLoadOptions = {
     includeMediaKit: options.includeAssociationMediaKits,
@@ -294,29 +329,18 @@ export async function getPublicEventRecord(
     options.playbackOnly || options.onlyArtistId
       ? Promise.resolve([])
       : getPublicEventParticipantRecords(db, event, rosterOptions),
-    getPublicEventSlotRecords(db, event, rosterOptions),
+    rows.then(({ slots }) => getPublicEventSlotRecords(db, slots, rosterOptions)),
     options.lineupOnly ? Promise.resolve({}) : getPublicEventMediaRecord(db, event),
-    getPublicEventLineupRecords(db, event, rosterOptions),
+    rows.then(({ entries }) => getPublicEventLineupRecords(db, entries, rosterOptions)),
   ]);
 
   if (options.includeUnpublished !== true && event.communityProfileId !== undefined && community === undefined) {
     return null;
   }
 
-  const visibleLineupPeople = new Map<Id<"profiles">, Doc<"profiles">>();
-  if (options.includeLineupPeople) {
-    const lineupPersonIds = new Set(
-      [...slots.map((row) => row.slot), ...lineupEntries.map((row) => row.entry)].flatMap((row) =>
-        row.performers === undefined ? [] : eventLineupPersonIds(row),
-      ),
-    );
-    await Promise.all(
-      [...lineupPersonIds].map(async (id) => {
-        const person = await loadRosterProfile(db, id, rosterOptions);
-        if (isPublicEventPerformer(person)) visibleLineupPeople.set(id, person);
-      }),
-    );
-  }
+  const visibleLineupPeople = await getVisibleLineupPeople(
+    db, slots, lineupEntries, rosterOptions, options.includeLineupPeople,
+  );
   const { communityMediaKit, communityImageUrl } = await communityPresentation(db, community, options);
 
   return {

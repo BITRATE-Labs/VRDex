@@ -132,6 +132,13 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/claims/:slug/status` | Read public claim and trust state. |
 | `GET /api/v0/usage/rate-limit` | Read route-class quota policies and the caller's current public API window. |
 
+Person profiles and `GET /api/v0/people/:slug/events` return `appearanceConfirmed`
+on each event preview. A value of `false` means the public lineup links to the
+person without club confirmation. A missing field on older responses means
+the confirmation state is unknown. On these previews, `participantCount` counts
+distinct public people in the lineup or confirmed participant list. A shared
+set can count multiple people, and repeat sets count each person once.
+
 All public read routes reject bearer tokens in URL query parameters. Send API
 tokens and future OAuth access tokens through the `Authorization` header only.
 

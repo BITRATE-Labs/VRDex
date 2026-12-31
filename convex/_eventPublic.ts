@@ -318,9 +318,9 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
 }
 
 /** Match the full public lineup, including shared billing outside the three preview slots. */
-function discoveryProfileIds(record: PublicEventRecord): string[] {
+function previewProfileIds(record: PublicEventRecord, includeCommunity: boolean) {
   const ids = new Set(record.participants.map(({ profile }) => profile._id));
-  if (record.community) ids.add(record.community._id);
+  if (includeCommunity && record.community) ids.add(record.community._id);
   const rows = [
     ...(record.event.scheduleKind === "date_only" ? [] : record.slots.map(({ slot, profile }) => ({ entry: slot, profile }))),
     ...(record.lineupEntries ?? []),
@@ -330,7 +330,7 @@ function discoveryProfileIds(record: PublicEventRecord): string[] {
       if (profile?._id === id || record.visibleLineupPeople?.has(id)) ids.add(id);
     }
   }
-  return [...ids];
+  return ids;
 }
 
 type PreviewOptions = {
@@ -355,31 +355,48 @@ function previewCandidates(events: Doc<"events">[], limit: number, person: Previ
   return [...events.slice(0, window), ...fallback.slice(0, limit)];
 }
 
-async function previewRecords(db: DatabaseReader, readableEvents: Doc<"events">[], limit: number, options: PreviewOptions) {
+type EventCard = PublicEventPreview & { discoveryProfileIds?: string[] };
+
+async function readPreview(db: DatabaseReader, event: Doc<"events">, options: PreviewOptions): Promise<EventCard | null> {
+  const { person, now, includeClubCredits, includeDiscoveryCredits } = options;
+  const confirmed = person?.confirmedEventIds.has(event._id) ?? false;
+  const record = await getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false,
+    includeLineupPeople: includeDiscoveryCredits || includeClubCredits || !!person,
+    requireLineupPersonId: confirmed ? undefined : person?.id,
+  });
+  if (!record) return null;
+
+  if (person) {
+    const artists = previewProfileIds(record, false);
+    if (!artists.has(person.id)) return null;
+    return toPublicEventPreviewFromRecord(record, {
+      now, appearance: { confirmed, participantCount: artists.size },
+    });
+  }
+  const preview = toPublicEventPreviewFromRecord(record, { now, includeClubCredits });
+  return includeDiscoveryCredits ? { ...preview, discoveryProfileIds: [...previewProfileIds(record, true)] } : preview;
+}
+
+async function previewCards(db: DatabaseReader, readableEvents: Doc<"events">[], limit: number, options: PreviewOptions) {
   const events = previewCandidates(readableEvents, limit, options.person);
-  const records: PublicEventRecord[] = [];
-  // Check the same roster as discovery, including shared and untimed rows.
-  for (let offset = 0; records.length < limit && offset < events.length;) {
-    const batch = events.slice(offset, offset + limit - records.length);
+  const cards: EventCard[] = [];
+  for (let offset = 0; cards.length < limit && offset < events.length;) {
+    const batch = events.slice(offset, offset + limit - cards.length);
     offset += batch.length;
-    const candidates = await Promise.all(batch.map(event => getPublicEventRecord(db, event, {
-      includeAssociationMediaKits: false,
-      includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits || !!options.person,
-    })));
-    for (const record of candidates) {
-      if (record && (!options.person || discoveryProfileIds(record).includes(options.person.id))) {
-        records.push(record);
-      }
+    const candidates = await Promise.all(batch.map(event => readPreview(db, event, options)));
+    for (const card of candidates) {
+      if (card) cards.push(card);
     }
   }
-  return records;
+  return cards;
 }
 
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
   options: PreviewOptions = {},
-): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
+): Promise<EventCard[]> {
   const now = options.now;
   const limit = previewLimit(options.limit);
   const eligibleEvents = events.filter(
@@ -404,12 +421,7 @@ export async function getPublicEventPreviews(
   )
     .filter(({ communityIsReadable }) => communityIsReadable)
     .map(({ event }) => event);
-  const records = await previewRecords(db, readableEvents, limit, options);
-
-  return records.map((record) => ({
-    ...toPublicEventPreviewFromRecord(record, { now, includeClubCredits: options.includeClubCredits }),
-    ...(options.includeDiscoveryCredits ? { discoveryProfileIds: discoveryProfileIds(record) } : {}),
-  }));
+  return previewCards(db, readableEvents, limit, options);
 }
 
 export async function getPublicCommunityHostedEvents(
