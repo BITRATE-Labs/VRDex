@@ -240,7 +240,22 @@ async function festivalFixture() {
   return { ...f, people, worlds };
 }
 
-async function addFestival(f: Awaited<ReturnType<typeof festivalFixture>>, day: number) {
+type FestivalFixture = Awaited<ReturnType<typeof festivalFixture>>;
+
+function festivalSlotBilling(f: FestivalFixture, position: number, stale: boolean) {
+  const personProfileId = f.people[position];
+  if (stale && position === 0) return { personProfileId: f.people[1] };
+  if (stale || position !== 1) return { personProfileId };
+  return {
+    personProfileId,
+    performers: [
+      { label: "DJ 1", personProfileId },
+      { label: "Ellis", personProfileId: f.ellis.id },
+    ],
+  };
+}
+
+async function addFestival(f: FestivalFixture, day: number) {
   const startAt = f.now + day * 86_400_000;
   const endAt = startAt + f.people.length * 60_000;
   const stale = day > 0 && day <= 12;
@@ -274,10 +289,7 @@ async function addFestival(f: Awaited<ReturnType<typeof festivalFixture>>, day: 
       const slot = {
         eventId, position, displayLabel: "Session " + (position + 1), roleLabel: "DJ",
         startAt: startAt + position * 60_000, endAt: startAt + (position + 1) * 60_000,
-        personProfileId: stale && position === 0 ? f.people[1] : personProfileId,
-        ...(!stale && position === 1 ? { performers: [
-          { label: "DJ 1", personProfileId }, { label: "Ellis", personProfileId: f.ellis.id },
-        ] } : {}),
+        ...festivalSlotBilling(f, position, stale),
       };
       const slotId = await db.insert("eventSlots", { ...slot, ...source, reviewState: "confirmed", confidence: 1 });
       if (day < 0 && position < 2) await db.insert("eventSetRecordings", {
