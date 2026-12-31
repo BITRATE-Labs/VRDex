@@ -322,6 +322,16 @@ type Resolved = {
   explicitIds: Id<"profiles">[];
 };
 
+function creditState(
+  previous: Doc<"eventParticipants"> | undefined,
+  options: LineupOptions,
+  preserve: boolean,
+) {
+  if (options.confirmPersonLinks === false && previous?.confirmationState === "disputed") return "disputed";
+  if (previous && preserve) return previous.confirmationState ?? "confirmed";
+  return options.confirmPersonLinks === false ? "unconfirmed" : "confirmed";
+}
+
 function confirmations(
   { keyedSlots, untimed, participants, previousParticipant, previousRows, options, now }: Snapshot,
   resolved: Resolved[],
@@ -343,14 +353,11 @@ function confirmations(
     resolved.flatMap(({ creditedIds }) =>
       creditedIds.map((personProfileId) => {
         const previous = participants.find((row) => row.personProfileId === personProfileId);
-        const confirmationState =
-          previous &&
-          !authoredMatches.has(personProfileId) &&
-          (options.preservePersonConfirmation || sharedPeople.has(personProfileId))
-            ? (previous.confirmationState ?? ("confirmed" as const))
-            : options.confirmPersonLinks === false
-              ? ("unconfirmed" as const)
-              : ("confirmed" as const);
+        const confirmationState = creditState(
+          previous,
+          options,
+          !authoredMatches.has(personProfileId) && (options.preservePersonConfirmation || sharedPeople.has(personProfileId)),
+        );
         return [
           personProfileId,
           {
@@ -370,7 +377,11 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
   const previousRoster = new Set(previousRows.flatMap(eventLineupPersonIds));
   const { hasSharedRows, sharedPeople, personConfirmations } = confirmations(snapshot, resolved);
   const keptParticipants = new Set(
-    participants.filter((row) => options.retainedAssociations?.participantIds.includes(row._id)).map((row) => row._id),
+    participants.filter((row) =>
+      // A contributor removing and later restoring a row cannot clear a dispute.
+      (options.confirmPersonLinks === false && row.confirmationState === "disputed") ||
+      options.retainedAssociations?.participantIds.includes(row._id),
+    ).map((row) => row._id),
   );
   const keptSlots = new Set(
     slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id)).map((row) => row._id),

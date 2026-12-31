@@ -369,7 +369,7 @@ Current recommendation:
 - associates person profiles to events
 - supports optional labels/notes
 - remains the broad profile-event association layer even when detailed slot records exist
-- enables person-facing derived event views without making "appearance" the core object
+- person profiles show public lineup matches and confirmed participant credits automatically. Disputed associations stay hidden. See [participant associations](../backend/event-schema.md#participant-associations).
 
 ### `event_participant_notifications` later
 

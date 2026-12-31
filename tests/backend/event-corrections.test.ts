@@ -326,6 +326,27 @@ it("allows only original contributor scoped edits without manage_events and reco
   assert.deepEqual(audit.at(-1)?.changedFields, ["title", "summary"]);
   await assert.rejects(contributor.mutation(command("updateOwnContributedEvent"), args), /VERSION_CONFLICT/);
 });
+it("removing and relinking a disputed performer cannot restore their profile appearance", async () => {
+  const { t, contributor, event } = await fixture();
+  const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
+  const link = { clientKey: "dj", position: 0, performerLabel: "Guest", personSlug: "guest" };
+  async function correct(lineup: Array<typeof link>) {
+    const current = (await t.run(({ db }) => db.get(event._id)))!;
+    await contributor.mutation(command("updateOwnContributedEvent"), {
+      eventId: event._id, expectedUpdatedAt: current.updatedAt, patch: { lineup },
+    });
+  }
+  await correct([link]);
+  const credit = await t.run(({ db }) => db.query("eventParticipants")
+    .withIndex("by_eventId", q => q.eq("eventId", event._id)).unique());
+  assert.ok(credit);
+  await t.run(({ db }) => db.patch(credit._id, { confirmationState: "disputed" }));
+  await correct([]);
+  await correct([{ ...link, clientKey: "return" }]);
+  assert.equal((await t.run(({ db }) => db.get(credit._id)))?.confirmationState, "disputed");
+  assert.deepEqual(await t.run(({ db }) => getPublicPersonUpcomingEvents(db, personId, Date.now())), []);
+});
+
 it("unrelated corrections retain a performer match that became private", async () => {
   const { t, contributor, event } = await fixture();
   const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
@@ -731,7 +752,8 @@ it("updates participant and world feeds atomically on correction and removal", a
     return { personId, worldId };
   });
   await contributor.mutation(command("updateOwnContributedEvent"), { eventId: event._id, expectedUpdatedAt: event.updatedAt, patch: { worldSlug: "world", lineup: [{ clientKey: "dj", position: 0, performerLabel: "DJ", personSlug: "dj", roleLabel: "Host" }] } });
-  assert.equal((await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()))).length, 0);
+  const appearances = () => t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()));
+  assert.deepEqual((await appearances()).map(item => item.slug), [event.slug]);
   const before = await t.run(ctx => getPublicWorldEventContext(ctx.db, worldId, Date.now()));
   assert.equal(before.upcoming.length, 0);
   const publicEvent = await t.query(api.events.getPublicBySlug, { slug: event.slug! });
@@ -741,7 +763,7 @@ it("updates participant and world feeds atomically on correction and removal", a
   assert.equal((await t.query(api.events.getPublicBySlug, { slug: event.slug! }))?.worlds[0]?.slug, "world");
   assert.ok((await t.run(ctx => ctx.db.query("searchDocuments").withIndex("by_eventId", q => q.eq("eventId", event._id)).first()))?.vocabularyKeys.some(key => key.includes("host")));
   await moderator.mutation(command("removeContributedEvent"), { eventId: event._id, reason: "Incorrect listing" });
-  assert.equal((await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()))).length, 0);
+  assert.deepEqual(await appearances(), []);
   assert.equal((await t.run(ctx => getPublicWorldEventContext(ctx.db, worldId, Date.now()))).upcoming.length, 0);
   const associations = await t.run(async ctx => [...await ctx.db.query("eventParticipants").collect(), ...await ctx.db.query("eventWorlds").collect()]);
   assert.ok(associations.every(row => row.eventPublicationState === "draft_private"));

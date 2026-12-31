@@ -359,7 +359,18 @@ Participant links support:
 - confirmation state
 - optional notes
 
-Public person profile pages should only render published events through confirmed participant links to public person profiles.
+Person profiles automatically show current and upcoming events when the public
+lineup links to that person. This includes untimed appearances and each linked
+artist in a shared set, regardless of whose stream plays. A confirmed participant
+can still appear without a separate lineup row. A name alone, a disputed link or
+an unconfirmed association without a public lineup match does not qualify.
+
+The profile reads the current public lineup for existing and new events. Club
+confirmation remains separate. Showing an appearance never changes the
+participant record, approves its reuse or grants permission to edit the event.
+A contributor cannot clear a dispute by reordering, removing or restoring a
+lineup row. The dispute stays with that person and event.
+Only completed public timed sets qualify for [recent sets](#set-recordings).
 
 Approval, dispute handling, notifications, RSVP/interested state, and friend-aware discovery are follow-on work tracked outside this first `#35` association slice.
 

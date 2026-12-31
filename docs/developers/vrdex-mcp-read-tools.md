@@ -143,6 +143,10 @@ Output:
 - public links and events where allowed
 - no private or suppressed fields
 
+For a person, `upcomingEvents` includes public lineup links as well as confirmed
+participant credits. An appearance alone does not establish club confirmation.
+A shared set appears on each linked artist's profile.
+
 `verifiedConnections` contains dated VRChat user and group connections. New
 backend responses always include an array, possibly empty. Older responses may
 omit it. Hosted `vrdex_get_profile` and standalone stdio preserve the same field.

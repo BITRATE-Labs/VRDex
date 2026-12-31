@@ -70,8 +70,9 @@ Correction patches cannot change community, private source evidence, artwork,
 live controls, or staff fields. The website correction editor presents Details,
 Lineup, and Review on the event page with the same scoped command.
 Read the actor-scoped contribution endpoint before each correction and pass its
-`updatedAt` as `expectedUpdatedAt`. Contributor person matches remain visible in
-the event lineup but unconfirmed on the person's profile until staff review.
+`updatedAt` as `expectedUpdatedAt`. A public lineup link automatically shows
+the appearance on the person's profile. The participant credit stays unconfirmed
+until staff review. Disputed links stay off the profile.
 A contributor can retry a successful retraction; the replay returns `changed: false`.
 A contributor can submit a correction suggestion through the event report flow;
 it does not edit the canonical event. Removal excludes the event from public
@@ -116,7 +117,7 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/profiles/:slug/logos` | Read public profile logo assets. |
 | `GET /api/v0/profiles/:slug/logos.zip` | Download public profile logos as a ZIP. |
 | `GET /api/v0/people/:slug` | Read a public person profile. |
-| `GET /api/v0/people/:slug/events` | Read public upcoming events for a person profile. |
+| `GET /api/v0/people/:slug/events` | Read current and upcoming events that link to the person in a public lineup or list them as a confirmed participant. |
 | `GET /api/v0/communities/:slug` | Read a public community profile. |
 | `GET /api/v0/communities/:slug/events` | Read public upcoming hosted events for a community profile. |
 | `GET /api/v0/events/:slug` | Read an event and its [playback links](#dj-sets-and-recordings). |

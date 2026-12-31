@@ -144,7 +144,7 @@ test("recording visibility rechecks the original owner and full billing", async 
   assert.equal((await f.recent("ellis"))![0].recordingUrl, undefined);
 });
 
-test("only confirmed completed rows with a live public artist, event and community survive", async () => {
+test("only completed public slots with an undisputed credit, artist, event and community survive", async () => {
   const f = await historyFixture();
   const afterEvent = (artist = "ellis") => f.recent(artist, f.end + 1);
   assert.deepEqual(await f.recent("noa", f.now - 15_000), []);
@@ -153,6 +153,8 @@ test("only confirmed completed rows with a live public artist, event and communi
   await f.t.run(({ db }) => db.delete(f.soloId));
   assert.deepEqual(await afterEvent("solo"), []);
   await f.patch(f.noaCredit, { confirmationState: "unconfirmed" });
+  assert.deepEqual((await afterEvent("noa"))?.map(set => set.setId), [f.duoId]);
+  await f.patch(f.noaCredit, { confirmationState: "disputed" });
   assert.deepEqual(await afterEvent("noa"), []);
   assert.equal((await afterEvent())!.length, 1);
   await f.patch(f.duoId, { reviewState: "disputed" });

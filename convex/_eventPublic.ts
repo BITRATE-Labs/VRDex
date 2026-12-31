@@ -333,19 +333,42 @@ function discoveryProfileIds(record: PublicEventRecord): string[] {
   return [...ids];
 }
 
+type PreviewOptions = {
+  now?: number;
+  limit?: number;
+  order?: "start" | "input";
+  includeDiscoveryCredits?: boolean;
+  includeClubCredits?: boolean;
+  requiredPersonId?: Id<"profiles">;
+};
+
+async function previewRecords(db: DatabaseReader, events: Doc<"events">[], limit: number, options: PreviewOptions) {
+  const records: PublicEventRecord[] = [];
+  // Check the same roster as discovery, including shared and untimed rows.
+  // A stale link must not consume a card or trigger loading every later roster.
+  for (let offset = 0; records.length < limit && offset < events.length;) {
+    const batch = events.slice(offset, offset + limit - records.length);
+    offset += batch.length;
+    const candidates = await Promise.all(batch.map(event => getPublicEventRecord(db, event, {
+      includeAssociationMediaKits: false,
+      includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits || !!options.requiredPersonId,
+    })));
+    for (const record of candidates) {
+      if (record && (!options.requiredPersonId || discoveryProfileIds(record).includes(options.requiredPersonId))) {
+        records.push(record);
+      }
+    }
+  }
+  return records;
+}
+
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
-  options: {
-    now?: number;
-    limit?: number;
-    order?: "start" | "input";
-    includeDiscoveryCredits?: boolean;
-    includeClubCredits?: boolean;
-  } = {},
+  options: PreviewOptions = {},
 ): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
   const now = options.now;
-  const limit = Math.max(1, Math.min(options.limit ?? EVENT_PREVIEW_DEFAULT_LIMIT, EVENT_PREVIEW_MAX_LIMIT));
+  const limit = Math.max(1, Math.min(Math.floor(options.limit ?? EVENT_PREVIEW_DEFAULT_LIMIT), EVENT_PREVIEW_MAX_LIMIT));
   const eligibleEvents = events.filter(
     (event) =>
       event.publicationState === "published" &&
@@ -356,28 +379,19 @@ export async function getPublicEventPreviews(
     options.order === "input"
       ? eligibleEvents
       : eligibleEvents.sort((first, second) => eventSortAt(first) - eventSortAt(second));
+  const communityCache = new Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>();
   const readableEvents = (
     await Promise.all(
       orderedEvents.map(async (event) => ({
         event,
         communityIsReadable:
-          event.communityProfileId === undefined || (await getPublishedCommunity(db, event)) !== undefined,
+          event.communityProfileId === undefined || (await getPublishedCommunity(db, event, communityCache)) !== undefined,
       })),
     )
   )
     .filter(({ communityIsReadable }) => communityIsReadable)
     .map(({ event }) => event);
-  const selectedEvents = readableEvents.slice(0, limit);
-  const records = (
-    await Promise.all(
-      selectedEvents.map((event) =>
-        getPublicEventRecord(db, event, {
-          includeAssociationMediaKits: false,
-          includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits,
-        }),
-      ),
-    )
-  ).filter((record): record is PublicEventRecord => record !== null);
+  const records = await previewRecords(db, readableEvents, limit, options);
 
   return records.map((record) => ({
     ...toPublicEventPreviewFromRecord(record, { now, includeClubCredits: options.includeClubCredits }),
@@ -471,28 +485,38 @@ export async function getPublicPersonEventContext(
 ) {
   // ponytail: Current events use a bounded started-candidate scan. If real volume
   // can hide a valid multi-day event, replace this with indexed active state.
-  function confirmedParticipants(started: boolean) {
+  const useSortAt = dateOnlyEventsEnabled();
+  const index = useSortAt ? "eventSortAt" : "eventStartAt";
+  function participants(state: "confirmed" | "unconfirmed", started: boolean) {
     return db
       .query("eventParticipants")
       .withIndex(
-        dateOnlyEventsEnabled()
+        useSortAt
           ? "by_person_confirmation_publication_status_sort"
           : "by_person_confirmation_publication_status_start",
         (query) => {
-          const confirmed = query
+          const links = query
             .eq("personProfileId", personProfileId)
-            .eq("confirmationState", "confirmed")
+            .eq("confirmationState", state)
             .eq("eventPublicationState", "published")
             .eq("eventStatus", "scheduled");
-          const index = dateOnlyEventsEnabled() ? "eventSortAt" : "eventStartAt";
-          return started ? confirmed.lt(index, now) : confirmed.gte(index, now);
+          return started ? links.lt(index, now) : links.gte(index, now);
         },
-      );
+      )
+      .order(started ? "desc" : "asc")
+      .take(EVENT_ASSOCIATION_SCAN_LIMIT);
   }
-  const [startedCandidates, upcoming] = await Promise.all([
-    confirmedParticipants(true).order("desc").take(EVENT_ASSOCIATION_SCAN_LIMIT),
-    confirmedParticipants(false).take(EVENT_ASSOCIATION_SCAN_LIMIT),
+  // These links find candidates only. Neither profile visibility nor a shared
+  // stream selection changes the club's confirmation decision.
+  const [started, linkedStarted, upcoming, linkedUpcoming] = await Promise.all([
+    participants("confirmed", true),
+    participants("unconfirmed", true),
+    participants("confirmed", false),
+    participants("unconfirmed", false),
   ]);
+  const startedCandidates = [...started, ...linkedStarted].sort(
+    (a, b) => (b[index] ?? 0) - (a[index] ?? 0) || b._creationTime - a._creationTime,
+  );
   const participantLinks = [
     // Current caches retain long events. Recent starts recover old no-end caches.
     // The live event below remains authoritative for final eligibility.
@@ -504,12 +528,15 @@ export async function getPublicPersonEventContext(
       );
     }),
     ...upcoming,
+    ...linkedUpcoming,
   ];
-  const events = (await Promise.all(participantLinks.map((link) => db.get(link.eventId))))
-    .filter((event): event is Doc<"events"> => event !== null)
+  const eventIds = new Set(participantLinks.map(link => link.eventId));
+  const events = (await Promise.all([...eventIds].map(id => db.get(id))))
+    .filter((event): event is Doc<"events"> =>
+      event !== null && event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined)
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
 
-  const upcomingEvents = await getPublicEventPreviews(db, events, { now, limit, order: "input" });
+  const upcomingEvents = await getPublicEventPreviews(db, events, { now, limit, order: "input", requiredPersonId: personProfileId });
   return { upcomingEvents, startedCandidates };
 }
 

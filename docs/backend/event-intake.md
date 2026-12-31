@@ -216,8 +216,10 @@ flowchart LR
 canonical event and lineup. It never returns private source evidence.
 REST and MCP expose the same actor-scoped read by event slug. The returned
 `updatedAt` is required for corrections and is not available from public event
-reads. Contributor-selected performer matches appear in the event lineup but
-remain unconfirmed in person-profile feeds until staff edits that lineup.
+reads. Public lineup links automatically show the event on each linked person's
+profile. Changing or removing a link updates the affected profiles without a
+staff review. The [participant association](./event-schema.md#participant-associations)
+retains its own confirmation state.
 `updateOwnContributedEvent({eventId, expectedUpdatedAt, patch, duplicateAcknowledgements?})` allows only the
 original contributor while the listing is published, scheduled, and not taken
 over by staff. It returns the new `updatedAt` and `contributionVersion`.
