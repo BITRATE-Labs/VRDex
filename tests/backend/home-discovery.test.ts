@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { convexTest } from "convex-test";
+import type { WithoutSystemFields } from "convex/server";
 import { api } from "../../convex/_generated/api";
 import schemaModule from "../../convex/schema";
 import type { Doc } from "../../convex/_generated/dataModel";
@@ -12,9 +13,12 @@ const modules = {
 };
 const now = Date.UTC(2026, 9, 28, 12);
 const day = 86_400_000;
-const base = { slug: "club", displayName: "Club", sortName: "club", aliases: [], tags: [], claimState: "unclaimed", creationSource: "self", publicationState: "published", publicSurfacingState: "public", updatedAt: 1 } as const;
-const club = { ...base, profileType: "community", community: { categoryTags: [] } } satisfies Omit<Doc<"profiles">, "_id" | "_creationTime">;
-const person = { ...base, slug: "dj", displayName: "DJ", profileType: "person", person: { roleTags: [] } } satisfies Omit<Doc<"profiles">, "_id" | "_creationTime">;
+const base = {
+  slug: "club", displayName: "Club", sortName: "club", aliases: [], tags: [], claimState: "unclaimed",
+  creationSource: "self", publicationState: "published", publicSurfacingState: "public", updatedAt: 1,
+} satisfies Partial<Doc<"profiles">>;
+const club = { ...base, profileType: "community", community: { categoryTags: [] } } satisfies WithoutSystemFields<Doc<"profiles">>;
+const person = { ...base, slug: "dj", displayName: "DJ", profileType: "person", person: { roleTags: [] } } satisfies WithoutSystemFields<Doc<"profiles">>;
 const event = { slug: "night", title: "Night", sortTitle: "night", startAt: now + day, eventStatus: "scheduled", publicationState: "published", sourceType: "community", sourceLabel: "Fixture", updatedAt: 1 } satisfies Omit<Doc<"events">, "_id" | "_creationTime">;
 const slot = { position: 0, startAt: now + day, displayLabel: "Manual guest", roleLabel: "DJ", sourceType: "community", sourceLabel: "Fixture", confidence: 1, reviewState: "confirmed", updatedAt: 1 } satisfies Omit<Doc<"eventSlots">, "_id" | "_creationTime" | "eventId">;
 function setup() { return convexTest({ schema, modules }); }
@@ -383,4 +387,17 @@ it("finds unconfirmed shared billing in favorites and keeps discovery billing sa
   assert.deepEqual(signals.items[0]?.performers.map(match => match.id), [personId]);
   const matches = await t.query(api.homeDiscovery.favoriteLineup, { eventIds: [eventId], favoriteProfileIds: [personId] });
   assert.deepEqual(matches.items[0]?.performers.map(match => match.id), [personId]);
+
+  const credit = await t.run(async ({ db }) => {
+    const credit = (await db.query("eventParticipants").unique())!;
+    await db.patch(credit._id, { confirmationState: "disputed" });
+    await replaceEventLineup(db, (await db.get(eventId))!, [], now, { confirmPersonLinks: false, sharedLineup: true });
+    return db.get(credit._id);
+  });
+  assert.equal(credit?.confirmationState, "disputed");
+  assert.equal(credit.sharedLineupCredit, undefined);
+  // The previous writer left the marker behind on some removed disputes.
+  await t.run(({ db }) => db.patch(credit._id, { sharedLineupCredit: true }));
+  const removed = await t.query(api.homeDiscovery.favoriteLineup, { eventIds: [eventId], favoriteProfileIds: [personId] });
+  assert.deepEqual(removed.items[0]?.performers, []);
 });

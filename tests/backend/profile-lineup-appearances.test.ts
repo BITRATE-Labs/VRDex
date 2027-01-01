@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { api } from "../../convex/_generated/api";
 import { EVENT_PARTICIPANT_MAX_COUNT } from "../../convex/_eventInputs";
 import { setBilling } from "../../convex/_eventSetBilling";
@@ -52,12 +52,16 @@ test("both shared artists get the public event and their completed set without a
   assert.deepEqual(await f.appearances("solo"), []);
 });
 
-test("pausing linked appearances preserves confirmed events, set history and the source lineup", async context => {
+function restoreAppearanceSetting(context: TestContext) {
   const previous = process.env.EVENT_LINKED_APPEARANCES_ENABLED;
   context.after(() => {
     if (previous === undefined) delete process.env.EVENT_LINKED_APPEARANCES_ENABLED;
     else process.env.EVENT_LINKED_APPEARANCES_ENABLED = previous;
   });
+}
+
+test("pausing linked appearances preserves confirmed events, set history and the source lineup", async context => {
+  restoreAppearanceSetting(context);
   const f = await contributedLineup();
   await f.patch((await f.credit(f.noa.id))!._id, { confirmationState: "confirmed", confirmedAt: f.now });
   async function checkProfile(name: string, visible: boolean) {
@@ -72,14 +76,99 @@ test("pausing linked appearances preserves confirmed events, set history and the
 
   delete process.env.EVENT_LINKED_APPEARANCES_ENABLED;
   await checkProfile("ellis", true);
-  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "false";
-  await checkProfile("ellis", false);
+  for (const value of ["false", " FALSE ", "0", "Off", "typo"]) {
+    process.env.EVENT_LINKED_APPEARANCES_ENABLED = value;
+    await checkProfile("ellis", false);
+    assert.deepEqual((await f.profile("noa"))?.upcomingEvents.map(row => row.slug), [slug]);
+  }
   await checkProfile("noa", true);
   const detail = await f.t.query(api.events.getPublicBySlug, { slug });
   assert.deepEqual(detail?.lineup[0].performers, f.shared.performers);
-  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "true";
-  await checkProfile("ellis", true);
+  for (const value of ["true", "1", " On "]) {
+    process.env.EVENT_LINKED_APPEARANCES_ENABLED = value;
+    await checkProfile("ellis", true);
+  }
   assert.equal((await f.credit(f.ellis.id))?.confirmationState, "unconfirmed");
+});
+
+test("legacy slot-only performers get upcoming, live and recent sets without bypassing a dispute", async context => {
+  const f = await fixture({ bindOutput: false });
+  const profile = (now: number) =>
+    f.t.query(api.profiles.getPublicBySlug, { slug: "solo", now, includeRecentSets: true });
+  const future = await profile(f.now - 3_600_000);
+  assert.deepEqual(future?.upcomingEvents.map(event => [event.slug, event.appearanceConfirmed]), [[slug, false]]);
+  const active = await profile(f.now - 60_000); // The event has started, the solo set has not.
+  assert.deepEqual(active?.upcomingEvents.map(event => event.slug), [slug]);
+  const history = await profile(f.now + 3_600_000);
+  assert.ok(history && "recentSets" in history);
+  assert.deepEqual(history.recentSets?.map(row => row.setId), [f.soloId]);
+  assert.deepEqual(history.upcomingEvents, []);
+  assert.equal(await f.t.run(({ db }) => db.query("eventParticipants").first()), null);
+
+  restoreAppearanceSetting(context);
+  async function hidden() {
+    assert.deepEqual((await profile(f.now))?.upcomingEvents, []);
+    const past = await profile(f.now + 3_600_000);
+    assert.ok(past && "recentSets" in past);
+    assert.deepEqual(past.recentSets, []);
+  }
+  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "false";
+  await hidden();
+  delete process.env.EVENT_LINKED_APPEARANCES_ENABLED;
+  await f.patch(f.soloId, { reviewState: "draft" });
+  await hidden();
+  await f.patch(f.soloId, { reviewState: "confirmed" });
+  await f.patch(f.eventId, { moderationRemovedAt: f.now });
+  await hidden();
+  await f.patch(f.eventId, { moderationRemovedAt: undefined });
+  await f.t.run(({ db }) => db.insert("eventParticipants", {
+    eventId: f.eventId, personProfileId: f.solo.id, confirmationState: "disputed",
+    eventPublicationState: "published", eventStatus: "scheduled", eventStartAt: f.now - 2_700_000,
+    roleLabel: "DJ", sourceType: "community", sourceLabel: "Host", updatedAt: f.now,
+  }));
+  await hidden();
+});
+
+test("slot-only saves synchronize one link per artist without replacing other credits or reviving disputes", async () => {
+  const f = await fixture({ bindOutput: false });
+  const owner = f.as(f.club);
+  const startAt = f.now + 86_400_000;
+  const communitySlug = "concert";
+  const created = await owner.mutation(api.events.createCommunityEvent, {
+    title: "Afterhours", communitySlug, published: true, timezone: "UTC", startAt,
+    participantLinks: [{ personSlug: "ellis", roleLabel: "Host" }],
+  });
+  const slots = ["Opening", "Closing"].map((displayLabel, i) => ({
+    displayLabel, personSlug: "solo", startAt: startAt + i * 3_600_000, roleLabel: "DJ",
+  }));
+  const save = (slotLinks: typeof slots) => owner.mutation(api.events.updateCommunityEvent, {
+    communitySlug, currentSlug: created.slug, timezone: "UTC", startAt, slotLinks,
+  });
+  const links = () => f.t.run(({ db }) => db.query("eventParticipants")
+    .withIndex("by_eventId", q => q.eq("eventId", created.eventId)).collect());
+  const original = (await links())[0];
+  await save(slots);
+  const rows = await links();
+  assert.equal(rows.length, 2);
+  const solo = rows.find(row => row.personProfileId === f.solo.id)!;
+  assert.equal(solo.eventSortAt, startAt);
+  assert.equal(solo.confirmationState, "unconfirmed");
+  const appearances = async () => (await f.t.query(api.profiles.getPublicBySlug, { slug: "solo", now: f.now }))
+    ?.upcomingEvents.map(event => event.slug);
+  assert.deepEqual(await appearances(), [slug, created.slug]);
+  await save(slots.slice(1));
+  assert.deepEqual((await links()).map(row => row._id), rows.map(row => row._id));
+  await save([]);
+  assert.deepEqual((await links()).map(row => [row._id, row.roleLabel]), [[original._id, "Host"]]);
+  assert.deepEqual(await appearances(), [slug]);
+  await save(slots);
+  const current = (await links()).find(row => row.personProfileId === f.solo.id)!;
+  await f.patch(current._id, { confirmationState: "disputed" });
+  await save([]);
+  await save(slots);
+  assert.equal((await f.t.run(({ db }) => db.get(current._id)))?.confirmationState, "disputed");
+  assert.equal((await links()).length, 2);
+  assert.deepEqual(await appearances(), [slug]);
 });
 
 test("person, club and detail previews agree on confirmed counts and public slot labels", async () => {
@@ -234,7 +323,7 @@ test("stale credits can be skipped across batches to find the next public appear
 });
 
 test("stale current links cannot hide a later shared appearance or its completed set on the profile", async () => {
-  for (const count of [12, 17]) {
+  for (const count of [12, 17, 18]) {
     const f = await withStaleCredits(count);
     const page = await f.profile("ellis");
     assert.ok(page && "recentSets" in page);
@@ -249,7 +338,24 @@ test("stale current events leave room to check even the last upcoming link for a
     eventId: f.staleIds[35], clientKey: "last", position: 0,
     performerLabel: "Ellis", personProfileId: f.ellis.id, updatedAt: f.now,
   }));
-  assert.deepEqual(await f.appearances("ellis"), ["stale-35"]);
+  assert.deepEqual(await f.appearances("ellis"), [slug, "stale-35"]);
+});
+
+test("a full page of stale links cannot hide the next untimed credit at the same start time", async () => {
+  const f = await withStaleCredits(0, 19);
+  const last = f.staleIds[18];
+  await f.t.run(async ({ db }) => {
+    const time = f.now + 60_000;
+    for (const id of f.staleIds) {
+      const link = (await db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", id)).unique())!;
+      await db.patch(link._id, { eventStartAt: time, eventSortAt: time });
+    }
+  });
+  await f.t.run(({ db }) => db.insert("eventLineupEntries", {
+    eventId: last, clientKey: "last", position: 0,
+    performerLabel: "Ellis", personProfileId: f.ellis.id, updatedAt: f.now,
+  }));
+  assert.deepEqual(await f.appearances("ellis"), [slug, "stale-18"]);
 });
 
 test("many stale links cannot trigger unlimited event or roster reads or bury a confirmed appearance", async context => {
@@ -268,16 +374,15 @@ test("many stale links cannot trigger unlimited event or roster reads or bury a 
   assert.deepEqual(events.map(row => row.slug), [slug]);
   const current = new Set<string>(f.staleIds.slice(0, 32));
   const future = new Set<string>(f.staleIds.slice(32));
-  const perScan = 3 * limit;
+  const perScan = 2 * 3 * limit;
   assert.deepEqual(started, [], "Recent sets must not reread known stale links");
   assert.equal(reads.filter(id => current.has(id)).length, perScan);
   assert.deepEqual(reads.filter(id => future.has(id)), f.staleIds.slice(32, 32 + perScan));
-  // Each bounded index scan supplies at most three pages. Check each lineup once,
-  // including the single confirmed event, but expand only that event's roster.
+  // Empty stale lineups leave room for a second page. Check each lineup once,
+  // plus the two direct-slot indexes, but expand only the confirmed roster.
   const lineups = 2 * perScan + 1;
-  for (const table of ["eventSlots", "eventLineupEntries"]) {
-    assert.equal(tables.filter(name => name === table).length, lineups, table);
-  }
+  assert.equal(tables.filter(name => name === "eventLineupEntries").length, lineups);
+  assert.equal(tables.filter(name => name === "eventSlots").length, lineups + 2);
   const participantScans = 4; // Confirmed and linked, each split into started and upcoming.
   assert.equal(tables.filter(name => name === "eventParticipants").length, participantScans + 1);
   for (const table of ["eventWorlds", "eventMediaPrograms"]) {
@@ -301,6 +406,25 @@ async function festivalFixture() {
 }
 
 type FestivalFixture = Awaited<ReturnType<typeof festivalFixture>>;
+
+test("a slot-only update cannot add an 81st performer alongside retained event credits", async () => {
+  const f = await festivalFixture();
+  const owner = f.as(f.club);
+  const startAt = f.now + 86_400_000;
+  const details = { communitySlug: "concert", timezone: "UTC", startAt };
+  const event = await owner.mutation(api.events.createCommunityEvent, {
+    ...details, title: "Festival", published: true,
+    participantLinks: f.people.map((_, i) => ({ personSlug: i === 0 ? "ellis" : "dj-" + i, roleLabel: "DJ" })),
+  });
+  const addSlot = (personSlug: string) => owner.mutation(api.events.updateCommunityEvent, {
+    ...details, currentSlug: event.slug, slotLinks: [{ personSlug, startAt, displayLabel: "Closing" }],
+  });
+  await addSlot("ellis");
+  await assert.rejects(addSlot("solo"), /participant limit/);
+  const detail = await f.t.query(api.events.getPublicBySlug, { slug: event.slug });
+  assert.equal(detail?.slots[0].performer?.slug, "ellis");
+  assert.equal(detail?.participants.length, EVENT_PARTICIPANT_MAX_COUNT);
+});
 
 function festivalSlotBilling(f: FestivalFixture, position: number, stale: boolean) {
   const personProfileId = f.people[position];

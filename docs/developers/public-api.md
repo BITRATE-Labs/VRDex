@@ -137,6 +137,13 @@ on each event preview. A value of `false` means the public lineup links to the
 person without club confirmation. A missing field on older responses means
 the confirmation state is unknown. Cache the confirmation by person and event.
 
+The six-event preview is a bounded sample. It checks up to 18 unconfirmed
+links in each direction from the current time. If a full page has no
+matching lineup entries, it can check up to 18 more within the read budget.
+It also checks up to 18 earlier and 18 upcoming timed slots for older
+listings without participant records. A short response can omit a later
+appearance. Confirmed credits are checked separately.
+
 On every preview, `participantCount` counts confirmed public participants.
 Person previews also return `performerCount`, the number of distinct public
 artists in the lineup or confirmed participant list. A shared set can count

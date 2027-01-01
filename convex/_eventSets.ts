@@ -66,7 +66,9 @@ export async function readRecordings(
 const HISTORY_EVENT_LIMIT = 8;
 const HISTORY_SET_LIMIT = 16;
 
-function historyEventIds(candidates: Doc<"eventParticipants">[]) {
+type HistoryCandidate = Pick<Doc<"eventParticipants">, "eventId" | "confirmationState">;
+
+function historyEventIds(candidates: HistoryCandidate[]) {
   const confirmed = new Set<Id<"events">>();
   const linked = new Set<Id<"events">>();
   for (const { eventId, confirmationState } of candidates) {
@@ -80,10 +82,10 @@ function historyEventIds(candidates: Doc<"eventParticipants">[]) {
   };
 }
 
-/** Reuse the profile's indexed participant scan. A second B2B credit need
+/** Reuse the profile's indexed appearance scans. A second B2B credit need
  * not be the slot's primary person, and an event-wide credit isn't a set. */
 export async function recentPerformerSets(
-  db: DatabaseReader, artistId: Id<"profiles">, candidates: Doc<"eventParticipants">[], now: number,
+  db: DatabaseReader, artistId: Id<"profiles">, candidates: HistoryCandidate[], now: number,
 ) {
   const { confirmed, linked } = historyEventIds(candidates);
   const completedSets = async (id: Id<"events">) => {

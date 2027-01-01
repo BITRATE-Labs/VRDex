@@ -25,6 +25,18 @@ export function eventLineupPersonIds(row?: {
   );
 }
 
+/** Disputed people count toward capacity only while they are still billed. */
+export function activeEventPeople(
+  participants: Doc<"eventParticipants">[],
+  lineup: (Doc<"eventSlots"> | Doc<"eventLineupEntries">)[],
+) {
+  const people = new Set(lineup.flatMap(eventLineupPersonIds));
+  for (const participant of participants) {
+    if (participant.confirmationState !== "disputed") people.add(participant.personProfileId);
+  }
+  return people;
+}
+
 type LineupOptions = {
   preserveSlotAssociationIds?: Id<"eventSlots">[];
   preserveParticipantAssociationIds?: Id<"eventParticipants">[];
@@ -377,26 +389,24 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
   const previousRoster = new Set(previousRows.flatMap(eventLineupPersonIds));
   const { hasSharedRows, sharedPeople, personConfirmations } = confirmations(snapshot, resolved);
   const keptParticipants = new Set<Id<"eventParticipants">>();
-  const linked = new Set(personConfirmations.keys());
   for (const row of participants) {
-    // Keep the dispute across contributor edits. A resubmitted credit already counts in linked.
-    if (options.confirmPersonLinks === false && row.confirmationState === "disputed") {
-      keptParticipants.add(row._id);
-      continue;
-    }
+    const preserveDispute = options.confirmPersonLinks === false && row.confirmationState === "disputed";
     const retain = options.retainedAssociations
       ? options.retainedAssociations.participantIds.includes(row._id)
       : hasSharedRows && !previousRoster.has(row.personProfileId);
-    if (!retain) continue;
-    keptParticipants.add(row._id);
-    linked.add(row.personProfileId);
+    if (preserveDispute || retain) keptParticipants.add(row._id);
   }
-  if (hasSharedRows && linked.size > EVENT_PARTICIPANT_MAX_COUNT) {
+  const retainedSlots = slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id));
+  const linked = activeEventPeople(participants.filter(row => keptParticipants.has(row._id)), retainedSlots);
+  for (const id of personConfirmations.keys()) linked.add(id);
+  if (linked.size > EVENT_PARTICIPANT_MAX_COUNT) {
     throw new Error("Lineup can include at most 80 linked performers.");
   }
-  const keptSlots = new Set(
-    slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id)).map((row) => row._id),
-  );
+  const keptSlots = new Set(retainedSlots.map(row => row._id));
+  for (const slot of retainedSlots) {
+    if (!slot.performers) continue;
+    for (const id of eventLineupPersonIds(slot)) sharedPeople.add(id);
+  }
   return { keptParticipants, keptSlots, sharedPeople, personConfirmations };
 }
 type Retained = ReturnType<typeof retainedRows>;
@@ -578,6 +588,7 @@ async function writeCredits(
       confirmedAt,
       updatedAt: now,
       sharedLineupCredit: sharedPeople.has(personProfileId) ? (true as const) : undefined,
+      slotOnlyCredit: undefined,
     };
     if (previous !== undefined) {
       keptParticipants.add(previous._id);
@@ -625,13 +636,18 @@ export async function replaceEventLineup(
 }
 
 async function removeReplacedRows(
-  { db, slots, untimed, participants }: Snapshot, { keptSlots, keptParticipants }: Retained,
+  { db, slots, untimed, participants, now }: Snapshot,
+  { keptSlots, keptParticipants, sharedPeople, personConfirmations }: Retained,
 ) {
   for (const slot of slots) {
     if (!keptSlots.has(slot._id)) await deleteEventSlot(db, slot);
   }
-  for (const row of [...untimed, ...participants.filter((row) => !keptParticipants.has(row._id))]) {
-    await db.delete(row._id);
+  for (const row of untimed) await db.delete(row._id);
+  for (const row of participants) {
+    if (!keptParticipants.has(row._id)) await db.delete(row._id);
+    else if (row.sharedLineupCredit && !personConfirmations.has(row.personProfileId) && !sharedPeople.has(row.personProfileId)) {
+      await db.patch(row._id, { sharedLineupCredit: undefined, updatedAt: now });
+    }
   }
 }
 

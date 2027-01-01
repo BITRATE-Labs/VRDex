@@ -392,13 +392,25 @@ Automatic appearances are on by default. The [Convex deployment setting](../depl
 can pause unconfirmed links for both events and recent sets without editing
 the lineup.
 
-The six-card profile preview reads up to 18 unconfirmed links to started
-events and 18 to upcoming events. Confirmed credits have a separate scan.
-It checks candidates in display order until the cards fill. For each
-unconfirmed link, it checks the public timed and untimed lineup rows first.
-A stale link uses no space in the 12 full rosters the query can load. If
-those rosters leave gaps, it can load up to six more for confirmed credits.
-Links beyond the initial scans wait until they fall within those bounds.
+The six-card profile preview checks 18 unconfirmed links to started events
+and 18 to upcoming events first. Each index read keeps a second page of up
+to 18 links in order, including ties. If an entire first page fails the
+lineup check and the preview has space, it can use the second page. Each
+80 rows of stale billing across the two scans reduce the remaining read
+budget by one full lineup. Confirmed credits have a separate scan.
+
+The query also checks up to 18 confirmed timed slots on either side of
+the current time for older events that lack a participant record. It
+groups repeat bookings by event and checks for any existing participant
+decision before using a slot. A slot alone supplies an unconfirmed
+appearance. The event schedule determines whether the event is current,
+even when the artist's set has yet to start.
+
+The query checks the public timed and untimed lineup before loading a
+full roster for an unconfirmed link. A stale link uses no space in the
+12 full rosters the query can load. If those rosters leave gaps, it can
+load up to six more for confirmed credits. Links outside the bounded
+scans can be absent even if the preview has space.
 
 The query reuses matching lineup rows and reads each shared profile or world
 once across cards. Each event still requires a visible performer and its own
@@ -431,7 +443,15 @@ Slot records support:
 - source type, source label, optional source URL, confidence, and review state
 - optional notes
 
-Confirmed slot performers are also deduped into `eventParticipants` on event save so person profile upcoming-event views continue to work from broad profile-event associations. The combined explicit participants plus linked slot performers must stay within the event participant cap. The slot record remains the ordered set-time detail; the participant record remains the profile-event relationship.
+Event saves deduplicate linked slot performers into `eventParticipants`.
+A legacy edit that supplies slots alone creates an unconfirmed
+`slotOnlyCredit` for each newly linked person without an association.
+Removing the last matching row removes only that derived, unconfirmed
+credit. Existing independent credits and disputes keep their state.
+The 80-person limit counts distinct people in the current lineup and
+retained participant credits. A removed dispute counts only if the person
+is linked again. Removing a shared set clears its `sharedLineupCredit`
+marker when the person has no other shared set.
 
 Slot start times must be at or after the event start. When an event end time is provided, slot end times must stay within that event window. Public projection keeps the slot row when a linked performer profile is no longer publicly readable, but drops the performer link and falls back to the public slot display label.
 

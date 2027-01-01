@@ -18,6 +18,7 @@ import { optionalField } from "./_publicFields";
 export type EventPreviewCache = {
   profiles: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>;
   worlds: Map<Id<"worlds">, Promise<Doc<"worlds"> | null>>;
+  staleLineupRows: number;
 };
 
 export async function getPublishedCommunity(
@@ -179,9 +180,12 @@ async function readLineupRows(db: DatabaseReader, event: Doc<"events">) {
 
 function hasLineupCredit(
   event: Doc<"events">, rows: Awaited<ReturnType<typeof readLineupRows>>, personId: Id<"profiles">,
+  cache?: EventPreviewCache,
 ) {
   const matches = (row: Doc<"eventSlots"> | Doc<"eventLineupEntries">) => eventLineupPersonIds(row).includes(personId);
-  return rows.entries.some(matches) || (event.scheduleKind !== "date_only" && rows.slots.some(matches));
+  if (rows.entries.some(matches) || (event.scheduleKind !== "date_only" && rows.slots.some(matches))) return true;
+  if (cache) cache.staleLineupRows += rows.slots.length + rows.entries.length;
+  return false;
 }
 
 async function getPublicEventSlotRecords(db: DatabaseReader, slots: Doc<"eventSlots">[], options: RosterLoadOptions) {
@@ -334,7 +338,9 @@ export async function getPublicEventRecord(
   // A stale contributor link needs only the raw lineup. Reuse those rows
   // on a match and let the public projection check performer visibility.
   const rows = readLineupRows(db, event);
-  if (options.requireLineupPersonId && !hasLineupCredit(event, await rows, options.requireLineupPersonId)) return null;
+  if (options.requireLineupPersonId && !hasLineupCredit(event, await rows, options.requireLineupPersonId, options.previewCache)) {
+    return null;
+  }
 
   const rosterOptions = rosterLoadOptions(options);
   const [community, worlds, participants, slots, media, lineupEntries] = await Promise.all([

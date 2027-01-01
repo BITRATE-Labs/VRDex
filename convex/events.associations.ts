@@ -1,5 +1,6 @@
 import type { AuthSubject } from "./_communityAuthority";
 import { EVENT_PARTICIPANT_MAX_COUNT, sanitizeEventDraftInput } from "./_eventInputs";
+import { activeEventPeople, authoredLineup } from "./_eventLineup";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "./_generated/server";
@@ -186,7 +187,7 @@ export async function replaceEventParticipants(
     if (association === undefined) {
       await db.insert("eventParticipants", fields);
     } else {
-      await db.patch(association._id, fields);
+      await db.patch(association._id, { ...fields, slotOnlyCredit: undefined });
     }
   }
 }
@@ -218,12 +219,43 @@ export function participantLinksWithSlotPerformers(input: ReturnType<typeof sani
   return links;
 }
 
+// A partial slot edit supplies no participant approvals. Keep independent
+// associations and disputes intact, even when a set changes hands.
+async function syncSlotOnlyParticipants(
+  db: DatabaseWriter, event: Doc<"events">, participants: Doc<"eventParticipants">[], now: number,
+) {
+  const [slots, entries] = await authoredLineup(db, event._id);
+  const lineup = [...slots, ...entries];
+  const billed = activeEventPeople([], lineup);
+  const kept = participants.filter(row =>
+    !row.slotOnlyCredit || row.confirmationState !== "unconfirmed" || billed.has(row.personProfileId),
+  );
+  if (activeEventPeople(kept, lineup).size > EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Event participant limit reached.");
+  }
+  for (const row of participants) {
+    if (!kept.includes(row)) await db.delete(row._id);
+  }
+  const linked = new Set(kept.map(row => row.personProfileId));
+  for (const slot of slots) {
+    const { personProfileId, roleLabel, sourceType, sourceLabel } = slot;
+    if (!personProfileId || slot.reviewState !== "confirmed" || linked.has(personProfileId)) continue;
+    linked.add(personProfileId);
+    await db.insert("eventParticipants", {
+      eventId: event._id, personProfileId, roleLabel, sourceType, sourceLabel,
+      ...associationSchedule(event, now), confirmationState: "unconfirmed", slotOnlyCredit: true,
+    });
+  }
+  return kept;
+}
+
 export async function syncPreservedEventAssociations(
   db: DatabaseWriter,
   event: Doc<"events">,
   now: number,
   options: {
     preserveParticipants: boolean;
+    syncSlotOnly?: boolean;
     preserveSlots: boolean;
     preserveWorld: boolean;
   },
@@ -250,9 +282,10 @@ export async function syncPreservedEventAssociations(
   ]);
 
   const eventAssociationPatch = associationSchedule(event, now);
+  const retained = options.syncSlotOnly ? await syncSlotOnlyParticipants(db, event, participants, now) : participants;
   await Promise.all([
     ...worlds.map((association) => db.patch(association._id, eventAssociationPatch)),
-    ...participants.map((participant) => db.patch(participant._id, eventAssociationPatch)),
+    ...retained.map((participant) => db.patch(participant._id, eventAssociationPatch)),
     ...slots.map((slot) =>
       db.patch(slot._id, {
         eventStartAt: event.startAt,

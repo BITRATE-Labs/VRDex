@@ -122,11 +122,14 @@ See [source controls](../backend/event-intake-sources.md) and
 ## Linked appearances on person profiles
 
 The Convex deployment operator can set `EVENT_LINKED_APPEARANCES_ENABLED=false`
-before rollout to inspect existing links or later to pause them. The default
-is on. This non-secret setting belongs in each Convex deployment that needs
-the override. No web setting or data migration is required.
+before rollout to inspect existing links or later to pause them. An unset
+value enables automatic appearances. The values `true`, `1` and `on` also
+enable them, ignoring case and surrounding whitespace. Every other value,
+including `false`, `0`, `off` and misspellings, pauses them. This non-secret
+setting belongs in each Convex deployment that needs the override. No web
+setting or data migration is required.
 
-With the switch off, profile queries skip both unconfirmed scans. Only
+With the switch off, profile queries skip unconfirmed links and slot-only lookups. Only
 confirmed credits can supply current events, future events and recent sets.
 Event lineups and stored confirmation states stay intact. Check a shared set
 with one confirmed and one unconfirmed artist. The confirmed artist should

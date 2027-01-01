@@ -549,6 +549,7 @@ export const eventTables = {
     .index("by_worldId", ["worldId"]),
   eventParticipants: defineTable({
     sharedLineupCredit: v.optional(v.literal(true)),
+    slotOnlyCredit: v.optional(v.literal(true)),
     eventId: v.id("events"),
     personProfileId: v.id("profiles"),
     eventStartAt: v.optional(v.number()),

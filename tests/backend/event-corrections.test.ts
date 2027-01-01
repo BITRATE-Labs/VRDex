@@ -6,6 +6,7 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schemaModule from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
+import type { Doc } from "../../convex/_generated/dataModel";
 import { getPublicCommunityHostedEvents, getPublicPersonUpcomingEvents } from "../../convex/_eventPublic";
 import { getPublicWorldEventContext } from "../../convex/_worldEvents";
 import type { EventIntakePatch } from "../../packages/api-contracts/src/event-intake";
@@ -14,7 +15,7 @@ const schema = (schemaModule as unknown as { default?: typeof schemaModule }).de
 const command = (name: string) => makeFunctionReference<"mutation">(`eventCorrections:${name}`);
 const reports = makeFunctionReference<"query">("eventCorrections:listEventReports");
 const save = makeFunctionReference<"mutation">("eventIntake:saveEventIntakeDraft");
-const publish = makeFunctionReference<"action">("eventIntake:publishEventIntake");
+const publish = api.eventIntake.publishEventIntake;
 const complete = { communitySlug: "club", title: "Night Flight", eventDate: "2027-10-15", timeTba: true };
 
 it("staff browser and API corrections preserve date-only events and canonical lineup", async () => {
@@ -76,6 +77,7 @@ it("owner browser and API edits preserve selected server artwork but reject arbi
   const source = await t.mutation(internal.eventIntakeSources.beginPosterUpload, { actorUserId, draftId: draft.draftId, contentType: "image/png", byteLength: 100, sha256: "a".repeat(64) });
   await t.mutation(internal.eventIntakeSources.completePosterUpload, { actorUserId, posterAssetId: source.posterAssetId, sha256: "a".repeat(64) });
   const artwork = await t.mutation(internal.eventIntakeSources.selectPosterArtwork, { actorUserId, draftId: draft.draftId, posterAssetId: source.posterAssetId, expectedVersion: 1 });
+  assert.ok(artwork.artworkAssetId);
   await t.mutation(internal.eventIntakeSources.completeArtwork, { actorUserId, artworkAssetId: artwork.artworkAssetId, expectedVersion: 1, sha256: "b".repeat(64), byteLength: 90 });
   const receipt = await contributor.action(publish, { draftId: draft.draftId, expectedVersion: 2, idempotencyKey: "artwork" });
   const event = (await t.run(ctx => ctx.db.get(receipt.eventId)))!;
@@ -103,6 +105,7 @@ it("staff canonical lineup changes retain the slot and authorized stream on unre
   assert.equal(preserved.selectedStreamId, "previously-authorized");
   const editable = (await staff.query(api.events.getEditableBySlug, { slug: event.slug! }))!;
   assert.equal(editable.usesCanonicalLineup, true);
+  assert.ok("clientKey" in editable.slots[0]);
   assert.equal(editable.slots[0].clientKey, "set");
   assert.equal(editable.lineup[1].key, "guest");
   await assert.rejects(staff.mutation(api.events.updateCommunityEvent, { currentSlug: event.slug!, title: event.title, communitySlug: "club", startAt, timezone: "UTC", lineup: [{ clientKey: "set", position: 0, performerLabel: "DJ", personSlug: "performer", startAt, selectedStreamId: "unrelated-stream" }] }), /Selected stream/);
@@ -151,8 +154,8 @@ it("contributor correction readback preserves mixed lineup position order", asyn
       { clientKey: "last", position: 2, performerLabel: "Last", start: { time: "21:00" } },
     ] },
   });
-  const own = await contributor.query(makeFunctionReference<"query">("eventCorrections:getOwnContributedEvent"), { eventId: updated.eventId });
-  assert.deepEqual(own.fields.lineup.map(row => row.performerLabel), ["First", "Middle", "Last"]);
+  const own = await contributor.query(api.eventCorrections.getOwnContributedEvent, { eventId: updated.eventId });
+  assert.deepEqual(own.fields.lineup?.map(row => row.performerLabel), ["First", "Middle", "Last"]);
 });
 
 it("empty owner API updates do not take over a contributed event", async () => {
@@ -217,8 +220,12 @@ it("browser readback saves preserve private canonical performer links but allow 
     const editable = (await staff.query(api.events.getEditableBySlug, { slug: event.slug! }))!;
     if (!becomesPrivateAfterRead) assert.ok(editable.lineup.every(row => row.performer === undefined));
     if (becomesPrivateAfterRead) await makePrivate();
+    type EditableSlot = typeof editable.slots[number] & Pick<Doc<"eventSlots">, "clientKey" | "selectedStreamId">;
     const lineup = [
-      ...editable.slots.map(slot => ({ clientKey: slot.clientKey!, position: slot.position, performerLabel: slot.displayLabel, roleLabel: slot.roleLabel, personSlug: slot.performer?.slug, startAt: slot.startAt, endAt: slot.endAt, selectedStreamId: slot.selectedStreamId })),
+      ...editable.slots.map((slot: EditableSlot) => ({
+        clientKey: slot.clientKey!, position: slot.position, performerLabel: slot.displayLabel, roleLabel: slot.roleLabel,
+        personSlug: slot.performer?.slug, startAt: slot.startAt, endAt: slot.endAt, selectedStreamId: slot.selectedStreamId,
+      })),
       ...editable.lineup.filter(row => row.startAt === undefined).map(row => ({ clientKey: row.key, position: row.position, performerLabel: row.displayLabel, roleLabel: row.roleLabel, personSlug: row.performer?.slug })),
     ];
     const updated = await staff.mutation(api.events.updateCommunityEvent, { currentSlug: event.slug!, title: "Title correction", communitySlug: "club", startAt, timezone: "UTC", lineup,
@@ -328,7 +335,7 @@ it("allows only original contributor scoped edits without manage_events and reco
   await assert.rejects(contributor.mutation(command("updateOwnContributedEvent"), args), /VERSION_CONFLICT/);
 });
 async function disputedGuest() {
-  const { t, contributor, event } = await fixture();
+  const { t, contributor, staff, event } = await fixture();
   const personId = await t.run(({ db }) => db.insert("profiles", guestPerformer()));
   const link = { clientKey: "dj", position: 0, performerLabel: "Guest", personSlug: "guest" };
   async function correct(patch: EventIntakePatch) {
@@ -342,7 +349,7 @@ async function disputedGuest() {
     .withIndex("by_eventId", q => q.eq("eventId", event._id)).unique());
   assert.ok(credit);
   await t.run(({ db }) => db.patch(credit._id, { confirmationState: "disputed" }));
-  return { t, event, personId, link, credit, correct };
+  return { t, staff, event, personId, link, credit, correct };
 }
 
 it("removing and relinking a disputed performer cannot restore their profile appearance", async () => {
@@ -362,8 +369,9 @@ it("removing and relinking a disputed performer cannot restore their profile app
   assert.deepEqual(await t.run(({ db }) => getPublicPersonUpcomingEvents(db, personId, Date.now())), []);
 });
 
-it("a past dispute leaves room for all 80 current performers but still counts if relinked", async () => {
-  const { t, event, link, credit, correct } = await disputedGuest();
+async function fullLineupWithDispute() {
+  const f = await disputedGuest();
+  const { t } = f;
   const artists = Array.from({ length: 80 }, (_, i) => ({ personSlug: "dj-" + i, label: "DJ " + i }));
   await t.run(async ({ db }) => {
     for (const { personSlug, label } of artists) {
@@ -374,16 +382,58 @@ it("a past dispute leaves room for all 80 current performers but still counts if
     clientKey: "pair-" + position, position, performerLabel: "Duo " + position,
     performers: artists.slice(position * 2, position * 2 + 2),
   }));
+  return { ...f, lineup };
+}
+
+it("a past dispute leaves room for all 80 current performers but still counts if relinked", async () => {
+  const { t, staff, event, link, credit, correct, lineup } = await fullLineupWithDispute();
   await correct({ lineup, sharedLineup: true });
   await correct({ title: "Festival", sharedLineup: true });
   const rows = await t.run(({ db }) => db.query("eventParticipants")
     .withIndex("by_eventId", q => q.eq("eventId", event._id)).collect());
-  assert.equal(rows.filter(row => row.confirmationState === "unconfirmed").length, artists.length);
+  assert.equal(rows.filter(row => row.confirmationState === "unconfirmed").length, 80);
   assert.equal(rows.find(row => row._id === credit._id)?.confirmationState, "disputed");
   await assert.rejects(
     correct({ lineup: [...lineup, { ...link, position: lineup.length }], sharedLineup: true }),
     /at most 80 linked performers/,
   );
+  const current = (await staff.query(api.events.getEditableBySlug, { slug: event.slug! }))!;
+  await staff.mutation(api.events.updateCommunityEvent, {
+    currentSlug: event.slug!, communitySlug: "club", sharedLineup: true, lineup,
+    expectedUpdatedAt: current.updatedAt, preserveLineupConfirmation: true,
+    preservedParticipantAssociationIds: current.preservedParticipantAssociationIds,
+    retainedLineupAssociations: current.retainedLineupAssociations,
+  });
+  assert.equal((await t.run(({ db }) => db.get(credit._id)))?.confirmationState, "disputed");
+});
+
+it("staff can link the 80th current performer but cannot add an old dispute as an 81st", async () => {
+  const { t, staff, event, credit, correct, lineup } = await fullLineupWithDispute();
+  await correct({
+    timeTba: null, timezone: "UTC", start: { time: "19:00" }, end: { time: "21:00" },
+    sharedLineup: true, lineup: [
+      ...lineup.slice(0, -1),
+      { clientKey: "solo", position: 39, performerLabel: "DJ 78", personSlug: "dj-78" },
+      { clientKey: "set1", position: 40, performerLabel: "Set A", start: { time: "19:00" } },
+      { clientKey: "set2", position: 41, performerLabel: "Set B", start: { time: "20:00" } },
+    ],
+  });
+  const slots = await t.run(({ db }) => db.query("eventSlots").withIndex("by_eventId_startAt",
+    q => q.eq("eventId", event._id)).collect());
+  const attach = (slot: typeof slots[number], personSlug: string) => staff.mutation(api.events.linkExistingSlotPerformer, {
+    currentSlug: event.slug!, slotKey: slot._id, expectedLabel: slot.displayLabel, personSlug,
+  });
+  await attach(slots[0], "dj-79");
+  // A disputed artist still billed in an actual slot counts toward capacity.
+  await t.run(async ({ db }) => {
+    const id = (await db.get(slots[0]._id))!.personProfileId!;
+    const active = (await db.query("eventParticipants").withIndex("by_eventId_personProfileId_confirmationState",
+      q => q.eq("eventId", event._id).eq("personProfileId", id)).unique())!;
+    await db.patch(active._id, { confirmationState: "disputed", confirmedAt: undefined });
+  });
+  await assert.rejects(attach(slots[1], "guest"), /participant limit/);
+  assert.equal((await t.run(({ db }) => db.get(credit._id)))?.confirmationState, "disputed");
+  await attach(slots[1], "dj-79");
 });
 
 it("unrelated corrections retain a performer match that became private", async () => {
