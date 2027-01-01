@@ -327,7 +327,9 @@ async function updateAssociations(
   await syncPreservedEventAssociations(db, updatedEvent, now, {
     preserveParticipants: !replaceParticipants && !replaceLineup,
     slotCredits: replaceSlots && !replaceParticipants ? { submitted: input.slotLinks } : converted,
-    preserveSlots: preserveSlots && scheduleKind !== "date_only",
+    // Private review slots can survive a Time TBA conversion. Refresh their
+    // event dates without changing the original slot times or review state.
+    preserveSlots: preserveSlots || scheduleKind === "date_only",
     preserveWorld: !replaceWorld,
   });
 }

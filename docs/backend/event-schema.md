@@ -398,11 +398,18 @@ the lineup.
 Person previews return at most six cards, even when an internal caller
 requests more. They check up to 18 unconfirmed links to started events
 and 18 to upcoming events first. Each index read keeps a second page of up
-to 18 links in order, including ties. If the preview has space, it checks
-more links within the same roster and lineup read limits. Large stale
-lineups leave less room for this second pass. Cancelled, hidden and ended
-events do not block it. Ended events can still supply recent sets.
-Confirmed credits have a separate scan.
+to 18 links in order, including ties. Both pages share a limit on stale
+lineup reads, starting with the first batch. Cancelled, hidden and ended
+events do not consume a lineup lookup. Ended events can still supply
+recent sets.
+
+The profile scans up to 500 confirmed credits on either side of the
+current time. It loads future events in batches of 80, continuing past
+hidden hosts until it has enough candidates for the preview and its
+confirmed fallback. The six-card preview allows up to 960 stale lineup
+rows plus one more for each unused confirmed credit read. It reserves
+space for up to 80 timed and 80 untimed rows before each lookup. A
+confirmed card can still load after that allowance runs out.
 
 The query also checks up to 18 confirmed timed slots on either side of
 the current time for older events that lack a participant record. It
@@ -463,10 +470,11 @@ without a participant decision still appear as unconfirmed.
 The 80-person limit counts distinct people on confirmed slots, untimed
 lineup entries and independent participant credits. Draft or disputed slots
 cannot retain an omitted participant or keep a derived credit alive.
-Time TBA leaves those slots in their original review state. Only confirmed
-slots become public untimed entries. A disputed participant counts only
-while billed. Removing a shared set clears its `sharedLineupCredit`
-marker when the person has no other shared set.
+Time TBA keeps the private slot times and review states but updates the
+cached event date. Only confirmed slots become public untimed entries.
+A disputed participant counts only while billed. Removing a shared set
+clears its `sharedLineupCredit` marker when the person has no other
+shared set.
 
 Slot start times must be at or after the event start. When an event end time is provided, slot end times must stay within that event window. Public projection keeps the slot row when a linked performer profile is no longer publicly readable, but drops the performer link and falls back to the public slot display label.
 

@@ -193,14 +193,19 @@ test("Time TBA preserves both shared artists and deduplicates repeat bookings ac
 
 test("Time TBA does not create appearances from draft or disputed slots", async context => {
   const f = await timeTbaFixture(context);
-  await f.patch(f.duoId, { reviewState: "draft" });
-  await f.patch(f.soloId, { reviewState: "disputed" });
+  const schedule = { eventStartAt: f.now, eventSortAt: f.now };
+  await f.patch(f.duoId, { ...schedule, reviewState: "draft" });
+  await f.patch(f.soloId, { ...schedule, reviewState: "disputed" });
   await f.convert();
   assert.deepEqual(await f.credits(), []);
   const detail = await f.t.query(api.events.getPublicBySlug, { slug });
   assert.deepEqual(detail?.lineup.map(row => row.displayLabel), ["Unscheduled"]);
   const stored = await f.t.run(({ db }) => Promise.all([db.get(f.duoId), db.get(f.soloId)]));
   assert.deepEqual(stored.map(row => row?.reviewState), ["draft", "disputed"]);
+  for (const slot of stored) {
+    assert.equal(slot?.eventStartAt, undefined);
+    assert.equal(slot?.eventSortAt, Date.parse(f.eventDate));
+  }
   for (const name of ["noa", "ellis", "solo"]) {
     assert.deepEqual((await f.profile(name))?.upcomingEvents, []);
   }
@@ -583,19 +588,22 @@ test("many stale links cannot trigger unlimited event or roster reads or bury a 
   }
 });
 
-async function festivalFixture() {
-  const f = await fixture({ bindOutput: false, documentsRead: 6_000 });
+async function festivalRoster(f: Awaited<ReturnType<typeof fixture>>, prefix: string) {
   const { people, worlds } = await f.t.run(async ({ db }) => {
     const { _id, _creationTime, ...person } = (await db.get(f.ellis.id))!;
     const people = [f.ellis.id];
     const worlds = [];
     for (let i = 0; i < EVENT_PARTICIPANT_MAX_COUNT; i++) {
-      if (i > 0) people.push(await db.insert("profiles", { ...person, slug: "dj-" + i, displayName: "DJ " + i }));
-      worlds.push(await db.insert("worlds", publishedWorld("stage-" + i, "Stage " + i)));
+      if (i > 0) people.push(await db.insert("profiles", { ...person, slug: prefix + "dj-" + i, displayName: "DJ " + i }));
+      worlds.push(await db.insert("worlds", publishedWorld(prefix + "stage-" + i, "Stage " + i)));
     }
     return { people, worlds };
   });
   return { ...f, people, worlds };
+}
+
+async function festivalFixture() {
+  return festivalRoster(await fixture({ bindOutput: false, documentsRead: 6_000 }), "");
 }
 
 type FestivalFixture = Awaited<ReturnType<typeof festivalFixture>>;
@@ -678,6 +686,36 @@ async function addFestival(
   });
 }
 
+// Fill both confirmed indexes beyond the festivals without adding nearer cards or sets.
+async function fillConfirmedScans(f: FestivalFixture) {
+  const source = { sourceType: "community", sourceLabel: "Concert", updatedAt: f.now } as const;
+  for (const direction of [-1, 1]) {
+    await f.t.run(async ({ db }) => {
+      for (let i = 0; i < 500; i++) {
+        const startAt = f.now + direction * (i + 30) * 86_400_000;
+        const endAt = startAt + 3_600_000;
+        const eventId = await db.insert("events", {
+          ...source, slug: "show-" + direction + "-" + i, title: "Show", sortTitle: "show",
+          communityProfileId: f.club.id, startAt, endAt, eventStatus: "scheduled", publicationState: "published",
+        });
+        await db.insert("eventParticipants", {
+          ...source, eventId, eventStartAt: startAt, eventEndAt: endAt, eventSortAt: startAt, eventSortEndAt: endAt,
+          eventPublicationState: "published", eventStatus: "scheduled", roleLabel: "DJ",
+          personProfileId: f.ellis.id, confirmationState: "confirmed",
+        });
+      }
+    });
+  }
+}
+
+test("unused confirmed reads leave room for a linked festival after 18 full stale lineups", async () => {
+  const f = await festivalFixture();
+  for (let i = 1; i <= 18; i++) await addFestival(f, i, "upcoming", "stale");
+  await addFestival(f, 19, "upcoming", "linked");
+  const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now });
+  assert.deepEqual(page?.upcomingEvents.map(row => [row.slug, row.appearanceConfirmed]), [["upcoming-19", false]]);
+});
+
 test("requesting 80 person cards still fits the six-card festival preview budget", async () => {
   const f = await festivalFixture();
   for (let i = 1; i <= 26; i++) await addFestival(f, i, "upcoming", "confirmed");
@@ -688,7 +726,11 @@ test("requesting 80 person cards still fits the six-card festival preview budget
 test("a profile with full festival lineups fits a single 6,000-document read budget", async () => {
   const f = await festivalFixture();
   for (let i = 1; i <= 16; i++) await addFestival(f, i, "past", i <= 8 ? "linked" : "confirmed");
-  for (let i = 1; i <= 24; i++) await addFestival(f, i, "upcoming", i <= 18 ? "stale" : "confirmed");
+  for (let i = 1; i <= 18; i++) await addFestival(f, i, "upcoming", "stale");
+  for (let i = 19; i <= 24; i++) {
+    // Every preview needs its own artists and venues, even with the request cache.
+    await addFestival(await festivalRoster(f, "fest-" + i + "-"), i, "upcoming", "confirmed");
+  }
   async function checkProfile(expectedHistory: string[], confirmed: boolean) {
     const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now, includeRecentSets: true });
     assert.ok(page && "recentSets" in page);
@@ -703,6 +745,8 @@ test("a profile with full festival lineups fits a single 6,000-document read bud
     assert.ok(page.recentSets?.every(set => set.appearanceConfirmed === confirmed));
     assert.ok(page.recentSets?.every(set => set.recordingUrl));
   }
+  await checkProfile(["past-1", "past-1", "past-2", "past-2"], false);
+  await fillConfirmedScans(f);
   await checkProfile(["past-1", "past-1", "past-2", "past-2"], false);
   // Now stale links fill both scans. The independent confirmed history must survive.
   for (let i = 1; i <= 18; i++) await addFestival(f, i, "current", "stale");
