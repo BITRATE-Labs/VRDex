@@ -217,6 +217,9 @@ async function moveSlotsToUntimedLineup(db: DatabaseWriter, event: Doc<"events">
     .withIndex("by_eventId", (q) => q.eq("eventId", event._id))
     .collect();
   for (const slot of slots) {
+    // Untimed entries are public. Leave unreviewed slots in their private
+    // review state, as the editor does for unrepresented slots.
+    if (slot.reviewState !== "confirmed") continue;
     await db.insert("eventLineupEntries", {
       eventId: event._id,
       clientKey: slot.clientKey ?? slot._id,

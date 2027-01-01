@@ -260,7 +260,7 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
           const source = record?.slots.find((entry) => entry.slot._id === slot.playbackKey);
           return {
             ...slot,
-            ...optionalField("clientKey", source?.slot.clientKey),
+            ...(source?.slot.clientKey !== undefined ? { clientKey: source.slot.clientKey } : {}),
             ...optionalField(
               "previousCreditKey",
               source && source.slot.performers === undefined ? LEGACY_LINEUP_CREDIT_KEY : undefined,
@@ -272,7 +272,7 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
                 source?.slot.performers,
               ),
             ),
-            ...optionalField("selectedStreamId", source?.slot.selectedStreamId),
+            ...(source?.slot.selectedStreamId !== undefined ? { selectedStreamId: source.slot.selectedStreamId } : {}),
             ...optionalField("broadcastInput", source?.slot.broadcastInput),
             broadcastInputChoices:
               source?.profile === undefined ? [] : eventProfileBroadcastInputChoices(source.profile),
@@ -627,12 +627,14 @@ async function personPreviewEvents(
 export async function getPublicPersonEventContext(
   db: DatabaseReader, personProfileId: Id<"profiles">, now: number, limit = EVENT_PREVIEW_DEFAULT_LIMIT,
 ) {
-  const count = previewLimit(limit);
+  // Person profiles have a six-card read budget. Callers can request fewer,
+  // but the larger general event limit must not expand either scan or fallback.
+  const count = Math.min(previewLimit(limit), EVENT_PREVIEW_DEFAULT_LIMIT);
   const pageSize = 3 * count;
   const { started, upcoming, linkedStarted, linkedUpcoming, legacy, index } =
     await personEventSources(db, personProfileId, now, pageSize);
   const confirmedEventIds = new Set([...started, ...upcoming].map(link => link.eventId));
-  const person = { id: personProfileId, confirmedEventIds, rosterLimit: Math.min(2 * count, EVENT_PREVIEW_MAX_LIMIT) };
+  const person = { id: personProfileId, confirmedEventIds, rosterLimit: 2 * count };
   const cache = previewCache();
   const history = [...started, ...linkedStarted.slice(0, pageSize)];
   const events = await personPreviewEvents(db, now, history, [...upcoming, ...linkedUpcoming.slice(0, pageSize)], legacy);

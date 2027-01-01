@@ -31,7 +31,9 @@ async function fixture() {
     communitySlug: "club", title: "Preservation night", eventDate: "2027-10-15", timezone: "UTC", start: { time: "18:00" }, end: { time: "23:00" },
     lineup: originalLineup.map((row, position) => ({ ...row, startAt: undefined, endAt: undefined, start: { time: `${18 + position}:00` }, end: { time: `${19 + position}:00` } })),
   } });
-  const published = await contributor.action(makeFunctionReference<"action">("eventIntake:publishEventIntake"), { draftId: draft.draftId, expectedVersion: 1, idempotencyKey: "preservation" });
+  const published = await contributor.action(api.eventIntake.publishEventIntake, {
+    draftId: draft.draftId, expectedVersion: 1, idempotencyKey: "preservation",
+  });
   const event = (await t.run(ctx => ctx.db.get(published.eventId)))!;
   async function read() {
     return t.run(async ctx => ({ untimed: await ctx.db.query("eventLineupEntries").withIndex("by_eventId_position", q => q.eq("eventId", event._id)).collect(), slots: await ctx.db.query("eventSlots").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect(), participants: await ctx.db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", event._id)).collect() }));

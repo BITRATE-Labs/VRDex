@@ -423,6 +423,12 @@ it("staff can link the 80th current performer but cannot add an old dispute as a
   const attach = (slot: typeof slots[number], personSlug: string) => staff.mutation(api.events.linkExistingSlotPerformer, {
     currentSlug: event.slug!, slotKey: slot._id, expectedLabel: slot.displayLabel, personSlug,
   });
+  // This artist has a historical dispute and an unreviewed slot, but no public booking.
+  await t.run(({ db }) => db.insert("eventSlots", {
+    eventId: event._id, position: 42, startAt: slots[1].startAt + 1_000, personProfileId: credit.personProfileId,
+    displayLabel: "Guest", roleLabel: "DJ", reviewState: "draft", sourceType: "community",
+    sourceLabel: "Club", confidence: 1, updatedAt: Date.now(),
+  }));
   await attach(slots[0], "dj-79");
   // A disputed artist still billed in an actual slot counts toward capacity.
   await t.run(async ({ db }) => {

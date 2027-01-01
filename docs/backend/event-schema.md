@@ -395,7 +395,8 @@ Automatic appearances are on by default. The [Convex deployment setting](../depl
 can pause unconfirmed links for both events and recent sets without editing
 the lineup.
 
-The six-card profile preview checks 18 unconfirmed links to started events
+Person previews return at most six cards, even when an internal caller
+requests more. They check up to 18 unconfirmed links to started events
 and 18 to upcoming events first. Each index read keeps a second page of up
 to 18 links in order, including ties. If the preview has space, it checks
 more links within the same roster and lineup read limits. Large stale
@@ -459,9 +460,12 @@ the last matching row removes that derived credit. Independent credits
 and disputes keep their state. Carrying forward a private slot without
 submitting a performer identity does not confirm that person. Older slots
 without a participant decision still appear as unconfirmed.
-The 80-person limit counts distinct people in the current lineup and
-retained participant credits. A removed dispute counts only if the person
-is linked again. Removing a shared set clears its `sharedLineupCredit`
+The 80-person limit counts distinct people on confirmed slots, untimed
+lineup entries and independent participant credits. Draft or disputed slots
+cannot retain an omitted participant or keep a derived credit alive.
+Time TBA leaves those slots in their original review state. Only confirmed
+slots become public untimed entries. A disputed participant counts only
+while billed. Removing a shared set clears its `sharedLineupCredit`
 marker when the person has no other shared set.
 
 Slot start times must be at or after the event start. When an event end time is provided, slot end times must stay within that event window. Public projection keeps the slot row when a linked performer profile is no longer publicly readable, but drops the performer link and falls back to the public slot display label.

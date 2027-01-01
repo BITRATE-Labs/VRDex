@@ -25,14 +25,17 @@ export function eventLineupPersonIds(row?: {
   );
 }
 
-/** Disputed people count toward capacity only while they are still billed. */
+/** Only public bookings and independent credits fill places on the roster.
+ * A disputed association can still be billed on a confirmed slot. */
 export function activeEventPeople(
   participants: Doc<"eventParticipants">[],
   lineup: (Doc<"eventSlots"> | Doc<"eventLineupEntries">)[],
 ) {
-  const people = new Set(lineup.flatMap(eventLineupPersonIds));
+  const people = new Set(lineup
+    .filter(row => !("reviewState" in row) || row.reviewState === "confirmed")
+    .flatMap(eventLineupPersonIds));
   for (const participant of participants) {
-    if (participant.confirmationState !== "disputed") people.add(participant.personProfileId);
+    if (!participant.slotOnlyCredit && participant.confirmationState !== "disputed") people.add(participant.personProfileId);
   }
   return people;
 }
@@ -404,7 +407,7 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
   }
   const keptSlots = new Set(retainedSlots.map(row => row._id));
   for (const slot of retainedSlots) {
-    if (!slot.performers) continue;
+    if (slot.reviewState !== "confirmed" || !slot.performers) continue;
     for (const id of eventLineupPersonIds(slot)) sharedPeople.add(id);
   }
   return { keptParticipants, keptSlots, sharedPeople, personConfirmations };

@@ -245,7 +245,7 @@ async function syncSlotOnlyParticipants(
   db: DatabaseWriter, event: Doc<"events">, participants: Doc<"eventParticipants">[], now: number,
   change: SlotCredits,
 ) {
-  // Time TBA has already moved every slot into the untimed lineup.
+  // Time TBA has already moved every confirmed slot into the untimed lineup.
   const [slots, entries] = await authoredLineup(db, event._id, "converted" in change ? [] : undefined);
   const lineup = [...slots, ...entries];
   const billed = activeEventPeople([], lineup);

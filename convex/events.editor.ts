@@ -388,6 +388,8 @@ export const linkExistingSlotPerformer = mutation({
     if (
       !slot ||
       slot.eventId !== event._id ||
+      slot.reviewState !== "confirmed" ||
+      event.scheduleKind === "date_only" ||
       slot.displayLabel !== args.expectedLabel ||
       slot.personProfileId !== undefined ||
       slot.performers !== undefined

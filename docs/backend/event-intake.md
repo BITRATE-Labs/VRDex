@@ -275,9 +275,10 @@ entry. Editing billing or reselecting the same person retains the stream choice,
 row key, exact timing, provenance and protected associations. The contributor
 intake lineup contract does not carry a selected stream.
 
-An explicit `scheduleKind: "date_only"` update clears inherited event and set
-times, retaining omitted lineup rows as untimed performers. Supplying event times
-in that update is invalid. Browser editor saves use their existing association
+An explicit `scheduleKind: "date_only"` update clears inherited event and
+public set times. Confirmed bookings remain as untimed performers. Draft
+and disputed slots stay private with their review records. Supplying event
+times in that update is invalid. Browser editor saves use their existing association
 snapshots to retain unchanged private person matches, including when a profile
 became private after readback. Replacing the person or removing its row removes
 the old match; private identity is never added to the public response.

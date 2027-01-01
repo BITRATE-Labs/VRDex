@@ -121,23 +121,41 @@ See [source controls](../backend/event-intake-sources.md) and
 
 ## Linked appearances on person profiles
 
-The Convex deployment operator can set `EVENT_LINKED_APPEARANCES_ENABLED=false`
-before rollout to inspect existing links or later to pause them. An unset
-value enables automatic appearances. The values `true`, `1` and `on` also
-enable them, ignoring case and surrounding whitespace. Every other value,
-including `false`, `0`, `off` and misspellings, pauses them. This non-secret
-setting belongs in each Convex deployment that needs the override. No web
-setting or data migration is required.
+An unset `EVENT_LINKED_APPEARANCES_ENABLED` enables automatic appearances
+for existing and new public lineup links. The switch belongs to Convex.
+It needs no web setting, secret or data migration.
 
-With the switch off, profile queries skip unconfirmed links and slot-only lookups. Only
-confirmed credits can supply current events, future events and recent sets.
-Event lineups and stored confirmation states stay intact. Check a shared set
-with one confirmed and one unconfirmed artist. The confirmed artist should
-keep the appearance and both names should remain on the event.
+### First release on an existing deployment
 
-To restore automatic appearances, remove the override or set it to `true`.
-Verify both profiles again. Existing links qualify under the same
-[visibility rules](../backend/event-schema.md) as new ones.
+1. Before deploying this change, the operator must set
+   `EVENT_LINKED_APPEARANCES_ENABLED=false` on each target Convex deployment
+   and read it back. For VRDex production, do this **before merging**.
+   A push to `main` can start the production Convex deploy. Check the
+   target name against the [deployment list](#current-deployments).
+
+   ```bash
+   pnpm cx -- prod env set EVENT_LINKED_APPEARANCES_ENABLED false
+   pnpm cx -- prod env get EVENT_LINKED_APPEARANCES_ENABLED
+   ```
+
+2. Deploy with the switch off. Inspect a public shared set with one
+   confirmed artist and one unconfirmed artist. Both names should remain
+   on the event. Only the confirmed credit should supply an appearance
+   on the artist's profile and in `GET /api/v0/people/:slug/events`.
+   Check a completed set in Recent sets as well.
+3. Enable automatic appearances on that deployment. For production, run
+   `pnpm cx -- prod env set EVENT_LINKED_APPEARANCES_ENABLED true`.
+   Verify the linked artist now sees **Unconfirmed appearance** on the
+   relevant cards and completed sets. Confirm that disputed links and
+   name-only credits stay off profiles and that club decisions did not change.
+
+### Pause or resume
+
+To pause again, set the switch to `false`. Profile queries then skip
+unconfirmed links and slot-only lookups. Lineups and stored credits stay
+intact. Remove the override or set it to `true` to resume. The values
+`true`, `1` and `on` enable appearances, ignoring case and surrounding
+whitespace. Every other explicit value pauses them.
 
 ## Selecta set rooms
 

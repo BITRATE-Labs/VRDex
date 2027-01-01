@@ -197,9 +197,56 @@ test("Time TBA does not create appearances from draft or disputed slots", async 
   await f.patch(f.soloId, { reviewState: "disputed" });
   await f.convert();
   assert.deepEqual(await f.credits(), []);
+  const detail = await f.t.query(api.events.getPublicBySlug, { slug });
+  assert.deepEqual(detail?.lineup.map(row => row.displayLabel), ["Unscheduled"]);
+  const stored = await f.t.run(({ db }) => Promise.all([db.get(f.duoId), db.get(f.soloId)]));
+  assert.deepEqual(stored.map(row => row?.reviewState), ["draft", "disputed"]);
   for (const name of ["noa", "ellis", "solo"]) {
     assert.deepEqual((await f.profile(name))?.upcomingEvents, []);
   }
+});
+
+for (const reviewState of ["draft", "disputed"] as const) {
+  test(`a ${reviewState} slot cannot retain a participant omitted by the club`, async () => {
+    const f = await fixture({ bindOutput: false });
+    const owner = f.as(f.club);
+    const startAt = f.now + 86_400_000;
+    const event = await owner.mutation(api.events.createCommunityEvent, {
+      communitySlug: "concert", startAt, timezone: "UTC", title: "Afterparty", published: true,
+      slotLinks: [{ displayLabel: "Opening", personSlug: "ellis", startAt }],
+    });
+    const slot = await f.t.run(({ db }) => db.query("eventSlots")
+      .withIndex("by_eventId", q => q.eq("eventId", event.eventId)).unique());
+    assert.ok(slot);
+    await f.patch(slot._id, { reviewState });
+    await owner.mutation(api.events.updateCommunityEvent, {
+      currentSlug: event.slug, communitySlug: "concert", participantLinks: [],
+    });
+    const detail = await f.t.query(api.events.getPublicBySlug, { slug: event.slug });
+    assert.deepEqual(detail?.participants, []);
+    assert.deepEqual(detail?.lineup, []);
+    const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now });
+    assert.equal(page?.upcomingEvents.some(row => row.slug === event.slug), false);
+    assert.equal((await f.t.run(({ db }) => db.get(slot._id)))?.reviewState, reviewState);
+    await f.patch(slot._id, { personProfileId: undefined });
+    await assert.rejects(owner.mutation(api.events.linkExistingSlotPerformer, {
+      currentSlug: event.slug, slotKey: slot._id, expectedLabel: "Opening", personSlug: "ellis",
+    }), /Set changed/);
+  });
+}
+
+test("a hidden slot loses its derived credit when the club switches to Time TBA", async context => {
+  const f = await timeTbaFixture(context);
+  await f.patch(f.soloId, { reviewState: "disputed" });
+  const derived = await f.t.run(({ db }) => db.insert("eventParticipants", {
+    eventId: f.eventId, personProfileId: f.solo.id, confirmationState: "confirmed", slotOnlyCredit: true,
+    eventPublicationState: "published", eventStatus: "scheduled", confirmedAt: f.now,
+    roleLabel: "DJ", sourceType: "community", sourceLabel: "Host", updatedAt: f.now,
+  }));
+  await f.convert();
+  assert.equal(await f.t.run(({ db }) => db.get(derived)), null);
+  assert.deepEqual((await f.profile("solo"))?.upcomingEvents, []);
+  assert.deepEqual((await f.profile("noa"))?.upcomingEvents.map(row => row.slug), [slug]);
 });
 
 test("Time TBA respects existing confirmations and disputes while filling a missing booking", async context => {
@@ -630,6 +677,13 @@ async function addFestival(
     }
   });
 }
+
+test("requesting 80 person cards still fits the six-card festival preview budget", async () => {
+  const f = await festivalFixture();
+  for (let i = 1; i <= 26; i++) await addFestival(f, i, "upcoming", "confirmed");
+  const cards = await f.t.run(({ db }) => getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, 80));
+  assert.deepEqual(cards.map(row => row.slug), [1, 2, 3, 4, 5, 6].map(i => "upcoming-" + i));
+});
 
 test("a profile with full festival lineups fits a single 6,000-document read budget", async () => {
   const f = await festivalFixture();
