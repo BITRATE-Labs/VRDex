@@ -317,7 +317,7 @@ async function updateAssociations(
 
   await syncPreservedEventAssociations(db, updatedEvent, now, {
     preserveParticipants: !replaceParticipants && !replaceLineup,
-    syncSlotOnly: replaceSlots && !replaceParticipants,
+    slotOnlyLinks: replaceSlots && !replaceParticipants ? input.slotLinks : undefined,
     preserveSlots: !replaceSlots && !replaceLineup,
     preserveWorld: !replaceWorld,
   });

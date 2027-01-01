@@ -38,6 +38,7 @@ test("both shared artists get the public event and their completed set without a
     assert.deepEqual(page?.upcomingEvents.map(event => event.slug), [slug]);
     assert.ok(page && "recentSets" in page);
     assert.deepEqual(page.recentSets?.map(row => row.setId), [f.duoId]);
+    assert.equal(page.recentSets?.[0].appearanceConfirmed, false);
     assert.equal("discoveryProfileIds" in page.upcomingEvents[0], false);
     assert.equal(page.upcomingEvents[0].appearanceConfirmed, false);
     assert.equal(page.upcomingEvents[0].participantCount, 0);
@@ -102,6 +103,7 @@ test("legacy slot-only performers get upcoming, live and recent sets without byp
   const history = await profile(f.now + 3_600_000);
   assert.ok(history && "recentSets" in history);
   assert.deepEqual(history.recentSets?.map(row => row.setId), [f.soloId]);
+  assert.equal(history.recentSets?.[0].appearanceConfirmed, false);
   assert.deepEqual(history.upcomingEvents, []);
   assert.equal(await f.t.run(({ db }) => db.query("eventParticipants").first()), null);
 
@@ -152,23 +154,26 @@ test("slot-only saves synchronize one link per artist without replacing other cr
   assert.equal(rows.length, 2);
   const solo = rows.find(row => row.personProfileId === f.solo.id)!;
   assert.equal(solo.eventSortAt, startAt);
-  assert.equal(solo.confirmationState, "unconfirmed");
+  assert.equal(solo.confirmationState, "confirmed");
+  assert.equal(solo.confirmedAt, solo.updatedAt);
+  assert.equal(solo.slotOnlyCredit, true);
   const appearances = async () => (await f.t.query(api.profiles.getPublicBySlug, { slug: "solo", now: f.now }))
-    ?.upcomingEvents.map(event => event.slug);
-  assert.deepEqual(await appearances(), [slug, created.slug]);
+    ?.upcomingEvents.map(event => [event.slug, event.appearanceConfirmed]);
+  assert.deepEqual(await appearances(), [[slug, false], [created.slug, true]]);
   await save(slots.slice(1));
   assert.deepEqual((await links()).map(row => row._id), rows.map(row => row._id));
+  assert.equal((await f.t.run(({ db }) => db.get(solo._id)))?.confirmedAt, solo.confirmedAt);
   await save([]);
   assert.deepEqual((await links()).map(row => [row._id, row.roleLabel]), [[original._id, "Host"]]);
-  assert.deepEqual(await appearances(), [slug]);
+  assert.deepEqual(await appearances(), [[slug, false]]);
   await save(slots);
   const current = (await links()).find(row => row.personProfileId === f.solo.id)!;
-  await f.patch(current._id, { confirmationState: "disputed" });
+  await f.patch(current._id, { confirmationState: "disputed", confirmedAt: undefined });
   await save([]);
   await save(slots);
   assert.equal((await f.t.run(({ db }) => db.get(current._id)))?.confirmationState, "disputed");
   assert.equal((await links()).length, 2);
-  assert.deepEqual(await appearances(), [slug]);
+  assert.deepEqual(await appearances(), [[slug, false]]);
 });
 
 test("person, club and detail previews agree on confirmed counts and public slot labels", async () => {
@@ -358,6 +363,34 @@ test("a full page of stale links cannot hide the next untimed credit at the same
   assert.deepEqual(await f.appearances("ellis"), [slug, "stale-18"]);
 });
 
+test("cancelled and removed events cannot block a later linked appearance", async () => {
+  const f = await withStaleCredits(0, 19);
+  await f.patch(f.staleIds[0], { eventStatus: "cancelled" });
+  await f.patch(f.staleIds[1], { moderationRemovedAt: f.now });
+  await f.t.run(({ db }) => db.insert("eventLineupEntries", {
+    eventId: f.staleIds[18], clientKey: "guest", position: 0,
+    performerLabel: "Ellis", personProfileId: f.ellis.id, updatedAt: f.now,
+  }));
+  assert.deepEqual(await f.appearances("ellis"), [slug, "stale-18"]);
+});
+
+test("ended events stay in Recent sets without blocking an older event that is still live", async () => {
+  const f = await withStaleCredits(18);
+  const ended = f.staleIds[0];
+  const set = await f.t.run(async ({ db }) => {
+    await db.patch(ended, { endAt: f.now - 1_000 });
+    return db.insert("eventSlots", {
+      eventId: ended, personProfileId: f.ellis.id, position: 0, displayLabel: "Ellis", roleLabel: "DJ",
+      startAt: f.now - 5_000, endAt: f.now - 1_000, sourceType: "contributor", sourceLabel: "Fixture",
+      reviewState: "confirmed", confidence: 1, updatedAt: f.now,
+    });
+  });
+  const page = await f.profile("ellis");
+  assert.ok(page && "recentSets" in page);
+  assert.deepEqual(page.upcomingEvents.map(row => row.slug), [slug]);
+  assert.deepEqual(page.recentSets?.map(row => row.setId), [set, f.duoId]);
+});
+
 test("many stale links cannot trigger unlimited event or roster reads or bury a confirmed appearance", async context => {
   const f = await withStaleCredits(32, 32);
   await f.patch(f.link._id, { confirmationState: "confirmed", confirmedAt: f.now });
@@ -489,7 +522,7 @@ test("a profile with full festival lineups fits a single 6,000-document read bud
   const f = await festivalFixture();
   for (let i = 1; i <= 16; i++) await addFestival(f, i, "past", i <= 8 ? "linked" : "confirmed");
   for (let i = 1; i <= 24; i++) await addFestival(f, i, "upcoming", i <= 18 ? "stale" : "confirmed");
-  async function checkProfile(expectedHistory: string[]) {
+  async function checkProfile(expectedHistory: string[], confirmed: boolean) {
     const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now, includeRecentSets: true });
     assert.ok(page && "recentSets" in page);
     assert.deepEqual(page.upcomingEvents.map(event => event.slug), [19, 20, 21, 22, 23, 24].map(i => "upcoming-" + i));
@@ -500,10 +533,11 @@ test("a profile with full festival lineups fits a single 6,000-document read bud
       assert.equal(event.worlds.length, f.worlds.length);
     }
     assert.deepEqual(page.recentSets?.map(set => set.slug), expectedHistory);
+    assert.ok(page.recentSets?.every(set => set.appearanceConfirmed === confirmed));
     assert.ok(page.recentSets?.every(set => set.recordingUrl));
   }
-  await checkProfile(["past-1", "past-1", "past-2", "past-2"]);
+  await checkProfile(["past-1", "past-1", "past-2", "past-2"], false);
   // Now stale links fill both scans. The independent confirmed history must survive.
   for (let i = 1; i <= 18; i++) await addFestival(f, i, "current", "stale");
-  await checkProfile(["past-9", "past-9", "past-10", "past-10"]);
+  await checkProfile(["past-9", "past-9", "past-10", "past-10"], true);
 });

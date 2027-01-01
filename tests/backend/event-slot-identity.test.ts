@@ -47,6 +47,45 @@ for (const hidden of [false, true]) test(`legacy identity keeps ${hidden ? "priv
   assert.equal(await t.run(ctx => ctx.db.get(slotId)), null);
 });
 
+test("carrying a private legacy slot forward does not confirm its hidden performer", async () => {
+  const { t, owner, created, editable, slotId, personId, startAt } = await fixture();
+  await t.run(async ({ db }) => {
+    await db.delete(editable.preservedParticipantAssociationIds[0]!);
+    await db.patch(personId, { publicationState: "draft_private" });
+  });
+  await owner.mutation(api.events.updateCommunityEvent, {
+    currentSlug: created.slug, communitySlug: "club", timezone: "UTC", preservedSlotAssociationIds: [slotId],
+    storedSlotAssociations: [{ position: 0, slotId }],
+    slotLinks: [{ displayLabel: "Guest", startAt }],
+  });
+  assert.equal((await t.run(({ db }) => db.get(slotId)))?.personProfileId, personId);
+  assert.equal(await t.run(({ db }) => db.query("eventParticipants").first()), null);
+});
+
+test("an independent club credit survives removing the slot it came from", async () => {
+  const { t, owner, created, editable, slotId, startAt } = await fixture();
+  await t.run(({ db }) => db.delete(editable.preservedParticipantAssociationIds[0]!));
+  const event = { currentSlug: created.slug, communitySlug: "club", timezone: "UTC" };
+  const credit = () => t.run(({ db }) => db.query("eventParticipants").unique());
+  await owner.mutation(api.events.updateCommunityEvent, {
+    ...event, preservedSlotAssociationIds: [slotId], storedSlotAssociations: [{ position: 0, slotId }],
+    slotLinks: [{ personSlug: "guest", displayLabel: "Guest", startAt }],
+  });
+  const derived = await credit();
+  assert.ok(derived?.slotOnlyCredit);
+  assert.equal(derived.confirmationState, "confirmed");
+  await owner.mutation(api.events.updateCommunityEvent, {
+    ...event, preservedParticipantAssociationIds: [derived._id],
+    participantLinks: [{ personSlug: "guest", roleLabel: "Host" }],
+  });
+  await owner.mutation(api.events.updateCommunityEvent, { ...event, slotLinks: [] });
+  const retained = await credit();
+  assert.equal(retained?._id, derived._id);
+  assert.equal(retained?.roleLabel, "Host");
+  assert.equal(retained?.slotOnlyCredit, undefined);
+  assert.equal(retained?.confirmationState, "confirmed");
+});
+
 test("legacy slot mapping rejects cross-event, unsnapshotted, duplicate and invalid positions atomically", async () => {
   const { t, owner, created, slotId, startAt } = await fixture();
   const other = await owner.mutation(api.events.createCommunityEvent, { communitySlug: "club", title: "Other night", startAt, timezone: "UTC", slotLinks: [{ displayLabel: "Other", startAt }] });

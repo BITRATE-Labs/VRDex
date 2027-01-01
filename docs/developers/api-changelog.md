@@ -15,6 +15,9 @@ docs update and a changelog entry so early consumers and agents can adapt.
   lineup or confirmed participant list. `participantCount` continues to count
   confirmed public participants on every preview. Generic session labels in
   `nextSlots` now match the public lineup across all previews.
+  The profile page's optional Convex `recentSets` rows also return
+  `appearanceConfirmed` for the profiled artist. The HTTP events endpoint
+  continues to return current and upcoming events only.
 
 - added `pages/featured-NN.png` and `pages/gallery-NN.png` to the [world display export](./world-displays.md#mirror). A club can share its posters and its lineup independently. The Pages source uses a strong ETag for each exported image and accepts the optional `X-VRDex-Release` directory digest on PNG requests.
 

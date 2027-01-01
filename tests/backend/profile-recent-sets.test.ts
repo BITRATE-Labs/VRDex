@@ -43,7 +43,7 @@ test("each B2B artist links to the same public set but only their own recording"
   const f = await historyFixture();
   const row = {
     slug, title: "Night Shift", communityName: "Concert", communitySlug: "concert", setId: f.duoId,
-    displayLabel: "Noa b2b Ellis", startAt: f.start,
+    displayLabel: "Noa b2b Ellis", startAt: f.start, appearanceConfirmed: true,
   };
   async function checkSet(artist: "noa" | "ellis", recordingUrl?: string) {
     assert.deepEqual(await f.recent(artist), [recordingUrl === undefined ? row : { ...row, recordingUrl }]);
@@ -245,12 +245,14 @@ test("a confirmed recording stays first ahead of eight newer linked sets until w
   await newerLinks(f, 8, 0);
   const sets = await f.recent("ellis");
   assert.deepEqual(sets?.map(set => set.slug), [slug, "newer-0", "newer-1", "newer-2"]);
+  assert.deepEqual(sets?.map(set => set.appearanceConfirmed), [true, false, false, false]);
   assert.equal(sets?.[0].setId, f.duoId);
   assert.equal(sets?.[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
 
   await f.as(f.ellis).mutation(api.eventSets.remove, recording);
   const after = await f.recent("ellis");
   assert.deepEqual(after?.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
+  assert.ok(after?.every(set => set.appearanceConfirmed === false));
 });
 
 test("repeat slots at seven linked events cannot hide a confirmed recording", async context => {

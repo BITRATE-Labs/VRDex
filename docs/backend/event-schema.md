@@ -307,8 +307,11 @@ ends use the runtime window.
 VRDex checks the latest 16 matching sets in each group for the artist's
 public recordings. It combines the results and returns up to four sets.
 Sets with recordings come first. Within each section, the newest set comes
-first regardless of club confirmation. The lookup skips timelines and
-workers. Generic `Session N` rows use the event's public feed artist.
+first regardless of club confirmation. Each `recentSets` row reports
+`appearanceConfirmed` for the profiled artist at that event. The profile
+shows **Unconfirmed appearance** on linked sets without club confirmation,
+even if the artist has published a recording. The lookup skips timelines
+and workers. Generic `Session N` rows use the event's public feed artist.
 Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
@@ -394,10 +397,11 @@ the lineup.
 
 The six-card profile preview checks 18 unconfirmed links to started events
 and 18 to upcoming events first. Each index read keeps a second page of up
-to 18 links in order, including ties. If an entire first page fails the
-lineup check and the preview has space, it can use the second page. Each
-80 rows of stale billing across the two scans reduce the remaining read
-budget by one full lineup. Confirmed credits have a separate scan.
+to 18 links in order, including ties. If the preview has space, it checks
+more links within the same roster and lineup read limits. Large stale
+lineups leave less room for this second pass. Cancelled, hidden and ended
+events do not block it. Ended events can still supply recent sets.
+Confirmed credits have a separate scan.
 
 The query also checks up to 18 confirmed timed slots on either side of
 the current time for older events that lack a participant record. It
@@ -444,10 +448,12 @@ Slot records support:
 - optional notes
 
 Event saves deduplicate linked slot performers into `eventParticipants`.
-A legacy edit that supplies slots alone creates an unconfirmed
-`slotOnlyCredit` for each newly linked person without an association.
-Removing the last matching row removes only that derived, unconfirmed
-credit. Existing independent credits and disputes keep their state.
+When a club owner or event manager explicitly links a new artist in a
+slot-only edit, the booking creates a confirmed `slotOnlyCredit`. Removing
+the last matching row removes that derived credit. Independent credits
+and disputes keep their state. Carrying forward a private slot without
+submitting a performer identity does not confirm that person. Older slots
+without a participant decision still appear as unconfirmed.
 The 80-person limit counts distinct people in the current lineup and
 retained participant credits. A removed dispute counts only if the person
 is linked again. Removing a shared set clears its `sharedLineupCredit`

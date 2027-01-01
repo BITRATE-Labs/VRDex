@@ -11,6 +11,10 @@ import { parseHttpsUrl } from "./event-public-links";
 const eventPreviewOverlay =
   "linear-gradient(135deg, color-mix(in srgb, var(--media) 72%, transparent), color-mix(in srgb, var(--media) 69%, transparent))";
 
+export function UnconfirmedAppearance({ id }: { id?: string }) {
+  return <span id={id} className="block wrap-anywhere text-xs font-medium text-foreground">Unconfirmed appearance</span>;
+}
+
 export function EventScheduleNowLabel({
   onArtwork = false,
   label = "Now",
@@ -214,9 +218,7 @@ function previewDetails({
           variant === "community" && "max-sm:items-center",
         )}
       >
-        {appearanceId ? (
-          <span id={appearanceId} className="wrap-anywhere font-medium text-foreground">Unconfirmed appearance</span>
-        ) : null}
+        {appearanceId ? <UnconfirmedAppearance id={appearanceId} /> : null}
         {details.map((detail) => (
           <span key={detail}>{detail}</span>
         ))}

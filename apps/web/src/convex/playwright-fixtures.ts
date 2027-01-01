@@ -88,7 +88,8 @@ function personProfileFixture(slug: string): PublicProfile | null {
     return {
       slug, displayName: "Ellis", profileType: "person", person: { roleTags: ["DJ"] },
       trustLabel: "claimed_verified", aliases: [], tags: [], genres: [], outboundLinks: [],
-      worldCredits: [], hostedEvents: [], recentSets: ellisSets,
+      worldCredits: [], hostedEvents: [],
+      recentSets: ellisSets.map(set => ({ ...set, appearanceConfirmed: slug === "playwright-ellis" })),
       upcomingEvents: slug === "playwright-ellis" ? [] : [
         {
           ...eventPreview,

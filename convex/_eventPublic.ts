@@ -342,7 +342,7 @@ type PreviewOptions = {
   order?: "start" | "input";
   includeDiscoveryCredits?: boolean;
   includeClubCredits?: boolean;
-  person?: { id: Id<"profiles">; confirmedEventIds: ReadonlySet<Id<"events">> };
+  person?: { id: Id<"profiles">; confirmedEventIds: ReadonlySet<Id<"events">>; rosterLimit: number };
 };
 
 function previewLimit(limit = EVENT_PREVIEW_DEFAULT_LIMIT) {
@@ -401,15 +401,14 @@ async function previewCards(
         if (card) cards.push(card);
       }
     }
-    return offset;
+    return { offset, remaining };
   }
-  const window = person ? Math.min(2 * limit, EVENT_PREVIEW_MAX_LIMIT) : limit;
-  const offset = await fill(person ? events : events.slice(0, limit), window);
+  const { offset, remaining } = await fill(person ? events : events.slice(0, limit), person?.rosterLimit ?? limit);
   if (person && cards.length < limit && offset < events.length) {
     const fallback = events.slice(offset).filter(event => person.confirmedEventIds.has(event._id));
     await fill(fallback, limit);
   }
-  return { cards, staleLinks };
+  return { cards, staleLinks, remaining };
 }
 
 export async function getPublicEventPreviews(
@@ -587,7 +586,7 @@ async function personEventSources(
       )
       .order(started ? "desc" : "asc")
       // Keep a second page of keys in index order, including timestamp ties.
-      // Only expand it when the first page consisted entirely of stale links.
+      // Only expand it if there is still room in the preview and read budget.
       .take(state === "confirmed" ? EVENT_ASSOCIATION_SCAN_LIMIT : 2 * pageSize);
   }
   // These links find candidates only. Neither profile visibility nor a shared
@@ -625,13 +624,6 @@ async function personPreviewEvents(
     .sort((first, second) => compareCurrentFirstEvents(first, second, now));
 }
 
-function staleContinuation(
-  links: Doc<"eventParticipants">[], stale: Set<Id<"events">>, pageSize: number, allowance: number,
-) {
-  if (allowance <= 0 || links.length <= pageSize || !links.slice(0, pageSize).every(link => stale.has(link.eventId))) return [];
-  return links.slice(pageSize, pageSize + allowance);
-}
-
 export async function getPublicPersonEventContext(
   db: DatabaseReader, personProfileId: Id<"profiles">, now: number, limit = EVENT_PREVIEW_DEFAULT_LIMIT,
 ) {
@@ -640,21 +632,27 @@ export async function getPublicPersonEventContext(
   const { started, upcoming, linkedStarted, linkedUpcoming, legacy, index } =
     await personEventSources(db, personProfileId, now, pageSize);
   const confirmedEventIds = new Set([...started, ...upcoming].map(link => link.eventId));
-  const options = { now, order: "input" as const, person: { id: personProfileId, confirmedEventIds } };
+  const person = { id: personProfileId, confirmedEventIds, rosterLimit: Math.min(2 * count, EVENT_PREVIEW_MAX_LIMIT) };
   const cache = previewCache();
   const history = [...started, ...linkedStarted.slice(0, pageSize)];
   const events = await personPreviewEvents(db, now, history, [...upcoming, ...linkedUpcoming.slice(0, pageSize)], legacy);
-  const { cards, staleLinks } = await readEventPreviews(db, events, { ...options, limit: count }, cache);
-  if (cards.length < count) {
-    // Share the original two pages' worth of full-size stale lineups. Small
-    // or empty stale lineups leave room for one more page in each direction.
-    const allowance = pageSize - Math.ceil(cache.staleLineupRows / (2 * EVENT_ASSOCIATION_LIMIT));
-    const older = staleContinuation(linkedStarted, staleLinks, pageSize, allowance);
-    const later = staleContinuation(linkedUpcoming, staleLinks, pageSize, allowance);
+  const { cards, staleLinks, remaining } = await readEventPreviews(db, events, {
+    now, order: "input", limit: count, person,
+  }, cache);
+  if (cards.length < count && remaining > 0) {
+    // A cancelled or ended event can leave a gap before any roster is read.
+    // Share both budgets across pages and keep ended events eligible for history.
+    const spent = Math.ceil(cache.staleLineupRows / (2 * EVENT_ASSOCIATION_LIMIT));
+    const end = pageSize + Math.max(0, pageSize - spent);
+    const older = linkedStarted.slice(pageSize, end);
+    const later = linkedUpcoming.slice(pageSize, end);
     if (older.length || later.length) {
       history.push(...older);
       const more = await personPreviewEvents(db, now, older, later);
-      const extra = await readEventPreviews(db, more, { ...options, limit: count - cards.length }, cache);
+      const seen = new Set(events.map(event => event._id));
+      const extra = await readEventPreviews(db, more.filter(event => !seen.has(event._id)), {
+        now, order: "input", limit: count - cards.length, person: { ...person, rosterLimit: remaining },
+      }, cache);
       for (const id of extra.staleLinks) staleLinks.add(id);
       cards.push(...extra.cards);
       cards.sort((a, b) => compareCurrentFirstEvents(a, b, now));

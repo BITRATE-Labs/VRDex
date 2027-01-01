@@ -138,8 +138,9 @@ person without club confirmation. A missing field on older responses means
 the confirmation state is unknown. Cache the confirmation by person and event.
 
 The six-event preview is a bounded sample. It checks up to 18 unconfirmed
-links in each direction from the current time. If a full page has no
-matching lineup entries, it can check up to 18 more within the read budget.
+links in each direction from the current time. If the preview has space,
+it can check up to 18 more in each direction within the same read budget,
+including when earlier events have ended or been cancelled.
 It also checks up to 18 earlier and 18 upcoming timed slots for older
 listings without participant records. A short response can omit a later
 appearance. Confirmed credits are checked separately.

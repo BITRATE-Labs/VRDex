@@ -124,6 +124,7 @@ export async function recentPerformerSets(
     const { visible: [recording] } = await readRecordings(db, row.slot.eventId, [row], id, artistId);
     return {
       slug, title, communitySlug: community.slug, communityName: community.name,
+      appearanceConfirmed: confirmed.includes(row.slot.eventId),
       setId: id, displayLabel, startAt, ...(recording ? { recordingUrl: recording.summary.url } : {}),
     };
   }));
