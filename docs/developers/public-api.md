@@ -70,8 +70,11 @@ Correction patches cannot change community, private source evidence, artwork,
 live controls, or staff fields. The website correction editor presents Details,
 Lineup, and Review on the event page with the same scoped command.
 Read the actor-scoped contribution endpoint before each correction and pass its
-`updatedAt` as `expectedUpdatedAt`. Contributor person matches remain visible in
-the event lineup but unconfirmed on the person's profile until staff review.
+`updatedAt` as `expectedUpdatedAt`. A public lineup link automatically shows
+the appearance on the person's profile. The participant credit stays unconfirmed
+until staff review. The profile excludes records already marked `disputed`.
+To flag an incorrect match, use **Report event** on the event page.
+Club staff or a contributor with edit access must correct the lineup for the appearance to change.
 A contributor can retry a successful retraction; the replay returns `changed: false`.
 A contributor can submit a correction suggestion through the event report flow;
 it does not edit the canonical event. Removal excludes the event from public
@@ -116,7 +119,7 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/profiles/:slug/logos` | Read public profile logo assets. |
 | `GET /api/v0/profiles/:slug/logos.zip` | Download public profile logos as a ZIP. |
 | `GET /api/v0/people/:slug` | Read a public person profile. |
-| `GET /api/v0/people/:slug/events` | Read public upcoming events for a person profile. |
+| `GET /api/v0/people/:slug/events` | Read current and upcoming events that link to the person in a public lineup or list them as a confirmed participant. |
 | `GET /api/v0/communities/:slug` | Read a public community profile. |
 | `GET /api/v0/communities/:slug/events` | Read public upcoming hosted events for a community profile. |
 | `GET /api/v0/events/:slug` | Read an event and its [playback links](#dj-sets-and-recordings). |
@@ -128,6 +131,25 @@ API bearer tokens or OAuth access tokens for authenticated public-read traffic:
 | `GET /api/v0/worlds/active` | List worlds with upcoming or live public events. |
 | `GET /api/v0/claims/:slug/status` | Read public claim and trust state. |
 | `GET /api/v0/usage/rate-limit` | Read route-class quota policies and the caller's current public API window. |
+
+Person profiles and `GET /api/v0/people/:slug/events` return `appearanceConfirmed`
+on each event preview. A value of `false` means the public lineup links to the
+person without club confirmation. A missing field on older responses means
+the confirmation state is unknown. Cache the confirmation by person and event.
+
+The six-event preview is a bounded sample. It checks up to 18 unconfirmed
+links in each direction from the current time. If the preview has space,
+it can check up to 18 more in each direction within the same read budget,
+including when earlier events have ended or been cancelled.
+It also checks up to 18 earlier and 18 upcoming timed slots for older
+listings without participant records. A short response can omit a later
+appearance. Confirmed credits are checked separately.
+
+On every preview, `participantCount` counts confirmed public participants.
+Person previews also return `performerCount`, the number of distinct public
+artists in the lineup or confirmed participant list. A shared set can count
+multiple people, and repeat sets count each person once. A club can have two
+artists on a lineup and one confirmed participant.
 
 All public read routes reject bearer tokens in URL query parameters. Send API
 tokens and future OAuth access tokens through the `Authorization` header only.

@@ -8,6 +8,7 @@ async function recentSets(page: Page) {
 test("a DJ profile separates listening from the exact shared and solo rows @fixture", async ({ page, isMobile }) => {
   await page.goto("/playwright-ellis");
   const history = await recentSets(page);
+  await expect(history.getByText("Unconfirmed appearance", { exact: true })).toHaveCount(0);
   await expect(page.getByText("No events", { exact: true })).toHaveCount(0);
   const recording = "https://soundcloud.com/ellis/night-shift";
   const listen = history.getByRole("link", { name: "Listen to Ellis at Night Shift" });
@@ -46,6 +47,7 @@ test("recent sets coexist with upcoming events and land below the header at enla
   await page.goto("/playwright-ellis-upcoming");
   await page.addStyleTag({ content: "html {font-size:200% !important}" });
   const history = await recentSets(page);
+  await expect(history.getByRole("link", { name: /Unconfirmed appearance/ })).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "Afterglow Harbor Sessions" })).toBeVisible();
   const links = history.getByRole("link");
   await expect(links).toHaveCount(3);

@@ -91,7 +91,16 @@ const PublicEventPreviewObject = z
     description: "Compact public event card.",
   });
 
-export const PublicEventPreviewSchema = publicScheduleSchema(PublicEventPreviewObject).meta({ id: "PublicEventPreview", description: "Compact public event card with a timed or date-only schedule." });
+export const PublicEventPreviewSchema = publicScheduleSchema(
+  PublicEventPreviewObject.extend({
+    appearanceConfirmed: z.boolean().meta({
+      description: "On person profiles, true if the club has confirmed this appearance.",
+    }).optional(),
+    performerCount: z.number().int().nonnegative().meta({
+      description: "On person profiles, the number of distinct public artists in the lineup or confirmed participant list.",
+    }).optional(),
+  }),
+).meta({ id: "PublicEventPreview", description: "Compact public event card with a timed or date-only schedule." });
 
 export const EventWatchModeSchema = z.enum(["event_stream", "performer_sequence"]);
 

@@ -1,5 +1,6 @@
 import type { AuthSubject } from "./_communityAuthority";
 import { EVENT_PARTICIPANT_MAX_COUNT, sanitizeEventDraftInput } from "./_eventInputs";
+import { activeEventPeople, authoredLineup, eventLineupPersonIds } from "./_eventLineup";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "./_generated/server";
@@ -106,6 +107,7 @@ export async function replaceEventParticipants(
   options: {
     preserveNonPublic?: boolean;
     preserveAssociationIds?: Id<"eventParticipants">[];
+    retainedLineup?: (Doc<"eventSlots"> | Doc<"eventLineupEntries">)[];
   } = {},
 ) {
   const existing = await db
@@ -133,7 +135,7 @@ export async function replaceEventParticipants(
     }),
   );
   const submittedProfileIds = new Set(resolvedParticipants.map(({ profile }) => profile._id));
-  const preserved = (
+  const nonPublic = (
     options.preserveAssociationIds !== undefined
       ? loadedAssociations
       : options.preserveNonPublic === true
@@ -144,18 +146,19 @@ export async function replaceEventParticipants(
             })),
           )
         : []
-  ).filter(
-    ({ association, profile }) =>
-      !submittedProfileIds.has(association.personProfileId) && (profile === null || !canReadProfile("public", profile)),
+  ).filter(({ profile }) => profile === null || !canReadProfile("public", profile));
+  // Editing the other participants cannot reset a retained booking's decision.
+  const retained = activeEventPeople([], options.retainedLineup ?? []);
+  for (const { association } of nonPublic) retained.add(association.personProfileId);
+  const preserved = existing.filter(row =>
+    retained.has(row.personProfileId) && !submittedProfileIds.has(row.personProfileId),
   );
   const preservedIds = new Set([
-    ...preserved.map(({ association }) => association._id),
+    ...preserved.map(row => row._id),
     ...resolvedParticipants.flatMap(({ association }) => (association === undefined ? [] : [association._id])),
   ]);
-  const personProfileIds = new Set([
-    ...preserved.map(({ association }) => association.personProfileId),
-    ...resolvedParticipants.map(({ profile }) => profile._id),
-  ]);
+  const personProfileIds = activeEventPeople(preserved, options.retainedLineup ?? []);
+  for (const id of submittedProfileIds) personProfileIds.add(id);
 
   if (personProfileIds.size > EVENT_PARTICIPANT_MAX_COUNT) {
     throw new Error(
@@ -167,7 +170,7 @@ export async function replaceEventParticipants(
     ...existing
       .filter((participant) => !preservedIds.has(participant._id))
       .map((participant) => db.delete(participant._id)),
-    ...preserved.map(({ association }) => db.patch(association._id, associationSchedule(event, now))),
+    ...preserved.map(row => db.patch(row._id, associationSchedule(event, now))),
   ]);
 
   for (const { participant, profile, association } of resolvedParticipants) {
@@ -186,7 +189,7 @@ export async function replaceEventParticipants(
     if (association === undefined) {
       await db.insert("eventParticipants", fields);
     } else {
-      await db.patch(association._id, fields);
+      await db.patch(association._id, { ...fields, slotOnlyCredit: undefined });
     }
   }
 }
@@ -218,12 +221,66 @@ export function participantLinksWithSlotPerformers(input: ReturnType<typeof sani
   return links;
 }
 
+type SlotCredits =
+  | { submitted: ReturnType<typeof sanitizeEventDraftInput>["slotLinks"] }
+  | { converted: Doc<"eventSlots">[] };
+
+// Only an explicit booking confirms a new credit. When the clock is removed,
+// the old slot index disappears, so retain the link to each billed artist.
+function slotArtists(slots: Doc<"eventSlots">[], change: SlotCredits) {
+  const artists = new Map<Id<"profiles">, Doc<"eventSlots">>();
+  const source = "converted" in change
+    ? change.converted
+    : slots.filter(slot => change.submitted[slot.position]?.personSlug);
+  for (const slot of source) {
+    if (slot.reviewState !== "confirmed") continue;
+    for (const id of eventLineupPersonIds(slot)) {
+      if (slot.performers || !artists.has(id)) artists.set(id, slot);
+    }
+  }
+  return artists;
+}
+
+async function syncSlotOnlyParticipants(
+  db: DatabaseWriter, event: Doc<"events">, participants: Doc<"eventParticipants">[], now: number,
+  change: SlotCredits,
+) {
+  // Time TBA has already moved every confirmed slot into the untimed lineup.
+  const [slots, entries] = await authoredLineup(db, event._id, "converted" in change ? [] : undefined);
+  const lineup = [...slots, ...entries];
+  const billed = activeEventPeople([], lineup);
+  const kept = participants.filter(row =>
+    !row.slotOnlyCredit || row.confirmationState === "disputed" || billed.has(row.personProfileId),
+  );
+  if (activeEventPeople(kept, lineup).size > EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Event participant limit reached.");
+  }
+  for (const row of participants) {
+    if (!kept.includes(row)) await db.delete(row._id);
+  }
+  const linked = new Set(kept.map(row => row.personProfileId));
+  const decision = "submitted" in change
+    ? { confirmationState: "confirmed" as const, confirmedAt: now }
+    : { confirmationState: "unconfirmed" as const };
+  for (const [personProfileId, slot] of slotArtists(slots, change)) {
+    if (linked.has(personProfileId)) continue;
+    const { roleLabel, sourceType, sourceLabel } = slot;
+    await db.insert("eventParticipants", {
+      eventId: event._id, personProfileId, roleLabel, sourceType, sourceLabel,
+      ...associationSchedule(event, now), ...decision, slotOnlyCredit: true,
+      ...(slot.performers ? { sharedLineupCredit: true as const } : {}),
+    });
+  }
+  return kept;
+}
+
 export async function syncPreservedEventAssociations(
   db: DatabaseWriter,
   event: Doc<"events">,
   now: number,
   options: {
     preserveParticipants: boolean;
+    slotCredits?: SlotCredits;
     preserveSlots: boolean;
     preserveWorld: boolean;
   },
@@ -235,7 +292,7 @@ export async function syncPreservedEventAssociations(
           .withIndex("by_eventId", (query) => query.eq("eventId", event._id))
           .collect()
       : Promise.resolve([]),
-    options.preserveParticipants
+    options.preserveParticipants || options.slotCredits
       ? db
           .query("eventParticipants")
           .withIndex("by_eventId", (query) => query.eq("eventId", event._id))
@@ -250,9 +307,12 @@ export async function syncPreservedEventAssociations(
   ]);
 
   const eventAssociationPatch = associationSchedule(event, now);
+  const retained = options.slotCredits
+    ? await syncSlotOnlyParticipants(db, event, participants, now, options.slotCredits)
+    : participants;
   await Promise.all([
     ...worlds.map((association) => db.patch(association._id, eventAssociationPatch)),
-    ...participants.map((participant) => db.patch(participant._id, eventAssociationPatch)),
+    ...retained.map((participant) => db.patch(participant._id, eventAssociationPatch)),
     ...slots.map((slot) =>
       db.patch(slot._id, {
         eventStartAt: event.startAt,

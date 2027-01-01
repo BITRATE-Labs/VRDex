@@ -39,6 +39,25 @@ test("home dark theme @visual", async ({ page }, testInfo) => {
   await captureRouteScreenshot(page, testInfo, "home-dark");
 });
 
+test("a club listing marks only the artist's unconfirmed appearance @visual", async ({ page }, testInfo) => {
+  await page.goto("/playwright-ellis-upcoming");
+  const label = "Unconfirmed appearance";
+  const link = page.getByRole("link", { name: "Afterglow Harbor Sessions", exact: true });
+  const card = page.getByRole("article").filter({ has: link });
+  await expect(card.getByText(label, { exact: true })).toBeVisible();
+  await expect(link).toHaveAccessibleDescription(label);
+  await expect(card.getByRole("link", { name: "Afterglow event listing" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "July Fourth Sessions" })).toBeVisible();
+  await expect(page.getByRole("article").getByText(label, { exact: true })).toHaveCount(1);
+  const history = page.getByRole("list", { name: "Recent sets" });
+  await expect(history.getByText(label, { exact: true })).toHaveCount(2);
+  await expect(history.getByRole("link", { name: /Noa b2b Ellis/ })).toHaveAccessibleName(/Unconfirmed appearance/);
+  await captureRouteScreenshot(page, testInfo, "profile-appearances");
+  await page.goto("/playwright-event-only-profile");
+  await expect(page.getByRole("heading", { name: "July Fourth Sessions" })).toBeVisible();
+  await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+});
+
 test("profile edit signed out @visual", async ({ page }, testInfo) => {
   await page.goto(`${visualProfilePaths.personPath}/contribute-media`);
   await expect(page).toHaveURL(`${visualProfilePaths.personPath}/edit?section=media#media-contributions`);

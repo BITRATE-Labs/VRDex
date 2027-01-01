@@ -103,15 +103,16 @@ media times, recompute recaps after start or end changes, and demote expired
 date-only rows at read time. Focused backend and desktop/mobile browser tests
 cover those cases.
 
-The latest review pass keeps contributor-linked performers unconfirmed in
-person-profile feeds, maps deterministic lineup errors to client responses,
+Public lineup links now show appearances on person profiles while the underlying
+participant records retain their club confirmation state. The intake flow
+maps deterministic lineup errors to client responses,
 avoids classifier reports for discarded duplicate drafts, exposes an
 actor-scoped contribution revision through REST/MCP, and preserves extraction
 quota when the model is disabled. The event lineup still shows its authored
 performers. Backend and transport regressions cover these boundaries.
 
-Final review checks preserve contributed timed slots in the public lineup while
-person links await staff confirmation. Time TBA events reject stale instance
+Checks cover contributed timed slots and untimed credits on both event and
+person pages. Time TBA events reject stale instance
 association suggestions, and the staff review list disables confirmation until
 an event time exists. The new contribution GET route also extends the developer
 API reference, so its inspected desktop and mobile screenshot baselines were

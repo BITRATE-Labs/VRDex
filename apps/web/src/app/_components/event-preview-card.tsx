@@ -11,6 +11,10 @@ import { parseHttpsUrl } from "./event-public-links";
 const eventPreviewOverlay =
   "linear-gradient(135deg, color-mix(in srgb, var(--media) 72%, transparent), color-mix(in srgb, var(--media) 69%, transparent))";
 
+export function UnconfirmedAppearance({ id }: { id?: string }) {
+  return <span id={id} className="block wrap-anywhere text-xs font-medium text-foreground">Unconfirmed appearance</span>;
+}
+
 export function EventScheduleNowLabel({
   onArtwork = false,
   label = "Now",
@@ -71,6 +75,7 @@ function previewPresentation(
     scheduledNow,
     titleId,
     dateId,
+    appearanceId: event.appearanceConfirmed === false ? titleId + "-appearance" : undefined,
     sourceUrl,
     thumbnailStyle,
     details,
@@ -148,6 +153,7 @@ function previewLink({
   hasDatedTitle,
   titleId,
   dateId,
+  appearanceId,
 }: Preview) {
   return eventPath ? (
     <Link
@@ -162,6 +168,7 @@ function previewLink({
       data-profile-event={variant === "community" || undefined}
       id={hasDatedTitle ? titleId : undefined}
       aria-labelledby={hasDatedTitle ? titleId + " " + dateId : undefined}
+      aria-describedby={appearanceId}
     >
       {event.title}
     </Link>
@@ -193,6 +200,7 @@ function previewDetails({
   details,
   summary,
   sourceUrl,
+  appearanceId,
   isSeries,
   compactWithoutArtwork,
 }: Preview) {
@@ -210,6 +218,7 @@ function previewDetails({
           variant === "community" && "max-sm:items-center",
         )}
       >
+        {appearanceId ? <UnconfirmedAppearance id={appearanceId} /> : null}
         {details.map((detail) => (
           <span key={detail}>{detail}</span>
         ))}

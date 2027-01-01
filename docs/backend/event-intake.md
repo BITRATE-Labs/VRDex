@@ -216,8 +216,10 @@ flowchart LR
 canonical event and lineup. It never returns private source evidence.
 REST and MCP expose the same actor-scoped read by event slug. The returned
 `updatedAt` is required for corrections and is not available from public event
-reads. Contributor-selected performer matches appear in the event lineup but
-remain unconfirmed in person-profile feeds until staff edits that lineup.
+reads. Public lineup links automatically show the event on each linked person's
+profile. Changing or removing a link updates the affected profiles without a
+staff review. The [participant association](./event-schema.md#participant-associations)
+retains its own confirmation state.
 `updateOwnContributedEvent({eventId, expectedUpdatedAt, patch, duplicateAcknowledgements?})` allows only the
 original contributor while the listing is published, scheduled, and not taken
 over by staff. It returns the new `updatedAt` and `contributionVersion`.
@@ -273,9 +275,10 @@ entry. Editing billing or reselecting the same person retains the stream choice,
 row key, exact timing, provenance and protected associations. The contributor
 intake lineup contract does not carry a selected stream.
 
-An explicit `scheduleKind: "date_only"` update clears inherited event and set
-times, retaining omitted lineup rows as untimed performers. Supplying event times
-in that update is invalid. Browser editor saves use their existing association
+An explicit `scheduleKind: "date_only"` update clears inherited event and
+public set times. Confirmed bookings remain as untimed performers. Draft
+and disputed slots stay private with their review records. Supplying event
+times in that update is invalid. Browser editor saves use their existing association
 snapshots to retain unchanged private person matches, including when a profile
 became private after readback. Replacing the person or removing its row removes
 the old match; private identity is never added to the public response.

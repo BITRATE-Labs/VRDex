@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { publicEventPath } from "@/lib/event-path";
+import { UnconfirmedAppearance } from "./event-preview-card";
 import { ViewerLocalEventDateTime } from "./viewer-local-event-times";
 
 export type ProfileSet = {
@@ -11,6 +12,7 @@ export type ProfileSet = {
   setId: string;
   displayLabel: string;
   startAt: number;
+  appearanceConfirmed?: boolean;
   recordingUrl?: string;
 };
 
@@ -35,6 +37,7 @@ export function ProfileRecentSets({ artist, sets, yearReferenceAt }: {
               <span className="text-sm text-muted">
                 {set.communityName}
                 {set.displayLabel !== artist ? <> · {set.displayLabel}</> : null}
+                {set.appearanceConfirmed === false ? <UnconfirmedAppearance /> : null}
               </span>
               <ViewerLocalEventDateTime
                 className="text-sm text-muted @min-[36rem]/sets:col-start-2 @min-[36rem]/sets:row-span-2 @min-[36rem]/sets:row-start-1 @min-[36rem]/sets:self-center"

@@ -43,7 +43,7 @@ test("each B2B artist links to the same public set but only their own recording"
   const f = await historyFixture();
   const row = {
     slug, title: "Night Shift", communityName: "Concert", communitySlug: "concert", setId: f.duoId,
-    displayLabel: "Noa b2b Ellis", startAt: f.start,
+    displayLabel: "Noa b2b Ellis", startAt: f.start, appearanceConfirmed: true,
   };
   async function checkSet(artist: "noa" | "ellis", recordingUrl?: string) {
     assert.deepEqual(await f.recent(artist), [recordingUrl === undefined ? row : { ...row, recordingUrl }]);
@@ -144,7 +144,7 @@ test("recording visibility rechecks the original owner and full billing", async 
   assert.equal((await f.recent("ellis"))![0].recordingUrl, undefined);
 });
 
-test("only confirmed completed rows with a live public artist, event and community survive", async () => {
+test("only completed public slots with an undisputed credit, artist, event and community survive", async () => {
   const f = await historyFixture();
   const afterEvent = (artist = "ellis") => f.recent(artist, f.end + 1);
   assert.deepEqual(await f.recent("noa", f.now - 15_000), []);
@@ -153,6 +153,8 @@ test("only confirmed completed rows with a live public artist, event and communi
   await f.t.run(({ db }) => db.delete(f.soloId));
   assert.deepEqual(await afterEvent("solo"), []);
   await f.patch(f.noaCredit, { confirmationState: "unconfirmed" });
+  assert.deepEqual((await afterEvent("noa"))?.map(set => set.setId), [f.duoId]);
+  await f.patch(f.noaCredit, { confirmationState: "disputed" });
   assert.deepEqual(await afterEvent("noa"), []);
   assert.equal((await afterEvent())!.length, 1);
   await f.patch(f.duoId, { reviewState: "disputed" });
@@ -186,6 +188,91 @@ test("a public recording leads newer completed rows without collapsing repeat ap
   )));
   const history = await f.recent("noa", f.now + 360_000);
   assert.deepEqual(history?.map(set => set.setId), [f.duoId, ids[4], ids[3], ids[2]]);
+});
+
+async function newerLinks(
+  f: Awaited<ReturnType<typeof historyFixture>>, count: number, stale: number, setsPerEvent = 1,
+) {
+  return f.t.run(async ({ db }) => {
+    const ids = [];
+    for (let i = 0; i < count; i++) {
+      const startAt = f.now - (i + 1) * 60_000;
+      const endAt = startAt + 30_000;
+      const eventId = await db.insert("events", {
+        slug: "newer-" + i, title: "Newer", sortTitle: "newer", communityProfileId: f.club.id,
+        ...f.source, startAt, endAt, publicationState: "published", eventStatus: "scheduled",
+      });
+      ids.push(eventId);
+      await db.insert("eventParticipants", {
+        ...f.credit(f.ellis, eventId, startAt, endAt), confirmationState: "unconfirmed",
+      });
+      const duration = (endAt - startAt) / setsPerEvent;
+      for (let position = 0; position < setsPerEvent; position++) {
+        await db.insert("eventSlots", {
+          ...f.source, eventId, position, personProfileId: f.ellis.id,
+          startAt: startAt + position * duration, endAt: startAt + (position + 1) * duration,
+          displayLabel: "Ellis", roleLabel: "DJ", confidence: 1, reviewState: i < stale ? "draft" : "confirmed",
+        });
+      }
+    }
+    return ids;
+  });
+}
+
+test("eight stale links cannot hide a completed linked set or an older confirmed B2B recording", async () => {
+  const f = await historyFixture();
+  await f.publish("ellis");
+  await newerLinks(f, 9, 8);
+  const sets = await f.recent("ellis");
+  assert.deepEqual(sets?.map(set => set.slug), [slug, "newer-8"]);
+  assert.equal(sets?.[0].setId, f.duoId);
+  assert.equal(sets?.[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+});
+
+test("a long stale history preserves confirmed sets with a bounded number of event reads", async context => {
+  const f = await historyFixture();
+  const ids = await newerLinks(f, 32, 32);
+  const { sets, reads } = await f.traceHistory(context);
+  assert.deepEqual(sets.map(set => set.setId), [f.duoId]);
+  assert.equal(reads.filter(id => id === f.eventId).length, 1);
+  const staleEvents = new Set<string>(ids);
+  assert.ok(reads.filter(id => staleEvents.has(id)).length <= 15);
+});
+
+test("a confirmed recording stays first ahead of eight newer linked sets until withdrawal", async () => {
+  const f = await historyFixture();
+  const recording = await f.publish("ellis");
+  await newerLinks(f, 8, 0);
+  const sets = await f.recent("ellis");
+  assert.deepEqual(sets?.map(set => set.slug), [slug, "newer-0", "newer-1", "newer-2"]);
+  assert.deepEqual(sets?.map(set => set.appearanceConfirmed), [true, false, false, false]);
+  assert.equal(sets?.[0].setId, f.duoId);
+  assert.equal(sets?.[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+
+  await f.as(f.ellis).mutation(api.eventSets.remove, recording);
+  const after = await f.recent("ellis");
+  assert.deepEqual(after?.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
+  assert.ok(after?.every(set => set.appearanceConfirmed === false));
+});
+
+test("repeat slots at seven linked events cannot hide a confirmed recording", async context => {
+  const f = await historyFixture();
+  await f.publish("ellis");
+  await newerLinks(f, 7, 0, 3);
+  const { sets, tables } = await f.traceHistory(context);
+  assert.equal(sets[0].setId, f.duoId);
+  assert.equal(sets[0].recordingUrl, "https://soundcloud.com/ellis/night-shift");
+  assert.deepEqual(sets.slice(1).map(set => set.startAt), [f.now - 40_000, f.now - 50_000, f.now - 60_000]);
+  assert.ok(tables.filter(table => table === "eventSetRecordings").length <= 17);
+});
+
+test("eight matching linked events skip older links but still check confirmed credits", async context => {
+  const f = await historyFixture();
+  const ids = await newerLinks(f, 12, 0);
+  const { sets, reads } = await f.traceHistory(context);
+  assert.deepEqual(sets.map(set => set.slug), ["newer-0", "newer-1", "newer-2", "newer-3"]);
+  assert.deepEqual(ids.filter(id => reads.includes(id)), ids.slice(0, 8));
+  assert.equal(reads.filter(id => id === f.eventId).length, 1);
 });
 
 test("history reuses the profile scan without loading every old event or the other DJs", async context => {

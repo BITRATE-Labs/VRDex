@@ -124,6 +124,12 @@ export function dateOnlyEventsEnabled(): boolean {
   return process.env.EVENT_DATE_ONLY_ENABLED === "true";
 }
 
+// Default on only when unset. An invalid override must not defeat an operator's pause.
+export function linkedAppearancesEnabled(): boolean {
+  const value = process.env.EVENT_LINKED_APPEARANCES_ENABLED;
+  return value === undefined || ["true", "1", "on"].includes(value.trim().toLowerCase());
+}
+
 export function requireDateOnlyEventsEnabled(): void {
   if (!dateOnlyEventsEnabled()) throw new Error("Date-only event publication is not enabled.");
 }

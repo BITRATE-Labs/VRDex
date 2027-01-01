@@ -317,7 +317,7 @@ describe("API-created event ownership", () => {
       endAt: startAt + 3_600_000,
       published: true,
     });
-    const personId = await t.run(async (ctx) => {
+    await t.run(async (ctx) => {
       await ctx.db.patch(profileId, { fieldVisibility: { avatarImageUrl: "unlisted" } });
       const id = await ctx.db.insert("profiles", {
         ...unclaimedCommunityDj("unlisted-dj", "Unlisted DJ", NOW),
@@ -373,14 +373,17 @@ describe("API-created event ownership", () => {
         reviewState: "confirmed",
         updatedAt: NOW,
       });
-      return id;
     });
 
     assert.ok((await t.query(api.profileAssets.listPublicBySlug, { slug: "faceless" }))?.mediaKit.profileImage);
     assert.ok((await t.query(api.profileAssets.listPublicBySlug, { slug: "unlisted-dj" }))?.mediaKit.profileImage);
     const publicEvent = await t.query(api.events.getPublicBySlug, { slug: created.slug });
-    assert.equal(publicEvent?.communityImageUrl, undefined);
-    assert.equal(publicEvent?.participants.find((participant) => participant.profileId === personId)?.imageUrl, undefined);
-    assert.equal(publicEvent?.slots[0]?.performer?.imageUrl, undefined);
+    assert.ok(publicEvent);
+    const participant = publicEvent.participants.find(row => row.slug === "unlisted-dj");
+    assert.ok(participant);
+    assert.equal(publicEvent.slots[0]?.performer?.slug, "unlisted-dj");
+    assert.equal(publicEvent.communityImageUrl, undefined);
+    assert.equal(participant.imageUrl, undefined);
+    assert.equal(publicEvent.slots[0].performer.imageUrl, undefined);
   });
 });

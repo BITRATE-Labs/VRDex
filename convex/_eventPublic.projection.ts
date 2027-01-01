@@ -45,6 +45,11 @@ function effectivePublicSlots(record: PublicEventRecord, inferEnds = true): Publ
   }));
 }
 
+function publicSlotLabel({ slot, profile }: PublicEventSlotRecord) {
+  if (!sessionLabel.test(slot.displayLabel)) return slot.displayLabel;
+  return profile?.displayName ?? `Slot ${slot.position + 1}`;
+}
+
 export function publicLineup(record: PublicEventRecord, inferEnds = true): PublicEventLineupEntry[] {
   const represented = new Set<Id<"profiles">>();
   function performer(row: {
@@ -85,9 +90,7 @@ export function publicLineup(record: PublicEventRecord, inferEnds = true): Publi
     ...effectivePublicSlots(record, inferEnds).map((row) => ({
       key: row.slot._id,
       position: row.slot.position,
-      displayLabel: sessionLabel.test(row.slot.displayLabel)
-        ? (row.profile?.displayName ?? `Slot ${row.slot.position + 1}`)
-        : row.slot.displayLabel,
+      displayLabel: publicSlotLabel(row),
       ...optionalField("roleLabel", row.slot.roleLabel || undefined),
       startAt: row.slot.startAt,
       ...optionalField("endAt", row.slot.endAt),
@@ -225,7 +228,7 @@ export function toPublicEventPreviewFromRecord(
       .map(({ profile, slot }) => ({
         startAt: slot.startAt,
         ...optionalField("endAt", slot.endAt),
-        displayLabel: slot.displayLabel,
+        displayLabel: publicSlotLabel({ profile, slot }),
         roleLabel: slot.roleLabel,
         ...(options.includeClubCredits && slot.performers
           ? {

@@ -63,13 +63,32 @@ export async function readRecordings(
   return { links, visible: visible.filter(item => item !== null) };
 }
 
-/** Reuse the profile's indexed participant scan. A second B2B credit need
+const HISTORY_EVENT_LIMIT = 8;
+const HISTORY_SET_LIMIT = 16;
+
+type HistoryCandidate = Pick<Doc<"eventParticipants">, "eventId" | "confirmationState">;
+
+function historyEventIds(candidates: HistoryCandidate[]) {
+  const confirmed = new Set<Id<"events">>();
+  const linked = new Set<Id<"events">>();
+  for (const { eventId, confirmationState } of candidates) {
+    if (confirmationState === "confirmed") confirmed.add(eventId);
+    if (confirmationState === "unconfirmed") linked.add(eventId);
+  }
+  const reserved = [...confirmed].slice(0, HISTORY_EVENT_LIMIT);
+  return {
+    confirmed: reserved,
+    linked: [...linked].filter(id => !confirmed.has(id)).slice(0, 2 * HISTORY_EVENT_LIMIT - reserved.length),
+  };
+}
+
+/** Reuse the profile's indexed appearance scans. A second B2B credit need
  * not be the slot's primary person, and an event-wide credit isn't a set. */
 export async function recentPerformerSets(
-  db: DatabaseReader, artistId: Id<"profiles">, candidates: Doc<"eventParticipants">[], now: number,
+  db: DatabaseReader, artistId: Id<"profiles">, candidates: HistoryCandidate[], now: number,
 ) {
-  const ids = [...new Set(candidates.map(link => link.eventId))].slice(0, 8);
-  const events = await Promise.all(ids.map(async id => {
+  const { confirmed, linked } = historyEventIds(candidates);
+  const completedSets = async (id: Id<"events">) => {
     const event = await db.get(id);
     if (!event?.slug || !event.communityProfileId || event.scheduleKind === "date_only" ||
         event.startAt === undefined || event.startAt >= now) return [];
@@ -82,18 +101,36 @@ export async function recentPerformerSets(
       summary.startAt < now && (summary.endAt ?? eventEnd) < now &&
       summary.artists.some(artist => artist.profile?.id === artistId)
     ).map(row => ({ row, community, slug, title }));
-  }));
+  };
 
-  const recent = events.flat().sort((a, b) => b.row.summary.startAt - a.row.summary.startAt).slice(0, 16);
-  const sets = await Promise.all(recent.map(async ({ row, community, slug, title }) => {
+  // Apply both limits separately so neither a run of linked events nor
+  // repeat sets at one event can crowd out the artist's own recording.
+  const recentRows = async (ids: Id<"events">[]) => {
+    const events = await Promise.all(ids.slice(0, HISTORY_EVENT_LIMIT).map(completedSets));
+    if (ids.length > HISTORY_EVENT_LIMIT && events.some(rows => rows.length === 0)) {
+      const extra = await Promise.all(ids.slice(HISTORY_EVENT_LIMIT).map(completedSets));
+      events.push(...extra);
+    }
+    return events
+      .filter(rows => rows.length > 0)
+      .slice(0, HISTORY_EVENT_LIMIT)
+      .flat()
+      .sort((a, b) => b.row.summary.startAt - a.row.summary.startAt)
+      .slice(0, HISTORY_SET_LIMIT);
+  };
+  const groups = await Promise.all([recentRows(confirmed), recentRows(linked)]);
+  const sets = await Promise.all(groups.flat().map(async ({ row, community, slug, title }) => {
     const { id, displayLabel, startAt } = row.summary;
     const { visible: [recording] } = await readRecordings(db, row.slot.eventId, [row], id, artistId);
     return {
       slug, title, communitySlug: community.slug, communityName: community.name,
+      appearanceConfirmed: confirmed.includes(row.slot.eventId),
       setId: id, displayLabel, startAt, ...(recording ? { recordingUrl: recording.summary.url } : {}),
     };
   }));
-  return sets.sort((a, b) => Number(Boolean(b.recordingUrl)) - Number(Boolean(a.recordingUrl))).slice(0, 4);
+  return sets.sort((a, b) =>
+    Number(Boolean(b.recordingUrl)) - Number(Boolean(a.recordingUrl)) || b.startAt - a.startAt
+  ).slice(0, 4);
 }
 
 export async function readTimeline(db: DatabaseReader, link: Link) {

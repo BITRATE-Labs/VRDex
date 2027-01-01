@@ -217,6 +217,9 @@ async function moveSlotsToUntimedLineup(db: DatabaseWriter, event: Doc<"events">
     .withIndex("by_eventId", (q) => q.eq("eventId", event._id))
     .collect();
   for (const slot of slots) {
+    // Untimed entries are public. Leave unreviewed slots in their private
+    // review state, as the editor does for unrepresented slots.
+    if (slot.reviewState !== "confirmed") continue;
     await db.insert("eventLineupEntries", {
       eventId: event._id,
       clientKey: slot.clientKey ?? slot._id,
@@ -234,15 +237,19 @@ async function moveSlotsToUntimedLineup(db: DatabaseWriter, event: Doc<"events">
     });
     await deleteEventSlot(db, slot);
   }
+  return slots.length ? { converted: slots } : undefined;
 }
 
-async function legacySlotMatches(db: DatabaseWriter, options: CommunityEventUpdate, replaceSlots: boolean) {
+async function legacyLineupUpdate(db: DatabaseWriter, options: CommunityEventUpdate, replaceSlots: boolean) {
   const { event, input, ownerApiLineup, storedSlots } = options;
   const [slots, untimed] = await authoredLineup(db, event._id);
   if ([...slots, ...untimed].some((row) => row.performers !== undefined)) {
     throw new Error("Use the lineup field to update an event with shared sets.");
   }
-  return replaceSlots && ownerApiLineup ? matchOwnerSlots(db, slots, input.slotLinks) : storedSlots;
+  return {
+    storedSlots: replaceSlots && ownerApiLineup ? await matchOwnerSlots(db, slots, input.slotLinks) : storedSlots,
+    retainedLineup: replaceSlots ? untimed : [...slots, ...untimed],
+  };
 }
 
 async function updateEventWorld(
@@ -282,9 +289,9 @@ async function updateAssociations(
   const replaceLineup = input.lineup !== undefined;
   const replaceSlots = !replaceLineup && shouldUpdate("slotLinks");
   const replaceParticipants = !replaceLineup && shouldUpdate("participantLinks");
-  const storedSlots = replaceSlots || replaceParticipants
-    ? await legacySlotMatches(db, options, replaceSlots)
-    : options.storedSlots;
+  const { storedSlots, retainedLineup } = replaceSlots || replaceParticipants
+    ? await legacyLineupUpdate(db, options, replaceSlots)
+    : {};
   if (replaceLineup)
     await replaceEventLineup(db, updatedEvent, input.lineup!, now, {
       preserveSlotAssociationIds,
@@ -294,9 +301,10 @@ async function updateAssociations(
       retainedAssociations: options.retainedLineupAssociations,
       acceptPublicKeys: options.ownerApiLineup,
     });
-  if (!replaceLineup && !replaceSlots && scheduleKind === "date_only") {
-    await moveSlotsToUntimedLineup(db, event, now);
-  }
+  const preserveSlots = !replaceLineup && !replaceSlots;
+  const converted = preserveSlots && scheduleKind === "date_only"
+    ? await moveSlotsToUntimedLineup(db, event, now)
+    : undefined;
   await updateEventWorld(db, options, updatedEvent, replaceWorld, previousWorldSlug, now);
   if (replaceSlots) {
     await replaceEventSlots(db, event._id, input.startAt, input.slotLinks, now, {
@@ -312,12 +320,16 @@ async function updateAssociations(
     await replaceEventParticipants(db, updatedEvent, participantLinks, now, {
       preserveNonPublic: preserveNonPublicAssociations,
       preserveAssociationIds: preserveParticipantAssociationIds,
+      retainedLineup,
     });
   }
 
   await syncPreservedEventAssociations(db, updatedEvent, now, {
     preserveParticipants: !replaceParticipants && !replaceLineup,
-    preserveSlots: !replaceSlots && !replaceLineup,
+    slotCredits: replaceSlots && !replaceParticipants ? { submitted: input.slotLinks } : converted,
+    // Private review slots can survive a Time TBA conversion. Refresh their
+    // event dates without changing the original slot times or review state.
+    preserveSlots: preserveSlots || scheduleKind === "date_only",
     preserveWorld: !replaceWorld,
   });
 }

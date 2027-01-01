@@ -143,6 +143,15 @@ Output:
 - public links and events where allowed
 - no private or suppressed fields
 
+For a person, `upcomingEvents` includes public lineup links as well as confirmed
+participant credits. Check `appearanceConfirmed` on each event for the club's
+confirmation of this person. If the field is absent, the state is unknown.
+Keep the confirmation with the person and event together. A shared set can
+appear on both artists' profiles with a different confirmation for each.
+`participantCount` always counts confirmed public participants. Person
+previews also return `performerCount`, which counts distinct public artists
+across the lineup and confirmed participants.
+
 `verifiedConnections` contains dated VRChat user and group connections. New
 backend responses always include an array, possibly empty. Older responses may
 omit it. Hosted `vrdex_get_profile` and standalone stdio preserve the same field.

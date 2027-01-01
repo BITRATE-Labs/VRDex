@@ -221,7 +221,7 @@ it("does not create an event or receipt when lineup validation fails", async () 
   assert.deepEqual(await t.run(async ctx => [(await ctx.db.query("events").collect()).length, (await ctx.db.query("eventContributionReceipts").collect()).length, (await ctx.db.query("searchDocuments").collect()).length]), [0, 0, 0]);
 });
 
-it("shows contributor lineup matches without claiming a performer's profile before staff review", async () => {
+it("shows a contributed untimed appearance on the profile without confirming the participant", async () => {
   const { t, actor } = await fixture();
   const personId = await t.run(ctx => ctx.db.insert("profiles", { slug: "public-dj", displayName: "Public DJ", sortName: "public dj", profileType: "person", person: { roleTags: [] }, aliases: [], tags: [], claimState: "unclaimed", publicationState: "published", publicSurfacingState: "public", creationSource: "community", updatedAt: Date.now() }));
   const draft = await actor.mutation(save, { patch: { ...complete, sourceText: "Private source evidence", posterDeclaration: {contentType:"image/png",byteLength:128,sha256:"a".repeat(64)}, lineup: [{ clientKey: "a", position: 0, performerLabel: "Public DJ", personSlug: "public-dj" }] } });
@@ -233,9 +233,14 @@ it("shows contributor lineup matches without claiming a performer's profile befo
   for (const key of ["contributorUserId", "sourceText", "posterSourceId", "posterDeclaration", "ownerConfirmed", "submitter"]) assert.equal(Object.hasOwn(publicEvent!, key), false);
   assert.equal(publicEvent?.posterImageUrl, undefined);
   assert.equal((await t.run(ctx => ctx.db.query("eventParticipants").first()))?.confirmationState, "unconfirmed");
-  assert.equal((await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()))).length, 0);
+  const appearances = await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()));
+  assert.deepEqual(appearances.map(row => row.slug), [event!.slug]);
+  assert.equal(appearances[0].participantCount, 0);
+  assert.equal(appearances[0].performerCount, 1);
+  assert.equal(appearances[0].appearanceConfirmed, false);
+  assert.deepEqual(appearances[0].nextSlots, []);
 });
-it("keeps contributed timed slots visible while person links remain unconfirmed", async () => {
+it("shows a contributed timed appearance on both pages without confirming the participant", async () => {
   const { t, actor } = await fixture();
   const personId = await t.run(ctx => ctx.db.insert("profiles", { slug: "timed-dj", displayName: "Timed DJ", sortName: "timed dj", profileType: "person", person: { roleTags: [] }, aliases: [], tags: [], claimState: "unclaimed", publicationState: "published", publicSurfacingState: "public", creationSource: "community", updatedAt: Date.now() }));
   const draft = await actor.mutation(save, { patch: { ...complete, timeTba: null, timezone: "UTC", start: { time: "19:00" }, lineup: [{ clientKey: "set", position: 0, performerLabel: "Timed DJ", personSlug: "timed-dj", start: { time: "20:00" } }] } });
@@ -245,7 +250,12 @@ it("keeps contributed timed slots visible while person links remain unconfirmed"
   assert.equal(publicEvent?.lineup[0]?.displayLabel, "Timed DJ");
   assert.equal(publicEvent?.lineup[0]?.startAt, Date.parse("2027-10-15T20:00:00Z"));
   assert.equal((await t.run(ctx => ctx.db.query("eventParticipants").first()))?.confirmationState, "unconfirmed");
-  assert.equal((await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()))).length, 0);
+  const appearances = await t.run(ctx => getPublicPersonUpcomingEvents(ctx.db, personId, Date.now()));
+  assert.deepEqual(appearances.map(row => row.slug), [event.slug]);
+  assert.equal(appearances[0].nextSlots[0]?.performer?.slug, "timed-dj");
+  assert.equal(appearances[0].participantCount, 0);
+  assert.equal(appearances[0].performerCount, 1);
+  assert.equal(appearances[0].appearanceConfirmed, false);
 });
 it("keeps a selected public world and contributor attribution in the atomic publication", async () => {
   const { t, actor } = await fixture();

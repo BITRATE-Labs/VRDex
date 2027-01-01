@@ -119,6 +119,44 @@ shutdown. None of these deployment steps was executed by the local checkpoint.
 See [source controls](../backend/event-intake-sources.md) and
 [verification evidence](../testing/event-intake-checkpoint.md).
 
+## Linked appearances on person profiles
+
+An unset `EVENT_LINKED_APPEARANCES_ENABLED` enables automatic appearances
+for existing and new public lineup links. The switch belongs to Convex.
+It needs no web setting, secret or data migration.
+
+### First release on an existing deployment
+
+1. Before deploying this change, the operator must set
+   `EVENT_LINKED_APPEARANCES_ENABLED=false` on each target Convex deployment
+   and read it back. For VRDex production, do this **before merging**.
+   A push to `main` can start the production Convex deploy. Check the
+   target name against the [deployment list](#current-deployments).
+
+   ```bash
+   pnpm cx -- prod env set EVENT_LINKED_APPEARANCES_ENABLED false
+   pnpm cx -- prod env get EVENT_LINKED_APPEARANCES_ENABLED
+   ```
+
+2. Deploy with the switch off. Inspect a public shared set with one
+   confirmed artist and one unconfirmed artist. Both names should remain
+   on the event. Only the confirmed credit should supply an appearance
+   on the artist's profile and in `GET /api/v0/people/:slug/events`.
+   Check a completed set in Recent sets as well.
+3. Enable automatic appearances on that deployment. For production, run
+   `pnpm cx -- prod env set EVENT_LINKED_APPEARANCES_ENABLED true`.
+   Verify the linked artist now sees **Unconfirmed appearance** on the
+   relevant cards and completed sets. Confirm that disputed links and
+   name-only credits stay off profiles and that club decisions did not change.
+
+### Pause or resume
+
+To pause again, set the switch to `false`. Profile queries then skip
+unconfirmed links and slot-only lookups. Lineups and stored credits stay
+intact. Remove the override or set it to `true` to resume. The values
+`true`, `1` and `on` enable appearances, ignoring case and surrounding
+whitespace. Every other explicit value pauses them.
+
 ## Selecta set rooms
 
 `VRDEX_SELECTA_ROOMS_ENABLED=true` on the Convex deployment enables optional

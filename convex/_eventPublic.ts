@@ -2,6 +2,7 @@ import { eventProfileBroadcastInputChoices } from "./_eventBroadcastSources";
 import { LEGACY_LINEUP_CREDIT_KEY, eventLineupCreditKey, eventLineupPersonIds } from "./_eventLineup";
 import { eventProfileStreamChoices } from "./_eventPlayback";
 import {
+  EVENT_ASSOCIATION_LIMIT,
   EVENT_ASSOCIATION_SCAN_LIMIT,
   EVENT_PREVIEW_DEFAULT_LIMIT,
   EVENT_PREVIEW_MAX_LIMIT,
@@ -18,9 +19,11 @@ import {
   toPublicEvent,
   toPublicEventPreviewFromRecord,
 } from "./_eventPublic.projection";
-import { getPublicEventRecord, rosterAssociationReads, getPublishedCommunity } from "./_eventPublic.roster";
+import {
+  getPublicEventRecord, getPublishedCommunity, rosterAssociationReads, type EventPreviewCache,
+} from "./_eventPublic.roster";
 import { UNKNOWN_EVENT_END_WINDOW_MS } from "./_eventRuntime";
-import { compareCurrentFirstEvents, dateOnlyEventsEnabled, eventSortAt } from "./_eventSchedule";
+import { compareCurrentFirstEvents, dateOnlyEventsEnabled, eventSortAt, linkedAppearancesEnabled } from "./_eventSchedule";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { DatabaseReader } from "./_generated/server";
 import { optionalField } from "./_publicFields";
@@ -257,7 +260,7 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
           const source = record?.slots.find((entry) => entry.slot._id === slot.playbackKey);
           return {
             ...slot,
-            ...optionalField("clientKey", source?.slot.clientKey),
+            ...(source?.slot.clientKey !== undefined ? { clientKey: source.slot.clientKey } : {}),
             ...optionalField(
               "previousCreditKey",
               source && source.slot.performers === undefined ? LEGACY_LINEUP_CREDIT_KEY : undefined,
@@ -269,7 +272,7 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
                 source?.slot.performers,
               ),
             ),
-            ...optionalField("selectedStreamId", source?.slot.selectedStreamId),
+            ...(source?.slot.selectedStreamId !== undefined ? { selectedStreamId: source.slot.selectedStreamId } : {}),
             ...optionalField("broadcastInput", source?.slot.broadcastInput),
             broadcastInputChoices:
               source?.profile === undefined ? [] : eventProfileBroadcastInputChoices(source.profile),
@@ -318,9 +321,9 @@ export async function getEventForEditor(db: DatabaseReader, event: Doc<"events">
 }
 
 /** Match the full public lineup, including shared billing outside the three preview slots. */
-function discoveryProfileIds(record: PublicEventRecord): string[] {
+function previewProfileIds(record: PublicEventRecord, includeCommunity: boolean) {
   const ids = new Set(record.participants.map(({ profile }) => profile._id));
-  if (record.community) ids.add(record.community._id);
+  if (includeCommunity && record.community) ids.add(record.community._id);
   const rows = [
     ...(record.event.scheduleKind === "date_only" ? [] : record.slots.map(({ slot, profile }) => ({ entry: slot, profile }))),
     ...(record.lineupEntries ?? []),
@@ -330,22 +333,121 @@ function discoveryProfileIds(record: PublicEventRecord): string[] {
       if (profile?._id === id || record.visibleLineupPeople?.has(id)) ids.add(id);
     }
   }
-  return [...ids];
+  return ids;
+}
+
+type PreviewOptions = {
+  now?: number;
+  limit?: number;
+  order?: "start" | "input";
+  includeDiscoveryCredits?: boolean;
+  includeClubCredits?: boolean;
+  person?: {
+    id: Id<"profiles">;
+    confirmedEventIds: ReadonlySet<Id<"events">>;
+    rosterLimit: number;
+    staleRowLimit: number;
+  };
+};
+
+function previewLimit(limit = EVENT_PREVIEW_DEFAULT_LIMIT) {
+  return Math.max(1, Math.min(Math.floor(limit) || 1, EVENT_PREVIEW_MAX_LIMIT));
+}
+
+type EventCard = PublicEventPreview & { discoveryProfileIds?: string[] };
+
+function readPreviewRecord(
+  db: DatabaseReader, event: Doc<"events">, options: PreviewOptions, previewCache: EventPreviewCache,
+) {
+  const { person, includeClubCredits, includeDiscoveryCredits } = options;
+  return getPublicEventRecord(db, event, {
+    includeAssociationMediaKits: false,
+    includeLineupPeople: includeDiscoveryCredits || includeClubCredits || !!person,
+    requireLineupPersonId: person?.confirmedEventIds.has(event._id) ? undefined : person?.id,
+    previewCache,
+  });
+}
+
+function previewCard(record: PublicEventRecord, options: PreviewOptions): EventCard | null {
+  const { person, now, includeClubCredits, includeDiscoveryCredits } = options;
+  if (person) {
+    const artists = previewProfileIds(record, false);
+    if (!artists.has(person.id)) return null;
+    return {
+      ...toPublicEventPreviewFromRecord(record, { now }),
+      appearanceConfirmed: person.confirmedEventIds.has(record.event._id),
+      performerCount: artists.size,
+    };
+  }
+  const preview = toPublicEventPreviewFromRecord(record, { now, includeClubCredits });
+  return includeDiscoveryCredits ? { ...preview, discoveryProfileIds: [...previewProfileIds(record, true)] } : preview;
+}
+
+// Reserve both tables' full limits before starting each parallel lookup.
+const LINEUP_PROBE_ROWS = 2 * EVENT_ASSOCIATION_LIMIT;
+
+function remainingLineupProbes(cache: EventPreviewCache, staleRowLimit: number) {
+  return Math.floor((staleRowLimit - cache.staleLineupRows) / LINEUP_PROBE_ROWS);
+}
+
+async function previewCards(
+  db: DatabaseReader, events: Doc<"events">[], limit: number, options: PreviewOptions, cache: EventPreviewCache,
+) {
+  const cards: EventCard[] = [];
+  const staleLinks = new Set<Id<"events">>();
+  const { person } = options;
+  async function fill(candidates: Doc<"events">[], remaining: number, staleRowLimit?: number) {
+    let offset = 0;
+    while (cards.length < limit && remaining > 0 && offset < candidates.length) {
+      const probes = staleRowLimit === undefined ? limit : remainingLineupProbes(cache, staleRowLimit);
+      if (probes < 1) break;
+      const batch = candidates.slice(offset, offset + Math.min(probes, remaining, limit - cards.length));
+      offset += batch.length;
+      const records = await Promise.all(batch.map(event => readPreviewRecord(db, event, options, cache)));
+      for (const [index, record] of records.entries()) {
+        // Stale links stop at the raw lineup and consume no full roster read.
+        if (!record) {
+          staleLinks.add(batch[index]._id);
+          continue;
+        }
+        remaining--;
+        const card = previewCard(record, options);
+        if (card) cards.push(card);
+      }
+    }
+    return { offset, remaining };
+  }
+  const { offset, remaining } = await fill(
+    person ? events : events.slice(0, limit), person?.rosterLimit ?? limit, person?.staleRowLimit,
+  );
+  if (person && cards.length < limit && offset < events.length) {
+    const fallback = events.slice(offset).filter(event => person.confirmedEventIds.has(event._id));
+    await fill(fallback, limit);
+  }
+  return { cards, staleLinks, remaining };
 }
 
 export async function getPublicEventPreviews(
   db: DatabaseReader,
   events: Doc<"events">[],
-  options: {
-    now?: number;
-    limit?: number;
-    order?: "start" | "input";
-    includeDiscoveryCredits?: boolean;
-    includeClubCredits?: boolean;
-  } = {},
-): Promise<Array<PublicEventPreview & { discoveryProfileIds?: string[] }>> {
+  options: PreviewOptions = {},
+): Promise<EventCard[]> {
+  return (await readEventPreviews(db, events, options)).cards;
+}
+
+function previewCache(): EventPreviewCache {
+  return { profiles: new Map(), worlds: new Map(), staleLineupRows: 0 };
+}
+
+async function readEventPreviews(db: DatabaseReader, events: Doc<"events">[], options: PreviewOptions, cache = previewCache()) {
+  const readable = await readablePreviewEvents(db, events, options, cache);
+  return previewCards(db, readable, previewLimit(options.limit), options, cache);
+}
+
+async function readablePreviewEvents(
+  db: DatabaseReader, events: Doc<"events">[], options: PreviewOptions, cache: EventPreviewCache,
+) {
   const now = options.now;
-  const limit = Math.max(1, Math.min(options.limit ?? EVENT_PREVIEW_DEFAULT_LIMIT, EVENT_PREVIEW_MAX_LIMIT));
   const eligibleEvents = events.filter(
     (event) =>
       event.publicationState === "published" &&
@@ -356,33 +458,18 @@ export async function getPublicEventPreviews(
     options.order === "input"
       ? eligibleEvents
       : eligibleEvents.sort((first, second) => eventSortAt(first) - eventSortAt(second));
-  const readableEvents = (
+  // Deduplicate reads within this query. Each event still checks its own associations.
+  return (
     await Promise.all(
       orderedEvents.map(async (event) => ({
         event,
         communityIsReadable:
-          event.communityProfileId === undefined || (await getPublishedCommunity(db, event)) !== undefined,
+          event.communityProfileId === undefined || (await getPublishedCommunity(db, event, cache.profiles)) !== undefined,
       })),
     )
   )
     .filter(({ communityIsReadable }) => communityIsReadable)
     .map(({ event }) => event);
-  const selectedEvents = readableEvents.slice(0, limit);
-  const records = (
-    await Promise.all(
-      selectedEvents.map((event) =>
-        getPublicEventRecord(db, event, {
-          includeAssociationMediaKits: false,
-          includeLineupPeople: options.includeDiscoveryCredits || options.includeClubCredits,
-        }),
-      ),
-    )
-  ).filter((record): record is PublicEventRecord => record !== null);
-
-  return records.map((record) => ({
-    ...toPublicEventPreviewFromRecord(record, { now, includeClubCredits: options.includeClubCredits }),
-    ...(options.includeDiscoveryCredits ? { discoveryProfileIds: discoveryProfileIds(record) } : {}),
-  }));
 }
 
 export async function getPublicCommunityHostedEvents(
@@ -463,54 +550,169 @@ export async function getPublicPersonUpcomingEvents(
   return (await getPublicPersonEventContext(db, personProfileId, now, limit)).upcomingEvents;
 }
 
-export async function getPublicPersonEventContext(
-  db: DatabaseReader,
-  personProfileId: Id<"profiles">,
-  now: number,
-  limit = EVENT_PREVIEW_DEFAULT_LIMIT,
+function personSlots(db: DatabaseReader, personId: Id<"profiles">, now: number, started: boolean, limit: number) {
+  return db.query("eventSlots")
+    .withIndex("by_personProfileId_reviewState_startAt", q => {
+      const slots = q.eq("personProfileId", personId).eq("reviewState", "confirmed");
+      return started ? slots.lt("startAt", now) : slots.gte("startAt", now);
+    })
+    .order(started ? "desc" : "asc")
+    .take(limit);
+}
+
+// A public slot predating participant synchronization can supply a link,
+// never confirmation. Any existing decision (including a dispute) wins.
+async function slotOnlyEvents(
+  db: DatabaseReader, personId: Id<"profiles">, slots: Doc<"eventSlots">[], known: Doc<"eventParticipants">[],
+) {
+  const ids = new Set(slots.filter(slot => eventLineupPersonIds(slot).includes(personId)).map(slot => slot.eventId));
+  for (const link of known) ids.delete(link.eventId);
+  const events = await Promise.all([...ids].map(async eventId => {
+    const credit = await db.query("eventParticipants")
+      .withIndex("by_eventId_personProfileId_confirmationState", q =>
+        q.eq("eventId", eventId).eq("personProfileId", personId))
+      .first();
+    if (credit) return null;
+    const event = await db.get(eventId);
+    if (!event || event.scheduleKind === "date_only" || event.startAt === undefined ||
+        event.publicationState !== "published" || event.eventStatus !== "scheduled" ||
+        event.moderationRemovedAt !== undefined || event.draftDiscardedAt !== undefined) return null;
+    return event;
+  }));
+  return events.filter(event => event !== null);
+}
+
+async function personEventSources(
+  db: DatabaseReader, personProfileId: Id<"profiles">, now: number, pageSize: number,
 ) {
   // ponytail: Current events use a bounded started-candidate scan. If real volume
   // can hide a valid multi-day event, replace this with indexed active state.
-  function confirmedParticipants(started: boolean) {
+  const useSortAt = dateOnlyEventsEnabled();
+  const index: "eventSortAt" | "eventStartAt" = useSortAt ? "eventSortAt" : "eventStartAt";
+  function participants(state: "confirmed" | "unconfirmed", started: boolean) {
     return db
       .query("eventParticipants")
       .withIndex(
-        dateOnlyEventsEnabled()
+        useSortAt
           ? "by_person_confirmation_publication_status_sort"
           : "by_person_confirmation_publication_status_start",
         (query) => {
-          const confirmed = query
+          const links = query
             .eq("personProfileId", personProfileId)
-            .eq("confirmationState", "confirmed")
+            .eq("confirmationState", state)
             .eq("eventPublicationState", "published")
             .eq("eventStatus", "scheduled");
-          const index = dateOnlyEventsEnabled() ? "eventSortAt" : "eventStartAt";
-          return started ? confirmed.lt(index, now) : confirmed.gte(index, now);
+          return started ? links.lt(index, now) : links.gte(index, now);
         },
-      );
+      )
+      .order(started ? "desc" : "asc")
+      // Keep a second page of keys in index order, including timestamp ties.
+      // Only expand it if there is still room in the preview and read budget.
+      .take(state === "confirmed" ? EVENT_ASSOCIATION_SCAN_LIMIT : 2 * pageSize);
   }
-  const [startedCandidates, upcoming] = await Promise.all([
-    confirmedParticipants(true).order("desc").take(EVENT_ASSOCIATION_SCAN_LIMIT),
-    confirmedParticipants(false).take(EVENT_ASSOCIATION_SCAN_LIMIT),
+  // These links find candidates only. Neither profile visibility nor a shared
+  // stream selection changes the club's confirmation decision.
+  const includeLinked = linkedAppearancesEnabled();
+  const [started, linkedStarted, upcoming, linkedUpcoming, pastSlots, futureSlots] = await Promise.all([
+    participants("confirmed", true),
+    includeLinked ? participants("unconfirmed", true) : [],
+    participants("confirmed", false),
+    includeLinked ? participants("unconfirmed", false) : [],
+    includeLinked ? personSlots(db, personProfileId, now, true, pageSize) : [],
+    includeLinked ? personSlots(db, personProfileId, now, false, pageSize) : [],
   ]);
-  const participantLinks = [
-    // Current caches retain long events. Recent starts recover old no-end caches.
-    // The live event below remains authoritative for final eligibility.
-    ...startedCandidates.filter((link) => {
-      const startAt = link.eventSortAt ?? link.eventStartAt;
-      return (
-        Math.max(link.eventSortEndAt ?? 0, link.eventEndAt ?? 0) >= now ||
-        (startAt !== undefined && startAt >= now - UNKNOWN_EVENT_END_WINDOW_MS)
-      );
-    }),
-    ...upcoming,
-  ];
-  const events = (await Promise.all(participantLinks.map((link) => db.get(link.eventId))))
-    .filter((event): event is Doc<"events"> => event !== null)
-    .sort((first, second) => compareCurrentFirstEvents(first, second, now));
+  const legacy = await slotOnlyEvents(
+    db, personProfileId, [...pastSlots, ...futureSlots], [...started, ...upcoming, ...linkedStarted, ...linkedUpcoming],
+  );
+  return { started, linkedStarted, upcoming, linkedUpcoming, legacy, index };
+}
 
-  const upcomingEvents = await getPublicEventPreviews(db, events, { now, limit, order: "input" });
-  return { upcomingEvents, startedCandidates };
+async function creditEvents(db: DatabaseReader, links: Doc<"eventParticipants">[]) {
+  const ids = new Set(links.map(link => link.eventId));
+  const events = await Promise.all([...ids].map(id => db.get(id)));
+  return events.filter((event): event is Doc<"events"> =>
+    event !== null && event.moderationRemovedAt === undefined && event.draftDiscardedAt === undefined);
+}
+
+// Future confirmations are indexed in schedule order. Stop once the main
+// and fallback rosters both have room to fill, continuing past hidden hosts.
+async function confirmedFutureEvents(
+  db: DatabaseReader, now: number, links: Doc<"eventParticipants">[], cache: EventPreviewCache, limit: number,
+) {
+  const visible: Doc<"events">[] = [];
+  for (let offset = 0; offset < links.length && visible.length < limit; offset += EVENT_ASSOCIATION_LIMIT) {
+    const page = await creditEvents(db, links.slice(offset, offset + EVENT_ASSOCIATION_LIMIT));
+    visible.push(...await readablePreviewEvents(db, page, { now, order: "input" }, cache));
+  }
+  return visible;
+}
+
+async function personPreviewEvents(
+  db: DatabaseReader, now: number, started: Doc<"eventParticipants">[], upcoming: Doc<"eventParticipants">[],
+  legacy: Doc<"events">[] = [], confirmed: Doc<"events">[] = [],
+) {
+  // Current caches retain long events. Recent starts recover old no-end caches.
+  const current = started.filter(link => {
+    const start = link.eventSortAt ?? link.eventStartAt;
+    return Math.max(link.eventSortEndAt ?? 0, link.eventEndAt ?? 0) >= now ||
+      (start !== undefined && start >= now - UNKNOWN_EVENT_END_WINDOW_MS);
+  });
+  const events = await creditEvents(db, [...current, ...upcoming]);
+  const distinct = new Map([...confirmed, ...events, ...legacy].map(event => [event._id, event]));
+  return [...distinct.values()].sort((first, second) => compareCurrentFirstEvents(first, second, now));
+}
+
+export async function getPublicPersonEventContext(
+  db: DatabaseReader, personProfileId: Id<"profiles">, now: number, limit = EVENT_PREVIEW_DEFAULT_LIMIT,
+) {
+  // Person profiles have a six-card read budget. Callers can request fewer,
+  // but the larger general event limit must not expand either scan or fallback.
+  const count = Math.min(previewLimit(limit), EVENT_PREVIEW_DEFAULT_LIMIT);
+  const pageSize = 3 * count;
+  const { started, upcoming, linkedStarted, linkedUpcoming, legacy, index } =
+    await personEventSources(db, personProfileId, now, pageSize);
+  const confirmations = [...started, ...upcoming];
+  // Both pages share one allowance for stale rows. Smaller confirmed
+  // scans leave more room to check older or later links.
+  const spare = 2 * EVENT_ASSOCIATION_SCAN_LIMIT - confirmations.length;
+  const staleRowLimit = EVENT_PREVIEW_DEFAULT_LIMIT * LINEUP_PROBE_ROWS + spare;
+  const confirmedEventIds = new Set(confirmations.map(link => link.eventId));
+  const person = { id: personProfileId, confirmedEventIds, rosterLimit: 2 * count, staleRowLimit };
+  const cache = previewCache();
+  const history = [...started, ...linkedStarted.slice(0, pageSize)];
+  const future = await confirmedFutureEvents(db, now, upcoming, cache, person.rosterLimit + count);
+  const events = await personPreviewEvents(db, now, history, linkedUpcoming.slice(0, pageSize), legacy, future);
+  const { cards, staleLinks, remaining } = await readEventPreviews(db, events, {
+    now, order: "input", limit: count, person,
+  }, cache);
+  if (cards.length < count && remaining > 0 && remainingLineupProbes(cache, staleRowLimit) > 0) {
+    // A cancelled or ended event can leave a gap before any roster is read.
+    // Share both budgets across pages and keep ended events eligible for history.
+    const older = linkedStarted.slice(pageSize);
+    const later = linkedUpcoming.slice(pageSize);
+    if (older.length || later.length) {
+      history.push(...older);
+      const more = await personPreviewEvents(db, now, older, later);
+      const seen = new Set(events.map(event => event._id));
+      const extra = await readEventPreviews(db, more.filter(event => !seen.has(event._id)), {
+        now, order: "input", limit: count - cards.length, person: { ...person, rosterLimit: remaining },
+      }, cache);
+      for (const id of extra.staleLinks) staleLinks.add(id);
+      cards.push(...extra.cards);
+      cards.sort((a, b) => compareCurrentFirstEvents(a, b, now));
+    }
+  }
+  const slotHistory = legacy.filter(event => event.startAt !== undefined && event.startAt < now).map(event => ({
+    eventId: event._id, confirmationState: "unconfirmed" as const, _creationTime: event._creationTime,
+    eventStartAt: event.startAt, eventSortAt: eventSortAt(event),
+  }));
+  // A current event with no matching public lineup row cannot supply a completed set either.
+  return {
+    upcomingEvents: cards,
+    startedCandidates: [...history, ...slotHistory].filter(link => !staleLinks.has(link.eventId)).sort(
+      (a, b) => (b[index] ?? 0) - (a[index] ?? 0) || b._creationTime - a._creationTime,
+    ),
+  };
 }
 
 function editableWorld(projected: PublicEvent | null, record: PublicEventRecord | null) {

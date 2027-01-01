@@ -206,7 +206,10 @@ async function favoritePerformers(
         .withIndex("by_eventId_personProfileId_confirmationState", (q) =>
           q.eq("eventId", event._id).eq("personProfileId", person._id),
         )
-        .filter((q) => q.or(q.eq(q.field("confirmationState"), "confirmed"), q.eq(q.field("sharedLineupCredit"), true)))
+        .filter((q) => q.or(
+          q.eq(q.field("confirmationState"), "confirmed"),
+          q.and(q.eq(q.field("confirmationState"), "unconfirmed"), q.eq(q.field("sharedLineupCredit"), true)),
+        ))
         .first(),
     ]);
     if (slot !== null || lineup !== null || participant !== null) {

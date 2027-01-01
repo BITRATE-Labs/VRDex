@@ -25,6 +25,21 @@ export function eventLineupPersonIds(row?: {
   );
 }
 
+/** Only public bookings and independent credits fill places on the roster.
+ * A disputed association can still be billed on a confirmed slot. */
+export function activeEventPeople(
+  participants: Doc<"eventParticipants">[],
+  lineup: (Doc<"eventSlots"> | Doc<"eventLineupEntries">)[],
+) {
+  const people = new Set(lineup
+    .filter(row => !("reviewState" in row) || row.reviewState === "confirmed")
+    .flatMap(eventLineupPersonIds));
+  for (const participant of participants) {
+    if (!participant.slotOnlyCredit && participant.confirmationState !== "disputed") people.add(participant.personProfileId);
+  }
+  return people;
+}
+
 type LineupOptions = {
   preserveSlotAssociationIds?: Id<"eventSlots">[];
   preserveParticipantAssociationIds?: Id<"eventParticipants">[];
@@ -322,6 +337,16 @@ type Resolved = {
   explicitIds: Id<"profiles">[];
 };
 
+function creditState(
+  previous: Doc<"eventParticipants"> | undefined,
+  options: LineupOptions,
+  preserve: boolean,
+) {
+  if (options.confirmPersonLinks === false && previous?.confirmationState === "disputed") return "disputed";
+  if (previous && preserve) return previous.confirmationState ?? "confirmed";
+  return options.confirmPersonLinks === false ? "unconfirmed" : "confirmed";
+}
+
 function confirmations(
   { keyedSlots, untimed, participants, previousParticipant, previousRows, options, now }: Snapshot,
   resolved: Resolved[],
@@ -343,14 +368,11 @@ function confirmations(
     resolved.flatMap(({ creditedIds }) =>
       creditedIds.map((personProfileId) => {
         const previous = participants.find((row) => row.personProfileId === personProfileId);
-        const confirmationState =
-          previous &&
-          !authoredMatches.has(personProfileId) &&
-          (options.preservePersonConfirmation || sharedPeople.has(personProfileId))
-            ? (previous.confirmationState ?? ("confirmed" as const))
-            : options.confirmPersonLinks === false
-              ? ("unconfirmed" as const)
-              : ("confirmed" as const);
+        const confirmationState = creditState(
+          previous,
+          options,
+          !authoredMatches.has(personProfileId) && (options.preservePersonConfirmation || sharedPeople.has(personProfileId)),
+        );
         return [
           personProfileId,
           {
@@ -369,21 +391,24 @@ function retainedRows(snapshot: Snapshot, resolved: Resolved[]) {
   const { participants, slots, options, previousRows } = snapshot;
   const previousRoster = new Set(previousRows.flatMap(eventLineupPersonIds));
   const { hasSharedRows, sharedPeople, personConfirmations } = confirmations(snapshot, resolved);
-  const keptParticipants = new Set(
-    participants.filter((row) => options.retainedAssociations?.participantIds.includes(row._id)).map((row) => row._id),
-  );
-  const keptSlots = new Set(
-    slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id)).map((row) => row._id),
-  );
-  if (hasSharedRows) {
-    if (options.retainedAssociations === undefined) {
-      for (const row of participants) if (!previousRoster.has(row.personProfileId)) keptParticipants.add(row._id);
-    }
-    const linked = new Set([
-      ...personConfirmations.keys(),
-      ...participants.filter((row) => keptParticipants.has(row._id)).map((row) => row.personProfileId),
-    ]);
-    if (linked.size > EVENT_PARTICIPANT_MAX_COUNT) throw new Error("Lineup can include at most 80 linked performers.");
+  const keptParticipants = new Set<Id<"eventParticipants">>();
+  for (const row of participants) {
+    const preserveDispute = options.confirmPersonLinks === false && row.confirmationState === "disputed";
+    const retain = options.retainedAssociations
+      ? options.retainedAssociations.participantIds.includes(row._id)
+      : hasSharedRows && !previousRoster.has(row.personProfileId);
+    if (preserveDispute || retain) keptParticipants.add(row._id);
+  }
+  const retainedSlots = slots.filter((row) => options.retainedAssociations?.slotIds.includes(row._id));
+  const linked = activeEventPeople(participants.filter(row => keptParticipants.has(row._id)), retainedSlots);
+  for (const id of personConfirmations.keys()) linked.add(id);
+  if (linked.size > EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Lineup can include at most 80 linked performers.");
+  }
+  const keptSlots = new Set(retainedSlots.map(row => row._id));
+  for (const slot of retainedSlots) {
+    if (slot.reviewState !== "confirmed" || !slot.performers) continue;
+    for (const id of eventLineupPersonIds(slot)) sharedPeople.add(id);
   }
   return { keptParticipants, keptSlots, sharedPeople, personConfirmations };
 }
@@ -566,6 +591,7 @@ async function writeCredits(
       confirmedAt,
       updatedAt: now,
       sharedLineupCredit: sharedPeople.has(personProfileId) ? (true as const) : undefined,
+      slotOnlyCredit: undefined,
     };
     if (previous !== undefined) {
       keptParticipants.add(previous._id);
@@ -613,13 +639,18 @@ export async function replaceEventLineup(
 }
 
 async function removeReplacedRows(
-  { db, slots, untimed, participants }: Snapshot, { keptSlots, keptParticipants }: Retained,
+  { db, slots, untimed, participants, now }: Snapshot,
+  { keptSlots, keptParticipants, sharedPeople, personConfirmations }: Retained,
 ) {
   for (const slot of slots) {
     if (!keptSlots.has(slot._id)) await deleteEventSlot(db, slot);
   }
-  for (const row of [...untimed, ...participants.filter((row) => !keptParticipants.has(row._id))]) {
-    await db.delete(row._id);
+  for (const row of untimed) await db.delete(row._id);
+  for (const row of participants) {
+    if (!keptParticipants.has(row._id)) await db.delete(row._id);
+    else if (row.sharedLineupCredit && !personConfirmations.has(row.personProfileId) && !sharedPeople.has(row.personProfileId)) {
+      await db.patch(row._id, { sharedLineupCredit: undefined, updatedAt: now });
+    }
   }
 }
 

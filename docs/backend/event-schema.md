@@ -295,11 +295,24 @@ Allowing a new link never restores them. Each action advances the version.
 Moving the set preserves links and pauses. Rebilling or deleting it clears both.
 New owners never inherit recordings.
 
-With `includeRecentSets`, `profiles.getPublicBySlug` checks eight started events
-for completed, confirmed sets with public club routes. Missing ends use the runtime
-window. Of the latest 16 matches, it returns up to four, recordings first, then
-newest first within each group. It skips timelines and workers. Generic `Session N`
-rows use the event's public feed artist. Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
+With `includeRecentSets`, `profiles.getPublicBySlug` checks the eight most
+recent started events with confirmed credits, even when newer lineup links
+fill the profile. It skips links the schedule already ruled out against
+the current lineup. It then checks the eight most recent started events
+with remaining unconfirmed links. If some yield no completed public sets, it checks
+older links to fill the gaps, up to 16 distinct events across both groups.
+Each set needs a matching artist credit and a public club route. Missing
+ends use the runtime window.
+
+VRDex checks the latest 16 matching sets in each group for the artist's
+public recordings. It combines the results and returns up to four sets.
+Sets with recordings come first. Within each section, the newest set comes
+first regardless of club confirmation. Each `recentSets` row reports
+`appearanceConfirmed` for the profiled artist at that event. The profile
+shows **Unconfirmed appearance** on linked sets without club confirmation,
+even if the artist has published a recording. The lookup skips timelines
+and workers. Generic `Session N` rows use the event's public feed artist.
+Both DJs reach the [same set](../developers/public-api.md#dj-sets-and-recordings).
 Listen opens the profiled artist's recording. Withdrawal leaves the credit.
 
 ## Selecta rooms
@@ -359,9 +372,78 @@ Participant links support:
 - confirmation state
 - optional notes
 
-Public person profile pages should only render published events through confirmed participant links to public person profiles.
+Person profiles automatically show current and upcoming events when the public
+lineup links to that person. This includes untimed appearances and each linked
+artist in a shared set, regardless of whose stream plays. A confirmed participant
+can still appear without a separate lineup row. A name alone, a disputed link or
+an unconfirmed association without a public lineup match does not qualify.
 
-Approval, dispute handling, notifications, RSVP/interested state, and friend-aware discovery are follow-on work tracked outside this first `#35` association slice.
+On a person's upcoming event cards, `appearanceConfirmed` reports whether the
+club confirmed that person's credit. When it is false, the card shows
+**Unconfirmed appearance** alongside the event source, even if the club now
+manages the listing. On person profiles, `performerCount` counts distinct
+public artists across the lineup and confirmed participants. It excludes the
+host community, private profiles and name-only credits.
+
+Every preview uses `participantCount` for confirmed public participants and
+the same public labels for generic sessions in `nextSlots`. Showing an
+appearance never changes a participant record, approves its reuse or grants
+permission to edit the event.
+Only completed public timed sets qualify for [recent sets](#set-recordings).
+
+Automatic appearances are on by default. The [Convex deployment setting](../deployment/convex-environments.md#linked-appearances-on-person-profiles)
+can pause unconfirmed links for both events and recent sets without editing
+the lineup.
+
+Person previews return at most six cards, even when an internal caller
+requests more. They check up to 18 unconfirmed links to started events
+and 18 to upcoming events first. Each index read keeps a second page of up
+to 18 links in order, including ties. Both pages share a limit on stale
+lineup reads, starting with the first batch. Cancelled, hidden and ended
+events do not consume a lineup lookup. Ended events can still supply
+recent sets.
+
+The profile scans up to 500 confirmed credits on either side of the
+current time. It loads future events in batches of 80, continuing past
+hidden hosts until it has enough candidates for the preview and its
+confirmed fallback. The six-card preview allows up to 960 stale lineup
+rows plus one more for each unused confirmed credit read. It reserves
+space for up to 80 timed and 80 untimed rows before each lookup. A
+confirmed card can still load after that allowance runs out.
+
+The query also checks up to 18 confirmed timed slots on either side of
+the current time for older events that lack a participant record. It
+groups repeat bookings by event and checks for any existing participant
+decision before using a slot. A slot alone supplies an unconfirmed
+appearance. If the club changes the event to Time TBA, the conversion
+keeps one unconfirmed credit per linked artist from confirmed slots,
+including everyone in a shared set. Existing club decisions and disputes
+remain in force. Replacing other participants in the same edit or later
+leaves these decisions intact while the artist remains on the lineup.
+The event schedule determines whether the event is current, even when
+the artist's set has yet to start.
+
+The query checks the public timed and untimed lineup before loading a
+full roster for an unconfirmed link. A stale link uses no space in the
+12 full rosters the query can load. If those rosters leave gaps, it can
+load up to six more for confirmed credits. Links outside the bounded
+scans can be absent even if the preview has space.
+
+The query reuses matching lineup rows and reads each shared profile or world
+once across cards. Each event still requires a visible performer and its own
+public associations.
+
+Use **Report event** on the event page to [flag an incorrect link](./event-intake.md#reports-and-removal).
+Reporting does not hide the appearance. Club staff can correct the lineup.
+The original contributor can also correct it until staff take over the event.
+Performers cannot mark a link as disputed themselves. If a participant record already has the
+`disputed` state, contributor edits cannot clear it, even by removing and
+restoring the same person. A dispute kept after removal uses no space in the
+80-performer limit for shared lineups. Linking that person again counts toward
+the limit and preserves the dispute.
+
+Self-service disputes, approval, notifications, RSVP/interested state and
+friend-aware discovery remain future work.
 
 ## Event Slots
 
@@ -378,7 +460,21 @@ Slot records support:
 - source type, source label, optional source URL, confidence, and review state
 - optional notes
 
-Confirmed slot performers are also deduped into `eventParticipants` on event save so person profile upcoming-event views continue to work from broad profile-event associations. The combined explicit participants plus linked slot performers must stay within the event participant cap. The slot record remains the ordered set-time detail; the participant record remains the profile-event relationship.
+Event saves deduplicate linked slot performers into `eventParticipants`.
+When a club owner or event manager explicitly links a new artist in a
+slot-only edit, the booking creates a confirmed `slotOnlyCredit`. Removing
+the last matching row removes that derived credit. Independent credits
+and disputes keep their state. Carrying forward a private slot without
+submitting a performer identity does not confirm that person. Older slots
+without a participant decision still appear as unconfirmed.
+The 80-person limit counts distinct people on confirmed slots, untimed
+lineup entries and independent participant credits. Draft or disputed slots
+cannot retain an omitted participant or keep a derived credit alive.
+Time TBA keeps the private slot times and review states but updates the
+cached event date. Only confirmed slots become public untimed entries.
+A disputed participant counts only while billed. Removing a shared set
+clears its `sharedLineupCredit` marker when the person has no other
+shared set.
 
 Slot start times must be at or after the event start. When an event end time is provided, slot end times must stay within that event window. Public projection keeps the slot row when a linked performer profile is no longer publicly readable, but drops the performer link and falls back to the public slot display label.
 

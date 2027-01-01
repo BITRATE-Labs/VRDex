@@ -7,7 +7,7 @@ import {
   sanitizeEventDraftInput,
   type EventOwnerDraftInput,
 } from "./_eventInputs";
-import { authoredLineup, eventLineupCreditKey } from "./_eventLineup";
+import { activeEventPeople, authoredLineup, eventLineupCreditKey } from "./_eventLineup";
 import { eventSortAt, eventSortEndAt } from "./_eventSchedule";
 import { getEventBySlug, validateEventSlug } from "./_eventSlugs";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -365,6 +365,18 @@ export const updateCommunityEvent = mutation({
   },
 });
 
+async function checkSlotLinkCapacity(db: DatabaseReader, eventId: Id<"events">, personId: Id<"profiles">) {
+  const [participants, [slots, entries]] = await Promise.all([
+    db.query("eventParticipants").withIndex("by_eventId", q => q.eq("eventId", eventId)).collect(),
+    authoredLineup(db, eventId),
+  ]);
+  const people = activeEventPeople(participants, [...slots, ...entries]);
+  if (people.add(personId).size > EVENT_PARTICIPANT_MAX_COUNT) {
+    throw new Error("Event participant limit reached.");
+  }
+  return participants.find(row => row.personProfileId === personId);
+}
+
 /** Attach an identity to an existing set without replacing its performer or input. */
 export const linkExistingSlotPerformer = mutation({
   args: { currentSlug: v.string(), slotKey: v.string(), expectedLabel: v.string(), personSlug: v.string() },
@@ -376,6 +388,8 @@ export const linkExistingSlotPerformer = mutation({
     if (
       !slot ||
       slot.eventId !== event._id ||
+      slot.reviewState !== "confirmed" ||
+      event.scheduleKind === "date_only" ||
       slot.displayLabel !== args.expectedLabel ||
       slot.personProfileId !== undefined ||
       slot.performers !== undefined
@@ -386,19 +400,14 @@ export const linkExistingSlotPerformer = mutation({
     if (!person) throw new Error("Performer profile not found.");
 
     const now = Date.now();
-    const participants = await ctx.db
-      .query("eventParticipants")
-      .withIndex("by_eventId", (q) => q.eq("eventId", event._id))
-      .collect();
-    const existing = participants.find((row) => row.personProfileId === person._id);
+    const existing = await checkSlotLinkCapacity(ctx.db, event._id, person._id);
     if (existing) {
       if (existing.confirmationState !== "confirmed") {
-        await ctx.db.patch(existing._id, { confirmationState: "confirmed", confirmedAt: now, updatedAt: now });
+        await ctx.db.patch(existing._id, {
+          confirmationState: "confirmed", confirmedAt: now, updatedAt: now, slotOnlyCredit: undefined,
+        });
       }
     } else {
-      if (new Set(participants.map((row) => row.personProfileId)).size >= EVENT_PARTICIPANT_MAX_COUNT) {
-        throw new Error("Event participant limit reached.");
-      }
       await ctx.db.insert("eventParticipants", {
         eventId: event._id,
         personProfileId: person._id,
