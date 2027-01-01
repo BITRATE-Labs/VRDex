@@ -15,10 +15,15 @@ import { getPublicProfileMediaKit } from "./_profileAssets";
 import { canReadProfile } from "./_profilePermissions";
 import { optionalField } from "./_publicFields";
 
+export type EventPreviewCache = {
+  profiles: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>;
+  worlds: Map<Id<"worlds">, Promise<Doc<"worlds"> | null>>;
+};
+
 export async function getPublishedCommunity(
   db: DatabaseReader,
   event: Pick<Doc<"events">, "communityProfileId">,
-  profileCache?: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>,
+  profileCache?: EventPreviewCache["profiles"],
 ) {
   if (event.communityProfileId === undefined) {
     return undefined;
@@ -38,7 +43,7 @@ export async function getPublishedCommunity(
   return community;
 }
 
-async function getPublicEventWorldRecords(db: DatabaseReader, event: Doc<"events">) {
+async function getPublicEventWorldRecords(db: DatabaseReader, event: Doc<"events">, cache?: EventPreviewCache) {
   const associations = await db
     .query("eventWorlds")
     .withIndex("by_eventId", (query) => query.eq("eventId", event._id))
@@ -54,7 +59,9 @@ async function getPublicEventWorldRecords(db: DatabaseReader, event: Doc<"events
             association.confirmationState === "unconfirmed"),
       )
       .map(async (association) => {
-        const world = await db.get(association.worldId);
+        const pending = cache?.worlds.get(association.worldId) ?? db.get(association.worldId);
+        cache?.worlds.set(association.worldId, pending);
+        const world = await pending;
 
         if (world === null || world.publicationState !== "published") {
           return null;
@@ -72,7 +79,7 @@ async function getPublicEventWorldRecords(db: DatabaseReader, event: Doc<"events
 type RosterLoadOptions = {
   includeMediaKit?: boolean;
   onlyArtistId?: Id<"profiles">;
-  profileCache?: Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>;
+  profileCache?: EventPreviewCache["profiles"];
   mediaKitCache?: Map<Id<"profiles">, ReturnType<typeof getPublicProfileMediaKit>>;
 };
 
@@ -295,18 +302,30 @@ async function getVisibleLineupPeople(
   return visibleLineupPeople;
 }
 
+type EventRecordOptions = {
+  includeAssociationMediaKits?: boolean;
+  includeUnpublished?: boolean;
+  includeLineupPeople?: boolean;
+  requireLineupPersonId?: Id<"profiles">;
+  previewCache?: EventPreviewCache;
+  onlyArtistId?: Id<"profiles">;
+  lineupOnly?: boolean;
+  playbackOnly?: boolean;
+};
+
+function rosterLoadOptions(options: EventRecordOptions): RosterLoadOptions {
+  return {
+    includeMediaKit: options.includeAssociationMediaKits,
+    onlyArtistId: options.onlyArtistId,
+    profileCache: options.previewCache?.profiles ?? new Map(),
+    mediaKitCache: new Map(),
+  };
+}
+
 export async function getPublicEventRecord(
   db: DatabaseReader,
   event: Doc<"events">,
-  options: {
-    includeAssociationMediaKits?: boolean;
-    includeUnpublished?: boolean;
-    includeLineupPeople?: boolean;
-    requireLineupPersonId?: Id<"profiles">;
-    onlyArtistId?: Id<"profiles">;
-    lineupOnly?: boolean;
-    playbackOnly?: boolean;
-  } = {},
+  options: EventRecordOptions = {},
 ): Promise<PublicEventRecord | null> {
   if (event.publicationState !== "published" && options.includeUnpublished !== true) {
     return null;
@@ -317,15 +336,12 @@ export async function getPublicEventRecord(
   const rows = readLineupRows(db, event);
   if (options.requireLineupPersonId && !hasLineupCredit(event, await rows, options.requireLineupPersonId)) return null;
 
-  const rosterOptions: RosterLoadOptions = {
-    includeMediaKit: options.includeAssociationMediaKits,
-    onlyArtistId: options.onlyArtistId,
-    profileCache: new Map(),
-    mediaKitCache: new Map(),
-  };
+  const rosterOptions = rosterLoadOptions(options);
   const [community, worlds, participants, slots, media, lineupEntries] = await Promise.all([
-    getPublishedCommunity(db, event),
-    options.playbackOnly || options.lineupOnly ? Promise.resolve([]) : getPublicEventWorldRecords(db, event),
+    getPublishedCommunity(db, event, rosterOptions.profileCache),
+    options.playbackOnly || options.lineupOnly
+      ? Promise.resolve([])
+      : getPublicEventWorldRecords(db, event, options.previewCache),
     options.playbackOnly || options.onlyArtistId
       ? Promise.resolve([])
       : getPublicEventParticipantRecords(db, event, rosterOptions),

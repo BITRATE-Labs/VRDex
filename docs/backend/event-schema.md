@@ -297,8 +297,9 @@ New owners never inherit recordings.
 
 With `includeRecentSets`, `profiles.getPublicBySlug` checks the eight most
 recent started events with confirmed credits, even when newer lineup links
-fill the profile. It also checks the eight most recent started events with
-unconfirmed links. If some links yield no completed public sets, it checks
+fill the profile. It skips links the schedule already ruled out against
+the current lineup. It then checks the eight most recent started events
+with remaining unconfirmed links. If some yield no completed public sets, it checks
 older links to fill the gaps, up to 16 distinct events across both groups.
 Each set needs a matching artist credit and a public club route. Missing
 ends use the runtime window.
@@ -391,13 +392,17 @@ Automatic appearances are on by default. The [Convex deployment setting](../depl
 can pause unconfirmed links for both events and recent sets without editing
 the lineup.
 
-The six-card profile preview reads at most 18 unconfirmed links to started
-events and 18 to upcoming events before fetching event details. It keeps the
-separate scan for confirmed credits. It checks the first 12 eligible rosters
-in order. If stale links leave space, it checks up to six later confirmed credits.
-For an unconfirmed link it checks the timed and untimed rows before loading
-profiles, worlds or media for the event. A match still requires a public
-performer. The same rows supply the preview.
+The six-card profile preview reads up to 18 unconfirmed links to started
+events and 18 to upcoming events. Confirmed credits have a separate scan.
+It checks candidates in display order until the cards fill. For each
+unconfirmed link, it checks the public timed and untimed lineup rows first.
+A stale link uses no space in the 12 full rosters the query can load. If
+those rosters leave gaps, it can load up to six more for confirmed credits.
+Links beyond the initial scans wait until they fall within those bounds.
+
+The query reuses matching lineup rows and reads each shared profile or world
+once across cards. Each event still requires a visible performer and its own
+public associations.
 
 Use **Report event** on the event page to [flag an incorrect link](./event-intake.md#reports-and-removal).
 Reporting does not hide the appearance. Club staff can correct the lineup.

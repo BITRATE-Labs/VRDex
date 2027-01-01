@@ -18,7 +18,9 @@ import {
   toPublicEvent,
   toPublicEventPreviewFromRecord,
 } from "./_eventPublic.projection";
-import { getPublicEventRecord, rosterAssociationReads, getPublishedCommunity } from "./_eventPublic.roster";
+import {
+  getPublicEventRecord, getPublishedCommunity, rosterAssociationReads, type EventPreviewCache,
+} from "./_eventPublic.roster";
 import { UNKNOWN_EVENT_END_WINDOW_MS } from "./_eventRuntime";
 import { compareCurrentFirstEvents, dateOnlyEventsEnabled, eventSortAt } from "./_eventSchedule";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -346,33 +348,28 @@ function previewLimit(limit = EVENT_PREVIEW_DEFAULT_LIMIT) {
   return Math.max(1, Math.min(Math.floor(limit) || 1, EVENT_PREVIEW_MAX_LIMIT));
 }
 
-function previewCandidates(events: Doc<"events">[], limit: number, person: PreviewOptions["person"]) {
-  if (!person) return events.slice(0, limit);
-  // Allow one extra page for stale links, then check at most one page of
-  // confirmed credits so a long run of stale links cannot bury those either.
-  const window = Math.min(2 * limit, EVENT_PREVIEW_MAX_LIMIT);
-  const fallback = events.slice(window).filter(event => person.confirmedEventIds.has(event._id));
-  return [...events.slice(0, window), ...fallback.slice(0, limit)];
-}
-
 type EventCard = PublicEventPreview & { discoveryProfileIds?: string[] };
 
-async function readPreview(db: DatabaseReader, event: Doc<"events">, options: PreviewOptions): Promise<EventCard | null> {
-  const { person, now, includeClubCredits, includeDiscoveryCredits } = options;
-  const confirmed = person?.confirmedEventIds.has(event._id) ?? false;
-  const record = await getPublicEventRecord(db, event, {
+function readPreviewRecord(
+  db: DatabaseReader, event: Doc<"events">, options: PreviewOptions, previewCache: EventPreviewCache,
+) {
+  const { person, includeClubCredits, includeDiscoveryCredits } = options;
+  return getPublicEventRecord(db, event, {
     includeAssociationMediaKits: false,
     includeLineupPeople: includeDiscoveryCredits || includeClubCredits || !!person,
-    requireLineupPersonId: confirmed ? undefined : person?.id,
+    requireLineupPersonId: person?.confirmedEventIds.has(event._id) ? undefined : person?.id,
+    previewCache,
   });
-  if (!record) return null;
+}
 
+function previewCard(record: PublicEventRecord, options: PreviewOptions): EventCard | null {
+  const { person, now, includeClubCredits, includeDiscoveryCredits } = options;
   if (person) {
     const artists = previewProfileIds(record, false);
     if (!artists.has(person.id)) return null;
     return {
       ...toPublicEventPreviewFromRecord(record, { now }),
-      appearanceConfirmed: confirmed,
+      appearanceConfirmed: person.confirmedEventIds.has(record.event._id),
       performerCount: artists.size,
     };
   }
@@ -380,18 +377,38 @@ async function readPreview(db: DatabaseReader, event: Doc<"events">, options: Pr
   return includeDiscoveryCredits ? { ...preview, discoveryProfileIds: [...previewProfileIds(record, true)] } : preview;
 }
 
-async function previewCards(db: DatabaseReader, readableEvents: Doc<"events">[], limit: number, options: PreviewOptions) {
-  const events = previewCandidates(readableEvents, limit, options.person);
+async function previewCards(
+  db: DatabaseReader, events: Doc<"events">[], limit: number, options: PreviewOptions, cache: EventPreviewCache,
+) {
   const cards: EventCard[] = [];
-  for (let offset = 0; cards.length < limit && offset < events.length;) {
-    const batch = events.slice(offset, offset + limit - cards.length);
-    offset += batch.length;
-    const candidates = await Promise.all(batch.map(event => readPreview(db, event, options)));
-    for (const card of candidates) {
-      if (card) cards.push(card);
+  const staleLinks = new Set<Id<"events">>();
+  const { person } = options;
+  async function fill(candidates: Doc<"events">[], remaining: number) {
+    let offset = 0;
+    while (cards.length < limit && remaining > 0 && offset < candidates.length) {
+      const batch = candidates.slice(offset, offset + Math.min(remaining, limit - cards.length));
+      offset += batch.length;
+      const records = await Promise.all(batch.map(event => readPreviewRecord(db, event, options, cache)));
+      for (const [index, record] of records.entries()) {
+        // Stale links stop at the raw lineup and consume no full roster read.
+        if (!record) {
+          staleLinks.add(batch[index]._id);
+          continue;
+        }
+        remaining--;
+        const card = previewCard(record, options);
+        if (card) cards.push(card);
+      }
     }
+    return offset;
   }
-  return cards;
+  const window = person ? Math.min(2 * limit, EVENT_PREVIEW_MAX_LIMIT) : limit;
+  const offset = await fill(person ? events : events.slice(0, limit), window);
+  if (person && cards.length < limit && offset < events.length) {
+    const fallback = events.slice(offset).filter(event => person.confirmedEventIds.has(event._id));
+    await fill(fallback, limit);
+  }
+  return { cards, staleLinks };
 }
 
 export async function getPublicEventPreviews(
@@ -399,6 +416,10 @@ export async function getPublicEventPreviews(
   events: Doc<"events">[],
   options: PreviewOptions = {},
 ): Promise<EventCard[]> {
+  return (await readEventPreviews(db, events, options)).cards;
+}
+
+async function readEventPreviews(db: DatabaseReader, events: Doc<"events">[], options: PreviewOptions) {
   const now = options.now;
   const limit = previewLimit(options.limit);
   const eligibleEvents = events.filter(
@@ -411,19 +432,20 @@ export async function getPublicEventPreviews(
     options.order === "input"
       ? eligibleEvents
       : eligibleEvents.sort((first, second) => eventSortAt(first) - eventSortAt(second));
-  const communityCache = new Map<Id<"profiles">, Promise<Doc<"profiles"> | null>>();
+  // Deduplicate reads within this query. Each event still checks its own associations.
+  const cache: EventPreviewCache = { profiles: new Map(), worlds: new Map() };
   const readableEvents = (
     await Promise.all(
       orderedEvents.map(async (event) => ({
         event,
         communityIsReadable:
-          event.communityProfileId === undefined || (await getPublishedCommunity(db, event, communityCache)) !== undefined,
+          event.communityProfileId === undefined || (await getPublishedCommunity(db, event, cache.profiles)) !== undefined,
       })),
     )
   )
     .filter(({ communityIsReadable }) => communityIsReadable)
     .map(({ event }) => event);
-  return previewCards(db, readableEvents, limit, options);
+  return previewCards(db, readableEvents, limit, options, cache);
 }
 
 export async function getPublicCommunityHostedEvents(
@@ -570,10 +592,14 @@ export async function getPublicPersonEventContext(
   const confirmedEventIds = new Set(
     participantLinks.filter(link => link.confirmationState === "confirmed").map(link => link.eventId),
   );
-  const upcomingEvents = await getPublicEventPreviews(db, events, {
+  const { cards, staleLinks } = await readEventPreviews(db, events, {
     now, limit, order: "input", person: { id: personProfileId, confirmedEventIds },
   });
-  return { upcomingEvents, startedCandidates };
+  // A current event with no matching public lineup row cannot supply a completed set either.
+  return {
+    upcomingEvents: cards,
+    startedCandidates: startedCandidates.filter(link => !staleLinks.has(link.eventId)),
+  };
 }
 
 function editableWorld(projected: PublicEvent | null, record: PublicEventRecord | null) {

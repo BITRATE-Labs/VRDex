@@ -226,11 +226,30 @@ async function withStaleCredits(count: number, upcoming = 0) {
 }
 
 test("stale credits can be skipped across batches to find the next public appearance", async () => {
-  for (const [count, limit] of [[1, 1], [3, 2]]) {
+  for (const [count, limit] of [[1, 1], [2, 1], [3, 2], [5, 2]]) {
     const f = await withStaleCredits(count);
     const events = await f.t.run(({ db }) => getPublicPersonUpcomingEvents(db, f.ellis.id, f.now, limit));
-    assert.deepEqual(events.map(row => row.slug), [slug]);
+    assert.deepEqual(events.map(row => row.slug), [slug], `${count} stale links before a shared set, limit ${limit}`);
   }
+});
+
+test("stale current links cannot hide a later shared appearance or its completed set on the profile", async () => {
+  for (const count of [12, 17]) {
+    const f = await withStaleCredits(count);
+    const page = await f.profile("ellis");
+    assert.ok(page && "recentSets" in page);
+    assert.deepEqual(page.upcomingEvents.map(event => [event.slug, event.appearanceConfirmed]), [[slug, false]]);
+    assert.deepEqual(page.recentSets?.map(set => set.setId), [f.duoId]);
+  }
+});
+
+test("stale current events leave room to check even the last upcoming link for an untimed credit", async () => {
+  const f = await withStaleCredits(18, 18);
+  await f.t.run(({ db }) => db.insert("eventLineupEntries", {
+    eventId: f.staleIds[35], clientKey: "last", position: 0,
+    performerLabel: "Ellis", personProfileId: f.ellis.id, updatedAt: f.now,
+  }));
+  assert.deepEqual(await f.appearances("ellis"), ["stale-35"]);
 });
 
 test("many stale links cannot trigger unlimited event or roster reads or bury a confirmed appearance", async context => {
@@ -249,16 +268,20 @@ test("many stale links cannot trigger unlimited event or roster reads or bury a 
   assert.deepEqual(events.map(row => row.slug), [slug]);
   const current = new Set<string>(f.staleIds.slice(0, 32));
   const future = new Set<string>(f.staleIds.slice(32));
-  assert.ok(started.length <= 3 * limit);
-  assert.ok(reads.filter(id => current.has(id)).length <= 3 * limit);
-  assert.ok(reads.filter(id => future.has(id)).length <= 3 * limit);
-  assert.ok(reads.includes(f.staleIds[32]));
-  assert.ok(!reads.includes(f.staleIds.at(-1)!));
+  const perScan = 3 * limit;
+  assert.deepEqual(started, [], "Recent sets must not reread known stale links");
+  assert.equal(reads.filter(id => current.has(id)).length, perScan);
+  assert.deepEqual(reads.filter(id => future.has(id)), f.staleIds.slice(32, 32 + perScan));
+  // Each bounded index scan supplies at most three pages. Check each lineup once,
+  // including the single confirmed event, but expand only that event's roster.
+  const lineups = 2 * perScan + 1;
   for (const table of ["eventSlots", "eventLineupEntries"]) {
-    assert.ok(tables.filter(name => name === table).length <= 3 * limit, table);
+    assert.equal(tables.filter(name => name === table).length, lineups, table);
   }
+  const participantScans = 4; // Confirmed and linked, each split into started and upcoming.
+  assert.equal(tables.filter(name => name === "eventParticipants").length, participantScans + 1);
   for (const table of ["eventWorlds", "eventMediaPrograms"]) {
-    assert.ok(tables.filter(name => name === table).length <= 1, table);
+    assert.equal(tables.filter(name => name === table).length, 1, table);
   }
 });
 
@@ -292,12 +315,13 @@ function festivalSlotBilling(f: FestivalFixture, position: number, stale: boolea
   };
 }
 
-async function addFestival(f: FestivalFixture, day: number) {
-  const startAt = f.now + day * 86_400_000;
+async function addFestival(
+  f: FestivalFixture, index: number, period: "past" | "current" | "upcoming", credit: "confirmed" | "linked" | "stale",
+) {
+  const interval = { past: -86_400_000, current: -60_000, upcoming: 86_400_000 }[period];
+  const startAt = f.now + index * interval;
   const endAt = startAt + f.people.length * 60_000;
-  const stale = day > 0 && day <= 12;
-  const linked = stale || (day < 0 && day >= -8);
-  const slug = day < 0 ? "past-" + Math.abs(day) : "upcoming-" + day;
+  const slug = period + "-" + index;
   const source = { sourceType: "community", sourceLabel: "Concert", updatedAt: f.now } as const;
   await f.t.run(async ({ db }) => {
     const eventId = await db.insert("events", {
@@ -311,9 +335,9 @@ async function addFestival(f: FestivalFixture, day: number) {
     for (const [position, personProfileId] of f.people.entries()) {
       await db.insert("eventParticipants", {
         ...association, ...source, roleLabel: "DJ", personProfileId,
-        confirmationState: position === 0 && linked ? "unconfirmed" : "confirmed",
+        confirmationState: position === 0 && credit !== "confirmed" ? "unconfirmed" : "confirmed",
       });
-      if (day > 0) await db.insert("eventWorlds", {
+      if (period !== "past") await db.insert("eventWorlds", {
         ...association, worldId: f.worlds[position], sourceType: "community", updatedAt: f.now,
         confidence: 1, confirmationState: "confirmed",
       });
@@ -326,10 +350,10 @@ async function addFestival(f: FestivalFixture, day: number) {
       const slot = {
         eventId, position, displayLabel: "Session " + (position + 1), roleLabel: "DJ",
         startAt: startAt + position * 60_000, endAt: startAt + (position + 1) * 60_000,
-        ...festivalSlotBilling(f, position, stale),
+        ...festivalSlotBilling(f, position, credit === "stale"),
       };
       const slotId = await db.insert("eventSlots", { ...slot, ...source, reviewState: "confirmed", confidence: 1 });
-      if (day < 0 && position < 2) await db.insert("eventSetRecordings", {
+      if (period === "past" && position < 2) await db.insert("eventSetRecordings", {
         eventId, slotId, artistId: f.ellis.id, ownershipId: f.ellis.ownershipId, billing: setBilling(slot),
         url: "https://soundcloud.com/ellis/night-shift", version: 1, entryCount: 0,
       });
@@ -339,19 +363,23 @@ async function addFestival(f: FestivalFixture, day: number) {
 
 test("a profile with full festival lineups fits a single 6,000-document read budget", async () => {
   const f = await festivalFixture();
-  // Eight confirmed and eight linked histories, then twelve stale previews ahead of six confirmed ones.
-  for (let day = -16; day <= 18; day++) {
-    if (day !== 0) await addFestival(f, day);
+  for (let i = 1; i <= 16; i++) await addFestival(f, i, "past", i <= 8 ? "linked" : "confirmed");
+  for (let i = 1; i <= 24; i++) await addFestival(f, i, "upcoming", i <= 18 ? "stale" : "confirmed");
+  async function checkProfile(expectedHistory: string[]) {
+    const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now, includeRecentSets: true });
+    assert.ok(page && "recentSets" in page);
+    assert.deepEqual(page.upcomingEvents.map(event => event.slug), [19, 20, 21, 22, 23, 24].map(i => "upcoming-" + i));
+    for (const event of page.upcomingEvents) {
+      assert.equal(event.appearanceConfirmed, true);
+      assert.equal(event.participantCount, f.people.length);
+      assert.equal(event.performerCount, f.people.length);
+      assert.equal(event.worlds.length, f.worlds.length);
+    }
+    assert.deepEqual(page.recentSets?.map(set => set.slug), expectedHistory);
+    assert.ok(page.recentSets?.every(set => set.recordingUrl));
   }
-  const page = await f.t.query(api.profiles.getPublicBySlug, { slug: "ellis", now: f.now, includeRecentSets: true });
-  assert.ok(page && "recentSets" in page);
-  assert.deepEqual(page.upcomingEvents.map(event => event.slug), [13, 14, 15, 16, 17, 18].map(i => "upcoming-" + i));
-  for (const event of page.upcomingEvents) {
-    assert.equal(event.appearanceConfirmed, true);
-    assert.equal(event.participantCount, f.people.length);
-    assert.equal(event.performerCount, f.people.length);
-    assert.equal(event.worlds.length, f.worlds.length);
-  }
-  assert.deepEqual(page.recentSets?.map(set => set.slug), ["past-1", "past-1", "past-2", "past-2"]);
-  assert.ok(page.recentSets?.every(set => set.recordingUrl));
+  await checkProfile(["past-1", "past-1", "past-2", "past-2"]);
+  // Now stale links fill both scans. The independent confirmed history must survive.
+  for (let i = 1; i <= 18; i++) await addFestival(f, i, "current", "stale");
+  await checkProfile(["past-9", "past-9", "past-10", "past-10"]);
 });
