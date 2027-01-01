@@ -407,8 +407,13 @@ The query also checks up to 18 confirmed timed slots on either side of
 the current time for older events that lack a participant record. It
 groups repeat bookings by event and checks for any existing participant
 decision before using a slot. A slot alone supplies an unconfirmed
-appearance. The event schedule determines whether the event is current,
-even when the artist's set has yet to start.
+appearance. If the club changes the event to Time TBA, the conversion
+keeps one unconfirmed credit per linked artist from confirmed slots,
+including everyone in a shared set. Existing club decisions and disputes
+remain in force. Replacing other participants in the same edit or later
+leaves these decisions intact while the artist remains on the lineup.
+The event schedule determines whether the event is current, even when
+the artist's set has yet to start.
 
 The query checks the public timed and untimed lineup before loading a
 full roster for an unconfirmed link. A stale link uses no space in the

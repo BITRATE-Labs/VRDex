@@ -131,6 +131,119 @@ test("legacy slot-only performers get upcoming, live and recent sets without byp
   await hidden();
 });
 
+async function timeTbaFixture(context: TestContext) {
+  const previous = process.env.EVENT_DATE_ONLY_ENABLED;
+  context.after(() => {
+    if (previous === undefined) delete process.env.EVENT_DATE_ONLY_ENABLED;
+    else process.env.EVENT_DATE_ONLY_ENABLED = previous;
+  });
+  process.env.EVENT_DATE_ONLY_ENABLED = "true";
+  const f = await fixture({ bindOutput: false });
+  const owner = f.as(f.club);
+  const eventDate = new Date(f.now + 86_400_000).toISOString().slice(0, 10);
+  const convert = (participantLinks?: { personSlug: string; roleLabel: string }[]) =>
+    owner.mutation(api.events.updateCommunityEvent, {
+      currentSlug: slug, communitySlug: "concert", scheduleKind: "date_only", eventDate, participantLinks,
+    });
+  const profile = (name: string) => f.t.query(api.profiles.getPublicBySlug, {
+    slug: name, now: f.now, includeRecentSets: true,
+  });
+  const credits = () => f.t.run(({ db }) => db.query("eventParticipants")
+    .withIndex("by_eventId", q => q.eq("eventId", f.eventId)).collect());
+  return { ...f, convert, profile, eventDate, credits };
+}
+
+test("Time TBA keeps a legacy booking on the profile without confirming it or retaining a timed set", async context => {
+  const f = await timeTbaFixture(context);
+  assert.deepEqual((await f.profile("solo"))?.upcomingEvents.map(row => row.slug), [slug]);
+  await f.convert();
+  const detail = await f.t.query(api.events.getPublicBySlug, { slug });
+  assert.ok(detail && detail.lineup.some(row => row.performer?.slug === "solo" && row.startAt === undefined));
+  const page = await f.profile("solo");
+  assert.ok(page && "recentSets" in page);
+  assert.deepEqual(page.upcomingEvents.map(row => [row.slug, row.appearanceConfirmed, row.eventDate, row.startAt]),
+    [[slug, false, f.eventDate, undefined]]);
+  assert.deepEqual(page.recentSets, []);
+  assert.deepEqual(detail.participants, []);
+  restoreAppearanceSetting(context);
+  process.env.EVENT_LINKED_APPEARANCES_ENABLED = "false";
+  assert.deepEqual((await f.profile("solo"))?.upcomingEvents, []);
+});
+
+test("Time TBA preserves both shared artists and deduplicates repeat bookings across saves", async context => {
+  const f = await timeTbaFixture(context);
+  await f.patch(f.soloId, { displayLabel: "Ellis", personProfileId: f.ellis.id });
+  await f.convert();
+  const links = await f.credits();
+  assert.deepEqual(new Set(links.map(row => row.personProfileId)), new Set([f.noa.id, f.ellis.id]));
+  assert.equal(links.length, 2);
+  for (const row of links) {
+    assert.equal(row.sharedLineupCredit, true);
+    assert.equal(row.confirmationState, "unconfirmed");
+    assert.equal(row.confirmedAt, undefined);
+    assert.equal(row.eventSortAt, Date.parse(f.eventDate));
+    assert.equal(row.eventStartAt, undefined);
+  }
+  await f.convert();
+  assert.deepEqual((await f.credits()).map(row => row._id), links.map(row => row._id));
+  for (const name of ["noa", "ellis"]) {
+    assert.deepEqual((await f.profile(name))?.upcomingEvents.map(row => row.slug), [slug]);
+  }
+});
+
+test("Time TBA does not create appearances from draft or disputed slots", async context => {
+  const f = await timeTbaFixture(context);
+  await f.patch(f.duoId, { reviewState: "draft" });
+  await f.patch(f.soloId, { reviewState: "disputed" });
+  await f.convert();
+  assert.deepEqual(await f.credits(), []);
+  for (const name of ["noa", "ellis", "solo"]) {
+    assert.deepEqual((await f.profile(name))?.upcomingEvents, []);
+  }
+});
+
+test("Time TBA respects existing confirmations and disputes while filling a missing booking", async context => {
+  const f = await timeTbaFixture(context);
+  const confirmedAt = f.now - 5_000;
+  const [confirmed, disputed] = await f.t.run(async ({ db }) => {
+    const common = {
+      eventId: f.eventId, eventPublicationState: "published" as const, eventStatus: "scheduled" as const,
+      roleLabel: "DJ", sourceType: "community" as const, sourceLabel: "Host", updatedAt: confirmedAt,
+    };
+    return [
+      await db.insert("eventParticipants", { ...common, personProfileId: f.noa.id, confirmationState: "confirmed", confirmedAt }),
+      await db.insert("eventParticipants", { ...common, personProfileId: f.ellis.id, confirmationState: "disputed" }),
+    ];
+  });
+  await f.convert();
+  const rows = await f.credits();
+  assert.equal(rows.length, 3);
+  assert.equal(rows.find(row => row._id === confirmed)?.confirmedAt, confirmedAt);
+  assert.equal(rows.find(row => row._id === disputed)?.confirmationState, "disputed");
+  assert.deepEqual((await f.profile("noa"))?.upcomingEvents.map(row => row.appearanceConfirmed), [true]);
+  assert.deepEqual((await f.profile("solo"))?.upcomingEvents.map(row => row.appearanceConfirmed), [false]);
+  assert.deepEqual((await f.profile("ellis"))?.upcomingEvents, []);
+});
+
+test("replacing other participants during a Time TBA edit cannot reopen a disputed booking", async context => {
+  const f = await timeTbaFixture(context);
+  await f.patch(f.duoId, { performers: undefined });
+  const dispute = await f.t.run(({ db }) => db.insert("eventParticipants", {
+    eventId: f.eventId, personProfileId: f.solo.id, confirmationState: "disputed",
+    eventPublicationState: "published", eventStatus: "scheduled",
+    roleLabel: "DJ", sourceType: "community", sourceLabel: "Host", updatedAt: f.now,
+  }));
+  await f.convert([{ personSlug: "ellis", roleLabel: "Host" }]);
+  assert.deepEqual((await f.profile("solo"))?.upcomingEvents, []);
+  assert.equal((await f.t.run(({ db }) => db.get(dispute)))?.confirmationState, "disputed");
+  assert.deepEqual((await f.profile("ellis"))?.upcomingEvents.map(row => row.appearanceConfirmed), [true]);
+  assert.deepEqual((await f.profile("noa"))?.upcomingEvents.map(row => row.appearanceConfirmed), [false]);
+  await f.convert([]);
+  assert.deepEqual((await f.profile("ellis"))?.upcomingEvents, []);
+  assert.deepEqual((await f.profile("noa"))?.upcomingEvents.map(row => row.slug), [slug]);
+  assert.equal((await f.t.run(({ db }) => db.get(dispute)))?.confirmationState, "disputed");
+});
+
 test("slot-only saves synchronize one link per artist without replacing other credits or reviving disputes", async () => {
   const f = await fixture({ bindOutput: false });
   const owner = f.as(f.club);
